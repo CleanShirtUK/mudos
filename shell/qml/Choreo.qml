@@ -80,6 +80,6 @@ Item {
     Component.onCompleted: {
         if (!Motion.inBeat() || !kinds.includes(Motion.beat)) return
         fade = 0
-        Qt.callLater(() => { choreo.play(Motion.sinceBeat()); if (!run.running) choreo.rest() })
+        Qt.callLater(() => { if (!choreo || !choreo.play) return; choreo.play(Motion.sinceBeat()); if (!run.running) choreo.rest() })
     }
 }

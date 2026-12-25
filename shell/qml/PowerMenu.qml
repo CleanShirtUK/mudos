@@ -32,10 +32,12 @@ FocusScope {
     }
     // Modal: while open, nothing behind it may take the controller (a page
     // finishing its close transition would otherwise grab focus back).
+    // The page's button hints step back while it is open.
+    onVisibleChanged: Ui.modalShown(root, visible)
+    Component.onDestruction: Ui.modalShown(root, false)
     onActiveFocusChanged: if (visible && !activeFocus) Qt.callLater(() => { if (visible && isTop()) menu.forceActiveFocus() })
     function power(method) {
         close()
-        Sounds.play(method === "system.sleep" ? "sleep" : "power-off")
         shell.power(method)
     }
 
@@ -60,7 +62,7 @@ FocusScope {
             anchors { fill: parent; margins: 48 }
             spacing: 24
             Text {
-                text: "Power"
+                text: qsTr("Power")
                 color: Theme.text
                 font.family: Theme.displayFont
                 font.capitalization: Theme.displayCaps
@@ -72,11 +74,10 @@ FocusScope {
                 id: menu
                 width: parent.width
                 items: [
-                    root.shell && root.shell.canSuspend ? { text: "Sleep", action: () => root.power("system.sleep") } : null,
-                    { text: "Restart", action: () => root.power("system.restart") },
-                    { text: "Restart to recovery", action: () => Boot.restartToRecovery() },
-                    { text: "Power off", action: () => root.power("system.powerOff") },
-                    { text: "Cancel", action: () => root.close() },
+                    root.shell && root.shell.canSuspend ? { text: qsTr("Sleep"), action: () => root.power("system.sleep") } : null,
+                    { text: qsTr("Restart"), action: () => root.power("system.restart") },
+                    { text: qsTr("Power off"), action: () => root.power("system.powerOff") },
+                    { text: qsTr("Cancel"), action: () => root.close() },
                 ].filter(x => x)
             }
         }

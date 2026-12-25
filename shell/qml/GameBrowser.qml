@@ -12,7 +12,7 @@ FocusScope {
     // Its hints, for a bar shared between spaces (LiquidHome sets ownHints
     // false and draws them itself: one bar that rolls, not two crossing).
     property bool ownHints: true
-    readonly property var hints: browserHints.visible || browserHints.docked ? (keyboard.visible ? [] : browserHints.hints) : []
+    readonly property var hints: browserHints.visible || browserHints.docked ? (keyboard.visible || options.visible ? [] : browserHints.hints) : []
     property var shell
     // Source chips [{id, platform, name}]; none for a fixed scope.
     property var chips: []
@@ -27,7 +27,9 @@ FocusScope {
     // (chip, count), returns null for the grid, or { text, detail?, busy?,
     // action?: label for A, run?: function }.
     property var chipState: null
-    readonly property var cover: chipState && chips.length ? chipState(chips[chip] || {}, games.count) : null
+    // Nothing narrows the list: an empty one is then really empty.
+    readonly property bool narrowed: search !== "" || genre !== "" || show !== "all"
+    readonly property var cover: chipState ? chipState(chips[chip] || {}, games.count) : null
     // A chip that lists something other than games (Available's Recomps &
     // Ports): given the chip, the cards to show in the grid's place (shown
     // as StoreCards; A emits itemOpened), or null for the games.
@@ -124,12 +126,12 @@ FocusScope {
             rows.push({ label: "Genre", value: genre || "Any", current: genre,
                         choices: [{ value: "", text: "Any" }].concat(genres.map(g => ({ value: g, text: g }))),
                         pick: (v) => browser.genre = v })
-        rows.push({ label: "Search", value: search ? "“" + search + "”" : "", action: () => openSearch() })
+        rows.push({ label: qsTr("Search"), value: search ? "“" + search + "”" : "", action: () => openSearch() })
         if (availableMode)
-            rows.push({ label: "Refresh stores", value: "Check for newly purchased games",
+            rows.push({ label: qsTr("Check for new games"),
                         action: () => browser.shell.refreshStores() })
         if (search || genre)
-            rows.push({ label: "Clear search and genre", action: () => { browser.search = ""; browser.genre = "" } })
+            rows.push({ label: qsTr("Clear search and genre"), action: () => { browser.search = ""; browser.genre = "" } })
         options.rows = rows
         // The sheet may rise over the page's heading: a grid that starts low
         // (Crossbar) would leave it room for only a few rows.
@@ -171,7 +173,7 @@ FocusScope {
         // The Library needs no count beside its filters (B16): its grid says it.
         visible: browser.availableMode || browser.show !== "all"
         anchors { right: parent.right; rightMargin: browser.side; top: parent.top; topMargin: browser.topInset + browser.panelDrop + 12 }
-        text: browser.shownCount + " " + (browser.show === "favourites" ? (browser.shownCount === 1 ? "favourite" : "favourites")
+        text: Format.number(browser.shownCount) + " " + (browser.show === "favourites" ? (browser.shownCount === 1 ? "favourite" : "favourites")
               : browser.show === "hidden" ? "hidden"
               // The Library: what is on the console now (Available installs, the Store finds).
               : !browser.availableMode ? "installed, ready to play"
@@ -316,6 +318,7 @@ FocusScope {
             }
         }
         Keys.onPressed: (event) => {
+            Sounds.step(itemGrid, event)
             if (Buttons.is(event, Buttons.a) && browser.items[currentIndex]) {
                 browser.itemOpened(browser.items[currentIndex]); event.accepted = true
             }
@@ -384,6 +387,7 @@ FocusScope {
                 height: Math.max(1, Math.min(360, grid.cellHeight - 40 - 2 * browser.panelRoom))
                 width: height * 2 / 3
                 game: cell.game
+                markMissing: !browser.availableMode   // there, none is installed
                 // A chip (or the page) of one store or one system says it already.
                 storeShown: browser.chips.length ? !!browser.gameChip.id : browser.provider !== ""
                 systemShown: browser.chips.length ? !!browser.gameChip.platform : browser.platform !== ""
@@ -400,6 +404,7 @@ FocusScope {
             }
         }
         Keys.onPressed: (event) => {
+            Sounds.step(grid, event)
             const g = games.get(currentIndex)
             if (!g.id) return
             // OBS-01: A opens the game's page; X plays or installs.
@@ -419,11 +424,11 @@ FocusScope {
         visible: !browser.cover && !browser.items && games.count === 0
         anchors.centerIn: parent
         maxWidth: parent.width - 2 * Theme.margin
-        text: browser.search || browser.genre ? "Nothing matches. Press Menu to change the search or genre."
-            : browser.show === "favourites" ? "No favourites here yet. Add one from a game's page."
-            : browser.show === "hidden" ? "No hidden games here."
-            : browser.availableMode ? "Everything from here is installed."
-            : "Nothing installed yet. Install games you own from Available."
+        text: browser.search || browser.genre ? qsTr("Nothing matches. Press Menu to change the search or genre.")
+            : browser.show === "favourites" ? qsTr("No favourites here yet. Add one from a game's page.")
+            : browser.show === "hidden" ? qsTr("No hidden games here.")
+            : browser.availableMode ? qsTr("Every game you own here is installed.")
+            : qsTr("No games installed yet")
     }
 
     HintBar {
@@ -436,7 +441,7 @@ FocusScope {
         // X is a game's second action everywhere (Details here, Install in
         // Available); only what applies to the focused game is shown.
         // The letter strip open: only what it does (moving jumps as you go).
-        hints: jumper.visible ? [{ button: "a", text: "Done" }, { button: "b", text: "Close" }]
+        hints: jumper.visible ? [{ button: "a", text: qsTr("Done") }, { button: "b", text: qsTr("Close") }]
             : browser.items
             ? [{ button: "a", text: qsTr("Open") }, { button: "y", text: qsTr("Search") }, { button: "start", text: qsTr("Options") }]
             : browser.cover
@@ -453,8 +458,8 @@ FocusScope {
             if (g.installed) h.push({ button: "x", text: browser.shell.runningId === g.id ? qsTr("Resume") : qsTr("Play") })
             else if (!g.unsupported && !browser.shell.jobFor(g.id)) h.push({ button: "x", text: qsTr("Install") })
         }
-        h.push({ button: "y", text: "Search" }, { button: "start", text: "Options" })
-        if (n > 1) h.push({ button: "select", text: "Jump to letter" })
+        h.push({ button: "y", text: qsTr("Search") }, { button: "start", text: qsTr("Options") })
+        if (n > 1) h.push({ button: "select", text: qsTr("Jump to letter") })
         return h
     }
 
@@ -490,7 +495,7 @@ FocusScope {
         Text {
             anchors { fill: parent; leftMargin: 28; rightMargin: 28 }
             verticalAlignment: Text.AlignVCenter
-            text: browser.search ? browser.search + "▏" : "Type to search titles"
+            text: browser.search ? browser.search + "▏" : qsTr("Type to search titles")
             color: browser.search ? Theme.text : Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textLarge

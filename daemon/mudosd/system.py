@@ -29,11 +29,19 @@ IDLE_CHOICES = {"dimMinutes": [0, 1, 2, 5, 10, 15, 30],
                 "offMinutes": [0, 2, 5, 10, 15, 30, 60],
                 "sleepMinutes": [0, 5, 10, 15, 30, 60, 120]}
 
+# Seconds before auto-pairing tries the same controller again, after its first,
+# second and later failures. The last is short enough that a controller put
+# back into pairing mode is not ignored for long.
+BT_RETRY_WAITS = (30, 60, 120)
+BT_SCANS_REFUSED = 3        # in a row: the search is over, and says so
+
 
 class System:
     def __init__(self, ctx: "Context") -> None:
         self.ctx = ctx
         self._bt_autopair_task: asyncio.Task | None = None
+        self._bt_autopair_owners: dict[str, int] = {}  # the screens that want it, and their newest request
+        self._bt_autopair_asked = 0
         self._bt_scanning: bool = False
 
     async def _power(self, verb: str) -> None:
@@ -432,7 +440,11 @@ class System:
             raise RpcError(f"Could not connect to {addr}: {str(err)[-160:]}") from err
         finally:
             await _stop_bt_agent(agent)
-        return await self.rpc_bluetooth_status()
+        # bluetoothctl's word is not enough: see that it really is connected.
+        status = await self.rpc_bluetooth_status()
+        if not any(d["address"] == addr and d["connected"] for d in status["devices"]):
+            raise RpcError(f"Could not connect to {addr}: it did not answer")
+        return status
 
     async def rpc_bluetooth_disconnect(self, address: str) -> dict:
         addr = _check_bt_addr(address)
@@ -451,46 +463,83 @@ class System:
         return await self.rpc_bluetooth_status()
 
     # ---- zero-controller auto-pairing --------------------------------------
-    async def rpc_bluetooth_auto_pair(self, active: bool) -> dict:
+    async def rpc_bluetooth_auto_pair(self, active: bool, owner: str = "") -> dict:
         """When no controller is connected, scan continuously and automatically
-        pair, trust, and connect any newly discovered Bluetooth gamepad."""
+        pair, trust, and connect any newly discovered Bluetooth gamepad.
+        Two screens ask for it (`owner`): it ends when neither wants it."""
         if not active:
-            if self._bt_autopair_task and not self._bt_autopair_task.done():
-                self._bt_autopair_task.cancel()
-            self._bt_autopair_task = None
+            self._bt_autopair_owners.pop(owner, None)
+            if not self._bt_autopair_owners:
+                self._stop_auto_pair()
             return {"active": False}
-        if not shutil.which("bluetoothctl"):
+        self._bt_autopair_asked += 1
+        mine = self._bt_autopair_owners[owner] = self._bt_autopair_asked
+        powered = await self._bt_power_on()
+        if self._bt_autopair_owners.get(owner) != mine:     # turned off, or asked again, meanwhile
+            return {"active": False}
+        if not powered:
+            del self._bt_autopair_owners[owner]
             return {"active": False, "error": "Bluetooth is unavailable."}
-        if self._bt_autopair_task and not self._bt_autopair_task.done():
-            return {"active": True}
-        self._bt_autopair_task = asyncio.create_task(self._auto_pair_loop())
+        if not self._bt_autopair_task or self._bt_autopair_task.done():
+            self._bt_autopair_task = asyncio.create_task(self._auto_pair_loop())
         return {"active": True}
 
-    async def _auto_pair_loop(self) -> None:
-        attempted: dict[str, float] = {}
+    def forget_auto_pair(self) -> None:
+        self._bt_autopair_owners.clear()
+        self._stop_auto_pair()
+
+    def _stop_auto_pair(self) -> None:
+        if self._bt_autopair_task and not self._bt_autopair_task.done():
+            self._bt_autopair_task.cancel()
+        self._bt_autopair_task = None
+
+    async def _bt_powered(self) -> bool:
+        try:
+            return bool(re.search(r"Powered:\s*yes", await procutil.run(["bluetoothctl", "show"], timeout=5), re.I))
+        except procutil.CommandError:
+            return False
+
+    async def _bt_power_on(self) -> bool:
+        """On, as asked of the adapter itself: with none, or one that is
+        blocked, "Searching…" was shown while nothing searched."""
+        if not shutil.which("bluetoothctl"):
+            return False
         try:
             await procutil.run(["bluetoothctl", "power", "on"], timeout=6)
         except procutil.CommandError:
-            return
+            pass
+        return await self._bt_powered()
+
+    async def _auto_pair_loop(self) -> None:
+        failures: dict[str, int] = {}
+        next_try: dict[str, float] = {}
+        refused = 0         # scans in a row that ended at once
+        loop = asyncio.get_running_loop()
         try:
             while True:
+                # Taken out, turned off, or it won't search.
+                if refused >= BT_SCANS_REFUSED or not await self._bt_powered():
+                    self._bt_autopair_owners.clear()
+                    self.ctx.rpc.notify("bluetooth.searchStopped", {})
+                    return
                 self._bt_scanning = True
+                began = loop.time()
                 try:
                     await procutil.run(["bluetoothctl", "--timeout", "5", "scan", "on"], timeout=10)
+                    refused = 0
                 except procutil.CommandError:
-                    pass
+                    # One that did run its five seconds has searched, whatever it says.
+                    refused = 0 if 4 <= loop.time() - began < 9 else refused + 1
                 finally:
                     self._bt_scanning = False
                 devices = await self._bt_list_devices()
                 self.ctx.rpc.notify("bluetooth.discovered", {"devices": devices})
-                now = asyncio.get_running_loop().time()
                 for dev in devices:
                     if not dev["isController"] or dev["connected"]:
                         continue
                     addr = dev["address"]
-                    if now - attempted.get(addr, 0) < 25:
+                    if loop.time() < next_try.get(addr, 0):
                         continue
-                    attempted[addr] = now
                     log.info("auto-pairing controller %s (%s)", dev["name"], addr)
                     self.ctx.rpc.notify("bluetooth.pairing", {"address": addr, "name": dev["name"]})
                     try:
@@ -500,9 +549,17 @@ class System:
                         # here, and with the no-controller screen still up (a
                         # controller removed, or a second one) the screen said
                         # "Searching…" while nothing searched.
-                        attempted.pop(addr, None)
+                        failures.pop(addr, None)
+                        next_try.pop(addr, None)
                     except RpcError as err:
-                        log.info("auto-pair %s failed: %s", addr, err)
+                        # Longer after each failure: the same controller was
+                        # tried every 22 s for ever, and nobody was told.
+                        wait = BT_RETRY_WAITS[min(failures.get(addr, 0), len(BT_RETRY_WAITS) - 1)]
+                        failures[addr] = failures.get(addr, 0) + 1
+                        next_try[addr] = loop.time() + wait
+                        log.info("auto-pair %s failed, next try in %d s: %s", addr, wait, err)
+                        self.ctx.rpc.notify("bluetooth.pairFailed",
+                                            {"address": addr, "name": dev["name"], "message": str(err), "retryIn": wait})
                 await asyncio.sleep(2)
         except asyncio.CancelledError:
             return

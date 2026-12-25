@@ -45,7 +45,11 @@ boot_id=$(cat /proc/sys/kernel/random/boot_id)
 MUDOS_RECOVERY=""
 selected=$(tail -c +5 /sys/firmware/efi/efivars/LoaderEntrySelected-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f 2>/dev/null \
            | tr -d '\000') || selected=""
-if [ -e "$state/recovery-next" ]; then
+if [ -e /var/lib/mudos/erase-unfinished ]; then
+    # "Erase everything" was cut off, and finishing it at this start failed
+    # (mudos-reset): never a home that is half gone as if it were whole.
+    MUDOS_RECOVERY=erase
+elif [ -e "$state/recovery-next" ]; then
     MUDOS_RECOVERY=requested
     rm -f "$state/recovery-next"
 elif [ -e /var/lib/mudos/update-trial ] && [ -n "$selected" ] \

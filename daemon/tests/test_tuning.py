@@ -42,10 +42,11 @@ class TuningTests(unittest.TestCase):
                 "wayland": True, "hdr": True, "sync": "ntsync", "gamemode": True, "protonLog": True
             })
             game = ctx.db.game("steam:620")
-            env = ctx.tuning.env_for(game)
+            with self.console(Path(td), ntsync=True):
+                env = ctx.tuning.env_for(game)
             self.assertEqual(env["PROTON_ENABLE_WAYLAND"], "1")
             self.assertEqual(env["PROTON_ENABLE_HDR"], "1")
-            self.assertEqual(env["PROTON_USE_NTSYNC"], "1")
+            self.assertEqual(env["PROTON_NO_NTSYNC"], "0")
             self.assertEqual(env["PROTON_LOG"], "1")
 
             spec = LaunchSpec(argv=["aurelia", "play", "620"])
@@ -58,13 +59,74 @@ class TuningTests(unittest.TestCase):
             ctx = self._make_ctx(Path(td), profile="handheld")
             ctx.db.sync_provider("steam", [{"key": "1245620", "title": "Elden Ring", "platform": "windows",
                                             "installed": True, "extra": {"appId": "1245620"}}])
-            with patch("mudosd.tuning_db._http_exists", return_value=True), \
+            with self.console(Path(td), ntsync=True), patch("mudosd.tuning_db._http_exists", return_value=True), \
                  patch("mudosd.tuning_db._http_json", return_value=[{"framerate_limit": 40, "tdp_limit": 12, "favourites_count": 50}]):
                 info = asyncio.run(ctx.tuning.rpc_for_game("steam:1245620"))
                 self.assertTrue(info["hasFix"])
                 self.assertIn("40 FPS", info["recommended"]["label"])
                 applied = asyncio.run(ctx.tuning.rpc_apply_recommended("steam:1245620"))
                 self.assertEqual(applied["toggles"]["sync"], "ntsync")
+                self.assertTrue(applied["toggles"]["gamemode"])
+
+    def console(self, tmp: Path, *, ntsync: bool):
+        """A console with or without /dev/ntsync."""
+        dev = tmp / "ntsync"
+        dev.touch() if ntsync else dev.unlink(missing_ok=True)
+        return patch("mudosd.tuning_db.NTSYNC_DEVICE", dev)
+
+    def _sync_env(self, ctx, tmp: Path, choice: str, *, ntsync=True, server=b"WINEFSYNC PROTON_NO_NTSYNC") -> tuple:
+        proton = tmp / f"proton-{len(server)}"
+        (proton / "files/bin").mkdir(parents=True, exist_ok=True)
+        (proton / "files/bin/wineserver").write_bytes(server)
+        ctx.runners.rpc_set_game("steam:620", toggles={"sync": choice})
+        opts = {**ctx.runners.game_options("steam:620"), "effectiveProton": {"path": str(proton)}}
+        with self.console(tmp, ntsync=ntsync), patch.object(ctx.runners, "game_options", return_value=opts):
+            env = ctx.tuning.env_for(ctx.db.game("steam:620"))
+            return {k: v for k, v in env.items() if "SYNC" in k}, ctx.tuning._sync_state(opts)
+
+    def _sync_ctx(self, tmp: Path) -> Context:
+        ctx = self._make_ctx(tmp)
+        ctx.db.sync_provider("steam", [{"key": "620", "title": "Portal 2", "platform": "windows",
+                                        "installed": True, "extra": {"appId": "620"}}])
+        return ctx
+
+    def test_each_sync_choice_turns_off_what_comes_before_it(self):
+        """B42: PROTON_USE_NTSYNC alone left ntsync on, whatever was chosen."""
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self._sync_ctx(Path(td))
+            old = b"WINEFSYNC WINEESYNC"
+            want = {"ntsync": ("0", None, None), "fsync": ("1", "0", None), "esync": ("1", "1", "0"),
+                    "none": ("1", "1", "1"), "auto": (None, None, None)}
+            for choice, values in want.items():
+                with self.subTest(choice=choice):
+                    env, state = self._sync_env(ctx, Path(td), choice, server=old)
+                    self.assertEqual(tuple(env.get(f"PROTON_NO_{n}") for n in ("NTSYNC", "FSYNC", "ESYNC")), values)
+                    self.assertEqual(state["active"], choice)
+                    self.assertEqual(state["choices"], ["auto", "ntsync", "fsync", "esync", "none"])
+
+    def test_a_sync_choice_that_cannot_work_is_not_shown_as_active(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self._sync_ctx(Path(td))
+            env, state = self._sync_env(ctx, Path(td), "ntsync", ntsync=False)     # both consoles
+            self.assertEqual((env, state), ({}, {"choices": ["auto", "fsync", "none"], "active": "auto"}))
+            env, state = self._sync_env(ctx, Path(td), "esync")                    # Proton 11 has no esync
+            self.assertEqual((env, state), ({}, {"choices": ["auto", "ntsync", "fsync", "none"], "active": "auto"}))
+
+    def test_recommended_leaves_ntsync_out_where_there_is_none(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self._sync_ctx(Path(td))
+            with patch("mudosd.tuning_db._http_exists", return_value=False), \
+                 patch("mudosd.tuning_db._http_json", return_value=[]):
+                with self.console(Path(td), ntsync=True):
+                    info = asyncio.run(ctx.tuning.rpc_for_game("steam:620"))
+                self.assertIn("NTSYNC", info["recommended"]["label"])
+                self.assertIn("ntsync", info["sync"]["choices"])
+                with self.console(Path(td), ntsync=False):       # from the cache now
+                    info = asyncio.run(ctx.tuning.rpc_for_game("steam:620"))
+                    applied = asyncio.run(ctx.tuning.rpc_apply_recommended("steam:620"))
+                self.assertEqual(info["recommended"]["label"], "Handheld: GameMode")
+                self.assertNotIn("ntsync", info["sync"]["choices"])
+                self.assertNotIn("sync", applied["toggles"])
                 self.assertTrue(applied["toggles"]["gamemode"])
 
 

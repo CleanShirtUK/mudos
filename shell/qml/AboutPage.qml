@@ -4,33 +4,42 @@ import Mudos
 // The console itself: its software and name on the left, its hardware beside.
 SubPage {
     id: page
-    title: "About this console"
+    title: qsTr("About this console")
     property var info: ({})
-    Component.onCompleted: Backend.call("system.info", {}, (r, e) => { if (!e) page.info = r })
+    loading: !loaded
+    onRetry: refresh
+    function refresh() {
+        Backend.call("system.info", {}, (r, e) => {
+            if (page.answered(e || (r ? "" : qsTr("no answer")))) page.info = r
+        })
+    }
+    Component.onCompleted: refresh()
 
     function uptime(seconds) {
-        if (!seconds) return ""
+        if (!seconds) return "—"
         const d = Math.floor(seconds / 86400), h = Math.floor(seconds % 86400 / 3600), m = Math.floor(seconds % 3600 / 60)
-        return d ? d + (d === 1 ? " day " : " days ") + h + " h" : h ? h + " h " + m + " min" : m + " min"
+        return d === 1 ? qsTr("1 day %1 h").arg(Format.number(h))
+             : d ? qsTr("%1 days %2 h").arg(Format.number(d)).arg(Format.number(h))
+             : h ? qsTr("%1 h %2 min").arg(Format.number(h)).arg(Format.number(m)) : qsTr("%1 min").arg(Format.number(m))
     }
 
     readonly property var facts: [
-        { label: "Software", value: "Mudos " + Qt.application.version },
-        { label: "Console service", value: Backend.connected ? "Running" : "Not running", tone: Backend.connected ? "good" : "bad" },
-        { label: "Name on the network", value: page.info.hostname || "" },
-        { label: "Address", value: page.info.address || "Not connected", tone: page.info.address ? "" : "warn" },
-        { label: "Controllers", value: Gamepad.controllers.length + " connected" },
-        { label: "Running for", value: page.uptime(page.info.uptime) },
-    ]
+        { label: qsTr("Version"), value: "Mudos " + Qt.application.version },
+    ].concat(Backend.connected ? [] : [{ label: qsTr("Mudos service"), value: qsTr("Not running"), tone: "bad" }], [
+        { label: qsTr("Name on the network"), value: page.info.hostname || "" },
+        { label: qsTr("Address"), value: page.info.address || qsTr("Not connected") },
+        { label: qsTr("Controllers"), value: qsTr("%1 connected").arg(Format.number(Gamepad.controllers.length)) },
+        { label: qsTr("On for"), value: page.uptime(page.info.uptime) },
+    ])
     asideMinHeight: factsPanel.implicitHeight
     aside: ({
-        title: "Hardware",
+        title: qsTr("Hardware"),
         facts: [
-            { label: "Processor", value: page.info.cpu || "" },
-            { label: "Graphics", value: page.info.gpu || "" },
-            { label: "Memory", value: page.info.memory ? Format.bytes(page.info.memory) : "" },
-            { label: "System", value: page.info.os || "" },
-            { label: "Kernel", value: page.info.kernel || "" },
+            { label: qsTr("Processor"), value: page.info.cpu || "" },
+            { label: qsTr("Graphics"), value: page.info.gpu || "" },
+            { label: qsTr("Memory"), value: page.info.memory ? Format.bytes(page.info.memory) : "" },
+            { label: qsTr("System"), value: page.info.os || "" },
+            { label: qsTr("Kernel"), value: page.info.kernel || "" },
         ] })
 
     DetailPanel {
@@ -38,6 +47,6 @@ SubPage {
         anchors { left: parent.left; top: parent.top }
         width: page.listWidth
         height: implicitHeight
-        detail: ({ title: "Console", facts: page.facts })
+        detail: ({ title: qsTr("Console"), facts: page.facts })
     }
 }

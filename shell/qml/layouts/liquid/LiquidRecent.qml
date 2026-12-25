@@ -111,8 +111,8 @@ FocusScope {
                 if (!g) return ""
                 if (tab.currentRunning && !tab.shell.launchCover) return Format.spaced([qsTr("Paused"), Format.sourceName(g)])
                 const parts = [Format.sourceName(g)]
-                if (!g.installed) parts.push(qsTr("Recently added"), qsTr("Available to install"))
-                else if (tab.currentEntry && tab.currentEntry.badge === "Installed") parts.push("Recently installed")
+                if (!g.installed) parts.push(qsTr("Recently added"), qsTr("Ready to install"))
+                else if (tab.currentEntry && tab.currentEntry.badge === "Installed") parts.push(qsTr("Recently installed"))
                 return Format.spaced(parts)
             }
             color: Qt.rgba(1, 1, 1, 0.88)
@@ -355,7 +355,7 @@ FocusScope {
                 lean: homeLens.velocity
                 neighbour: row.activeFocus && Math.abs(slot.index - row.currentIndex) === 1 ? slot.index - row.currentIndex : 0
                 game: slot.modelData.game
-                badge: slot.modelData.badge
+                badge: slot.modelData.badge === "Installed" ? "" : slot.modelData.badge   // said under the title
                 badgeTone: slot.modelData.badgeTone
                 readonly property var job: slot.modelData.game && slot.modelData.game.id ? tab.shell.jobFor(slot.modelData.game.id) : null
                 progress: job ? job.progress : -2
@@ -369,8 +369,10 @@ FocusScope {
             }
         }
         Keys.onPressed: (event) => {
+            const end = event.key === Qt.Key_Right ? count - 1 : event.key === Qt.Key_Left ? 0 : -1
+            if (currentIndex === end && !event.isAutoRepeat) Sounds.play("edge")
             if (!tab.current) {
-                if (Buttons.is(event, Buttons.a)) { tab.shell.showTab(2); event.accepted = true }
+                if (Buttons.is(event, Buttons.a)) { tab.shell.takeFirstStep(); event.accepted = true }
                 return
             }
             // OBS-01: A always opens the game's page (as SteamOS does);
@@ -394,7 +396,7 @@ FocusScope {
         maxWidth: 1100
         emphasis: true
         text: qsTr("No games installed yet")
-        detail: qsTr("Press A to see the games you own and install one. Stores you have not signed in to yet are in System › Accounts.")
+        detail: tab.shell ? tab.shell.firstStepLine : ""
     }
 
     HintBar {
@@ -404,7 +406,7 @@ FocusScope {
         transform: [hintsEnter.shift]
         opacity: hintsEnter.fade
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 48 }
-        hints: !tab.current ? [{ button: "a", text: "Open Available" }]
+        hints: !tab.current ? [{ button: "a", text: tab.shell ? tab.shell.firstStep : "" }]
              : tab.currentRunning ? [{ button: "a", text: qsTr("Details") }, { button: "x", text: qsTr("Resume") }, { button: "y", text: qsTr("Quit game") }]
              : !tab.current.installed ? [{ button: "a", text: qsTr("Details") }, { button: "x", text: qsTr("Install") }]
              : [{ button: "a", text: qsTr("Details") }, { button: "x", text: qsTr("Play") }]

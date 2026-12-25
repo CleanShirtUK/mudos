@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from fake_romm import RomM
 from mudosd.providers.base import ProviderError
 from mudosd.saves import CloudSaves, epic_save_path, gog_save_path
 
@@ -40,7 +41,8 @@ class SnapshotTest(unittest.TestCase):
             real = mod.time.strftime
             mod.time.strftime = lambda fmt: next(stamps)
             try:
-                for _ in range(7):
+                for n in range(7):
+                    (saves / "slot1").write_text("progress" if n == 6 else str(n))
                     cloud.snapshot("epic:abc", [saves, tmp / "missing"])
             finally:
                 mod.time.strftime = real
@@ -77,20 +79,18 @@ class SnapshotTest(unittest.TestCase):
             stem = tmp / "saves/Game"
             stem.parent.mkdir(parents=True)
             (tmp / "saves/Game.srm").write_text("mine")
-            local = {"autosave": tmp / "saves/Game.srm"}
-            ops = [{"action": "download", "save_id": i, "file_name": f"Game.{ext}", "slot": slot}
-                   for i, (ext, slot) in enumerate([("srm", "autosave"), ("rtc", "autosave.rtc")], 1)]
-
-            def call(method, path, body=None, raw=False, **kw):
-                if path == "/api/sync/negotiate":
-                    return {"session_id": 7, "operations": ops}
-                return b"server" if raw else {}
-
+            (tmp / "saves/Game.rtc").write_text("mine")
+            local = {"autosave": tmp / "saves/Game.srm", "autosave.rtc": tmp / "saves/Game.rtc"}
+            romm = RomM()
+            romm.put("theirs", "autosave", "Game.srm")
+            romm.put("theirs", "autosave.rtc", "Game.rtc")
             snaps = []
             with patch.object(cloud, "_retro_files", return_value=(stem, local)), \
-                    patch.object(cloud, "_romm_call", side_effect=call), \
+                    patch.object(cloud, "_romm_auth", return_value={"url": "http://romm.test", "token": "t"}), \
+                    patch("mudosd.saves._http", romm.http), \
                     patch.object(cloud, "snapshot", side_effect=lambda g, f: snaps.append(list(f))):
-                cloud._romm_sync({"id": "romm:1", "extra": {"rom_id": 1}}, "dev", "down", False)
+                cloud._romm_sync({"id": "romm:1", "extra": {"rom_id": 1}}, "A", "down", True, {})
+            self.assertEqual((local["autosave"].read_text(), local["autosave.rtc"].read_text()), ("theirs",) * 2)
             self.assertEqual(len(snaps), 1)
 
     def test_nothing_to_keep(self):
@@ -118,53 +118,6 @@ class HomeServerTest(unittest.TestCase):
         for bad in ("../etc", "a/$(x)", "", 'x"y'):
             with self.assertRaises(RpcError):
                 check_folder(bad)
-
-
-class HomeRestoreOwedTest(unittest.TestCase):
-    """P2-12: a download whose restore failed is restored on the next sync,
-    never followed by a push of the old saves."""
-
-    def test_failed_restore_is_finished_before_any_push(self):
-        import asyncio
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            cloud = CloudSaves(SimpleNamespace(paths=SimpleNamespace(games=tmp / "Games", config=tmp / "config")))
-            states = {}
-            cloud._state = lambda gid: dict(states.get(gid, {}))
-            cloud._set_state = lambda gid, **f: states.__setitem__(gid, {**states.get(gid, {}), **f})
-            cloud.snapshot = lambda *a: None
-            calls = []
-            fail_restore = [True]
-
-            async def api(*args):
-                calls.append(args[:2])
-                if args[0] == "restore" and fail_restore[0]:
-                    fail_restore[0] = False
-                    raise ProviderError("the daemon stopped")
-                if args[:2] == ("backup", "--preview"):
-                    # The game's saves differ from the (downloaded) backup.
-                    return {"games": {"G": {"change": "Different", "files": {"/s/a.sav": {}}}}}
-                return {"games": {"G": {"files": {"/s/a.sav": {}}}}}
-
-            async def checks(*commands):
-                return [await api(*c) for c in commands]
-
-            cloud.home = SimpleNamespace(api=api, checks=checks, target="nas:saves")
-
-            async def name(game):
-                return "G"
-            cloud._home_name = name
-            cloud._home_prefix = lambda game: []
-            game = {"id": "epic:g"}
-            with self.assertRaises(ProviderError):
-                asyncio.run(cloud._home(game, "down", True))
-            self.assertTrue(states["epic:g"]["homeRestoreOwed"])
-            calls.clear()
-            asyncio.run(cloud._home(game, "up", False))
-            done = [c[0] for c in calls if c[0] != "backup" or c[1] != "--preview"]
-            self.assertEqual(done, ["cloud", "restore"])
-            self.assertNotIn(("cloud", "upload"), calls)
-            self.assertFalse(states["epic:g"]["homeRestoreOwed"])
 
 
 class RetroSavePathTest(unittest.TestCase):

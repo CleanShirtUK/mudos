@@ -5,6 +5,25 @@ import QtQuick
 QtObject {
     // Side sheets open now (OptionsSheet): the top bar steps back under them.
     property int sheetsOpen: 0
+    // Sheets and questions on screen. While one is open, the button hints of
+    // the page behind it step back (HintBar): its own say what works now.
+    property var modals: []
+    function modalShown(item, shown) {
+        const rest = modals.filter(x => x !== item)
+        modals = shown ? rest.concat([item]) : rest
+    }
+    function within(item, ancestor) {
+        for (let p = item; p; p = p.parent) if (p === ancestor) return true
+        return false
+    }
+    function behindModal(item) {
+        return modals.some(m => m && m.parent && within(item, m.parent) && !within(item, m))
+    }
+    // Stores that need an account are here, and none has one.
+    function nobodySignedIn(providers) {
+        const stores = (providers || []).filter(p => p.available && p.needsAccount)
+        return stores.length > 0 && !stores.some(p => p.account)
+    }
     // Ambient motion (focus glow, animated backdrops) runs while someone is
     // using the console; after a minute without input it pauses, so an idle
     // console stops redrawing 60 times a second (Main.qml sets it).
@@ -132,7 +151,7 @@ QtObject {
     property var missingArt: ({})
     function artMissing(url) { return !!url && missingArt[url] === true }
     function markArtMissing(url) { if (url) missingArt[url] = true }
-    property var handheldStatus: ({ supported: false, battery: { present: false, percent: -1, charging: false, watts: 0, minutesRemaining: -1 } })
+    property var handheldStatus: ({ supported: false, battery: { present: false, percent: -1, charging: false, plugged: false, watts: 0, minutesRemaining: -1 } })
 
     // The connection (network.status), kept current by network.changed: Main.qml.
     property var network: null

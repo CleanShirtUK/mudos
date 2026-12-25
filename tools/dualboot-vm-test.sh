@@ -7,7 +7,10 @@
 # existing system (EFI partition with sentinel boot files + Btrfs/ext4/NTFS with
 # sentinel user files) and checks that installing Mudos alongside leaves it intact.
 #
-# Usage: tools/dualboot-vm-test.sh [A B C D R E F P O]   (scenario letters; default: all)
+# Usage: tools/dualboot-vm-test.sh [A B C D R E F P U O X]   (scenario letters; default: all but X)
+#
+# X cuts the VM's power partway through an install alongside, for real: the VM
+# restarts without a sync, and a second one goes on with the same disk.
 # Needs: qemu-system-x86_64, /dev/kvm, gcc with static glibc, cpio, mkfs.btrfs,
 # mkfs.fat. sgdisk (gptfdisk) and ntfsresize (ntfsprogs) are taken from PATH or
 # extracted from pacman packages into the scratch directory.
@@ -102,16 +105,36 @@ M="/usr/lib/modules/$KVER/kernel"
 cp "$M/fs/netfs/netfs.ko.zst" "$M/net/9p/9pnet.ko.zst" "$M/net/9p/9pnet_virtio.ko.zst" "$M/fs/9p/9p.ko.zst" "$WORK/initrd/m/"
 (cd "$WORK/initrd" && find . | cpio -o -H newc --quiet | gzip) > "$WORK/initrd.gz"
 
-printf 'export MUDOS_REPO=%q\nexec python3 %q %s\n' "$REPO" "$REPO/tools/dualboot_vm_check.py" "$*" \
-    > "$WORK/share/vm-run.sh"
-truncate -s 120G "$WORK/disk.img"
-
-echo "Running the dual-boot VM test (log: $LOG)…"
-timeout 1800 qemu-system-x86_64 -enable-kvm -cpu host -m 3072 -smp 2 -nographic -no-reboot \
+# boot <arguments for the check>: one VM, on the disk as the last one left it
+boot() {
+    printf 'export MUDOS_REPO=%q\nexec python3 %q %s\n' "$REPO" "$REPO/tools/dualboot_vm_check.py" "$*" \
+        > "$WORK/share/vm-run.sh"
+    timeout 5400 qemu-system-x86_64 -enable-kvm -cpu host -m 3072 -smp 2 -nographic -no-reboot \
     -kernel "$KERNEL" -initrd "$WORK/initrd.gz" -append "console=ttyS0 quiet panic=-1" \
     -fsdev local,id=h,path=/,security_model=none,readonly=on -device virtio-9p-pci,fsdev=h,mount_tag=host \
     -fsdev "local,id=w,path=$WORK/share,security_model=none" -device virtio-9p-pci,fsdev=w,mount_tag=work \
-    -drive "file=$WORK/disk.img,if=virtio,format=raw,cache=unsafe" > "$LOG" 2>&1 || true
+    -drive "file=$WORK/disk.img,if=virtio,format=raw,cache=unsafe" 2>&1 || true
+}
+
+echo "Running the dual-boot VM test (log: $LOG)…"
+if [[ "$*" == X ]]; then
+    : > "$LOG"
+    for cut in 0 1 2 3 4 5 8 12 20; do
+        for action in continue remove; do
+            rm -f "$WORK/disk.img" "$WORK/share/cut.json"
+            truncate -s 120G "$WORK/disk.img"
+            boot cut $cut >> "$LOG"
+            [[ -s $WORK/share/cut.json ]] || { echo "FAIL: cut $cut did not happen, see $LOG" >&2; exit 1; }
+            boot after $action > "$WORK/after.log"
+            cat "$WORK/after.log" >> "$LOG"
+            tr -d '\r' < "$WORK/after.log" | grep '^RESULT' || { echo "FAIL: cut $cut, $action, see $LOG" >&2; exit 1; }
+        done
+    done
+    echo "PASS: power cut and second start"
+    exit 0
+fi
+truncate -s 120G "$WORK/disk.img"
+boot "$@" > "$LOG"
 
 sed -n '/^=== Summary ===/,/^VM-EXIT/p' "$LOG" | tr -d '\r'
 grep -q '^VM-EXIT 0' "$LOG" || { echo "FAIL: see $LOG" >&2; exit 1; }

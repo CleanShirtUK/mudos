@@ -41,7 +41,7 @@ FocusScope {
                                                          icon: "star", action: () => root.shell.openAchievements() } : null,
                 root.hasFrameGen ? { title: () => root.shell.frameGenText(root.frameGen),
                                   subtitle: () => root.shell.frameGenHint(root.frameGen), icon: "sparkle", action: () => root.nextMultiplier() } : null,
-                { title: () => "Gamepad mode: " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"),
+                { title: () => qsTr("Controller type") + ": " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"),
                   subtitle: "A cycles controller profiles", icon: "pointer",
                   action: () => root.shell.cycleGamepadMode() },
                 { title: "Quit game", icon: "quit", action: () => root.shell.quitGame() },

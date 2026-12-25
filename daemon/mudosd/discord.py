@@ -81,6 +81,7 @@ class DiscordBridge:
         self._started = False
         self._lock = asyncio.Lock()
         self._signin: asyncio.Task | None = None
+        self._attempt = 0       # the newest sign-in: an older one's answer is not used
         self._checked = time.monotonic()      # token expiry last looked at
         self._playing: str | None = None      # what Discord was last told
 
@@ -246,12 +247,17 @@ class DiscordBridge:
         rest happens in the background (_wait_for_approval)."""
         if not self.configured():
             raise RpcError("Discord needs its one-time setup first.")
+        self._attempt += 1
+        mine = self._attempt
+        if self._signin:        # its code is not on the screen any more
+            self._signin.cancel()
+            self._signin = None
         status, data = await asyncio.to_thread(_post, "/oauth2/device/authorize",
                                                {"client_id": self.client_id(), "scope": SCOPES})
         if status != 200 or not data.get("device_code"):
             raise RpcError(f"Discord did not offer a sign-in code (HTTP {status}). Try again.")
-        if self._signin:
-            self._signin.cancel()
+        if mine != self._attempt:
+            raise RpcError("A newer Discord sign-in was started.")
         self._signin = asyncio.get_running_loop().create_task(self._wait_for_approval(
             data["device_code"], float(data.get("interval") or 5), float(data.get("expires_in") or 300)))
         return {"url": data.get("verification_uri_complete") or data.get("verification_uri", ""),

@@ -43,9 +43,12 @@ FocusScope {
     PanelSurface {
         id: panel
         // Flush with the screen's top, left and foot like every guide sheet
-        // (FB-02); the gap stays only on the right, beside the game.
+        // (FB-02); the gap stays only on the right, beside the game. Liquid's
+        // sheets float (SideSheet): the same gap all round.
+        readonly property bool floats: Theme.surfaceStyle.material === "liquid"
         anchors.fill: parent
-        anchors.rightMargin: root.blade ? 30 : 40
+        anchors.margins: floats ? 24 : 0
+        anchors.rightMargin: floats ? 24 : root.blade ? 30 : 40
         visible: !root.editing
         bladeForm: "guide"
         bladeLabel: "Controls"
@@ -86,8 +89,8 @@ FocusScope {
                  }, subtitle: root.profile && root.profile.id.startsWith("game:") ? qsTr("Custom mapping already saved") : ""},
                 {text: qsTr("Gyro, trackpads and paddles"), enabled: !root.saving,
                  action: () => { root.page = "layout"; root.editing = true }},
-                {text: qsTr("Steam layouts"), enabled: !root.saving && root.shell.runningId.startsWith("steam:"),
-                 subtitle: root.shell.runningId.startsWith("steam:") ? "" : qsTr("For Steam games"),
+                {text: qsTr("Shared controls"), enabled: !root.saving && root.shell.runningId.startsWith("steam:"),
+                 subtitle: root.shell.runningId.startsWith("steam:") ? qsTr("Made by other Steam players") : qsTr("For Steam games"),
                  action: () => { root.page = "steam"; root.editing = true }},
                 {text: qsTr("Edit keyboard and mouse mapping"), enabled: !root.saving,
                  action: () => { root.page = "kbm"; root.editing = true }},

@@ -5,10 +5,14 @@ import Mudos
 // round it, the console's name in soft lowercase beside it, and the time.
 Row {
     spacing: 18
-    NetworkIcon { anchors.verticalCenter: parent.verticalCenter; ink: Qt.rgba(1, 1, 1, 0.85); alert: "#ffd27a" }
+    BatteryGauge {
+        anchors.verticalCenter: parent.verticalCenter
+        ink: "white"; dim: "white"; charge: "white"; low: "white"
+    }
+    NetworkIcon { anchors.verticalCenter: parent.verticalCenter; ink: "white"; alert: "#ffd27a" }
     BladesClock {
         anchors.verticalCenter: parent.verticalCenter
-        color: Qt.rgba(1, 1, 1, 0.85)
+        color: "white"
         font.weight: Font.Normal
     }
     Item { width: 10; height: 1 }

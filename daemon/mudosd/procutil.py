@@ -10,6 +10,8 @@ import re
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 
+from .redact import redact
+
 log = logging.getLogger("mudosd.proc")
 
 PERCENT = re.compile(rb"(\d{1,3}(?:\.\d+)?)\s?%")
@@ -17,6 +19,9 @@ PERCENT = re.compile(rb"(\d{1,3}(?:\.\d+)?)\s?%")
 
 class CommandError(Exception):
     def __init__(self, argv: Sequence[str], code: int, output: str, *, message_lines: int = 4) -> None:
+        # A tool can answer with what it was given, or with a whole request:
+        # this ends in the journal and on the screen.
+        output = redact(output)
         tail = "\n".join(output.strip().splitlines()[-message_lines:])
         super().__init__(f"{os.path.basename(argv[0])} failed ({code}): {tail}")
         self.code = code
@@ -24,8 +29,9 @@ class CommandError(Exception):
 
 
 async def run(argv: Sequence[str], *, env: dict | None = None, cwd: str | None = None,
-              input: bytes | None = None, timeout: float | None = None) -> str:
-    """Run a command to completion; return stdout; raise CommandError with stderr."""
+              input: bytes | None = None, timeout: float | None = None, said: list[str] | None = None) -> str:
+    """Run a command to completion; return stdout; raise CommandError with stderr.
+    ``said`` is given what it logged (stderr) as well."""
     proc = await asyncio.create_subprocess_exec(
         *argv, env=_env(env), cwd=cwd,
         stdin=asyncio.subprocess.PIPE if input is not None else asyncio.subprocess.DEVNULL,
@@ -42,6 +48,8 @@ async def run(argv: Sequence[str], *, env: dict | None = None, cwd: str | None =
         raise
     if proc.returncode != 0:
         raise CommandError(argv, proc.returncode, (err or out).decode(errors="replace"))
+    if said is not None:
+        said.append(err.decode(errors="replace"))
     return out.decode(errors="replace")
 
 

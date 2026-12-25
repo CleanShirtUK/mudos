@@ -115,6 +115,7 @@ SubPage {
             }
         }
         Keys.onPressed: (event) => {
+            Sounds.step(grid, event)
             if (Buttons.is(event, Buttons.a) && grid.currentIndex >= 0 && page.ports[grid.currentIndex]) {
                 page.open(page.ports[grid.currentIndex])
                 event.accepted = true

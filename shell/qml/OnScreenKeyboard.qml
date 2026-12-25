@@ -21,8 +21,8 @@ FocusScope {
 
     // Claim modal gamepad priority globally whenever effectively visible.
     Component.onCompleted: Gamepad.registerKeyboard(kb)
-    Component.onDestruction: Gamepad.unregisterKeyboard(kb)
-    onVisibleChanged: Gamepad.syncKeyboard()
+    Component.onDestruction: { Gamepad.unregisterKeyboard(kb); Ui.modalShown(kb, false) }
+    onVisibleChanged: { revealed = false; Gamepad.syncKeyboard(); Ui.modalShown(kb, visible) }
 
     readonly property var letters: [
         ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
@@ -38,16 +38,24 @@ FocusScope {
         [":", ";", ",", "?", "~", "^", "|", "`", "-", "_"],
         ["⇧", "abc", "space", ".com", "⌫", "Done"],
     ]
-    readonly property var rows: symbols ? symbolKeys : letters
+    // For a password: a Show key where ".com" is (never in one), and what the
+    // field reads to show it.
+    property bool password: false
+    property bool revealed: false
+    readonly property var rows: {
+        const keys = symbols ? symbolKeys : letters
+        return !password ? keys : keys.map(r => r.map(k => k === ".com" ? "show" : k))
+    }
 
     function label(key) {
         if (key.length === 1 && shift && !symbols) return key.toUpperCase()
-        return key === "space" ? qsTr("Space") : key === "Done" ? qsTr("Done") : key
+        return key === "show" ? (revealed ? qsTr("Hide") : qsTr("Show")) : key === "space" ? qsTr("Space") : key === "Done" ? qsTr("Done") : key
     }
     function press(key) {
         Sounds.play(key === "⌫" ? "key-delete" : key === "Done" ? "key-submit" : "key")
         if (key === "⇧") shift = !shift
         else if (key === "?123" || key === "abc") symbols = !symbols
+        else if (key === "show") revealed = !revealed
         else if (key === "⌫") backspace()
         else if (key === "Done") enter()
         else if (key === "space") typed(" ")
@@ -87,7 +95,7 @@ FocusScope {
 
     // Compact height so the active input field and page stay clearly visible.
     width: 1120
-    height: 332
+    height: 356   // the hints clear the last row of keys
     readonly property real visualHeight: height * scale
     z: 20
 

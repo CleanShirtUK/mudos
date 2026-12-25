@@ -251,6 +251,39 @@ class BattleNetDesktopCallbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("localCert", self.opened(ctx))
         bnet.sync_local_callback_cert.assert_called_once()
 
+    async def test_sign_in_page_without_a_certificate_says_so(self):
+        """B40: it opened, signed in, and never got back to Battle.net."""
+        for mode, saved, advice in (("console", True, "start the sign-in again"),
+                                    ("desktop", True, "start the sign-in again"),
+                                    ("console", False, "email and password"),
+                                    ("desktop", False, "email and password")):
+            with self.subTest(mode=mode, saved=saved):
+                launcher, ctx, bnet = self.launcher(mode)
+                bnet.find_local_callback_cert = Mock(return_value=b"")
+                bnet.callback_cert_saved = Mock(return_value=saved)
+                (url_spool(ctx.paths.home) / "1.url").write_text(
+                    "game=system:battlenet-client\nhttps://account.battle.net/login/flow/start"
+                    "?ref=x&cb=https%253A%252F%252Flocalbattle.net%253A22885%252F\n")
+                with patch("mudosd.launcher.asyncio.sleep", AsyncMock()), \
+                        self.assertLogs("mudosd.launcher", "WARNING") as logged:
+                    await launcher._dispatch_links()
+                self.assertEqual([c.args[0] for c in ctx.rpc.notify.call_args_list], ["notice"])
+                self.assertIn(advice, ctx.rpc.notify.call_args.args[1]["text"])
+                self.assertNotIn("ref=x", "".join(logged.output))
+        # A page that does not come back ("Forgot password") opens.
+        launcher, ctx, bnet = self.launcher("console")
+        bnet.find_local_callback_cert = Mock(return_value=b"")
+        await launcher._dispatch_links()
+        self.opened(ctx)
+        # Nobody can tell (no openssl): the page opens as before.
+        launcher, ctx, bnet = self.launcher("console")
+        (url_spool(ctx.paths.home) / "1.url").write_text(
+            "game=system:battlenet-client\nhttps://account.battle.net/login?cb=https%3A%2F%2Flocalbattle.net%3A22885\n")
+        bnet.can_check_callback_cert = Mock(return_value=False)
+        bnet.find_local_callback_cert = Mock(return_value=b"")
+        await launcher._dispatch_links()
+        self.opened(ctx)
+
     async def test_desktop_link_watcher_never_takes_the_users_browser(self):
         launcher, _ctx, _bnet = self.launcher("desktop")
         with patch("mudosd.launcher.web_links.register_default", new=AsyncMock()) as register:
@@ -322,7 +355,7 @@ class DesktopStoresTests(unittest.TestCase):
         busy = {"gameId": "system:ubisoft-client", "title": "Ubisoft sign-in",
                 "stage": "Installing Ubisoft Connect…", "detail": "One-time silent setup"}
         ubi = sl.runtime_row_state({"id": "ubisoft", "account": {"name": "x"}, "client": {}}, busy)
-        self.assertEqual(ubi["subtitle"], "Installing Ubisoft Connect… · One-time silent setup")
+        self.assertEqual(ubi["subtitle"], "Installing Ubisoft Connect… One-time silent setup")
         self.assertFalse(ubi["sensitive"])
         bnet = sl.runtime_row_state({"id": "battlenet", "account": {"name": "x"}, "client": {}}, busy)
         self.assertEqual(bnet["subtitle"], "Waiting for Ubisoft sign-in to finish…")

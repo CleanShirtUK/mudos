@@ -8,7 +8,7 @@ import Mudos
 // uninstall games per drive.
 SubPage {
     id: page
-    title: "Storage"
+    title: qsTr("Storage")
     property var drives: []
     property string defaultId: "internal"
     property bool alwaysAsk: true
@@ -16,14 +16,14 @@ SubPage {
     readonly property var currentDrive: drives.length > 0 ? drives[Math.min(driveIndex, drives.length - 1)] : null
     readonly property var readyDrives: drives.filter(d => d.ready)
     hints: {
-        const h = [{ button: "a", text: "Select" }]
-        if (drives.length > 1) h.push({ button: "lt", text: "Prev drive" }, { button: "rt", text: "Next drive" })
-        h.push({ button: "b", text: "Back" })
+        const h = [{ button: "a", text: qsTr("Select") }]
+        if (drives.length > 1) h.push({ button: "lt", text: qsTr("Previous drive") }, { button: "rt", text: qsTr("Next drive") })
+        h.push({ button: "b", text: qsTr("Back") })
         return h
     }
 
     loading: !loaded   // P8: placeholders until the daemon first answers
-    waitTop: 116       // its list sits under the drive chip and the usage bar
+    waitTop: 148       // its list sits under the drive's name and how full it is
     onRetry: () => refresh()
     function refresh() {
         Backend.call("storage.list", {}, (r, e) => {
@@ -34,7 +34,30 @@ SubPage {
             if (page.driveIndex >= page.drives.length) page.driveIndex = 0
         })
     }
+    // The drive an open question is about: gone or another one in its place
+    // (both can be called sdb), the question goes too.
+    property var asked: null
+    function same(a, b) { return !!a && !!b && !!page.formatId(a) && a.devName === b.devName && page.formatId(a) === page.formatId(b) && a.total === b.total }
+    // The service's own mark for exactly this drive, sent back as it came;
+    // storage.format refuses a drive it doesn't fit.
+    function formatId(d) { return d.formatId || "" }
+    onDrivesChanged: {
+        if (!page.asked || page.drives.some(d => page.same(d, page.asked))) return
+        page.asked = null
+        if (!confirm.visible) return
+        confirm.close()
+        page.gone()
+    }
+    function gone() { page.shell.notice(qsTr("Nothing was erased"), qsTr("That drive was taken out or changed. Choose it again.")) }
+    // What tells it from another of the same name and size.
+    function whichDrive(d) {
+        const serial = String(d.serial || "").trim()
+        return !serial ? (d.devName || "") : qsTr("%1, serial number ends in %2").arg(d.devName).arg(serial.slice(-4))
+    }
     Component.onCompleted: refresh()
+    // At the top for each drive, and once the first answer fills the list.
+    onLoadedChanged: Qt.callLater(() => menu.currentIndex = 0)
+    onDriveIndexChanged: Qt.callLater(() => { menu.currentIndex = 0; menu.reveal() })
 
     Connections {
         target: Backend
@@ -48,12 +71,13 @@ SubPage {
         }
     }
 
+    function turn(by) { page.driveIndex = (page.driveIndex + by + page.drives.length) % page.drives.length }
     Keys.onPressed: (event) => {
         if (event.key === Buttons.lt && page.drives.length > 1) {
-            page.driveIndex = (page.driveIndex - 1 + page.drives.length) % page.drives.length
+            page.turn(-1)
             event.accepted = true
         } else if (event.key === Buttons.rt && page.drives.length > 1) {
-            page.driveIndex = (page.driveIndex + 1) % page.drives.length
+            page.turn(1)
             event.accepted = true
         }
     }
@@ -78,106 +102,135 @@ SubPage {
     readonly property real gamesTotal: driveGames.reduce((n, g) => n + (g.installSize || 0), 0)
 
     function kindLabel(k) {
-        return k === "sdcard" ? "microSD Card"
-             : k === "usb" ? "USB Storage"
-             : k === "folder" ? "Custom Folder"
-             : k === "drive" ? "Secondary Drive" : "Internal Drive"
+        return k === "sdcard" ? qsTr("Memory card")
+             : k === "usb" ? qsTr("USB drive")
+             : k === "folder" ? qsTr("Folder")
+             : k === "drive" ? qsTr("Second drive") : qsTr("Built-in drive")
     }
 
-    asideMinHeight: 560
     aside: {
         const d = page.currentDrive
-        if (!d) return ({ about: qsTr("Checking drives…"), facts: [] })
+        if (!d) return ({ about: qsTr("No drives found."), facts: [] })
         if (d.osDisk) {
             // P1-9: another operating system's disk is shown, never formatted.
             return ({
-                title: qsTr("Drive details"),
+                title: qsTr("Not for games"),
+                about: qsTr("This drive holds %1. Mudos leaves it alone, so nothing on it can be erased from here.").arg(d.osDisk),
                 facts: [
                     { label: qsTr("Type"), value: page.kindLabel(d.kind) },
-                    { label: qsTr("Device"), value: d.device || "" },
-                    { label: qsTr("Holds"), value: d.osDisk, tone: "warn" },
-                    { label: qsTr("Capacity"), value: Format.bytes(d.total || 0) },
-                ],
-                note: qsTr("This drive holds %1. Mudos won't format it, so nothing on it can be erased from here.").arg(d.osDisk)
+                    { label: qsTr("Size"), value: Format.bytes(d.total || 0) },
+                    { label: qsTr("Device"), value: page.whichDrive(d) },
+                ]
             })
         }
         if (d.needsFormat) {
             return ({
-                title: qsTr("Drive details"),
+                title: qsTr("Not ready for games yet"),
+                about: qsTr("Mudos has to erase this drive before it can keep games on it. Afterwards it is ready whenever you plug it in, but a Windows PC can't read it."),
                 facts: [
-                    { label: "Type", value: page.kindLabel(d.kind) },
-                    { label: "Device", value: d.device || "" },
-                    { label: "Current format", value: d.fstype || "Unformatted", tone: "warn" },
-                    { label: "Capacity", value: Format.bytes(d.total || 0) },
-                ],
-                note: "Formatting creates a fast Linux ext4 game drive (with case-folding for Proton) and auto-mounts it whenever inserted."
+                    { label: qsTr("Type"), value: page.kindLabel(d.kind) },
+                    { label: qsTr("Size"), value: Format.bytes(d.total || 0) },
+                    { label: qsTr("Device"), value: page.whichDrive(d) },
+                ]
             })
         }
         const facts = [
-            { label: "Type", value: page.kindLabel(d.kind) },
-            { label: "Status", value: d.default ? "Default install drive" : (d.ready ? "Ready" : "Not mounted"),
-              tone: d.default ? "good" : (d.ready ? "good" : "warn") },
-            { label: "Installed games", value: !page.driveGames.length ? "None yet"
+            { label: qsTr("Type"), value: page.kindLabel(d.kind) },
+            { label: qsTr("New games go here"), value: !d.ready ? qsTr("Not in use") : d.default ? qsTr("Yes") : qsTr("No") },
+            { label: qsTr("Games"), value: !page.driveGames.length ? qsTr("None yet")
                   : Format.games(page.driveGames.length)
                     + (page.gamesTotal ? ", " + Format.bytes(page.gamesTotal) : "") },
-        ]
-        if (d.fstype) facts.push({ label: "Filesystem", value: d.fstype })
+        ].concat(d.devName ? [{ label: qsTr("Device"), value: page.whichDrive(d) }] : [])
         return ({
-            title: qsTr("Drive details"),
-            about: d.total ? qsTr("%1 free of %2").arg(Format.bytes(d.free)).arg(Format.bytes(d.total)) : "",
+            title: d.total ? qsTr("%1 free of %2").arg(Format.bytes(d.free)).arg(Format.bytes(d.total)) : d.name,
             facts: facts,
             note: page.readyDrives.length > 1
-                ? "Uninstalling keeps your saves. You can move games between drives at any time or eject removable cards safely."
-                : "Uninstalling keeps your saves. Insert a microSD card or USB drive to expand storage."
+                ? qsTr("Choose a game to move or uninstall it.")
+                : qsTr("Choose a game to uninstall it. For more room, plug in a memory card or USB drive.")
         })
     }
 
-    // ---- Drive switcher chips (LT / RT) ------------------------------------
-    Row {
+    // ---- Which drive (LT / RT): its name in the list's own width, however
+    // long; a chip for each ran under the panel and off the screen ------------
+    Backing { target: driveBar; padding: 0 }
+    Item {
         id: driveBar
-        anchors { left: parent.left; top: parent.top }
-        spacing: 12
-        height: 52
-        ButtonHint { button: "lt"; visible: page.drives.length > 1; anchors.verticalCenter: parent.verticalCenter }
-        Repeater {
-            model: page.drives
-            Rectangle {
-                required property var modelData
-                required property int index
-                readonly property bool on: index === page.driveIndex
-                height: 48
-                width: chipLbl.implicitWidth + 36
-                radius: Theme.pill(height)
-                color: on ? Theme.accent : Theme.surface
-                border.width: on ? 0 : 1
-                border.color: modelData.needsFormat ? Theme.warn : Theme.line
+        readonly property int inset: Theme.bareWallpaper ? 28 : 0
+        readonly property var drive: page.currentDrive
+        // Only a drive that says how full it is (not one still to be set up).
+        readonly property bool measured: !!drive && drive.total > 0 && !!drive.ready
+        visible: !!drive
+        width: page.listWidth
+        height: driveCol.height + 2 * (Theme.bareWallpaper ? 24 : 0)
+        Column {
+            id: driveCol
+            x: driveBar.inset
+            width: parent.width - 2 * driveBar.inset
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 14
+            Item {
+                width: parent.width
+                height: Math.max(driveName.height, place.height, page.drives.length > 1 ? 56 : 0)
                 Text {
-                    id: chipLbl
-                    anchors.centerIn: parent
-                    text: modelData.name + (modelData.default ? " ★" : modelData.needsFormat ? " (Format)" : "")
-                    color: on ? Theme.selectedText : Theme.text
+                    id: driveName
+                    anchors { left: parent.left; right: place.left; rightMargin: 24; verticalCenter: parent.verticalCenter }
+                    text: driveBar.drive ? driveBar.drive.name : ""
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: Theme.text
                     font.family: Theme.font
-                    font.pixelSize: Theme.textSmall
+                    font.pixelSize: Theme.textLarge
                     font.weight: Font.DemiBold
                 }
-                TapHandler { onTapped: page.driveIndex = index }
+                Row {   // LT / RT, and the same for a finger or a mouse
+                    id: place
+                    anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                    Text {
+                        visible: page.drives.length > 1
+                        width: 56; height: 56
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        text: "‹"
+                        color: Theme.text
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textTitle
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("Previous drive")
+                        TapHandler { onTapped: page.turn(-1) }
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: page.drives.length > 1 ? qsTr("Drive %1 of %2").arg(Format.number(page.driveIndex + 1)).arg(Format.number(page.drives.length)) : ""
+                        color: Theme.textDim
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textSmall
+                    }
+                    Text {
+                        visible: page.drives.length > 1
+                        width: 56; height: 56
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        text: "›"
+                        color: Theme.text
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textTitle
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("Next drive")
+                        TapHandler { onTapped: page.turn(1) }
+                    }
+                }
             }
-        }
-        ButtonHint { button: "rt"; visible: page.drives.length > 1; anchors.verticalCenter: parent.verticalCenter }
-    }
-
-    // Used space bar for the active drive
-    Rectangle {
-        id: bar
-        anchors { left: parent.left; top: driveBar.bottom; topMargin: 20 }
-        width: page.listWidth
-        height: 16
-        radius: 8
-        color: Theme.surface
-        ProgressStrip {
-            anchors.fill: parent
-            value: page.currentDrive && page.currentDrive.total > 0
-                   ? page.currentDrive.used / page.currentDrive.total : 0
+            Rectangle {
+                visible: driveBar.measured
+                width: parent.width
+                height: 14
+                radius: 7
+                color: Theme.fade(Theme.text, 0.18)
+                ProgressStrip {
+                    anchors.fill: parent
+                    value: driveBar.measured ? driveBar.drive.used / driveBar.drive.total : 0
+                }
+            }
         }
     }
 
@@ -186,13 +239,13 @@ SubPage {
         const rows = []
         if (others.length > 0 && !!g.installPath && !g.driveDisconnected && !g.managedInstall) {
             rows.push({
-                label: "Move to another drive",
-                value: others.length === 1 ? others[0].name : others.length + " drives",
+                label: qsTr("Move to another drive"),
+                value: others.length === 1 ? others[0].name : qsTr("%1 drives").arg(Format.number(others.length)),
                 current: "",
                 choices: others.map(d => ({
                     value: d.id,
                     text: d.name,
-                    detail: Format.bytes(d.free) + " free",
+                    subtitle: qsTr("%1 free").arg(Format.bytes(d.free)),
                 })),
                 pick: (sid) => {
                     Busy.run("uninstall:" + g.id, qsTr("Starting the move…"), "storage.moveGame", { gameId: g.id, targetStorageId: sid },
@@ -204,16 +257,18 @@ SubPage {
             rows.push({ label: qsTr("Manage in Accounts"),
                         action: () => page.shell.push(Qt.resolvedUrl("AccountsPage.qml"), { shell: page.shell }) })
         } else rows.push({
-            label: "Uninstall " + g.title,
+            label: qsTr("Uninstall"),
             action: () => confirm.ask(
-                "Uninstall " + g.title + "?",
-                "Frees " + (g.installSize ? Format.bytes(g.installSize) : "its space")
-                + ". Your saves stay, and you can install it again from Available.",
-                "Uninstall",
+                qsTr("Uninstall %1?").arg(g.title),
+                (g.installSize ? qsTr("Frees %1.").arg(Format.bytes(g.installSize)) + " " : "")
+                + qsTr("Your saves stay, and you can install it again."),
+                qsTr("Uninstall"),
                 () => Busy.run("uninstall:" + g.id, qsTr("Uninstalling…"), "library.uninstall", { gameId: g.id },
                                () => page.shell.toast(qsTr("%1 is being uninstalled").arg(g.title), "info"))
             )
         })
+        // Only one thing to do: straight to it (uninstalling asks first).
+        if (rows.length === 1 && rows[0].action) { rows[0].action(); return }
         sheet.title = g.title
         sheet.rows = rows
         sheet.show()
@@ -234,21 +289,25 @@ SubPage {
         const items = []
         if (d.needsFormat) {
             items.push({
-                text: "Format " + d.name + " for Mudos", busy: Busy.text("format:" + d.devName),
-                subtitle: "Erases " + d.device + " and creates a ready-to-play ext4 game drive",
-                detail: Format.bytes(d.total || 0),
+                text: qsTr("Erase and use for games"), danger: true, busy: Busy.text("format:" + d.devName),
+                // Without the service's mark a swapped drive could not be told from this one.
+                enabled: !!page.formatId(d),
+                subtitle: page.formatId(d) ? "" : qsTr("Mudos can't tell which drive this is. Take it out and put it back in."),
                 action: () => {
+                    page.asked = d
                     confirm.ask(
-                        "Format " + d.name + "?",
-                        "This will erase all data on " + d.device + " (" + Format.bytes(d.total || 0)
-                        + ") and prepare it for Mudos games." + page.contentsText(d),
-                        "Format Drive",
+                        qsTr("Erase %1?").arg(d.name),
+                        qsTr("Everything on this drive (%1, %2) is erased and cannot be brought back.").arg(Format.bytes(d.total || 0)).arg(page.whichDrive(d))
+                        + page.contentsText(d),
+                        qsTr("Erase the drive"),
                         () => {
+                            page.asked = null
+                            if (!page.drives.some(x => page.same(x, d))) { page.gone(); return }
                             // A big, slow drive takes many minutes; what it did is read again if so.
-                            Busy.run("format:" + d.devName, qsTr("Formatting %1…").arg(d.name), "storage.format", { device: d.devName, label: "MUDOS_GAMES" }, () => {
-                                page.shell.toast(qsTr("%1 is formatted and ready").arg(d.name), "good")
+                            Busy.run("format:" + d.devName, qsTr("Erasing %1…").arg(d.name), "storage.format", { device: d.devName, id: page.formatId(d), total: d.total, label: "MUDOS_GAMES" }, () => {
+                                page.shell.toast(qsTr("%1 is ready for games").arg(d.name), "good")
                                 page.refresh()
-                            }, { limit: 1200000, failed: err => page.shell.notice("Format failed", err),
+                            }, { limit: 1200000, failed: err => page.shell.notice(qsTr("The drive could not be prepared"), err),
                                  recheck: finish => { page.refresh(); finish(false) } })
                         }
                     )
@@ -258,46 +317,43 @@ SubPage {
         }
         if (d.needsMount && d.partName) {
             items.push({
-                text: "Mount " + d.name,
-                subtitle: "Make this drive ready for Mudos games",
+                text: qsTr("Use this drive"),
                 busy: Busy.text("mount:" + d.partName),
-                action: () => Busy.run("mount:" + d.partName, qsTr("Mounting %1…").arg(d.name), "storage.mount", { device: d.partName }, () => {
-                    page.shell.toast(qsTr("%1 mounted").arg(d.name), "good")
+                action: () => Busy.run("mount:" + d.partName, qsTr("Opening %1…").arg(d.name), "storage.mount", { device: d.partName, id: d.id }, () => {
+                    page.shell.toast(qsTr("%1 is ready").arg(d.name), "good")
                     page.refresh()
                 }, { limit: 90000 })
             })
         }
         if (d.ready && !d.default) {
             items.push({
-                text: "Set as default install drive",
-                subtitle: "New downloads pre-select " + d.name,
+                text: qsTr("Put new games here"),
                 busy: Busy.text("default-drive"),
                 action: () => Busy.run("default-drive", qsTr("Changing…"), "storage.setDefault", { storageId: d.id },
-                                       () => page.shell.toast(qsTr("%1 is now the default drive").arg(d.name), "good"))
+                                       () => page.shell.toast(qsTr("New games now go to %1").arg(d.name), "good"))
             })
         }
         if (page.readyDrives.length > 1) {
             items.push({
-                text: "Ask where to install games",
-                subtitle: page.alwaysAsk ? "Prompt to choose a drive on every install" : "Install straight to the default drive",
-                detail: page.alwaysAsk ? "On" : "Off",
+                text: qsTr("Ask for a drive at every install"),
+                detail: page.alwaysAsk ? qsTr("On") : qsTr("Off"),
                 busy: Busy.text("ask-drive"),
                 action: () => Busy.run("ask-drive", qsTr("Changing…"), "storage.setAlwaysAsk", { alwaysAsk: !page.alwaysAsk })
             })
         }
         if (d.removable && d.mounted) {
             items.push({
-                text: "Safely eject " + d.name, busy: Busy.text("eject:" + d.id),
-                subtitle: "Flush writes and unmount before removing the card or drive",
+                text: d.kind === "sdcard" ? qsTr("Take out this memory card") : qsTr("Unplug this drive"), busy: Busy.text("eject:" + d.id),
                 action: () => confirm.ask(
-                    "Safely eject " + d.name + "?",
-                    "Games on this drive will stay in your Library marked unplugged until reconnected.",
-                    "Eject",
-                    () => Busy.run("eject:" + d.id, qsTr("Ejecting %1…").arg(d.name), "storage.eject", { storageId: d.id },
-                                   () => page.shell.toast(qsTr("%1 can now be safely removed").arg(d.name), "good"), { limit: 120000 })
+                    qsTr("Take out %1?").arg(d.name),
+                    qsTr("Its games can't be played until you plug it in again. Wait for the message before you take it out."),
+                    qsTr("Continue"),
+                    () => Busy.run("eject:" + d.id, qsTr("Finishing with %1…").arg(d.name), "storage.eject", { storageId: d.id },
+                                   () => page.shell.toast(qsTr("You can take out %1 now").arg(d.name), "good"), { limit: 120000 })
                 )
             })
         }
+        if (page.driveGames.length) items.push({ heading: qsTr("Games on this drive") })
         for (const g of page.driveGames) {
             items.push({
                 text: g.title,
@@ -311,13 +367,14 @@ SubPage {
 
     MenuList {
         id: menu
-        anchors { left: parent.left; top: bar.bottom; topMargin: 28; bottom: parent.bottom }
+        anchors { left: parent.left; top: driveBar.bottom; topMargin: 24; bottom: parent.bottom }
         width: page.listWidth
         focus: true
         rowHeight: 88
         items: page.menuItems
+        backed: page.menuItems.length > 0
     }
 
-    ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: menu }
+    ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: menu; onVisibleChanged: if (!visible) Qt.callLater(() => { if (!confirm.visible) page.asked = null }) }
     OptionsSheet { id: sheet; parent: page; anchors.fill: parent; returnFocus: menu }
 }

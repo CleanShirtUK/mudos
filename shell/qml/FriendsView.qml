@@ -13,7 +13,11 @@ FocusScope {
     property bool onBlade: false
     property real listWidth: compact ? width : Math.min(Theme.hubListWidth, width * 0.58)
     signal friendPicked(var friend)
-    readonly property var hints: [{ button: "a", text: "Open" }, { button: "x", text: filterName() }]
+    // No network to list friends from: A signs in.
+    readonly property bool signedOut: overview.ready && ready.length === 0
+    readonly property var hints: rows.length === 0 ? (signedOut && !compact ? [{ button: "a", text: qsTr("Sign in") }] : [])
+        : [{ button: "a", text: selected && selected.kind === "network" ? qsTr("Sign in") : qsTr("Open") }]
+          .concat(ready.length > 1 ? [{ button: "x", text: nextFilterName() }] : [])
 
     property var overview: ({ networks: [], friends: [], unread: 0, ready: false })
     property string filter: ""           // "" all, else a network id
@@ -25,18 +29,20 @@ FocusScope {
 
     function networkName(id) { return Format.providerName(id) }
     function networkColor(id) { return id === "discord" ? "#5865F2" : Theme.providerColor(id) }
-    function filterName() { return filter ? "Show: " + networkName(filter) : "Show: everyone" }
-    function nextFilter() {
+    // X goes round the networks; the hint says what the press will show.
+    function nextOf() {
         const ids = [""].concat(ready.map(n => n.id))
-        filter = ids[(ids.indexOf(filter) + 1) % ids.length]
+        return ids[(ids.indexOf(filter) + 1) % ids.length]
     }
+    function nextFilterName() { const n = nextOf(); return n ? qsTr("Show %1 only").arg(networkName(n)) : qsTr("Show everyone") }
+    function nextFilter() { filter = nextOf() }
     function status(f) {
-        if (f.state === "ingame") return "Playing " + (f.game || "a game")
-        if (f.state === "online") return f.network === "epic" ? "Online recently" : "Online"
-        if (f.state === "away") return "Away"
-        return f.lastSeen ? "Last seen " + Format.ago(f.lastSeen) : "Offline"
+        if (f.state === "ingame") return qsTr("Playing %1").arg(f.game || qsTr("a game"))
+        if (f.state === "online") return f.network === "epic" ? qsTr("Online recently") : qsTr("Online")
+        if (f.state === "away") return qsTr("Away")
+        return f.lastSeen ? qsTr("Last seen %1").arg(Format.ago(f.lastSeen)) : qsTr("Offline")
     }
-    function stateColor(s) { return s === "ingame" ? Theme.good : s === "online" ? Theme.accent : s === "away" ? Theme.warn : Theme.textDim }
+    function stateColor(s) { return s === "ingame" ? Theme.good : s === "online" ? Theme.good : s === "away" ? Theme.warn : Theme.textDim }
     function section(s) { return s === "ingame" ? "Playing" : s === "online" ? "Online" : s === "away" ? "Away" : "Offline" }
 
     // Rows: Recents (recent conversations), then online/playing friends, sign-in prompts, and offline friends.
@@ -96,22 +102,25 @@ FocusScope {
     }
 
     Keys.onPressed: (event) => {
-        if (Buttons.is(event, Buttons.x)) { nextFilter(); event.accepted = true }
+        if (event.key === Buttons.x) { nextFilter(); event.accepted = true }
+        else if (Buttons.is(event, Buttons.a) && rows.length === 0 && signedOut && !compact) {
+            view.shell.push(Qt.resolvedUrl("AccountsPage.qml"), { shell: view.shell }); event.accepted = true
+        }
     }
 
-    readonly property var aside: selected && selected.kind === "friend" ? {
+    // Beside the list only when there is more to say than the row does: the
+    // whole of a long message, or that the friend's game is one you have.
+    readonly property bool longMessage: !!(selected && selected.friend && selected.recent && String(selected.friend.lastMessagePreview || "").length > 48)
+    readonly property var aside: selected && selected.kind === "friend" ? (!longMessage && !selected.friend.gameId ? null : {
         title: selected.friend.name,
-        about: status(selected.friend) + " on " + networkName(selected.friend.network) + "."
-            + (selected.friend.unread ? "\n" + selected.friend.unread + (selected.friend.unread === 1 ? " new message." : " new messages.") : ""),
-        facts: [{ label: "Network", value: networkName(selected.friend.network) }]
-            .concat(selected.friend.game ? [{ label: "Game", value: selected.friend.game,
-                                              tone: selected.friend.installed ? "good" : "" }] : [])
-            .concat(selected.friend.game && selected.friend.gameId
-                    ? [{ label: "You", value: selected.friend.installed ? "Installed" : "Own it" }] : [])
-    } : selected && selected.kind === "network" ? {
+        about: longMessage ? selected.friend.lastMessagePreview : status(selected.friend),
+        facts: selected.friend.gameId
+               ? [{ label: selected.friend.game, value: selected.friend.installed ? qsTr("Installed here") : qsTr("In your library"),
+                    tone: selected.friend.installed ? "good" : "" }] : []
+    }) : selected && selected.kind === "network" ? {
         title: networkName(selected.network.id),
         about: selected.network.state === "setup" ? selected.network.message
-             : selected.network.id === "discord" ? "Sign in with your phone to see your Discord friends and messages here."
+             : selected.network.id === "discord" ? qsTr("Sign in with your phone to see your Discord friends and messages here.")
              : selected.network.id === "fluxer" ? qsTr("Approve the console with a sign-in code from your phone or computer.")
              : qsTr("Sign in to %1 in Accounts to see your friends there.").arg(networkName(selected.network.id))
     } : null
@@ -119,13 +128,13 @@ FocusScope {
     Backing {   // its rows are a menu: never on the bare wallpaper
         target: list
         padding: 12
-        wanted: !view.onBlade
+        wanted: !view.onBlade && !view.compact   // in the Guide, the sheet is its panel
         targetHeight: Math.min(list.height, list.contentHeight)
     }
     ListView {
         id: list
         focus: true
-        width: view.aside ? view.listWidth : Math.min(view.width, Theme.listWidth)
+        width: view.listWidth
         height: parent.height
         spacing: 6
         model: rowModel
@@ -155,7 +164,8 @@ FocusScope {
         preferredHighlightEnd: height * 0.7
         highlightRangeMode: ListView.ApplyRange
         Keys.onPressed: (event) => {
-            if (Buttons.is(event, Buttons.a)) { view.openRow(view.rows[currentIndex]); event.accepted = true }
+            Sounds.step(list, event, true)
+            if (Buttons.is(event, Buttons.a) && view.rows[currentIndex]) { view.openRow(view.rows[currentIndex]); event.accepted = true }
         }
 
         delegate: Item {
@@ -217,7 +227,7 @@ FocusScope {
                     Text {
                         anchors.centerIn: parent
                         visible: pic.status !== Image.Ready
-                        text: row.f ? row.f.name.slice(0, 1).toUpperCase() : "+"
+                        text: row.f ? (row.f.name || "?").slice(0, 1).toUpperCase() : "+"
                         color: "white"
                         font.family: Theme.font
                         font.pixelSize: 30
@@ -226,7 +236,7 @@ FocusScope {
                     Image {
                         id: pic
                         anchors.fill: parent
-                        source: row.f ? row.f.avatar : ""
+                        source: row.f ? row.f.avatar || "" : ""
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
                         visible: status === Image.Ready
@@ -246,7 +256,8 @@ FocusScope {
                     spacing: 4
                     Text {
                         width: parent.width
-                        text: row.f ? row.f.name : view.networkName(row.modelData.network.id)
+                        textFormat: Text.PlainText
+                        text: row.f ? row.f.name || "" : view.networkName(row.modelData.network.id)
                         color: view.onBlade ? "#1a2024" : row.current ? Theme.selectedText : Theme.text
                         fontSizeMode: Text.HorizontalFit
                         minimumPixelSize: Math.round(Theme.textSmall * 0.8)
@@ -260,12 +271,10 @@ FocusScope {
                               ? (row.modelData.recent && row.f.lastMessagePreview
                                  ? Format.spaced([row.f.lastMessagePreview, Format.ago(row.f.lastMessageAt)])
                                  : Format.spaced([view.status(row.f), view.networkName(row.f.network)]))
-                              : row.modelData.network.state === "setup" ? "Needs setup" : "Not signed in"
+                              : row.modelData.network.state === "setup" ? qsTr("Needs setup") : qsTr("Not signed in")
                         color: view.onBlade ? "#444b51"
                                             : row.current ? Theme.selectedText : (row.f && row.f.state === "ingame" ? Theme.good : Theme.textDim)
                         opacity: row.current ? 0.8 : 1
-                        fontSizeMode: Text.HorizontalFit
-                        minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                         elide: Text.ElideRight
                         font.family: Theme.font
                         font.pixelSize: Theme.textSmall
@@ -308,7 +317,7 @@ FocusScope {
     Notice {   // nothing to show
         anchors.centerIn: list
         visible: view.rows.length === 0 && view.overview.ready
-        text: view.overview.ready ? qsTr("No friends to show.") : qsTr("Finding your friends…")
+        text: view.signedOut ? qsTr("Sign in to Steam or Discord to see your friends.") : qsTr("None of your friends are here yet.")
     }
 
     DetailPanel {

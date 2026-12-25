@@ -23,6 +23,8 @@ Item {
     // While the buttons change over, the pill eases to its new width.
     Behavior on width { enabled: swap.running; NumberAnimation { duration: Motion.ms(200); easing.type: Easing.OutCubic } }
     visible: hints.length > 0 && !docked
+    // A sheet or a question over this page is open: these buttons do nothing now.
+    readonly property bool behind: Ui.modals.length > 0 && Ui.behindModal(bar)
     // Keyed by button (Ui.syncKeys): a hint that stays stays still, a new
     // label for its button rolls in, and only new buttons arrive.
     // A different set of buttons (another space, page or row) changes over
@@ -55,7 +57,7 @@ Item {
     }
 
     Rectangle {
-        visible: bar.pill
+        visible: bar.pill && !bar.behind
         anchors.fill: parent
         radius: height / 2
         // Light themes write in dark text: a light backing, not a dark one.
@@ -67,6 +69,7 @@ Item {
     Row {
         id: row
         anchors.centerIn: parent
+        visible: !bar.behind
         spacing: 28
         Repeater {
             model: hintModel

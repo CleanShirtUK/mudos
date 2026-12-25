@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import anticheat, emulator_settings
 from .launcher import LaunchCancelled
+from .jobs import BUSY
 from .mods import supported as mods_supported
 from .providers.base import Provider, ProviderError
 from .providers.managed_launchers import CLIENTS, XBOX_LINK_URLS, partner_title
@@ -236,11 +237,14 @@ QUIET_TRIES = 2                      # unreachable this many times (~1 min) befo
 # account name alone, which it can also write with its login page still open.
 LOGIN_SAVE_WAIT = 75.0
 LOGIN_NAME_WAIT = 300.0
+# How long Battle.net's callback certificate may take to be made and saved (B40).
+CALLBACK_CERT_WAIT = 90.0
 
 
 class Library:
     def __init__(self, ctx: Context, providers: list[Provider]) -> None:
         self._launching = ""
+        self._launching_via = ""        # the port it is played through
         self._launch_task: asyncio.Task | None = None
         self.ctx = ctx
         self.providers = {p.id: p for p in providers}
@@ -250,6 +254,8 @@ class Library:
         self._again: set[str] = set()   # asked for while refreshing: run once more after
         self._gen: dict[str, int] = {}  # bumps on install/uninstall to discard stale snapshots
         self._launcher_setup: asyncio.Task | None = None
+        self._sign_in_turn: dict[str, int] = {}   # bumps on each start and cancel (_start_sign_in)
+        self._sign_in_locks: dict[str, asyncio.Lock] = {}
         self._failures: dict[str, int] = {}   # refreshes failed in a row, for the retry delay
         self._provider_state: dict[str, dict] = {}
         # First setup (LibrarySetupPage): until onboarding is over nothing costly
@@ -794,11 +800,28 @@ class Library:
             log.warning("%s: state unavailable: %s", provider.id, err)
             return self._placeholder(provider, "Still starting. Try again in a moment.", str(err))
 
+    async def _start_sign_in(self, key: str, start, cancel) -> dict[str, Any]:
+        """Start a sign-in unless it is cancelled, or started again, while it
+        gets going: calls run side by side, and a cancel that came first ended
+        nothing, leaving a code nobody saw being asked about for minutes."""
+        mine = self._sign_in_turn[key] = self._sign_in_turn.get(key, 0) + 1
+        async with self._sign_in_locks.setdefault(key, asyncio.Lock()):
+            if self._sign_in_turn[key] == mine:
+                try:
+                    result = await start()
+                except ProviderError as err:
+                    raise RpcError(str(err)) from err
+                if self._sign_in_turn[key] == mine:
+                    return result.as_dict()
+                await cancel()
+        raise RpcError("This sign-in was cancelled.")
+
+    def _end_sign_in(self, key: str) -> None:
+        self._sign_in_turn[key] = self._sign_in_turn.get(key, 0) + 1
+
     async def rpc_sign_in(self, provider: str) -> dict[str, Any]:
-        try:
-            return (await self.provider(provider).sign_in_start()).as_dict()
-        except ProviderError as err:
-            raise RpcError(str(err)) from err
+        p = self.provider(provider)
+        return await self._start_sign_in(provider, p.sign_in_start, p.sign_in_cancel)
 
     async def rpc_complete_sign_in(self, provider: str, captured: str, session: str = "") -> None:
         p = self.provider(provider)
@@ -844,6 +867,7 @@ class Library:
         await asyncio.gather(*(one(p) for p in self.providers.values()))
 
     async def rpc_cancel_sign_in(self, provider: str) -> None:
+        self._end_sign_in(provider)
         await self.provider(provider).sign_in_cancel()
 
     async def rpc_client_sign_in_qr(self, provider: str) -> dict[str, Any]:
@@ -854,14 +878,12 @@ class Library:
         start = getattr(p, "client_qr_start", None)
         if start is None:
             raise RpcError(f"{p.name} has no code sign-in for its client.", code=404)
-        try:
-            return (await start()).as_dict()
-        except ProviderError as err:
-            raise RpcError(str(err)) from err
+        return await self._start_sign_in(f"{provider}:client", start, p.client_qr_cancel)
 
     async def rpc_cancel_client_sign_in(self, provider: str) -> None:
         cancel = getattr(self.provider(provider), "client_qr_cancel", None)
         if cancel is not None:
+            self._end_sign_in(f"{provider}:client")
             await cancel()
 
     async def rpc_client_next_field(self, provider: str, backwards: bool = False) -> bool:
@@ -920,12 +942,45 @@ class Library:
             if hasattr(launcher, "abort_starting"):
                 launcher.abort_starting(pseudo["id"])
             raise
-        asyncio.create_task(self._watch_client(p, pseudo["id"]))
+        if getattr(p, "making_callback_cert", False) is True:
+            asyncio.create_task(self._make_callback_cert(p, pseudo["id"]))
+        else:
+            asyncio.create_task(self._watch_client(p, pseudo["id"]))
         return state
+
+    async def _make_callback_cert(self, provider: Provider, game_id: str) -> None:
+        """B40: Battle.net was started out of sight to have its callback
+        certificate made. Once it is saved, start it again for the sign-in."""
+        launcher = self.ctx.launcher
+        log.info("%s has no callback certificate: starting it once to have it made", provider.id)
+        deadline = time.monotonic() + CALLBACK_CERT_WAIT
+        saved = False
+        while not saved and time.monotonic() < deadline:
+            await asyncio.sleep(2)
+            if (launcher.current or {}).get("gameId") != game_id:
+                await self.push_provider(provider)     # the player closed it
+                return
+            launcher.set_stage(f"Preparing {provider.name}…", "One-time setup. The sign-in opens in about a minute.")
+            saved = await asyncio.to_thread(provider.callback_cert_saved)
+        if saved:
+            log.info("%s callback certificate saved; starting the sign-in", provider.id)
+        else:
+            log.warning("%s made no callback certificate in %.0f s", provider.id, CALLBACK_CERT_WAIT)
+        await launcher.quit()
+        for _ in range(30):
+            if not launcher.current:
+                break
+            await asyncio.sleep(0.5)
+        try:
+            await self.rpc_client_sign_in(provider.id)
+        except RpcError as err:
+            log.warning("%s sign-in did not start again: %s", provider.id, err)
+            self.ctx.rpc.notify("notice", {"title": f"{provider.name} sign-in did not open",
+                                           "text": "Try again in System › Accounts."})
 
     async def _watch_client(self, provider: Provider, game_id: str) -> None:
         started = time.time()
-        seen_at = logged_in_at = 0.0
+        seen_at = logged_in_at = cert_from = 0.0
         while (self.ctx.launcher.current or {}).get("gameId") == game_id:
             await asyncio.sleep(3)
             client = await provider.client()
@@ -944,6 +999,16 @@ class Library:
                     logged_in_at = now
                 timed_out = bool(now - logged_in_at >= LOGIN_SAVE_WAIT if logged_in_at
                                  else seen_at and now - seen_at >= LOGIN_NAME_WAIT)
+            # B40: signed in from the USB stick, Battle.net was closed in the
+            # middle of its Setup, before its callback certificate was made.
+            if (signed_in and hasattr(provider, "callback_cert_saved")
+                    and not await asyncio.to_thread(provider.callback_cert_saved)):
+                if not cert_from:
+                    cert_from = time.monotonic()
+                    log.info("%s client signed in; waiting for its callback certificate", provider.id)
+                if time.monotonic() - cert_from < CALLBACK_CERT_WAIT:
+                    continue
+                log.warning("%s made no callback certificate in %.0f s", provider.id, CALLBACK_CERT_WAIT)
             if signed_in or timed_out:
                 log.info("%s client %s", provider.id, "signed in" if signed_in else "login not saved in time")
                 await asyncio.sleep(3)   # let it write its login before it stops
@@ -1034,6 +1099,7 @@ class Library:
         if self._launching or self.ctx.launcher.current:
             raise RpcError("A game is already starting.", code=409)
         game = self.game(game_id)
+        self._check_not_changing(game)
         if client_id := game["extra"].get("partnerLauncher"):
             if game["extra"].get("unsupported") and not rescued(game):
                 raise RpcError(game["extra"]["unsupported"], code=412)
@@ -1056,8 +1122,23 @@ class Library:
                 return {"gameId": game_id, "state": "cancelled"}
             raise
         finally:
-            self._launching = ""
+            self._launching = self._launching_via = ""
             self._launch_task = None
+
+    def _check_not_changing(self, game: dict) -> None:
+        """Not started while its files are being removed, moved or updated."""
+        for game_id in {game["id"], play_via(game) or game["id"]}:
+            jobs = getattr(self.ctx, "jobs", None)
+            job = jobs.pending(game_id) if jobs is not None and hasattr(jobs, "pending") else None
+            if job and (job.kind in ("uninstall", "move") or job.state == "running" and (
+                    job.kind == "update" or job.kind == "install" and game.get("installed"))):
+                raise RpcError(BUSY[job.kind].format(game["title"]), code=409)
+
+    def check_not_running(self, game: dict) -> None:
+        """Its files are not removed or moved from under it while it runs."""
+        current = getattr(getattr(self.ctx, "launcher", None), "current", None) or {}
+        if game["id"] in (self._launching, self._launching_via, current.get("gameId"), current.get("via")):
+            raise RpcError(f"{game['title']} is running. Quit it first.", code=409)
 
     async def _launch(self, game_id: str) -> dict:
         game = self.game(game_id)
@@ -1076,6 +1157,7 @@ class Library:
         sid = game.get("storage_id") or "internal"
         if not via and storage is not None and sid not in ("", "internal") and not storage.is_mounted(sid):
             raise RpcError(f"Reconnect {storage.drive_name(sid)} to play {game['title']}.", code=412)
+        self._launching_via = via or ""
         self.ctx.launcher.begin_starting(game, "Preparing game…", "Checking files and runtime")
         try:
             try:
@@ -1097,6 +1179,8 @@ class Library:
                     await asyncio.wait_for(self.ctx.saves.before(game_id), 180)
                 except TimeoutError:
                     log.warning("saves of %s took too long to come down; starting anyway", game_id)
+                    if self.ctx.saves.busy(game_id):    # another sync of them, still going
+                        raise RpcError("Its saves are still syncing. Try again in a moment.", code=409) from None
                 if self.ctx.saves.in_conflict(game_id):
                     # Not started over saves the player may not want: the
                     # shell asks which to keep, then starts it.
@@ -1341,13 +1425,37 @@ class Library:
             chosen[game_id] = platform
             self.ctx.db.set_setting("install_platform", chosen)
 
+        if game.get("installed"):
+            self.check_not_running(game)
+
         async def work(job):
+            await self._wait_for_drive(job, storage_id)
             await self.install_now(game_id, job, storage_id)
 
         job = self.ctx.jobs.submit(game_id, game["title"], "install", work)
+        if getattr(job, "storage_id", "") is None:
+            job.storage_id = storage_id     # the drive the player chose: kept over a restart
+            if storage_id:
+                job.update(force=True)
         if not job.total:   # the size known before it starts, for the Downloads list
             job.update(total=game.get("download_size") or game.get("install_size") or 0, force=True)
         return job.public()
+
+    async def _wait_for_drive(self, job, storage_id: str, limit: float = 60) -> None:
+        """After a restart the drive chosen for an install is mounted some
+        seconds after the service starts. Still away after that, the install
+        waits in Downloads, paused."""
+        storage = getattr(self.ctx, "storage", None)
+        if not storage_id or storage is None or storage.is_mounted(storage_id):
+            return
+        job.update(stage=f"Waiting for {storage.drive_name(storage_id)}", progress=-1, force=True)
+        for _ in range(int(limit)):
+            await asyncio.sleep(1)
+            if storage.is_mounted(storage_id):
+                return
+        self.ctx.jobs.pause(job.id)
+        await asyncio.sleep(0)          # stops here
+        raise RpcError(f"Reconnect {storage.drive_name(storage_id)}, then try again.", code=412)
 
     def rpc_update(self, game_id: str) -> dict:
         """Bring an installed game up to date (System › Updates does this by
@@ -1359,7 +1467,8 @@ class Library:
 
         async def work(job):
             # Never under a running game, nor before its saves are uploaded.
-            if getattr(self.ctx.launcher, "current", None) and self.ctx.launcher.current.get("gameId") == game_id:
+            current = getattr(self.ctx.launcher, "current", None) or {}
+            if game_id in (current.get("gameId"), current.get("via"), self._launching_via):
                 raise RpcError(f"{game['title']} is running: it updates after you quit")
             if hasattr(self.ctx, "saves"):
                 await self.ctx.saves.wait_pending(game_id)
@@ -1389,18 +1498,29 @@ class Library:
             # Only played through ports: uninstalling it is uninstalling them.
             jobs = [self.rpc_uninstall(p) for p in VIA[game_id]]
             return jobs[-1]
+        self.check_not_running(game)
         provider = self.provider(game["provider"])
 
         async def work(job):
             # Let any post-exit save upload finish before removing the game's files.
-            if hasattr(self.ctx, "saves"):
-                await self.ctx.saves.wait_pending(game_id)
+            copy, saves = None, getattr(self.ctx, "saves", None)
+            if saves:
+                await saves.wait_pending(game_id)
+                copy = await asyncio.to_thread(saves.put_aside, game_id, saves.saves_in_game(game_id))
             job.update(stage="Removing", progress=-1, force=True)
-            await provider.uninstall(game)
+            try:
+                await provider.uninstall(game)
+            except BaseException:       # still there: with its saves
+                if copy:
+                    await asyncio.to_thread(saves._undo, copy)
+                    saves.aside_done(game_id)
+                raise
             if hasattr(self.ctx, "saves"):
                 await self.ctx.saves.after_uninstall(game)
             self._gen[provider.id] = self._gen.get(provider.id, 0) + 1
             self.ctx.db.update_game(game_id, installed=False)
+            if saves:
+                saves.aside_done(game_id)
             self.touch(game_id)
             self.refresh(provider.id)
 

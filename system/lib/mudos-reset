@@ -6,13 +6,22 @@
                            done); games, saves, sign-ins, downloads and
                            compatibility data stay. On a BC-250 its hardware
                            goes back to stock too. Setup runs again.
-    mudos-reset factory    Everything of the player's on this console goes: the
+    mudos-reset reinstall  Restart into the installer kept on this console, which
+                           asks before it erases anything. Never erases itself:
+                           without an installer that can be used, exit 3.
+    mudos-reset erase      Everything of the player's on this console goes: the
                            console user's home (games installed on the internal
                            drive, saves, sign-ins), Wi-Fi networks, Bluetooth
                            pairings, remote access, the time zone, and on a
                            BC-250 its tuning. Game drives (SD cards, USB and
                            other disks) and the games on them are kept. The
                            console starts as it did after the installer, at setup.
+                           Only after the player was asked for exactly that.
+    mudos-reset resume     At start-up: finish an erase the power cut off. Once: if
+                           that fails, or the console was started since, it is
+                           only done again when the player asks for it again.
+    mudos-reset factory    What shells before "reinstall" and "erase" ask for, after
+                           either question: which one is not known here. Refused.
 
 Run as root by mudos-helper (System › Reset, and the recovery menu); both end
 in a restart. Root never opens the console user's database: the settings are
@@ -24,6 +33,7 @@ from __future__ import annotations
 
 import os
 import pwd
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -37,6 +47,16 @@ USER = "mudos"
 # Settings that are the player's data, not preferences: kept by Reset.
 KEEP = {"library_built", "accounts", "playWith", "romm.device", "install_platform", "timezone_seed"}
 KEEP_PREFIXES = ("saves:",)
+
+
+# There while everything is being erased; the power can go at any point of it.
+STARTED = "var/lib/mudos/erase-started"
+# In its place once the console may have been used since, or finishing failed:
+# what is there now was not all there when the player agreed. Never erased
+# without asking again; mudos-session shows recovery while it is there.
+ASK = "var/lib/mudos/erase-unfinished"
+MOUNTINFO = Path("/proc/self/mountinfo")
+FLATHUB = "/usr/share/flatpak/remotes.d/flathub.flatpakrepo"
 
 
 def log(msg: str) -> None:
@@ -56,9 +76,42 @@ def checked_home(h: Path) -> Path:
     empties it on a factory reset (P2-15)."""
     homes = (ROOT / "home").resolve()
     resolved = h.resolve()
-    if not resolved.is_relative_to(homes) or resolved == homes:
+    if resolved != homes / h.name:
         raise SystemExit(f"mudos-reset: refusing an unexpected home directory: {h}")
     return resolved
+
+
+def mounts_below(folder: Path) -> set[Path]:
+    """What is mounted inside it: another drive, or another folder (a bind)."""
+    points = [ln.split()[4] for ln in MOUNTINFO.read_text().splitlines()]
+    paths = {Path(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), p)) for p in points}
+    return {p for p in paths if folder in p.parents}
+
+
+def empty(folder: Path, keep: set[Path]) -> list[str]:
+    """Delete all of it but what is mounted in there, which is not part of the
+    home. Returns what else is left."""
+    left = []
+    for item in folder.iterdir():
+        if item in keep:
+            continue
+        if any(item in k.parents for k in keep):
+            left += empty(item, keep)
+            continue
+        if item.is_dir() and not item.is_symlink():
+            shutil.rmtree(item, ignore_errors=True)
+        else:
+            item.unlink(missing_ok=True)
+        if os.path.lexists(item):
+            left.append(item.name)
+    return left
+
+
+def give_to_user(folder: Path, keep: set[Path]) -> None:
+    for at, folders, files in os.walk(folder):
+        folders[:] = [d for d in folders if Path(at, d) not in keep]
+        for path in (at, *(os.path.join(at, n) for n in (*files, *folders))):
+            shutil.chown(path, USER, USER, follow_symlinks=False)
 
 
 def run(argv: list[str]) -> None:
@@ -72,11 +125,41 @@ def kept(key: str) -> bool:
     return key in KEEP or key.startswith(KEEP_PREFIXES)
 
 
-def reset_settings(h: Path) -> None:
-    db = h / ".local/share/mudos/library.db"
+class Damaged(sqlite3.DatabaseError):
+    """quick_check found it."""
+
+
+def is_damage(err: sqlite3.Error) -> bool:
+    """What SQLite itself calls damage. Busy, a read error or a half-made
+    database is not: it stays where it is."""
+    return isinstance(err, Damaged) or \
+        (getattr(err, "sqlite_errorcode", None) or 0) & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
+def set_aside(db: Path) -> Path:
+    """Every damaged database is kept, with the changes SQLite had not yet put
+    into it, under a name of its own: a second one never replaces the first."""
+    n = 1
+    while True:
+        to = db.with_name(f"{db.name}.damaged" + (f"-{n}" if n > 1 else ""))
+        if not any(os.path.lexists(f"{to}{end}") for end in ("", "-wal", "-shm")):
+            break
+        n += 1
+    # The database last: cut off before that, the next reset does it again.
+    for end in ("-wal", "-shm", ""):
+        if os.path.lexists(f"{db}{end}"):
+            os.rename(f"{db}{end}", f"{to}{end}")
+    return to
+
+
+def clear_settings(db: Path) -> bool:
+    """False: the database is damaged, and is as it was."""
+    damaged = False
     if db.is_file():
         con = sqlite3.connect(db)
         try:
+            if (said := con.execute("PRAGMA quick_check(1)").fetchone()[0]) != "ok":
+                raise Damaged(f"damaged: {said}")     # not only the settings: any part of it
             keys = [r[0] for r in con.execute("SELECT key FROM settings")]
             gone = [k for k in keys if not kept(k)]
             con.executemany("DELETE FROM settings WHERE key = ?", [(k,) for k in gone])
@@ -85,14 +168,24 @@ def reset_settings(h: Path) -> None:
         except sqlite3.DatabaseError as err:
             # Damaged ("not a database", "malformed"), the console cannot
             # start and this reset is the way out: set aside, it is made anew.
-            # Busy or half made (OperationalError) is not damage.
             log(f"settings not cleared: {err}")
-            if not isinstance(err, sqlite3.OperationalError):
-                db.replace(db.with_name("library.db.damaged"))
-                for extra in ("library.db-wal", "library.db-shm"):
-                    db.with_name(extra).unlink(missing_ok=True)
+            if damaged := is_damage(err):
+                # Closing must not write the -wal into it and delete that.
+                con.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
         finally:
             con.close()
+    return not damaged
+
+
+def reset_settings(h: Path) -> None:
+    db = h / ".local/share/mudos/library.db"
+    # The service's own copy too: after a damaged library it is made anew from
+    # that, and the old settings would come back with the games.
+    copy = db.with_name("library.db.bak")
+    if not clear_settings(copy):
+        copy.unlink()
+    if not clear_settings(db):
+        log(f"kept as {set_aside(db).name}")
     cfg = h / ".config/mudos"
     # The shell's own preferences (theme, layout, home screen) and the
     # performance overlay's config: written again with defaults.
@@ -109,21 +202,45 @@ def bc250_stock() -> None:
     run([helper, "bc250-safe-defaults"])
 
 
-def factory(h: Path) -> None:
-    # The session first, so nothing writes into the home as it goes.
-    run(["systemctl", "stop", "mudos-session.service"])
-    run(["loginctl", "terminate-user", USER])
+def mark_started() -> None:
+    """On the disk before anything goes. While it is there the console does
+    not start as if nothing had happened: mudos-reset-resume.service finishes
+    the erase first, and if that fails mudos-session shows recovery."""
+    mark = ROOT / STARTED
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    with mark.open("w") as out:
+        out.write("erase\n")
+        out.flush()
+        os.fsync(out.fileno())
+    folder = os.open(mark.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+
+
+def factory(h: Path, resuming: bool = False) -> None:
+    """Raises when anything of the player's is left."""
+    mark_started()
+    # The session first, so nothing writes into the home as it goes. At start
+    # up neither is there yet, and the session waits for this.
+    if not resuming:
+        run(["systemctl", "stop", "mudos-session.service"])
+        run(["loginctl", "terminate-user", USER])
     if h.is_dir():
-        for item in h.iterdir():
-            shutil.rmtree(item, ignore_errors=True) if item.is_dir() and not item.is_symlink() else item.unlink(missing_ok=True)
+        # A drive or another folder mounted in there keeps its files.
+        keep = mounts_below(h)
+        if left := empty(h, keep):
+            raise OSError(f"not everything could be erased: {', '.join(left[:5])}")
         skel = ROOT / "etc/skel"
         if skel.is_dir():
-            shutil.copytree(skel, h, dirs_exist_ok=True, symlinks=True)
+            shutil.copytree(skel, h, dirs_exist_ok=True, symlinks=True,
+                            ignore=lambda at, names: [n for n in names if h / Path(at).relative_to(skel) / n in keep])
         if REAL:
-            shutil.chown(h, USER, USER)
-            run(["chown", "-R", f"{USER}:{USER}", str(h)])
+            give_to_user(h, keep)
+            # From the package's own copy: there may be no network now.
             run(["runuser", "-u", USER, "--", "flatpak", "remote-add", "--user", "--if-not-exists", "flathub",
-                 "https://dl.flathub.org/repo/flathub.flatpakrepo"])
+                 FLATHUB if Path(FLATHUB).is_file() else "https://dl.flathub.org/repo/flathub.flatpakrepo"])
         log("console user's home emptied")
     for d in (ROOT / "etc/NetworkManager/system-connections", ROOT / "var/lib/iwd"):
         if d.is_dir():
@@ -162,23 +279,38 @@ def use_on_disk_installer(root: Path) -> bool:
     if not (root / "usr/lib/mudos/recovery-installed").is_file():
         return False
     if not (root / RECOVERY_SAFE).is_file():
-        log("the on-disk installer predates the boot-entry fix: erasing in place instead")
+        log("the on-disk installer predates the boot-entry fix: not used")
         return False
     return True
 
 
+def start_installer() -> int:
+    """No data is erased until the booted installer verifies its image,
+    confirms the disk and gets the player's confirmation."""
+    if not use_on_disk_installer(ROOT):
+        log("no installer on this console that can be used: nothing was changed")
+        return 3
+    if not REAL:
+        log("would start the on-disk installer")
+        return 0
+    return subprocess.run(["/usr/lib/mudos/mudos-recovery", "boot"], check=False).returncode
+
+
 def main() -> int:
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
-    if mode not in ("settings", "factory", "settings-as-user"):
+    if mode not in ("settings", "factory", "reinstall", "erase", "resume", "settings-as-user"):
         print(__doc__, file=sys.stderr)
         return 2
-    if mode == "factory" and REAL and use_on_disk_installer(ROOT):
-        # No desktop data is erased until the booted installer verifies its
-        # image, confirms the disk and gets the player's confirmation.
-        return subprocess.run(["/usr/lib/mudos/mudos-recovery", "boot"], check=False).returncode
+    if mode == "factory":
+        log("not known what the player was asked: nothing was changed. Restart the console, then ask again")
+        return 3
+    if mode == "reinstall":
+        return start_installer()
     if mode == "settings-as-user":
         # The settings part, run by the console user itself.
         reset_settings(home())
+        return 0
+    if mode == "resume" and not (ROOT / STARTED).is_file():
         return 0
     h = home()
     if mode == "settings":
@@ -188,8 +320,27 @@ def main() -> int:
         else:
             reset_settings(h)
     else:
-        factory(h)
+        erased = False
+        try:
+            factory(h, resuming=mode == "resume")
+            erased = True
+        except OSError as err:
+            log(f"the erase did not finish: {err}")
+            if mode == "resume":
+                os.replace(ROOT / STARTED, ROOT / ASK)
+                os.sync()
+                return 1        # no restart, it would only end up here again: the session says so
     bc250_stock()
+    if mode != "settings" and erased:
+        try:
+            os.sync()           # what was erased first, then the mark
+            (ROOT / ASK).unlink(missing_ok=True)
+            (ROOT / STARTED).unlink(missing_ok=True)
+            os.sync()
+        except OSError as err:
+            log(f"the erase could not be marked as finished: {err}")
+            if mode == "resume":
+                return 1
     if REAL and os.environ.get("MUDOS_NO_REBOOT") != "1":
         run(["systemctl", "reboot"])
     return 0

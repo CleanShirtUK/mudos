@@ -3,10 +3,9 @@ import Mudos
 
 SubPage {
     id: page
-    title: "Streaming"
-    hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+    title: qsTr("Streaming")
+    hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
     aside: streaming.currentPanel
-    asideMinHeight: streaming.listHeight
     loading: !streaming.loaded   // P8
     onRetry: () => { streaming.loadError = ""; streaming.refresh() }
     Connections {

@@ -17,6 +17,7 @@ FocusScope {
     }
 
     Rectangle {   // the list sits in a shallow tray
+        visible: feed.count > 0
         x: list.x - 8; y: list.y - 8
         width: list.width + 16; height: list.height + 16
         radius: 16
@@ -69,23 +70,24 @@ FocusScope {
                 id: thumb
                 x: 8; anchors.verticalCenter: parent.verticalCenter
                 width: 48; height: 70
-                art: row.game.art; title: ""; provider: row.game.provider
+                art: row.game.art; title: ""; provider: row.game.provider || ""
             }
             Column {
                 anchors { left: thumb.right; leftMargin: 20; right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
                 Text {
                     width: parent.width
-                    text: row.game.title
+                    text: row.game.title || ""
+                    textFormat: Text.PlainText
                     color: row.chosen ? "#1d2328" : "white"
                     font.family: Theme.font
                     font.pixelSize: Theme.textBody
                     fontSizeMode: Text.HorizontalFit
-                    minimumPixelSize: Math.round(Theme.textSmall * 0.8)
+                    minimumPixelSize: Theme.textSmall
                     elide: Text.ElideRight
                 }
                 Text {
                     width: parent.width
-                    text: Busy.text("install:" + row.game.id) || Format.spaced([Format.sourceName(row.game), row.badge === "Paused" ? qsTr("Paused") : ""])
+                    text: Busy.text("install:" + row.game.id) || Format.spaced([Format.sourceName(row.game), row.badge === "Paused" ? qsTr("Paused") : row.game.installed ? "" : qsTr("Ready to install")])
                     color: row.chosen ? "#4a5359" : Qt.rgba(1, 1, 1, 0.8)
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall
@@ -96,8 +98,9 @@ FocusScope {
             }
         }
         Keys.onPressed: (event) => {
+            Sounds.step(list, event, true)
             if (!blade.current) {
-                if (Buttons.is(event, Buttons.a)) { blade.shell.showTab(2); event.accepted = true }
+                if (Buttons.is(event, Buttons.a)) { blade.shell.takeFirstStep(); event.accepted = true }
                 return
             }
             // OBS-01: A always opens the game's page (as SteamOS does);
@@ -143,6 +146,7 @@ FocusScope {
             Text {
                 width: parent.width
                 text: preview.g.title || ""
+                textFormat: Text.PlainText
                 color: "white"
                 font.family: Theme.displayFont
                 font.pixelSize: Theme.textTitle
@@ -165,7 +169,7 @@ FocusScope {
                         readonly property bool label: index % 2 === 0
                         width: label ? Math.min(implicitWidth, facts.width * 0.3) : facts.width - facts.columnSpacing - labelWidth.width
                         text: facts.rows[Math.floor(index / 2)][label ? 0 : 1]
-                        color: label ? Qt.rgba(1, 1, 1, 0.62) : Qt.rgba(1, 1, 1, 0.92)
+                        color: label ? Qt.rgba(1, 1, 1, 0.8) : Qt.rgba(1, 1, 1, 0.92)
                         font.family: Theme.font
                         font.pixelSize: Theme.textSmall
                         font.weight: label ? Font.DemiBold : Font.Normal
@@ -202,15 +206,15 @@ FocusScope {
         visible: feed.count === 0
         anchors.centerIn: parent
         spacing: 16
-        Text { anchors.horizontalCenter: parent.horizontalCenter; text: "No games installed yet"; color: "white"
+        Text { anchors.horizontalCenter: parent.horizontalCenter; text: qsTr("No games installed yet"); color: "white"
                font.family: Theme.displayFont; font.pixelSize: Theme.textTitle; font.weight: Font.Bold }
-        Text { anchors.horizontalCenter: parent.horizontalCenter; text: "Install what you own from Available."
+        Text { anchors.horizontalCenter: parent.horizontalCenter; text: blade.shell ? blade.shell.firstStepLine : ""
                color: Qt.rgba(1, 1, 1, 0.85); font.family: Theme.font; font.pixelSize: Theme.textBody }
     }
     HintBar {
         pill: false
         anchors { right: parent.right; rightMargin: 6; bottom: parent.bottom; bottomMargin: (96 - height) / 2 }
-        hints: !blade.current ? [{ button: "a", text: "Open Available" }]
+        hints: !blade.current ? [{ button: "a", text: blade.shell ? blade.shell.firstStep : "" }]
              : blade.currentRunning ? [{ button: "a", text: qsTr("Details") }, { button: "x", text: qsTr("Resume") }, { button: "y", text: qsTr("Quit game") }]
              : !blade.current.installed ? [{ button: "a", text: qsTr("Details") }, { button: "x", text: qsTr("Install") }]
              : [{ button: "a", text: qsTr("Details") }, { button: "x", text: qsTr("Play") }]

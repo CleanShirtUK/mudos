@@ -31,6 +31,7 @@ from .signin_logic import (
     link_target,
     navigation_verdict,
     network_signed_in,
+    safe_text,
     safe_url,
     uri_scheme,
 )
@@ -425,7 +426,7 @@ class SignInWeb:
         leaving a page that looks frozen."""
         if self._closed or self.is_done():
             return
-        log.warning("%s sign-in: web process ended (%s) at %s", self.title, reason, view.get_uri() or "")
+        log.warning("%s sign-in: web process ended (%s) at %s", self.title, reason, safe_url(view.get_uri() or ""))
         for win in list(self.popups):
             if win.get_child() is view:
                 self._drop_popup(win)
@@ -499,7 +500,7 @@ class SignInWeb:
             self._finish(uri + "\n")      # the landing page may not load; its URL is enough
             return True
         message = str(getattr(error, "message", "") or "")
-        log.info("%s sign-in: load failed at %s: %s", self.title, uri.split("?")[0], message)
+        log.info("%s sign-in: load failed at %s: %s", self.title, safe_url(uri), safe_text(message))
         if verdict == "block" or (self.cookie_domain and handoff_failure(message)):
             # WebKit refused a redirect to a non-HTTP(S) scheme (EA's qrc://).
             self._handoff_blocked(uri)
@@ -1206,7 +1207,7 @@ def open_battlenet_link_dialog(parent_win: Gtk.Window, daemon: DaemonClient, par
 
     def on_failed(_view, _event, failing_uri, error) -> bool:
         log.info("Battle.net window: load failed at %s: %s", safe_url(failing_uri or ""),
-                 getattr(error, "message", ""))
+                 safe_text(str(getattr(error, "message", "") or "")))
         return False
 
     def watch(view) -> None:

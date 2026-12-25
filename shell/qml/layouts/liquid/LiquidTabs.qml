@@ -10,6 +10,10 @@ Item {
     property int current: 0
     width: row.width + 40
     height: 92
+    // Set smaller as a whole when longer words (a translation) would not fit.
+    property real room: 0
+    transformOrigin: Item.TopLeft
+    scale: room > 0 ? Math.min(1, room / width) : 1
 
     // At boot it unrolls from the drop the logo became (BootSplash): the
     // capsule widens from a circle, the spaces appear left to right, and the
@@ -78,7 +82,12 @@ Item {
     Row {
         id: row
         anchors.centerIn: parent
-        spacing: 52
+        spacing: 48
+        ButtonHint {   // the bumpers change tab
+            button: "lb"
+            anchors.verticalCenter: parent.verticalCenter
+            opacity: Math.min(1, bar.labelsIn)
+        }
         Repeater {
             id: labels
             model: bar.tabs
@@ -96,6 +105,11 @@ Item {
                 font.weight: index === bar.current ? Font.Bold : Font.DemiBold
                 style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.25)
             }
+        }
+        ButtonHint {
+            button: "rb"
+            anchors.verticalCenter: parent.verticalCenter
+            opacity: Math.max(0, Math.min(1, bar.labelsIn - bar.tabs.length))
         }
     }
 }

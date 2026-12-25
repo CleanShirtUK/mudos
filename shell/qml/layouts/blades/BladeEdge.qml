@@ -50,7 +50,9 @@ Item {
         id: name
         // Down the channel, reading from the top (turned a quarter clockwise
         // about its top left corner, so it hangs to the left of x).
-        readonly property real mid: edge.grooveTop + 30 + implicitWidth / 2
+        width: Math.min(implicitWidth, edge.height - edge.grooveTop - 90)   // a long title ends in "…", on the blade
+        elide: Text.ElideRight
+        readonly property real mid: edge.grooveTop + 30 + width / 2
         readonly property real t: (mid - edge.height / 2) / (edge.height / 2)
         readonly property real edgeX: edge.rightSide ? edge.shadowW + edge.bulge * t * t
                                                  : edge.width - edge.shadowW - edge.bulge * t * t
@@ -60,6 +62,7 @@ Item {
         rotation: 90
         transformOrigin: Item.TopLeft
         text: edge.label.toLowerCase()
+        textFormat: Text.PlainText
         color: edge.coloured ? Qt.darker(edge.tint, 1.9) : "#5b6368"
         font.family: Theme.displayFont
         font.pixelSize: edge.labelSize

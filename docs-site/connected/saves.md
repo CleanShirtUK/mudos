@@ -10,7 +10,7 @@ Your store's own cloud service keeps supported games in sync. Emulated games con
 
 ## Set up Home Saves
 
-Open **System › Saves**. This opens **Home Saves** and shows the current destination and last backup.
+Open **System › Accounts and saves › Saves**. It shows the current destination and last backup.
 
 === "Google Drive"
 

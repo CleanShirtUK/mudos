@@ -30,6 +30,16 @@ from pathlib import Path
 from typing import BinaryIO, Callable
 
 
+# What the installer and the console accept (mudos-live-installer,
+# mudos-seed-apply): more is refused here, while the drive is still whole.
+MAX_SEED_BYTES = 1 << 20
+MAX_ACCOUNTS_BYTES = 8 << 20
+
+
+class TooLarge(RuntimeError):
+    pass
+
+
 class WriteCancelled(Exception):
     pass
 
@@ -76,25 +86,33 @@ def open_as_caller(path: str) -> int:
     return fd
 
 
-def read_as_caller(path: str, limit: int = 16 << 20) -> bytes:
+def read_as_caller(path: str, limit: int) -> bytes:
     fd = open_as_caller(path)
     with os.fdopen(fd, "rb") as stream:
         data = stream.read(limit + 1)
     if len(data) > limit:
-        raise RuntimeError(f"{path} is too large.")
+        raise TooLarge(f"{path} is too large.")
     return data
 
 
 def check_image(iso_fd: int) -> None:
     """Refuse a file that cannot make a Mudos stick while the drive is still
-    whole: an .iso states its own length and name in its first descriptor."""
+    whole: an .iso states its own length and name in its first descriptor,
+    and one that starts a PC has a boot sector and a boot catalogue."""
     size = os.fstat(iso_fd).st_size
     head = os.pread(iso_fd, 2048, 32768)
-    if head[1:6] != b"CD001" or not head[40:72].strip().startswith(b"MUDOS"):
+    boot = os.pread(iso_fd, 2048, 34816)
+    catalogue = os.pread(iso_fd, 32, int.from_bytes(boot[71:75], "little") * 2048)
+    length = int.from_bytes(head[80:84], "little") * 2048
+    if head[:7] != b"\x01CD001\x01" or not head[40:72].strip().startswith(b"MUDOS") or not length:
         raise RuntimeError("This file is not a Mudos image, so the drive was not touched. "
                            "Choose another file, or let the app download Mudos.")
-    if int.from_bytes(head[80:84], "little") * 2048 > size:
+    if length > size:
         raise RuntimeError("This Mudos image is incomplete: its download or copy stopped early. "
+                           "The drive was not touched. Download the image again.")
+    if boot[:7] != b"\x00CD001\x01" or not boot[7:].startswith(b"EL TORITO SPECIFICATION") or \
+            catalogue[:1] != b"\x01" or catalogue[30:32] != b"\x55\xaa" or os.pread(iso_fd, 2, 510) != b"\x55\xaa":
+        raise RuntimeError("This Mudos image is damaged: a PC could not start from it. "
                            "The drive was not touched. Download the image again.")
 
 
@@ -104,6 +122,29 @@ def check_fits(iso_fd: int, target_fd: int) -> None:
     if 0 < have < need:
         raise RuntimeError(f"This drive is too small: Mudos needs {need / 1000 ** 3:.1f} GB and it has "
                            f"{have / 1000 ** 3:.1f} GB. The drive was not touched.")
+
+
+def disk_seq(rdev: int | None) -> str:
+    """The kernel's number for a disk: every disk it meets gets a new one, so
+    a stick plugged in later never has it, whatever its name."""
+    if rdev is None:
+        return ""
+    try:
+        return Path(f"/sys/dev/block/{os.major(rdev)}:{os.minor(rdev)}/diskseq").read_text().strip()
+    except OSError:
+        return ""
+
+
+def check_same(device: str, rdev: int | None, seq: str) -> None:
+    """The name still leads to the disk that was confirmed. "" (an old kernel,
+    from the command line only) leaves the device number to tell."""
+    try:
+        now = os.stat(device).st_rdev
+    except OSError:
+        now = None
+    if rdev is not None and (now != rdev or (seq and disk_seq(now) != seq)):
+        raise RuntimeError(f"{device} is not the drive you confirmed any more: "
+                           "was it unplugged? Choose the drive again.")
 
 
 def open_target(device: str, expect_rdev: int | None) -> int:
@@ -219,7 +260,8 @@ def write_iso(iso: Path | int | BinaryIO, device: str | int,
     check()
     try:
         with _open_binary(iso, "rb") as src, _open_binary(device, "wb") as dst:
-            total = os.fstat(src.fileno()).st_size
+            before = os.fstat(src.fileno())
+            total = before.st_size
             if total <= 0:
                 raise RuntimeError("ISO file is empty.")
             fd = dst.fileno()
@@ -252,6 +294,11 @@ def write_iso(iso: Path | int | BinaryIO, device: str | int,
             finally:
                 if written:
                     os.fsync(fd)
+            after = os.fstat(src.fileno())
+            if (after.st_size, after.st_mtime_ns, after.st_ctime_ns) != \
+                    (before.st_size, before.st_mtime_ns, before.st_ctime_ns) or written != total:
+                raise RuntimeError("The image file changed while it was being written, so the stick is not usable. "
+                                   "Wait until the file is finished.")
     except OSError as err:
         at_mb = written / (1024 * 1024)
         if err.errno in (errno.EIO, errno.ENODEV, errno.ENXIO):
@@ -344,7 +391,7 @@ def kernel_extent(node: str) -> tuple[int, int] | None:
 
 
 def write_seed_partition(device: str, seed_path: Path | bytes, accounts_path: Path | bytes | None = None,
-                         iso_bytes: int = 0) -> bool:
+                         iso_bytes: int = 0, same: Callable[[], None] = continue_write) -> bool:
     """Add MUDOS-SEED with mudos-seed.json (and the PIN-encrypted
     mudos-accounts.enc, when given). False when this stick could not take it.
 
@@ -355,7 +402,8 @@ def write_seed_partition(device: str, seed_path: Path | bytes, accounts_path: Pa
     formatting it left a "verified" stick that did not boot on UEFI).
 
     The seed and accounts come as bytes read with the caller's rights (P2-2),
-    or as paths from the standalone CLI."""
+    or as paths from the standalone CLI. ``same`` raises once the name leads
+    to another disk; asked before every step that changes it."""
     if isinstance(seed_path, Path):
         if not seed_path.is_file():
             return False
@@ -368,6 +416,7 @@ def write_seed_partition(device: str, seed_path: Path | bytes, accounts_path: Pa
         return False
     reread_partitions(device)
     _sector, before = partition_table(device)
+    same()
     add_res = subprocess.run(
         ["sfdisk", "--append", "--no-reread", device],
         input=",64M,c\n", text=True, capture_output=True,
@@ -402,10 +451,13 @@ def write_seed_partition(device: str, seed_path: Path | bytes, accounts_path: Pa
     # A rewritten stick keeps the old seed partition's bytes past the ISO, and
     # a new ISO of about the same size puts MUDOS-SEED in the same place: the
     # old file system (and its seed) would show through (UAT 2026-12-22, B27).
+    same()
     subprocess.run(["wipefs", "--all", "--quiet", node], check=True, capture_output=True)
+    same()
     subprocess.run(["mkfs.vfat", "-F", "32", "-n", "MUDOS-SEED", node], check=True, capture_output=True)
     mnt = Path(tempfile.mkdtemp(prefix="mudos-seed-mnt-"))
     try:
+        same()
         subprocess.run(["mount", node, str(mnt)], check=True)
         (mnt / "mudos-seed.json").write_bytes(seed_path)
         if accounts_path:
@@ -426,6 +478,8 @@ def main() -> int:
     parser.add_argument("--cancel-on-stdin", action="store_true")
     parser.add_argument("--expect-size", type=int, default=0, help="refuse unless the disk has this many bytes")
     parser.add_argument("--expect-serial", default=None, help="refuse unless the disk has this serial ('' = none)")
+    parser.add_argument("--expect-diskseq", default=None, help="refuse unless the kernel still gives the disk this number")
+    parser.add_argument("--expect-sha256", default="", help="refuse to finish unless the image written has this checksum")
     args = parser.parse_args()
 
     if os.geteuid() != 0:
@@ -440,8 +494,13 @@ def main() -> int:
         return 2
     seed_data = accounts_data = None
     try:
-        seed_data = read_as_caller(args.seed) if args.seed else None
-        accounts_data = read_as_caller(args.accounts) if args.accounts else None
+        seed_data = read_as_caller(args.seed, MAX_SEED_BYTES) if args.seed else None
+        accounts_data = read_as_caller(args.accounts, MAX_ACCOUNTS_BYTES) if args.accounts else None
+    except TooLarge:
+        os.close(iso_fd)
+        print("Your settings and sign-ins are too big for a Mudos stick. The drive was not touched. "
+              "Sign out of one account here and try again.", file=sys.stderr)
+        return 3
     except (OSError, RuntimeError):
         # As before: a seed that can't be read is skipped, the ISO still written.
         print("The seed files could not be read; the stick is written without them.", file=sys.stderr)
@@ -457,15 +516,24 @@ def main() -> int:
         check_image(iso_fd)
         emit("Verifying USB device safety…", 0.02, device)
         rdev = verify_usb_target(device, args.expect_size, args.expect_serial)
+        seq = disk_seq(rdev) if args.expect_diskseq is None else args.expect_diskseq
+        if args.expect_diskseq == "":
+            raise RuntimeError("This system cannot tell whether the drive was swapped, so nothing was written. "
+                               "Update the system and try again.")
+        same = lambda: check_same(device, rdev, seq)
+        same()
         check()
         emit("Unmounting existing USB partitions…", 0.05, device)
         unmount_children(device, lazy=False)
         check()
         target_fd = open_target(device, rdev)
         try:
+            same()              # held open from here: what is written goes to this disk or nowhere
             check_fits(iso_fd, target_fd)
             writing = True
             total_bytes, expected_sha = write_iso(iso_fd, target_fd, check)
+            if args.expect_sha256 and expected_sha != args.expect_sha256.lower():
+                raise RuntimeError("The downloaded image changed on this PC before it was written.")
             check()
             verify_written_iso(target_fd, total_bytes, expected_sha, check, node=device)
         finally:
@@ -475,10 +543,8 @@ def main() -> int:
             # The ISO is written and verified: a seed that can't be added
             # never turns that into a failure, and the stick is still ejected.
             try:
-                if rdev is not None and os.stat(device).st_rdev != rdev:
-                    raise RuntimeError(f"{device} is no longer the drive that was written")
                 seed_written = write_seed_partition(device, seed_data, accounts_data,
-                                                    iso_bytes=total_bytes)
+                                                    iso_bytes=total_bytes, same=same)
             except WriteCancelled:
                 raise
             except Exception as err:  # noqa: BLE001
@@ -495,7 +561,7 @@ def main() -> int:
     except (RuntimeError, OSError) as err:
         # One plain line: the app shows the last one, and a traceback's began
         # with "RuntimeError:".
-        print(f"{err} Create the stick again before using it." if writing else str(err), file=sys.stderr, flush=True)
+        print(f"{str(err).rstrip('.')}. Create the stick again before using it." if writing else str(err), file=sys.stderr, flush=True)
         return 1 if writing else 3
     except subprocess.CalledProcessError:
         print(f"{device} could not be read: is it still plugged in?", file=sys.stderr, flush=True)
@@ -503,7 +569,11 @@ def main() -> int:
     finally:
         os.close(iso_fd)
     emit("Safely ejecting USB drive…", 0.99, device)
-    ejected = eject_usb(device)
+    try:
+        same()
+        ejected = eject_usb(device)
+    except RuntimeError:        # already out; another drive with its name is left alone
+        ejected = False
     msg = (
         f"Bootable Mudos USB ready and safely ejected ({device}) — you can unplug it now."
         if ejected

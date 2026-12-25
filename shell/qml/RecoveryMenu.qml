@@ -20,12 +20,13 @@ FocusScope {
     readonly property string font: "Noto Sans"
 
     readonly property var reasons: ({
-        requested: "You asked to start in recovery.",
-        held: "You held View and Menu while the console started.",
-        unfinished: "The console didn't finish starting last time.",
-        update: "The console didn't start after an update, so this time it started with the standard kernel.",
-        crashed: "The console's screen stopped working and couldn't start again.",
-        cores: "The console didn't finish starting with all 8 processor cores, so this time it started with 6."
+        erase: qsTr("Erasing this console didn't finish. Choose to erase everything again. If this screen comes back, install Mudos again from a USB stick."),
+        requested: qsTr("You asked to start in recovery."),
+        held: qsTr("You held View and Menu while the console started."),
+        unfinished: qsTr("The console didn't finish starting last time."),
+        update: qsTr("The console didn't start after an update, so it started an older way this time."),
+        crashed: qsTr("The console's screen stopped working and couldn't start again."),
+        cores: qsTr("The console didn't start with all 8 processor cores, so this time it started with 6.")
     })
     property string reason: Boot.reason
 
@@ -37,84 +38,91 @@ FocusScope {
 
     function mainPage() {
         const cores = menu.reason !== "cores" ? [] : [
-            { text: "Reset to stock performance", detail: "6 processor cores, and the standard graphics cores and speeds",
-              action: () => { Boot.coresStock(); menu.say("Back to stock. The spare cores stay off.") } },
-            { text: "Try 8 cores again", detail: "From the next full start. If it fails again, this screen comes back.",
-              action: () => { Boot.coresRetry(); menu.say("The spare cores will be tried at the next start.") } },
+            { text: qsTr("Undo the BC-250 tuning"), detail: qsTr("Standard cores and speeds"),
+              action: () => { Boot.coresStock(); menu.say(qsTr("Turn the console off and on again to finish.")) } },
+            { text: qsTr("Try 8 cores again"), detail: qsTr("At the next start. If it fails again, this screen comes back."),
+              action: () => { Boot.coresRetry(); menu.say(qsTr("All 8 cores are tried at the next start.")) } },
         ]
         // Started from a snapshot: keep it for good, or go back (the main
         // system is what the loader starts by default).
         const snap = Boot.bootedSnapshot < 0 ? [] : [
-            { text: qsTr("Restore this snapshot permanently"),
-              detail: qsTr("Snapshot #%1 becomes the main system, then the console restarts").arg(Format.number(Boot.bootedSnapshot)),
-              action: () => menu.open({ title: qsTr("Restore Snapshot #%1 permanently?").arg(Format.number(Boot.bootedSnapshot)),
+            { text: qsTr("Keep this version"),
+              detail: qsTr("The console restarts, and uses this version from then on"),
+              action: () => menu.open({ title: qsTr("Keep earlier version %1?").arg(Format.number(Boot.bootedSnapshot)),
                                         note: qsTr("It replaces the system the console normally starts. Your games, saves and settings are not touched."),
                                         items: [
-                  { text: qsTr("Yes, restore and restart"),
-                    action: () => { Boot.restoreSnapshot(Boot.bootedSnapshot); menu.say(qsTr("Restoring. The console restarts by itself.")) } },
                   { text: qsTr("No"), action: () => menu.back() },
+                  { text: qsTr("Yes, keep it and restart"),
+                    action: () => { Boot.restoreSnapshot(Boot.bootedSnapshot); menu.say(qsTr("Working. The console restarts by itself.")) } },
               ] }) },
-            { text: qsTr("Return to main system"), detail: qsTr("Restart into the system the console normally starts"),
-              action: () => menu.open(confirmPage(qsTr("Restart into the main system?"), () => Boot.restart())) },
+            { text: qsTr("Go back to the latest version"), detail: qsTr("Restarts the console"),
+              action: () => menu.open(confirmPage(qsTr("Go back to the latest version?"), () => Boot.restart())) },
         ]
-        return { title: "Recovery", items: cores.concat(snap).concat([
-            { text: Boot.standalone ? "Start the console" : "Continue to the console",
-              detail: "Carry on as normal", action: () => menu.continued() },
-            { text: "Start an earlier version", detail: "Another kernel, or the system as it was before a change. Only for the next start.",
+        const erase = { text: qsTr("Erase everything"), detail: qsTr("Makes the console like new"),
+                        action: () => menu.open(twicePage(menu.factoryQuestion, menu.factoryNote, qsTr("Erase everything and restart"),
+                                                () => { Boot.factoryRestore(); menu.say(qsTr("Erasing. The console restarts by itself.")) })) }
+        // Half erased: not a console to go on with, in this version or an earlier one.
+        const start = menu.reason === "erase" ? (Boot.hasInstaller ? [erase] : []) : [
+            { text: Boot.standalone ? qsTr("Start the console") : qsTr("Continue to the console"), action: () => menu.continued() },
+            { text: qsTr("Start an earlier version"), detail: qsTr("How the console was before an update. You can go back afterwards."),
               action: () => menu.open(versionsPage()) },
-            { text: "Reset the look", detail: "Go back to the standard theme, in case a theme is what went wrong",
-              action: () => { Boot.resetAppearance(); menu.say("The look is back to the standard theme.") } },
-            { text: "Restart the console", detail: "Start the console and its services afresh",
+        ]
+        return { title: qsTr("Recovery"), items: cores.concat(snap).concat(start).concat([
+            { text: qsTr("Use the standard theme"), detail: qsTr("If the screen looks wrong since you changed the theme"),
+              action: () => { Boot.resetAppearance(); menu.say(qsTr("The console now uses the standard theme.")) } },
+            { text: qsTr("Restart Mudos only"), detail: qsTr("Takes a few seconds"),
               action: () => Boot.restartConsole() },
-            { text: "Reset Mudos", detail: "Settings and preferences back to the start, and setup again. Games, saves and sign-ins stay.",
-              action: () => menu.open(twicePage(menu.resetQuestion, menu.resetNote, "Reset and restart",
-                                                () => { Boot.resetMudos(); menu.say("Resetting. The console restarts by itself.") })) },
-            { text: "Factory restore", detail: Boot.hasInstaller ? "Restart into the installer" : "Erase everything of yours and start as a new console",
-              action: () => Boot.hasInstaller
-                  ? menu.open(confirmPage("Restart into the on-disk installer?", () => Boot.factoryRestore()))
-                  : menu.open(twicePage(menu.factoryQuestion, menu.factoryNote, "Erase everything and restart",
-                                                () => { Boot.factoryRestore(); menu.say("Erasing. The console restarts by itself.") })) },
-            { text: "Show the boot menu on the next start", detail: "Needs a keyboard: press any key while the screen is still black",
-              action: () => menu.open(confirmPage("Restart and show the boot menu?", () => Boot.showBootMenuNextTime())) },
-            { text: "Open a text console", detail: "Needs a keyboard. Sign in as your own user.",
+            { text: qsTr("Reset settings"), detail: qsTr("Keeps your games, saves and sign-ins"),
+              action: () => menu.open(twicePage(menu.resetQuestion, menu.resetNote, qsTr("Reset and restart"),
+                                                () => { Boot.resetMudos(); menu.say(qsTr("Resetting. The console restarts by itself.")) })) },
+            !Boot.hasInstaller ? erase :
+            { text: qsTr("Reinstall Mudos"), detail: qsTr("Restarts into the installer"),
+              action: () => menu.open(confirmPage(qsTr("Restart into the installer?"), () => Boot.reinstall(),
+                                                  qsTr("Nothing is erased until you confirm the reinstall there."))) },
+            { text: qsTr("Restart and show the start menu"), detail: qsTr("For experts. Needs a keyboard: press any key while the screen is black."),
+              action: () => menu.open(confirmPage(qsTr("Restart and show the start menu?"), () => Boot.showBootMenuNextTime())) },
+            { text: qsTr("Open a text console"), detail: qsTr("For experts. Needs a keyboard."),
               action: () => Boot.textConsole() },
-            { text: "Restart", action: () => Boot.restart() },
-            { text: "Turn off", action: () => Boot.powerOff() },
+            { text: qsTr("Restart"), action: () => Boot.restart() },
+            { text: qsTr("Turn off"), action: () => Boot.powerOff() },
         ]) }
     }
     function versionsPage() {
         const items = Boot.entries().filter(e => !e.current).map(e => ({
             text: e.title, detail: e.detail,
-            action: () => menu.open(confirmPage("Restart with " + e.title.charAt(0).toLowerCase() + e.title.slice(1) + "?",
-                                                () => Boot.startEntry(e.id)))
+            action: () => menu.open(confirmPage(qsTr("Restart with this version?"),
+                                                () => Boot.startEntry(e.id), e.title))
         }))
-        return { title: "Start an earlier version",
-                 note: "Only the next start uses it. The one after goes back to normal.",
-                 items: items.length ? items : [{ text: "There is nothing else to start", action: () => menu.back() }] }
+        return { title: qsTr("Start an earlier version"),
+                 note: qsTr("Only the next start uses it. The one after goes back to normal."),
+                 items: items.length ? items : [{ text: qsTr("There is no earlier version"), action: () => menu.back() }] }
     }
     // Asked twice (F23): what it does, then a last chance.
-    readonly property string resetQuestion: "Reset Mudos?"
-    readonly property string resetNote: "Mudos's settings and preferences go back to how they were at the start (theme, layout, "
-        + "frame generation, the overlay, the home screen; on a BC-250 its tuning, back to stock), and setup runs again. "
-        + "Your games, saves, sign-ins and downloads stay."
-    readonly property string factoryQuestion: "Factory restore?"
-    readonly property string factoryNote: "Everything of yours is erased from this console: games, saves kept only here, "
-        + "sign-ins, Wi-Fi networks, paired controllers and all settings. Saves in a store's cloud or on your home server are not touched. "
-        + "The console then starts as new, at setup."
+    readonly property string resetQuestion: qsTr("Reset settings?")
+    readonly property string resetNote: qsTr("Everything you chose in Mudos goes back to how it was, with a BC-250's cores, speeds and fan, and setup runs again. Your games, saves, sign-ins and downloads stay.")
+    readonly property string factoryQuestion: qsTr("Erase everything?")
+    readonly property string factoryNote: qsTr("Your games, sign-ins, Wi-Fi networks, paired controllers, settings, and the saves kept only on this console are erased. Saves kept online by a store or on a computer at home are not touched.")
     function twicePage(question, note, yesText, yes) {
         return { title: question, note: note, items: [
-            { text: "Continue", action: () => menu.open({ title: "Are you sure?", note: "This cannot be undone.", items: [
-                { text: "No, keep everything", action: () => { menu.back(); menu.back() } },
+            { text: qsTr("No"), action: () => menu.back() },
+            { text: qsTr("Continue"), action: () => menu.open({ title: qsTr("Are you sure?"), note: qsTr("This cannot be undone."), items: [
+                { text: qsTr("No, keep everything"), action: () => { menu.back(); menu.back() } },
                 { text: yesText, action: yes },
             ] }) },
-            { text: "No", action: () => menu.back() },
         ] }
     }
-    function confirmPage(question, yes) {
-        return { title: question, items: [
-            { text: "Yes, restart", action: yes },
-            { text: "No", action: () => menu.back() },
+    function confirmPage(question, yes, note = "") {
+        return { title: question, note: note, items: [
+            { text: qsTr("No"), action: () => menu.back() },
+            { text: qsTr("Yes, restart"), action: yes },
         ] }
+    }
+    ResetFailure {
+        onHappened: (title, text) => {
+            menu.message = ""
+            menu.pages = [menu.mainPage()]
+            menu.open({ title: title, note: text, items: [{ text: qsTr("Back"), action: () => menu.back() }] })
+        }
     }
     property string message: ""
     function say(text) { message = text; messageTimer.restart() }
@@ -154,7 +162,7 @@ FocusScope {
             visible: text !== ""
             text: menu.pages.length > 1 ? (menu.page.note || "")
                   : [menu.reasons[menu.reason] || "",
-                     Boot.bootedSnapshot >= 0 ? qsTr("The console is running from Snapshot #%1.").arg(Format.number(Boot.bootedSnapshot)) : ""]
+                     Boot.bootedSnapshot >= 0 ? qsTr("Earlier version %1 is running.").arg(Format.number(Boot.bootedSnapshot)) : ""]
                         .filter(t => !!t).join(" ")
             color: menu.dim
             font.family: menu.font
@@ -225,25 +233,16 @@ FocusScope {
         width: 420
         spacing: 10
         Text {
-            text: "This console"
+            text: qsTr("This console")
             color: menu.dim
             font.family: menu.font
             font.pixelSize: 24
         }
         Text {
-            text: Boot.online && Boot.address ? Boot.address : "Not connected to a network"
+            text: Boot.online && Boot.address ? Boot.address : qsTr("Not connected to a network")
             color: menu.ink
             font.family: menu.font
             font.pixelSize: 34
-        }
-        Text {
-            width: parent.width
-            visible: Boot.online && !!Boot.address
-            text: "Reachable over ssh from a computer on the same network."
-            color: menu.dim
-            font.family: menu.font
-            font.pixelSize: 22
-            wrapMode: Text.WordWrap
         }
     }
 
@@ -259,7 +258,7 @@ FocusScope {
         anchors { right: parent.right; rightMargin: 160; bottom: parent.bottom; bottomMargin: 80 }
         spacing: 40
         Repeater {
-            model: menu.pages.length > 1 ? [["a", "Select"], ["b", "Back"]] : [["a", "Select"]]
+            model: menu.pages.length > 1 ? [["a", qsTr("Select")], ["b", qsTr("Back")]] : [["a", qsTr("Select")]]
             Row {
                 required property var modelData
                 spacing: 14

@@ -129,7 +129,7 @@ class Catalogue(unittest.TestCase):
             ctx = SimpleNamespace(
                 paths=SimpleNamespace(data=root, install_root=lambda pid: root / pid,
                                       provider_config=lambda pid: root / "cfg" / pid),
-                library=SimpleNamespace(provider=lambda pid: emu, providers={}),
+                library=SimpleNamespace(provider=lambda pid: emu, providers={}), db=SimpleNamespace(games=lambda _p: []),
                 rpc=SimpleNamespace(notify=lambda m, p: notes.append(m)))
             romm = RommProvider(ctx)
             romm._auth = lambda: {"url": "https://romm.test", "token": "t"}

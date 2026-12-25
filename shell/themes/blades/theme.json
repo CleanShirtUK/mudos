@@ -32,14 +32,15 @@
         "dim": "#60000000",
         "neutralButton": "#50000000",
         "glyph": "#ffffff",
-        "good": "#4ade80",
-        "warn": "#fbbf24",
-        "bad": "#ff6b6b"
+        "good": "#c2f8cf",
+        "warn": "#ffe39a",
+        "bad": "#ffd2cc",
+        "accentText": "#ffffff"
     },
     "tint": 0.0,
     "surface": {
         "fill": "#38000000",
-        "fillLight": "#20ffffff",
+        "fillLight": "#38000000",
         "rim": "#50ffffff",
         "rimWidth": 1,
         "shine": "#20ffffff",

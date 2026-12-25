@@ -68,6 +68,7 @@ Item {
                 Text {
                     width: parent.width
                     text: card.game.title || ""
+                    textFormat: Text.PlainText
                     color: "white"
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall
@@ -94,21 +95,17 @@ Item {
                 id: footerRow
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 12; rightMargin: 12; bottomMargin: 10 }
                 height: 26
-                Row {   // a dot per store
-                    anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-                    spacing: 6
-                    Repeater {
-                        model: card.offers
-                        Rectangle {
-                            required property var modelData
-                            width: 11; height: 11; radius: 6
-                            color: Theme.providerColor(modelData.store)
-                            border.color: Qt.rgba(1, 1, 1, 0.7)
-                            border.width: 1
-                        }
-                    }
+                Text {   // where it is sold
+                    anchors { left: parent.left; right: price.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                    text: card.offers.length > 1 ? qsTr("%1 stores").arg(Format.number(card.offers.length))
+                        : card.offers.length ? (card.offers[0].store === "epic" ? "Epic" : Format.providerName(card.offers[0].store)) : ""
+                    color: Qt.rgba(1, 1, 1, 0.8)
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSmall - 5
+                    elide: Text.ElideRight
                 }
                 Text {
+                    id: price
                     anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                     text: card.port ? (card.port.installed ? "Installed"
                                        : card.port.rom === "missing" ? "Add game copy"
@@ -138,7 +135,7 @@ Item {
             id: system
             anchors.centerIn: parent
             text: card.port ? (card.port.designation || (card.port.consoles || []).join(", ") || "Port") : ""
-            color: "white"
+            color: Theme.on(parent.color)
             font.family: Theme.font
             font.pixelSize: Theme.textSmall - 2
             font.weight: Font.Bold
@@ -159,7 +156,7 @@ Item {
             text: card.game.freeFrom ? qsTr("Free %1").arg(Format.date(new Date(card.game.freeFrom)))
                 : card.best.free && card.best.freeToKeep
                     ? qsTr("Free until %1").arg(Format.date(new Date(card.best.until))) : "−" + card.game.discount + "%"
-            color: "white"
+            color: Theme.on(parent.color)
             font.family: Theme.font
             font.pixelSize: Theme.textSmall - 2
             font.weight: Font.Bold

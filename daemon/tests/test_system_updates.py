@@ -15,6 +15,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import disk_guard  # noqa: E402, F401 - on for the whole process
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "daemon"))
 
@@ -259,6 +262,29 @@ class Swap(unittest.TestCase):
             finally:
                 os._exit(1)
         self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 9)
+
+    def test_a_power_cut_while_a_failed_install_is_put_back(self):
+        self.cut_at("run")                      # the new source is in place
+        self.src.rename(self.d / "opt-mudos.failed")
+        with mock.patch.object(tool, "SRC", self.src):
+            tool.recover_source()
+        self.assertEqual((self.src / "install.sh").read_text(), "old")
+        self.assertTrue((self.src / "third_party/discord-social-sdk").is_dir())
+        self.assertEqual((self.src / "shell/build/mudos-shell").read_text(), "old build")
+
+    def test_a_half_installed_dev_release_is_offered_on_main_too(self):
+        rels = [{"tag_name": "v1", "published_at": "2026-01-01"},
+                {"tag_name": "v2-dev.1", "published_at": "2026-02-01", "prerelease": True}]
+
+        def get(url, **_k):
+            if "releases" in url:
+                return rels
+            return {"status": "behind"} if "compare" in url else {"sha": B if "dev" in url else A}
+        with mock.patch.object(tool, "_get", side_effect=get):
+            have = {"tag": "v2-dev.1", "commit": B, "unfinished": "v2-dev.1"}
+            self.assertEqual(tool.offered("main", have)["tag"], "v2-dev.1")
+            self.assertIsNone(tool.offered("main", {**have, "unfinished": ""}))
+            self.assertIsNone(tool.offered("main", {**have, "tag": "v0-gone", "unfinished": "v0-gone"}))
 
     def test_power_cut_while_installing_is_offered_again(self):
         """The new source is in place but install.sh did not finish: "up to
@@ -1172,18 +1198,18 @@ if __name__ == "__main__":
     unittest.main()
 
 
-MAIN_MOUNTINFO = "29 1 0:26 /@ / rw,noatime shared:1 - btrfs /dev/nvme0n1p2 rw,subvol=/@\n"
+MAIN_MOUNTINFO = "29 1 0:26 /@ / rw,noatime shared:1 - btrfs /dev/nvme90n1p2 rw,subvol=/@\n"
 SNAP_MOUNTINFO = ("22 29 0:21 / /proc rw shared:5 - proc proc rw\n"
-                  "29 1 0:26 /@/.snapshots/12/snapshot / ro,noatime shared:1 - btrfs /dev/nvme0n1p2 "
+                  "29 1 0:26 /@/.snapshots/12/snapshot / ro,noatime shared:1 - btrfs /dev/nvme90n1p2 "
                   "ro,subvol=/@/.snapshots/12/snapshot\n"
-                  "30 29 0:26 /@home /home rw shared:2 - btrfs /dev/nvme0n1p2 rw,subvol=/@home\n")
+                  "30 29 0:26 /@home /home rw shared:2 - btrfs /dev/nvme90n1p2 rw,subvol=/@home\n")
 
 
 class BootedSnapshot(unittest.TestCase):
     def test_tool_reads_findmnt_source_then_cmdline(self):
-        self.assertEqual(tool.booted_snapshot("/dev/nvme0n1p2[/@/.snapshots/12/snapshot]", ""), 12)
-        self.assertIsNone(tool.booted_snapshot("/dev/nvme0n1p2[/@]", "rootflags=subvol=/@ quiet"))
-        self.assertEqual(tool.booted_snapshot("/dev/nvme0n1p2", "quiet rootflags=subvol=/@/.snapshots/7/snapshot rw"), 7)
+        self.assertEqual(tool.booted_snapshot("/dev/nvme90n1p2[/@/.snapshots/12/snapshot]", ""), 12)
+        self.assertIsNone(tool.booted_snapshot("/dev/nvme90n1p2[/@]", "rootflags=subvol=/@ quiet"))
+        self.assertEqual(tool.booted_snapshot("/dev/nvme90n1p2", "quiet rootflags=subvol=/@/.snapshots/7/snapshot rw"), 7)
         self.assertIsNone(tool.booted_snapshot("", "rootflags=subvol=/@/.snapshots/x/snapshot"))
 
     def test_daemon_reads_mountinfo(self):
@@ -1231,24 +1257,24 @@ class HelperRestoreSnapshot(unittest.TestCase):
             }.items():
                 (bin_dir / name).write_text(f"#!/bin/bash\n{body}\n")
                 (bin_dir / name).chmod(0o755)
-            env = {"PATH": f"{bin_dir}:/usr/bin:/bin"}
+            env = {"PATH": disk_guard.safe_path(bin_dir)}
             proc = subprocess.run(["bash", str(self.HELPER), action], capture_output=True, text=True, env=env, check=False)
             calls = log.read_text().splitlines() if log.exists() else []
             answers = (bin_dir / "answers").read_text() if (bin_dir / "answers").exists() else ""
             return proc.returncode, proc.stderr, calls, answers
 
     def test_restores_the_running_snapshot_then_restarts(self):
-        code, _, calls, answers = self.run_helper("restore-snapshot:12", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]")
+        code, _, calls, answers = self.run_helper("restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]")
         self.assertEqual(code, 0)
         self.assertEqual(calls, ["restore", "systemctl reboot"])
         self.assertTrue(answers.startswith("r\n"))         # [r] restore, then no to every question
 
     def test_refuses_other_snapshots_bad_numbers_and_the_main_system(self):
-        for action, source in [("restore-snapshot:11", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]"),
-                               ("restore-snapshot:12;reboot", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]"),
-                               ("restore-snapshot:../12", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]"),
-                               ("restore-snapshot:", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]"),
-                               ("restore-snapshot:12", "/dev/nvme0n1p2[/@]")]:
+        for action, source in [("restore-snapshot:11", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]"),
+                               ("restore-snapshot:12;reboot", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]"),
+                               ("restore-snapshot:../12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]"),
+                               ("restore-snapshot:", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]"),
+                               ("restore-snapshot:12", "/dev/nvme90n1p2[/@]")]:
             with self.subTest(action=action, source=source):
                 code, _, calls, _ = self.run_helper(action, source)
                 self.assertEqual(code, 2)

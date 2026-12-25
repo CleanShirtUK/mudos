@@ -97,9 +97,10 @@ Item {
     // How fast it is going sideways (px/s, smoothed): cards lean with it.
     property real velocity: 0
     property real lastX: 0
+    readonly property bool leaning: visible && (Math.abs(l - tx) > 0.5 || Math.abs(r - tx - tw) > 0.5 || Math.abs(velocity) > 2)
+    onLeaningChanged: Qt.callLater(() => speed.running = leaning)   // not at once: its first frame changes velocity, which is asked here
     FrameAnimation {
-        running: lens.visible && (Math.abs(lens.l - lens.tx) > 0.5 || Math.abs(lens.r - lens.tx - lens.tw) > 0.5
-                                  || Math.abs(lens.velocity) > 2)
+        id: speed
         onTriggered: {
             const cx = (lens.l + lens.r) / 2
             const v = frameTime > 0 ? (cx - lens.lastX) / frameTime : 0

@@ -55,23 +55,23 @@ FocusScope {
 
     readonly property var blades: [
         { name: root.game.title || "Game", title: root.game.title || "Game", items: [
-            { text: "Resume", action: () => root.shell.resumeGame() },
-            root.shell && root.shell.emulatorRows.length ? { text: "Game settings", action: () => root.shell.openEmulatorSettings() } : null,
-            { text: "Quick settings", subtitle: "Wi-Fi, Bluetooth, Audio & toggles",
+            { text: qsTr("Resume"), action: () => root.shell.resumeGame() },
+            root.shell && root.shell.emulatorRows.length ? { text: qsTr("Game settings"), action: () => root.shell.openEmulatorSettings() } : null,
+            { text: qsTr("Quick settings"), subtitle: qsTr("Volume, brightness, Wi-Fi and power"),
               action: () => root.shell.openQuickSettings() },
-            { text: "Performance overlay: " + (root.shell ? root.shell.perfLevelName() : "Off"),
-              subtitle: "A cycles detail views live", action: () => root.shell.cyclePerfOverlay() },
-            { text: "Friends" + (root.shell && root.shell.social.unread ? " (" + root.shell.social.unread + " new)" : ""), action: () => root.shell.openSocial() },
-            root.shell && root.shell.achievementsLine() ? { text: "Achievements", subtitle: root.shell.achievementsLine(), action: () => root.shell.openAchievements() } : null,
+            { text: qsTr("Performance overlay") + ": " + (root.shell ? root.shell.perfLevelName() : qsTr("Off")),
+              action: () => root.shell.cyclePerfOverlay() },
+            { text: root.shell && root.shell.social.unread ? qsTr("Friends (%1 new)").arg(Format.number(root.shell.social.unread)) : qsTr("Friends"), action: () => root.shell.openSocial() },
+            root.shell && root.shell.achievementsLine() ? { text: qsTr("Achievements"), subtitle: root.shell.achievementsLine(), action: () => root.shell.openAchievements() } : null,
             root.frameGen ? { text: root.shell.frameGenText(root.frameGen),
                               subtitle: root.shell.frameGenHint(root.frameGen), action: () => root.nextMultiplier() } : null,
-            { text: "Controls", action: () => root.shell.openGameControls() },
-            { text: "Quit game", danger: true, action: () => root.shell.quitGame() },
+            { text: qsTr("Controls"), action: () => root.shell.openGameControls() },
+            { text: qsTr("Quit game"), danger: true, action: () => root.shell.quitGame() },
         ].filter(x => x) },
-        { name: "Power", title: "Power", items: [
-            root.shell && root.shell.canSuspend ? { text: "Sleep", action: () => root.power("system.sleep") } : null,
-            { text: "Restart", action: () => root.power("system.restart") },
-            { text: "Turn off", action: () => root.power("system.powerOff") },
+        { name: qsTr("Power"), title: qsTr("Power"), items: [
+            root.shell && root.shell.canSuspend ? { text: qsTr("Sleep"), action: () => root.power("system.sleep") } : null,
+            { text: qsTr("Restart"), action: () => root.power("system.restart") },
+            { text: qsTr("Turn off"), action: () => root.power("system.powerOff") },
         ].filter(x => x) },
     ]
 
@@ -154,6 +154,7 @@ FocusScope {
             maximumLineCount: 2
             elide: Text.ElideRight
             text: root.blades[root.current].title
+            textFormat: Text.PlainText
             color: "white"
             font.family: Theme.displayFont
             font.pixelSize: 40
@@ -174,15 +175,14 @@ FocusScope {
 
         Item {   // the band at the foot
             anchors.bottom: parent.bottom
-            width: parent.width; height: 190
+            width: parent.width; height: 140
             clip: true
             id: foot
             BladeBand { anchors.fill: parent; footer: true; bulge: root.bulge; bladeHeight: root.height
                         bladeY: root.height - foot.height; lineInset: root.strip * 0.5 - 10 }
             // The buttons step in with the edge, each beside the curve at its height.
             Repeater {
-                model: [{ button: "b", text: qsTr("Back to game") }, { button: "a", text: qsTr("Select") },
-                        { button: "guide", text: qsTr("Hold: Power") }]
+                model: [{ button: "b", text: qsTr("Back to game") }, { button: "a", text: qsTr("Select") }]
                 ButtonHint {
                     required property var modelData
                     required property int index
@@ -196,8 +196,9 @@ FocusScope {
             Column {
                 anchors { left: parent.left; leftMargin: 92; top: parent.top; topMargin: 24 }
                 spacing: 12
-                ButtonHint { button: "lb"; text: "Guide" }
-                ButtonHint { button: "rb"; text: "Power" }
+                // The one that turns to the other blade from here.
+                ButtonHint { visible: root.current === 1; button: "lb"; text: qsTr("Game") }
+                ButtonHint { visible: root.current === 0; button: "rb"; text: qsTr("Power") }
             }
         }
 
@@ -213,7 +214,7 @@ FocusScope {
                 opacity: visible ? reveal.value : 0
                 x: 72; y: 152
                 width: face.width - 120
-                height: face.height - y - 200
+                height: face.height - y - 150
                 // Every line fits between the bands, never scrolled or cut
                 // (FB-01: an emulated game with achievements and frame
                 // generation has nine, and "Quit game" fell under the foot).

@@ -13,7 +13,8 @@ remote-off), which also limits SSH to keys and the home network.
 
 "Save logs" writes one archive to Games/logs (the companion's Logs area):
 this boot's and the previous boot's journals, the console's own logs and the
-crash list, for a bug report when SSH is not wanted.
+crash list, for a bug report when SSH is not wanted. Codes, tokens, e-mail
+addresses and account names are taken out (redact.py).
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from typing import TYPE_CHECKING
 
 from . import procutil
 from .companion import _lan_address
+from .redact import redact
 from .rpc import RpcError
 
 if TYPE_CHECKING:
@@ -81,6 +83,10 @@ class RemoteAccessDisabled(RpcError):
     """SSH is unavailable, so no key may be requested or approved."""
 
 
+class KeysUnreadable(RpcError):
+    """The keys file is there but cannot be read: never the same as no keys."""
+
+
 class RemoteAccess:
     def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
@@ -101,15 +107,19 @@ class RemoteAccess:
     # ---- keys -----------------------------------------------------------------
     def _lines(self) -> list[str]:
         try:
-            return self._keys_file.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
+            # surrogateescape: what is not UTF-8 is written back as it was.
+            return self._keys_file.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+        except FileNotFoundError:
             return []
+        except OSError as err:
+            raise KeysUnreadable(f"The console's SSH keys could not be read: {err.strerror or err}.") from err
 
     def _write(self, lines: list[str]) -> None:
         ssh = self._keys_file.parent
         ssh.mkdir(mode=0o700, exist_ok=True)
         ssh.chmod(0o700)
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=ssh, delete=False) as stream:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", errors="surrogateescape", dir=ssh,
+                                         delete=False) as stream:
             tmp = Path(stream.name)
             try:
                 stream.write("".join(line + "\n" for line in lines))
@@ -131,8 +141,24 @@ class RemoteAccess:
                 fp = fingerprint(parts[idx + 1])
             except ValueError:
                 continue
-            out.append({"id": fp, "type": parts[idx], "name": " ".join(parts[idx + 2:]) or "Unnamed key"})
+            out.append({"id": fp, "type": parts[idx], 
+                        "name": " ".join(parts[idx + 2:]).encode("utf-8", "replace").decode() or "Unnamed key"})
         return out
+
+    # Which paired device sent each key, so that removing the device can offer
+    # to remove them too. Keys approved before 24 Dec 2026 have no device.
+    def _key_devices(self) -> dict[str, str]:
+        return dict(self.ctx.db.setting("remote.keyDevices", {}) or {})
+
+    def _remember_keys(self, devices: dict[str, str]) -> None:
+        """For the keys the console still has: one removed by hand is forgotten."""
+        have = {k["id"] for k in self.keys()}
+        self.ctx.db.set_setting("remote.keyDevices", {k: d for k, d in devices.items() if k in have})
+
+    def device_keys(self, device_id: str) -> list[dict]:
+        """The SSH keys a paired device sent that still open this console."""
+        devices = self._key_devices()
+        return [k for k in self.keys() if devices.get(k["id"]) == device_id]
 
     @staticmethod
     def _public(request: dict) -> dict:
@@ -208,6 +234,7 @@ class RemoteAccess:
                 if len(keys) >= MAX_KEYS:
                     raise RpcError("The console already has the most keys it keeps: remove one first.")
                 self._write(self._lines() + [f"{request['type']} {request['blob']} {request['name']}"])
+                self._remember_keys({**self._key_devices(), request["fingerprint"]: request["deviceId"]})
                 log.info("remote access: SSH key %s approved", request["fingerprint"])
                 self.ctx.rpc.notify("remote.keyAdded", {"name": request["name"]})
             self._finish(request_id, "approved")
@@ -233,19 +260,24 @@ class RemoteAccess:
                 self._finish(request_id, "rejected")
         self.ctx.rpc.notify("remote.changed", self.status_now(self._enabled))
 
-    async def rpc_remove_key(self, key_id: str) -> dict:
+    def remove_keys(self, key_ids: set[str]) -> None:
         kept = []
         for line in self._lines():
             parts = line.split()
             idx = next((i for i, p in enumerate(parts) if p in KEY_TYPES), -1)
             try:
-                if idx >= 0 and idx + 1 < len(parts) and fingerprint(parts[idx + 1]) == key_id:
+                if idx >= 0 and idx + 1 < len(parts) and fingerprint(parts[idx + 1]) in key_ids:
                     continue
             except ValueError:
                 pass
             kept.append(line)
         self._write(kept)
-        log.info("remote access: SSH key %s removed", key_id)
+        self._remember_keys(self._key_devices())
+        for key_id in key_ids:
+            log.info("remote access: SSH key %s removed", key_id)
+
+    async def rpc_remove_key(self, key_id: str) -> dict:
+        self.remove_keys({key_id})
         return self._publish(await self._check_enabled())
 
     # ---- on / off -------------------------------------------------------------
@@ -264,7 +296,11 @@ class RemoteAccess:
         self._expire_pending()
         address = _lan_address()
         user = self.ctx.paths.home.name or "mudos"
-        return {"enabled": enabled, "keys": self.keys(), "address": address, "user": user,
+        try:
+            keys, trouble = self.keys(), ""
+        except KeysUnreadable as err:       # the page still opens, and says so
+            keys, trouble = [], str(err)
+        return {"enabled": enabled, "keys": keys, "keysError": trouble, "address": address, "user": user,
                 "command": f"ssh {user}@{address}" if address else "",
                 "logs": self._bundles(), "pending": [self._public(r) for r in self._pending.values()]}
 
@@ -314,7 +350,8 @@ class RemoteAccess:
             ]
             outputs = await asyncio.gather(*(_capture(argv) for _, argv in parts))
             path = self.logs_dir / name
-            await asyncio.to_thread(_write_bundle, path, list(zip((n for n, _ in parts), outputs)))
+            names = await self._account_names()
+            await asyncio.to_thread(_write_bundle, path, list(zip((n for n, _ in parts), outputs)), names)
             for old in sorted(self.logs_dir.glob("mudos-logs-*.tar.gz"), reverse=True)[KEEP_LOG_BUNDLES:]:
                 old.unlink(missing_ok=True)
             log.info("logs saved to %s", path)
@@ -323,6 +360,55 @@ class RemoteAccess:
             return {**status, "saved": name}
         finally:
             self._exporting = False
+
+
+    async def _account_names(self) -> set[str]:
+        """The player's names in the stores, for the bundle to leave out."""
+        library = getattr(self.ctx, "library", None)
+        providers = [p for p in getattr(library, "providers", {}).values() if p.needs_account]
+
+        async def name(provider) -> str:
+            account = await asyncio.wait_for(provider.account(), 5)
+            return str((account or {}).get("name") or "")
+        found = await asyncio.gather(*(name(p) for p in providers), return_exceptions=True)
+        # A store with no name for the account answers with its own.
+        own = {p.name.casefold() for p in providers} | {self.ctx.paths.home.name.casefold()}
+        return {n for n in found if isinstance(n, str) and len(n) > 2
+                and n.casefold() not in own and not n.endswith(" Account")}
+
+
+# Who signed in, in a tool's own words. Works with no store in reach too.
+_SIGNED_IN_AS = re.compile(
+    r"(?i)(\b(?:logged|logging|signed|signing|log|sign)[ -]?(?:in|on) (?:as|for)(?: user| account)?:?\s+|\bsign-in approved for\s+)"
+    r"(\"[^\"]*\"|'[^']*'|[^,;()\r\n]+?)(?=\s+(?:with|on|at|from|via|to|in|using)\b|[,;()\r\n]|\.?\s*$)")
+_NAME_FIELD = re.compile(
+    r"(?i)(\b(?:account[ _-]?name|user[ _-]?name|persona[ _-]?name|display[ _-]?name|name_?on_?platform|gamer[ _-]?tag)"
+    r"[\"']?\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;}\"']+)")
+# Where a known name is looked for: a name can be a common word ("kernel").
+_SIGN_IN_TALK = re.compile(r"(?i)\b(?:log(?:ged|ging)?[ -]?(?:in|on)|sign(?:ed|ing)?[ -]?(?:in|on)|accounts?|users?|personas?|profiles?|friends?)\b")
+_MAY_NAME = ("log", "sign", "account", "user", "persona", "profile", "friend", "name", "gamer")
+_JOURNAL_HEAD = re.compile(r"\w{3} \d\d [\d:.]+ \S+ [^\s:]+: ")      # date, host and program: not the message
+
+
+def _redact_file(data: bytes, names: set[str]) -> bytes:
+    """A journal as it may leave the console: no sign-ins, no account names.
+    Line by line, so a long one never holds the console up."""
+    known = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, sorted(names, key=len, reverse=True))) + r")(?!\w)") \
+        if names else None
+    out = []
+    for line in data.decode("utf-8", errors="replace").splitlines(keepends=True):
+        line = redact(line)
+        low = line.lower()
+        if not any(word in low for word in _MAY_NAME):
+            out.append(line)
+            continue
+        head = _JOURNAL_HEAD.match(line)
+        start = head.end() if head else 0
+        text = _NAME_FIELD.sub(r"\1<account>", _SIGNED_IN_AS.sub(r"\1<account>", line[start:]))
+        if known and _SIGN_IN_TALK.search(text):
+            text = known.sub("<account>", text)
+        out.append(line[:start] + text)
+    return "".join(out).encode()
 
 
 async def _capture(argv: list[str]) -> bytes:
@@ -338,12 +424,13 @@ async def _capture(argv: list[str]) -> bytes:
         return f"{' '.join(argv)}: timed out\n".encode()
 
 
-def _write_bundle(path: Path, files: list[tuple[str, bytes]]) -> None:
+def _write_bundle(path: Path, files: list[tuple[str, bytes]], names: set[str] = frozenset()) -> None:
     tmp = path.with_name("." + path.name)
     stamp = time.time()
     with tarfile.open(tmp, "w:gz") as tar:
         folder = path.name.removesuffix(".tar.gz")
         for name, data in files:
+            data = _redact_file(data, names)
             info = tarfile.TarInfo(f"{folder}/{name}")
             info.size, info.mtime, info.mode = len(data), stamp, 0o644
             tar.addfile(info, io.BytesIO(data))

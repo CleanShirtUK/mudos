@@ -10,6 +10,7 @@ all providers (Steam, Epic, GOG, Xodus, Flatpak, Emulators, Ports, PS5).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -26,6 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .rpc import RpcError
+from .seed_accounts import write_private
 
 if TYPE_CHECKING:
     from .context import Context
@@ -252,7 +254,7 @@ class RunnerManager:
         try:
             tokens = shlex.split(raw_args)
         except ValueError as err:
-            log.warning("ignoring malformed launchArgs for %s (%s): %s", game["id"], raw_args, err)
+            log.warning("ignoring the launch arguments of %s: %s", game["id"], err)
             return
         if not tokens:
             return
@@ -309,11 +311,10 @@ class RunnerManager:
     def _write_aurelia_arg_script(self, game_id: str, args: list[str]) -> Path:
         safe = re.sub(r"[^A-Za-z0-9_.-]", "_", game_id)
         scripts_dir = self.ctx.paths.runtime / "mudos" / "launch-scripts"
-        scripts_dir.mkdir(parents=True, exist_ok=True)
         path = scripts_dir / f"{safe}.sh"
         quoted = " ".join(shlex.quote(a) for a in args)
-        path.write_text(f"#!/bin/sh\nexec \"$@\" {quoted}\n")
-        path.chmod(0o755)
+        # The player's arguments can hold a password: for the console's user only.
+        write_private(path, f"#!/bin/sh\nexec \"$@\" {quoted}\n".encode(), 0o700)
         return path
 
     # ---- GitHub release catalogue & downloader -----------------------------
@@ -363,7 +364,7 @@ class RunnerManager:
                 tar_stem = re.sub(r"\.tar\.(gz|xz|zst)$", "", tar_name)
                 shas = [a for a in assets if str(a.get("name") or "").endswith((".sha512sum", ".sha256sum", ".sha256"))]
                 sha_asset = next(
-                    (a for a in shas if str(a.get("name") or "").startswith(tar_stem)),
+                    (a for a in shas if str(a.get("name") or "").startswith((tar_stem + ".", tar_name + "."))),
                     next((a for a in shas if "aarch64" not in str(a.get("name") or "").lower() and "arm64" not in str(a.get("name") or "").lower()), None),
                 )
                 out.append({
@@ -417,6 +418,17 @@ class RunnerManager:
         self.ctx.rpc.notify("runners.changed", out)
         return out
 
+    def _download_folder(self) -> Path:
+        """A folder of its own for one download: the same Proton can be asked
+        for twice at once, and what was checked must be what is unpacked."""
+        root = self.ctx.paths.data / "tmp-runners"
+        root.mkdir(parents=True, exist_ok=True)
+        for left in root.iterdir():         # by a power cut, a day ago or more
+            with contextlib.suppress(OSError):
+                if time.time() - left.stat().st_mtime > 86400:
+                    shutil.rmtree(left) if left.is_dir() else left.unlink()
+        return Path(tempfile.mkdtemp(dir=root))
+
     async def ensure_family(self, family: str, job: "Job | None" = None) -> dict[str, Any] | None:
         """Return an installed runner for ``family``, downloading the latest release if absent."""
         existing = next((r for r in self.discover() if r["source"] == family), None)
@@ -428,22 +440,21 @@ class RunnerManager:
         rel = releases[0]
         dest_root = self.user_compat_dir
         dest_root.mkdir(parents=True, exist_ok=True)
-        tmp_dir = self.ctx.paths.data / "tmp-runners"
-        tmp_dir.mkdir(parents=True, exist_ok=True)
-        archive = tmp_dir / rel["assetName"]
+        archive = self._download_folder() / rel["assetName"]
         if job:
             job.update(stage=f"Downloading {rel['familyName']} ({rel['tag']})", progress=0.0, total=rel["size"], force=True)
         try:
+            if not rel["shaUrl"]:
+                raise _unchecked(rel["assetName"], "no checksum is published for it")
             await asyncio.to_thread(_download_file, rel["url"], archive, job)
-            if rel["shaUrl"]:
-                if job:
-                    job.update(stage=f"Verifying {rel['familyName']}", progress=-1, force=True)
-                await asyncio.to_thread(_verify_checksum, archive, rel["shaUrl"])
+            if job:
+                job.update(stage=f"Verifying {rel['familyName']}", progress=-1, force=True)
+            await asyncio.to_thread(_verify_checksum, archive, rel["shaUrl"])
             if job:
                 job.update(stage=f"Extracting {rel['familyName']}", progress=-1, force=True)
             await asyncio.to_thread(_extract_archive, archive, dest_root)
         finally:
-            archive.unlink(missing_ok=True)
+            shutil.rmtree(archive.parent, ignore_errors=True)
         self.ctx.rpc.notify("runners.changed", self.rpc_list())
         return next((r for r in self.discover() if r["source"] == family), None)
 
@@ -466,19 +477,18 @@ class RunnerManager:
                 return
             dest_root = self.user_compat_dir
             dest_root.mkdir(parents=True, exist_ok=True)
-            tmp_dir = self.ctx.paths.data / "tmp-runners"
-            tmp_dir.mkdir(parents=True, exist_ok=True)
-            archive = tmp_dir / rel["assetName"]
+            archive = self._download_folder() / rel["assetName"]
             job.update(stage=f"Downloading {rel['tag']}", progress=0.0, total=rel["size"], force=True)
             try:
+                if not rel["shaUrl"]:
+                    raise _unchecked(rel["assetName"], "no checksum is published for it")
                 await asyncio.to_thread(_download_file, rel["url"], archive, job)
-                if rel["shaUrl"]:
-                    job.update(stage="Verifying checksum", progress=-1, force=True)
-                    await asyncio.to_thread(_verify_checksum, archive, rel["shaUrl"])
+                job.update(stage="Verifying checksum", progress=-1, force=True)
+                await asyncio.to_thread(_verify_checksum, archive, rel["shaUrl"])
                 job.update(stage="Extracting Proton", progress=-1, force=True)
                 await asyncio.to_thread(_extract_archive, archive, dest_root)
             finally:
-                archive.unlink(missing_ok=True)
+                shutil.rmtree(archive.parent, ignore_errors=True)
             self.ctx.rpc.notify("runners.changed", self.rpc_list())
 
         return self.ctx.jobs.submit(f"runner:{family}:{rel['tag']}", rel["tag"], "runner", work).public()
@@ -542,21 +552,33 @@ def _download_file(url: str, dest: Path, job: "Job") -> None:
                 job.update(downloaded=done, total=total, progress=done / total if total else -1)
 
 
+def _unchecked(name: str, why: str) -> RpcError:
+    return RpcError(f"{name} could not be checked, so it was not installed: {why}. Try another version.")
+
+
+def _expected_digest(text: str, name: str) -> str:
+    """The digest a checksum file gives for ``name``: its own line, or a file
+    that is one bare digest. "" when there is none."""
+    rows = [line.split() for line in text.splitlines() if line.strip()]
+    for parts in rows:
+        # "digest  name", or "digest *name" for a file read as binary.
+        if len(parts) == 2 and parts[1].removeprefix("*").rsplit("/", 1)[-1] == name:
+            return parts[0].lower()
+    return rows[0][0].lower() if len(rows) == 1 and len(rows[0]) == 1 else ""
+
+
 def _verify_checksum(archive: Path, sha_url: str) -> None:
+    """Every source Mudos offers publishes a SHA-512 beside each download
+    (checked 24 Dec 2026), so one that is missing or unknown stops here."""
     req = urllib.request.Request(sha_url, headers={"User-Agent": "mudos"})
     with urllib.request.urlopen(req, timeout=20) as resp:
-        text = resp.read().decode(errors="replace")
-    expected = ""
-    for line in text.splitlines():
-        parts = line.strip().split()
-        if parts and (len(parts) == 1 or archive.name in line):
-            expected = parts[0].lower()
-            break
+        text = resp.read(1 << 20).decode(errors="replace")
+    expected = _expected_digest(text, archive.name)
     if not expected:
-        return
-    algo = "sha512" if len(expected) == 128 else "sha256" if len(expected) == 64 else ""
-    if not algo:
-        return
+        raise _unchecked(archive.name, "its checksum file does not name it")
+    algo = {128: "sha512", 64: "sha256"}.get(len(expected), "")
+    if not algo or not re.fullmatch(r"[0-9a-f]+", expected):
+        raise _unchecked(archive.name, "its checksum is of a kind Mudos does not know")
     h = hashlib.new(algo)
     with open(archive, "rb") as f:
         while chunk := f.read(1 << 20):
@@ -594,6 +616,10 @@ def _extract_archive(archive: Path, dest_root: Path) -> None:
             if target.exists():
                 log.info("skipping extraction for already-installed runner directory: %s", target.name)
                 continue
-            entry.replace(target)
+            try:
+                entry.replace(target)
+            except OSError:
+                if not target.is_dir():
+                    raise       # else another install put it there just now
     finally:
         shutil.rmtree(staging, ignore_errors=True)

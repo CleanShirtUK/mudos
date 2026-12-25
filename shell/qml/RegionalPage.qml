@@ -11,7 +11,38 @@ SubPage {
     readonly property date example: new Date(2026, 10, 23, 21, 5)
     readonly property var preview: Qt.locale(list.selected && list.selected.localeId !== undefined
                                              ? list.selected.localeId : Regional.format)
-    hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
+    // The formats go by language, hundreds of them, A to Z: LT and RT go to
+    // the letter before or after.
+    readonly property bool byLetter: view === "formats" && !group
+    hints: [{ button: "a", text: qsTr("Select") }]
+        .concat(byLetter ? [{ button: "lt", text: qsTr("Previous letter") }, { button: "rt", text: qsTr("Next letter") }] : [])
+        .concat([{ button: "b", text: qsTr("Back") }])
+    Keys.onPressed: (event) => {
+        if (!page.byLetter || (event.key !== Buttons.lt && event.key !== Buttons.rt)) return
+        list.currentIndex = page.letterFrom(list.currentIndex, event.key === Buttons.rt)
+        event.accepted = true
+    }
+    // From row `at` to the first row of the next letter, or of this one, or of
+    // the one before. Only the A to Z rows have a letter.
+    function letterFrom(at, forward) {
+        const rows = list.items, first = rows.findIndex(r => r.letter)
+        if (first < 0) return at
+        if (forward) {
+            if (at < first) return first
+            for (let i = at + 1; i < rows.length; i++) if (rows[i].letter !== rows[at].letter) return i
+            return at
+        }
+        if (at <= first) return 0
+        let i = at - 1
+        while (i > first && rows[i - 1].letter === rows[i].letter) i--
+        return i
+    }
+    // Ahead of the A to Z: most people find theirs without scrolling.
+    readonly property var common: ["English", "French", "German", "Spanish", "Italian", "Portuguese", "Dutch", "Polish", "Japanese"]
+        .filter(name => Regional.groups.indexOf(name) >= 0)
+    function groupRow(name, letter) {
+        return { text: name, group: name, letter: letter, action: () => page.showView("formats", name) }
+    }
 
     function showView(next, nextGroup = "") {
         view = next
@@ -22,9 +53,10 @@ SubPage {
 
     onBack: function() {
         if (page.group) {
-            const index = Regional.groups.indexOf(page.group) + 1
+            const was = page.group
             page.showView("formats")
             Qt.callLater(() => {
+                const index = Math.max(0, list.items.findIndex(r => r.group === was))
                 list.currentIndex = index
                 list.positionViewAtIndex(index, ListView.Contain)
             })
@@ -51,8 +83,8 @@ SubPage {
     }
 
     aside: ({
-        title: qsTr("Format preview"),
-        about: qsTr("Choose how the console shows dates, times and numbers. Hardware temperatures are always shown in °C."),
+        title: qsTr("Example"),
+        about: qsTr("How the console writes dates, times and numbers."),
         facts: [
             { label: qsTr("Date"), value: Format.date(page.example, Locale.ShortFormat, page.preview) },
             { label: qsTr("Time"), value: Format.time(page.example, page.preview) },
@@ -82,10 +114,9 @@ SubPage {
             : page.view === "formats"
             ? [{ text: qsTr("System default"), localeId: Regional.systemFormat,
                  detail: Regional.formatId ? "" : qsTr("Selected"), action: () => page.useFormat("") }]
-                .concat(Regional.groups.map(label => ({
-                    text: label, action: () => page.showView("formats", label)
-                })))
-            : [{ text: qsTr("Regional formats"), detail: Regional.formatId ? Regional.formatLabel : qsTr("System default"),
+                .concat([{ heading: qsTr("Common") }], page.common.map(name => page.groupRow(name, "")),
+                        [{ heading: qsTr("All languages") }], Regional.groups.map(name => page.groupRow(name, name.charAt(0))))
+            : [{ text: qsTr("Dates and numbers"), detail: Regional.formatId ? Regional.formatLabel : qsTr("System default"),
                  action: () => page.showView("formats") }]
                 .concat(page.hasLanguages ? [{
                     text: qsTr("Language"),

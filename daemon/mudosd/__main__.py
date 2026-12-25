@@ -9,6 +9,7 @@ import signal
 import sys
 from pathlib import Path
 
+from . import redact
 from .companion import Companion
 from .compat import CompatibilityService
 from .context import Context
@@ -92,6 +93,12 @@ class Session:
                     "mode": self.ctx.mode, "profile": self.ctx.profile}
         if env:
             self.ctx.launcher.set_session_env(env)
+        if fresh and hasattr(self.ctx, "system"):
+            self.ctx.system.forget_auto_pair()      # the screens that asked went with the old shell
+        if getattr(getattr(self.ctx, "db", None), "unsaved", False) is True:
+            self.ctx.rpc.notify("notice", {"title": "Mudos can't save changes",
+                                           "text": "The console's storage is full, or can't be written to. "
+                                                   "Delete a game or some files, then restart the console."})
         current = self.ctx.launcher.current
         if fresh and current and current.get("frozen"):
             log.info("shell restarted with %s frozen: thawing it", current.get("gameId"))
@@ -202,6 +209,7 @@ async def main_async(args: argparse.Namespace) -> None:
     from .saves import CloudSaves
     ctx.saves = CloudSaves(ctx)
     ctx.rpc.register_object("saves", ctx.saves)
+    ctx.saves.put_back()
     companion = None
     streaming = None
     if mode == "console":
@@ -260,7 +268,7 @@ async def main_async(args: argparse.Namespace) -> None:
         asyncio.get_running_loop().create_task(store.warm())
     for game_id, paused in ctx.jobs.saved_installs():
         try:
-            job = ctx.library.queue_install(game_id)
+            job = ctx.library.queue_install(game_id, ctx.jobs.saved_storage.get(game_id, ""))
             if paused and isinstance(job, dict) and job.get("id"):
                 ctx.jobs.pause(job["id"])        # paused by the player: stays paused
                 log.info("kept the install of %s paused", game_id)
@@ -320,6 +328,8 @@ def main() -> None:
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(levelname)s %(name)s: %(message)s")
+    for handler in logging.getLogger().handlers:
+        handler.setFormatter(redact.Formatter("%(levelname)s %(name)s: %(message)s"))
     run_then_exit(main_async(args))
 
 

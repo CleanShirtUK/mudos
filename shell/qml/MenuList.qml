@@ -54,10 +54,12 @@ ListView {
     // where something beside the list (not under it) already backs it.
     property bool backed: true
     readonly property bool onPanel: {
+        if (!backed) return true   // it was told so: nothing to look up
         for (let p = parent; p; p = p.parent) {
             if (p.backsContent) return true
             const kids = p.parent ? p.parent.children : []
-            for (let i = 0; i < kids.length; i++) if (kids[i].backs === p) return true
+            // (Not its own panel: that asks this very question.)
+            for (let i = 0; i < kids.length; i++) if (kids[i] && kids[i] !== ownBacking && kids[i].backs === p) return true
         }
         return false
     }
@@ -77,6 +79,7 @@ ListView {
         return Qt.point(x, y)
     }
     Backing {
+        id: ownBacking
         parent: list.backingHost
         offset: list.backingOffset
         target: list
@@ -85,7 +88,7 @@ ListView {
         padding: 0   // the panel is the list's own box: the rows sit inset in it
         targetHeight: Math.min(list.height, list.contentHeight + list.topMargin + list.bottomMargin)
     }
-    readonly property bool ownPanel: backed && !onPanel && !onBlade && Theme.bareWallpaper
+    readonly property bool ownPanel: backed && items.length > 0 && !onPanel && !onBlade && Theme.bareWallpaper
     // Room inside its own panel, all round, so the rows (and the selection's
     // rim) sit well clear of the panel's edge.
     readonly property real inner: ownPanel ? 20 : 0
@@ -93,6 +96,8 @@ ListView {
     bottomMargin: inner
     leftMargin: inner
     rightMargin: inner
+    onInnerChanged: contentX = -inner
+    MoreBelow { view: list; drop: list.ownPanel ? 0 : 14; color: list.onBlade ? "#1a2024" : Theme.text }
     // Scrolled a whole row at a time, never leaving part of one in view (it
     // would be hidden: Ui.fits), with a row either side of the selection kept
     // in view where there is room. The list's own tracking is off.
@@ -129,14 +134,19 @@ ListView {
     // animated back to the selection, which looked like the menu jumping)
     // only when the number of rows changes.
     onItemsChanged: {
-        if (model === items.length) return
-        const keep = currentIndex
+        const at = keeper.follow(items, currentIndex)
+        following = true
+        if (model === items.length) { currentIndex = at; following = false; return }
         model = items.length
-        currentIndex = Math.max(0, Math.min(keep, items.length - 1))
+        currentIndex = at
+        following = false
         positionViewAtIndex(currentIndex, ListView.Contain)
         skipHeading(1)
     }
-    Component.onCompleted: { model = items.length; skipHeading(1) }
+    Component.onCompleted: { model = items.length; skipHeading(1); keeper.see(items[currentIndex]) }
+    RowKeeper { id: keeper }
+    property bool following: false          // the rows moved it, not the player
+    property alias settle: keeper.settle    // see RowKeeper
     // Never rest on a heading: go on the way the selection was moving (or
     // back, at either end).
     property int lastIndex: 0
@@ -151,6 +161,7 @@ ListView {
     onCurrentIndexChanged: {
         if (isHeading(currentIndex)) skipHeading(currentIndex >= lastIndex ? 1 : -1)
         lastIndex = currentIndex
+        if (!following) keeper.chose(items[currentIndex])
         Qt.callLater(reveal)
     }
     // Up/down step over headings; at either end the key goes on to the
@@ -194,7 +205,8 @@ ListView {
     Keys.onPressed: (event) => {
         if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
             const i = step(event.key === Qt.Key_Up ? -1 : 1)
-            if (i >= 0) { currentIndex = i; event.accepted = true }
+            if (i >= 0) { currentIndex = i; Sounds.play("move"); event.accepted = true }
+            else if (!event.isAutoRepeat) Qt.callLater(() => { if (list.activeFocus) Sounds.play("edge") })
             return
         }
         const item = selected
@@ -206,6 +218,7 @@ ListView {
         if (item && item.enabled !== false) {
             if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right) && item.adjust) {
                 item.adjust(event.key === Qt.Key_Left ? -1 : 1)
+                Sounds.play("slider")
                 event.accepted = true
                 return
             }
@@ -216,7 +229,8 @@ ListView {
             }
         }
         if (Buttons.is(event, Buttons.a)) {
-            if (item && item.enabled !== false && item.action) {
+            if (keeper.tooSoon()) event.accepted = true
+            else if (item && item.enabled !== false && item.action) {
                 Sounds.play("confirm")
                 item.action()
                 event.accepted = true
@@ -251,7 +265,7 @@ ListView {
             visible: row.heading
             anchors { left: parent.left; leftMargin: 28 + row.shift; bottom: parent.bottom; bottomMargin: 8 }
             text: row.modelData.heading || ""
-            color: list.onBlade ? "#444b51" : Theme.accent
+            color: list.onBlade ? "#444b51" : Theme.accentText
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
             font.weight: Font.DemiBold
@@ -282,6 +296,18 @@ ListView {
             color: "#40000000"
         }
 
+        Rectangle {   // how far a slider is ({level: 0 to 1}), along the foot of its row
+            visible: row.modelData.level !== undefined && !row.heading
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 28 + row.shift; rightMargin: 28; bottomMargin: 8 }
+            height: 6; radius: 3
+            color: list.onBlade ? "#38000000" : Theme.fade(Theme.text, 0.16)
+            Rectangle {
+                width: parent.width * Math.max(0, Math.min(1, row.modelData.level || 0))
+                height: parent.height; radius: 3
+                color: list.onBlade ? "#3f7f16" : Theme.accent
+                Behavior on width { NumberAnimation { duration: Theme.fast } }
+            }
+        }
         Column {
             visible: !row.heading
             anchors { left: parent.left; leftMargin: 28 + row.shift
@@ -289,6 +315,7 @@ ListView {
             Text {
                 width: parent.width
                 text: row.modelData.busy || row.modelData.text || ""
+                textFormat: Text.PlainText
                 color: list.onBlade ? (row.modelData.danger ? "#86291e" : "#1a2024")
                                     : row.current ? Theme.selectedText : row.modelData.danger ? Theme.bad : Theme.text
                 style: row.current && !list.onBlade ? Text.Raised : Text.Normal
@@ -297,13 +324,14 @@ ListView {
                 font.pixelSize: Theme.textBody
                 font.weight: row.current ? Font.DemiBold : Font.Normal
                 fontSizeMode: Text.HorizontalFit
-                minimumPixelSize: Math.round(Theme.textSmall * 0.8)
+                minimumPixelSize: Theme.textSmall   // smaller is not readable: then it ends in "…"
                 elide: Text.ElideRight
             }
             Text {
                 width: parent.width
                 visible: !!row.modelData.subtitle
                 text: row.modelData.subtitle || ""
+                textFormat: Text.PlainText
                 color: list.onBlade ? "#444b51" : row.current ? Theme.selectedTextDim : Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
@@ -332,6 +360,7 @@ ListView {
             width: Math.min(implicitWidth, parent.width * 0.45)
             visible: !row.heading && !row.modelData.pending && !row.modelData.busy
             text: row.modelData.detail || ""
+            textFormat: Text.PlainText
             color: list.onBlade ? "#444b51" : row.current ? Theme.selectedTextDim : Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall

@@ -37,19 +37,25 @@ SubPage {
         target: Backend
         function onNotification(method, params) {
             if (method === "companion.paired") {
-                page.shell.toast(qsTr("%1 paired. Open the page on it to send files.").arg(params.name), "good")
+                page.shell.toast(qsTr("%1 paired. Open the page on it to send files.").arg(params.name), "good", "", "paired")
                 page.load(true)       // the code was used: offer another
             } else if (method === "companion.changed") {
                 page.status = Object.assign({}, page.status, { devices: params.devices })
                 if (page.visible && params.pairPin === "") page.load(true)
+            } else if (method === "remote.changed") {
+                page.load(false)      // a device's SSH keys can have changed
             } else if (method === "companion.received") {
                 page.shell.toast(qsTr("Received %1").arg(params.name), "info")
             }
         }
     }
 
+    Backing { target: pairing; padding: pairing.inset }
     Row {
-        anchors { left: parent.left; right: parent.right; top: parent.top }
+        id: pairing
+        // The panel's edge in line with the title and the hints.
+        readonly property int inset: Theme.bareWallpaper ? 40 : 0
+        anchors { left: parent.left; right: parent.right; top: parent.top; margins: inset }
         spacing: 72
 
         Column {
@@ -88,7 +94,7 @@ SubPage {
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: page.status.pairPin || ""
-                        color: Theme.accent
+                        color: Theme.text
                         font.family: Theme.font
                         font.pixelSize: Theme.textLarge
                         font.weight: Font.Bold
@@ -114,9 +120,7 @@ SubPage {
             spacing: 28
             Text {
                 width: parent.width
-                text: qsTr("Scan the QR code with your phone, or open this address on a computer and enter the pairing code. "
-                      + "You can send games, ROMs and BIOS files, manage saves and screenshots, and enter metadata or SSH keys. "
-                      + "Paired devices stay authorised, so next time just open:")
+                text: qsTr("Scan the code with your phone. On a computer, open this address in a web browser and type the pairing code:")
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody
@@ -124,14 +128,25 @@ SubPage {
                 lineHeight: 1.2
             }
             Text {
+                width: parent.width
                 text: page.status.url || ""
-                color: Theme.accent
+                color: Theme.text
+                wrapMode: Text.WrapAnywhere
                 font.family: Theme.font
                 font.pixelSize: Theme.textLarge
                 font.weight: Font.DemiBold
             }
             Text {
-                text: "Paired devices"
+                width: parent.width
+                text: qsTr("There you can send games to the console, look after saves and screenshots, and type long passwords. The phone or computer must be on the same network.")
+                color: Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.textBody
+                wrapMode: Text.WordWrap
+                lineHeight: 1.2
+            }
+            Text {
+                text: qsTr("Paired devices")
                 color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
@@ -139,15 +154,30 @@ SubPage {
             }
             MenuList {
                 id: devices
+                backed: false
                 width: parent.width
                 focus: true
                 items: (page.status.devices || []).map(d => ({
                     text: d.name,
-                    subtitle: "Paired " + Format.ago(d.added) + (d.lastSeen ? ", last used " + Format.ago(d.lastSeen) : ""),
-                    detail: "Remove", busy: Busy.text("companion-device:" + d.id),
-                    action: () => confirm.ask("Remove " + d.name + "?",
-                                              "It will need to scan a new code to send files again.", "Remove",
-                                              () => Busy.run("companion-device:" + d.id, qsTr("Removing %1…").arg(d.name), "companion.removeDevice", { deviceId: d.id }))
+                    subtitle: d.lastSeen ? qsTr("Last used %1").arg(Format.ago(d.lastSeen)) : qsTr("Paired %1").arg(Format.ago(d.added)),
+                    detail: qsTr("Remove"), busy: Busy.text("companion-device:" + d.id),
+                    action: () => {
+                        if (d.sshKeysError) {      // which keys would stay is not known: the console refuses
+                            page.shell.toast(qsTr("%1 The device is still paired.").arg(d.sshKeysError), "bad")
+                            return
+                        }
+                        const keys = d.sshKeys || []
+                        const remove = withKeys => Busy.run("companion-device:" + d.id, qsTr("Removing %1…").arg(d.name),
+                                                            "companion.removeDevice", { deviceId: d.id, removeKeys: withKeys })
+                        const again = qsTr("It has to be paired again before it can send files.")
+                        if (!keys.length)
+                            confirm.ask(qsTr("Remove %1?").arg(d.name), again, qsTr("Remove"), () => remove(false))
+                        else
+                            confirm.ask(qsTr("Remove %1?").arg(d.name),
+                                        again + " " + qsTr("It can also control this console from a computer (remote access), with: %1.").arg(keys.map(k => k.name).join(", ")),
+                                        qsTr("Remove, and end remote access"), () => remove(true), true, "",
+                                        qsTr("Remove, keep remote access"), () => remove(false))
+                    }
                 }))
             }
         }

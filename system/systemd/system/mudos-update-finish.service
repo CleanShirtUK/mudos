@@ -6,7 +6,7 @@ Documentation=file:///usr/lib/mudos/mudos-update-finish
 ConditionPathExists=|/usr/lib/mudos/.update/pending
 ConditionPathExists=|/var/lib/pacman/db.lck
 ConditionPathExists=|!/opt/mudos
-Before=mudos-session.service inputplumber.service mudos-inputd.service mudos-virtual-display.service mudos-seed-apply.service
+Before=mudos-session.service mudos-reset-resume.service inputplumber.service mudos-inputd.service mudos-virtual-display.service mudos-seed-apply.service
 
 [Service]
 Type=oneshot

@@ -4,7 +4,7 @@ import Mudos
 // Quick settings, from the Guide (in a game) or Guide at Home: a grid of
 // tiles two across — volume, brightness and power limit as sliders, then
 // Wi-Fi, Bluetooth, Downloads, Streaming, the performance overlay, fan,
-// refresh rate, gamepad mode, frame generation, sound output and battery.
+// refresh rate, controller type, frame generation, sound output and battery.
 FocusScope {
     id: root
     property var shell
@@ -180,6 +180,7 @@ FocusScope {
         if (Buttons.is(event, Buttons.b)) {
             if (view !== "main") {
                 view = "main"
+                Sounds.play("back")
                 Qt.callLater(root.focusMain)
             } else {
                 closed()
@@ -277,7 +278,7 @@ FocusScope {
             ? { label: "Refresh rate", kind: "tile", span: 1, icon: "display", on: true,
                 value: ((handheld.display && handheld.display.refreshHz) || 60) + " Hz",
                 hint: "Change", busy: Busy.text("refresh-rate"), action: () => root.cycleRefresh() } : null,
-        { label: "Gamepad mode", kind: "tile", span: 1, icon: "gamepad", on: true,
+        { label: qsTr("Controller type"), kind: "tile", span: 1, icon: "gamepad", on: true,
           value: root.shell ? root.shell.gamepadModeName() : "Gamepad",
           hint: "Change", action: () => { if (root.shell) root.shell.cycleGamepadMode() } },
         root.frameGen
@@ -292,12 +293,8 @@ FocusScope {
                 value: audio.defaultSink || "Default", hint: "Change", busy: Busy.text("sound-output"), action: () => root.cycleSink() } : null,
         (handheld.battery && handheld.battery.present)
             ? { label: "Battery", kind: "tile", span: 1, icon: "battery", on: handheld.battery.percent > 20,
-                value: handheld.battery.percent + "%",
-                extra: handheld.battery.minutesRemaining > 0
-                          // charging, the estimate is the time until full
-                          ? Math.floor(handheld.battery.minutesRemaining / 60) + "h " + (handheld.battery.minutesRemaining % 60) + "m"
-                            + (handheld.battery.charging ? " to full" : " left")
-                          : handheld.battery.status || "",
+                value: qsTr("%1%").arg(Format.number(handheld.battery.percent)),
+                extra: Format.batteryLine(handheld.battery),
                 enabled: false } : null,
     ].filter(x => x)
     // Where each tile sits: {row, col}, two columns; a slider fills its row.
@@ -345,7 +342,7 @@ FocusScope {
           action: () => Busy.run("bluetooth-scan", qsTr("Scanning…"), "system.bluetoothScan", { seconds: 6 }, r => { if (r) root.bt = r }) } : null,
     ].filter(x => x).concat(bt.powered ? (bt.devices || []).map(d => ({
         text: d.name || d.address,
-        subtitle: (d.connected ? "Connected, A disconnects" : d.paired ? "Paired, A connects" : "Discovered, A pairs")
+        subtitle: (d.connected ? qsTr("Connected") : d.paired ? qsTr("Not connected") : qsTr("New device"))
                   + (d.isController ? ", controller" : ""),
         busy: Busy.about("bluetooth-device") === d.address ? Busy.text("bluetooth-device") : "",
         enabled: !Busy.on("bluetooth-device") && !Busy.on("bluetooth"),
@@ -362,10 +359,10 @@ FocusScope {
     // At Home the full Downloads page is a press away; over a game only this
     // list (a game never shows the full Home).
     readonly property var downloadItems: (root.atHome && root.shell ? [{
-        text: "Open Downloads", subtitle: "Cancel, retry and finished downloads",
+        text: qsTr("Open Downloads"), subtitle: qsTr("Pause or cancel, and what has finished"),
         action: () => { root.closed(); root.shell.push(Qt.resolvedUrl("DownloadsPage.qml"), { shell: root.shell }) } }] : [])
         .concat(root.jobs.length ? root.jobs.map(j => ({ text: j.title, subtitle: root.jobLine(j) }))
-                                 : [{ text: "Nothing downloading", enabled: false }])
+                                 : [{ text: qsTr("Nothing downloading"), enabled: false }])
 
     Rectangle { anchors.fill: parent; color: Theme.scrim; visible: !root.liquid }
     // At Home it draws the sheet; in a game the Guide's sheet is under it.
@@ -434,18 +431,19 @@ FocusScope {
             Keys.onPressed: (event) => {
                 const t = mainList.tile
                 if (!t) return
-                if (event.key === Qt.Key_Up) event.accepted = move(-1, 0) || root.atHome
-                else if (event.key === Qt.Key_Down) event.accepted = move(1, 0) || root.atHome
+                if (event.key === Qt.Key_Up) { const ok = move(-1, 0); Sounds.play(ok ? "move" : "edge"); event.accepted = ok || root.atHome }
+                else if (event.key === Qt.Key_Down) { const ok = move(1, 0); Sounds.play(ok ? "move" : "edge"); event.accepted = ok || root.atHome }
                 else if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
                     const d = event.key === Qt.Key_Left ? -1 : 1
-                    if (t.kind === "slider" && t.step && t.enabled !== false) t.step(d)
-                    else if (!move(0, d) && t.step) t.step(d)
+                    if (t.kind === "slider" && t.step && t.enabled !== false) { t.step(d); Sounds.play("slider") }
+                    else if (move(0, d)) Sounds.play("move")
+                    else if (t.step) { t.step(d); Sounds.play("slider") }
                     event.accepted = true
                 } else if (Buttons.is(event, Buttons.a)) {
-                    if (t.action && t.enabled !== false) t.action()
+                    if (t.action && t.enabled !== false) { Sounds.play("confirm"); t.action() }
                     event.accepted = true
                 } else if (event.key === Buttons.x && t.toggle) {
-                    t.toggle(); event.accepted = true
+                    Sounds.play(t.on ? "toggle-off" : "toggle-on"); t.toggle(); event.accepted = true
                 }
             }
             Item {
@@ -567,6 +565,7 @@ FocusScope {
             }
         }
 
+        MoreBelow { view: mainList }
         MenuList {
             id: bladeList
             visible: root.blade && root.view === "main"
@@ -578,7 +577,8 @@ FocusScope {
                       topMargin: 158; bottomMargin: 118 }
             rowHeight: 70
             items: root.tiles.map(t => ({
-                tile: t, text: t.label, detail: Format.spaced(t.extraFirst ? [t.extra, t.value] : [t.value, t.extra]), enabled: t.enabled, busy: t.busy,
+                tile: t, text: t.label, detail: Format.spaced(t.extraFirst ? [t.extra, t.value] : [t.value, t.extra]), enabled: t.action || t.step ? t.enabled : undefined, busy: t.busy,   // the battery only tells: not greyed
+                level: t.kind === "slider" ? (t.percent || 0) / 100 : undefined,
                 action: t.action, adjust: t.kind === "slider" ? t.step : null, alternate: t.toggle
             }))
         }
@@ -606,8 +606,8 @@ FocusScope {
                    ? [{ button: "lr", text: "Adjust" }] : [])
                   .concat(root.activeTile && root.activeTile.action && root.activeTile.enabled !== false ? [{ button: "a", text: root.activeTile.hint || "Select" }] : [])
                   .concat(root.activeTile && root.activeTile.toggle ? [{ button: "x", text: root.activeTile.toggleHint }] : [])
-                  .concat([{ button: "b", text: root.atHome ? "Close" : "Back to Guide" }])
-                : [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+                  .concat([{ button: "b", text: root.atHome ? qsTr("Close") : qsTr("Back to Guide") }])
+                : [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
         }
     }
 
@@ -618,12 +618,12 @@ FocusScope {
         width: kb.width; height: 84
         radius: Theme.pill(height)
         color: "transparent"
-        PanelSurface { anchors.fill: parent; radius: parent.radius; z: -1 }
+        PanelSurface { anchors.fill: parent; radius: parent.radius; z: -1; solid: true }
         border.color: Theme.accent; border.width: 2
         Text {
             anchors { fill: parent; leftMargin: 28; rightMargin: 28 }
             verticalAlignment: Text.AlignVCenter
-            text: "Password for " + root.pendingSsid + ": " + "•".repeat(root.wifiPassword.length) + "▏"
+            text: qsTr("Password for %1").arg(root.pendingSsid) + ": " + (kb.revealed ? root.wifiPassword : "•".repeat(root.wifiPassword.length)) + "▏"
             color: Theme.text
             font.family: Theme.font; font.pixelSize: Theme.textBody
             elide: Text.ElideLeft
@@ -632,6 +632,7 @@ FocusScope {
     OnScreenKeyboard {
         id: kb
         visible: false
+        password: true
         z: 10
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 32 }
         onTyped: (t) => root.wifiPassword += t

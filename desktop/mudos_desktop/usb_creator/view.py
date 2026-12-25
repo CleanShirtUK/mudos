@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -36,6 +37,9 @@ THEMES = [
 ]
 
 
+ADDRESS_CLEANED = "The sign-in inside the server address was left out"
+
+
 def _find_iso_builder() -> Path | None:
     for p in (
         Path(__file__).resolve().parents[3] / "builds" / "build-iso.sh",
@@ -59,6 +63,9 @@ def _find_usb_writer() -> Path | None:
     return install_paths.usb_writer()
 
 
+MAX_ACCOUNTS_BYTES = 8 << 20       # as the writer, the installer and the console
+
+
 def write_private(path: Path, text: str) -> None:
     """The seed holds Wi-Fi and server passwords: created 0600, never
     readable by others for a moment as write_text then chmod left it
@@ -74,12 +81,46 @@ def write_private(path: Path, text: str) -> None:
             os.close(fd)
 
 
+def plain_address(address: str) -> str:
+    """A server's address without the name and password (user:pass@) or the
+    query (?token=) that some people keep in it. Up to the last "@", as a
+    password can have a "/" in it."""
+    found = re.match(r"(?s)(\s*(?:[A-Za-z][A-Za-z0-9+.-]*://)?)(.*)", address)
+    return found[1] + re.split(r"[?#]", found[2].rpartition("@")[2], maxsplit=1)[0]
+
+
+def without_address_sign_ins(plain: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """A readable seed with its servers' addresses cleaned, and whether there
+    was a sign-in in one."""
+    out, found = dict(plain), False
+    for section, field in (("romm", "url"), ("homesaves", "host")):
+        old = str((out.get(section) or {}).get(field) or "")
+        if old and (new := plain_address(old)) != old:
+            out[section], found = {**out[section], field: new}, True
+    return out, found
+
+
+def plain_export(payload: dict[str, Any], *, wifi_password: bool) -> tuple[dict[str, Any], bool]:
+    """The seed as "Save mudos-seed.json" writes it: a readable file, so no
+    keys, tokens or passwords and no SSH key made for it, as on a stick
+    without a PIN. The Wi-Fi password only when the player chose it. Also
+    whether a server's address had a sign-in in it, which is taken out."""
+    from mudosd.seed import strip_secrets
+    out = strip_secrets(payload)
+    if not wifi_password and (out.get("wifi") or {}).get("psk"):
+        # The name alone would only make the installer try and fail to join.
+        out["wifi"] = {"ssid": "", "psk": ""}
+    return without_address_sign_ins(out)
+
+
 def same_as(drive: UsbDrive | None, drives: list[UsbDrive]) -> int | None:
     """Where this same stick is in a newer list, if it still is."""
     if drive is None:
         return None
     return next((i for i, d in enumerate(drives)
-                 if (d.path, d.serial, d.size_bytes) == (drive.path, drive.serial, drive.size_bytes)), None)
+                 if (d.path, d.serial, d.size_bytes) == (drive.path, drive.serial, drive.size_bytes)
+                 # Without a serial number, a stick put in since is not known to be the same one.
+                 and (d.serial or d.diskseq == drive.diskseq)), None)
 
 
 class UsbCreatorView(Gtk.ScrolledWindow):
@@ -98,6 +139,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         self.local_iso: Path | None = None
         self.drives: list[UsbDrive] = []
         self._choose_again = False      # the chosen stick was unplugged
+        self._last_chosen: UsbDrive | None = None
         self._flashing = False
         self._flash_cancel: FlashCancellation | None = None
         self._close_after_flash = False
@@ -231,7 +273,8 @@ class UsbCreatorView(Gtk.ScrolledWindow):
 
         export_row = Adw.ActionRow(
             title="Export Seed File Only",
-            subtitle="Save mudos-seed.json to disk (for testing or manual copying onto a MUDOS-SEED USB partition)",
+            subtitle="Save mudos-seed.json to disk (for testing or manual copying onto a MUDOS-SEED USB partition). "
+                     "Anyone can read this file, so keys, tokens and sign-ins are left out",
         )
         exp_btn = Gtk.Button(label="Save mudos-seed.json…", valign=Gtk.Align.CENTER)
         exp_btn.connect("clicked", lambda *_: self._save_seed_only())
@@ -421,8 +464,9 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             return False    # a newer scan is on its way
         # A stick plugged in or out reloads the list: the choice stays on the
         # same stick, and never moves to another one by itself.
-        chosen = self._chosen_drive()
-        self._choose_again = bool(self.drives and drives) and same_as(chosen, drives) is None
+        # Nor when every stick was out for a moment.
+        self._last_chosen = chosen = self._chosen_drive() or self._last_chosen
+        self._choose_again = bool(drives and chosen) and same_as(chosen, drives) is None
         self.drives = drives
         self._fill_drive_combo()
         if (keep := same_as(chosen, drives)) is not None:
@@ -528,6 +572,22 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         return got["result"]
 
     def _save_seed_only(self) -> None:
+        if not self.e_wifi_psk.get_text():
+            self._choose_seed_file(False)
+            return
+        dlg = Adw.AlertDialog(
+            heading="Include the Wi-Fi password?",
+            body="Anyone who opens the file can read it. Without it, you choose your Wi-Fi during setup.")
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("include", "Include Password")
+        dlg.add_response("without", "Leave It Out")
+        dlg.set_default_response("without")
+        dlg.set_close_response("cancel")
+        dlg.connect("response", lambda _d, resp: resp in ("include", "without")
+                    and self._choose_seed_file(resp == "include"))
+        dlg.present(self.parent_win)
+
+    def _choose_seed_file(self, wifi_password: bool) -> None:
         dlg = Gtk.FileDialog(title="Save mudos-seed.json", initial_name="mudos-seed.json")
 
         def done(d, res) -> None:
@@ -538,21 +598,14 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             if not gf or not gf.get_path():
                 return
             dst = Path(gf.get_path())
-            payload = self.build_seed()
-            host = str((payload.get("homesaves") or {}).get("host") or "")
-
-            def write() -> None:
-                try:
-                    if key := self._console_key(host):
-                        payload["homesaves"]["consoleKey"] = key
-                    write_private(dst, json.dumps(payload, indent=2))
-                except Exception as err:  # noqa: BLE001 - told, not lost in the thread
-                    message = f"Could not save {dst.name}: {err}"
-                else:
-                    message = f"Saved seed config to {dst.name}"
-                GLib.idle_add(lambda: self.on_toast(message) and False)
-
-            threading.Thread(target=write, daemon=True).start()
+            try:
+                seed, cleaned = plain_export(self.build_seed(), wifi_password=wifi_password)
+                write_private(dst, json.dumps(seed, indent=2))
+            except Exception as err:  # noqa: BLE001 - told, not lost
+                self.on_toast(f"Could not save {dst.name}: {err}")
+            else:
+                self.on_toast(f"Saved {dst.name}. " + ADDRESS_CLEANED if cleaned
+                              else f"Saved {dst.name} without keys, tokens or sign-ins")
 
         dlg.save(self.parent_win, None, done)
 
@@ -808,6 +861,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             accounts_file = None
             seed_out = seed_payload
             success = stopped = accounts_missed = False
+            iso_sha = ""
             message = "USB creation failed."
             try:
                 cancel.check()
@@ -830,6 +884,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                         lambda f, msg: self._set_progress(f * 0.45, "Downloading Mudos OS ISO…", msg),
                         cancel.event,
                     )
+                    iso_sha = asset["sha256"]
 
                 cancel.check()
                 # Step 2: Write temporary restricted seed file, with a Home
@@ -849,6 +904,9 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                     from mudosd.seed import split_seed
                     plain, secret = split_seed(seed_payload)
                     bundle = self.accounts.build_bundle(secret, pin=accounts_pin, runtimes=accounts_runtimes)
+                    if bundle and len(bundle) > MAX_ACCOUNTS_BYTES:
+                        raise RuntimeError("Your sign-ins are too big for a Mudos stick. The drive was not touched. "
+                                           "Sign out of one account here and try again.")
                     if bundle:
                         seed_out = {**plain, "accountsOneTime": accounts_one_time}
                         fd, tmp_name = tempfile.mkstemp(prefix="mudos-accounts-", suffix=".enc")
@@ -861,7 +919,9 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                     # Nothing encrypted: keys, tokens, passwords and SSH keys
                     # stay on this PC; the console asks for them (P1-2).
                     from mudosd.seed import strip_secrets
-                    seed_out = strip_secrets(seed_payload)
+                    seed_out, cleaned = without_address_sign_ins(strip_secrets(seed_payload))
+                    if cleaned:
+                        GLib.idle_add(lambda: self.on_toast(ADDRESS_CLEANED) and False)
                 fd, tmp_name = tempfile.mkstemp(prefix="mudos-seed-", suffix=".json")
                 seed_file = Path(tmp_name)
                 os.fchmod(fd, 0o600)
@@ -878,8 +938,9 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                 pkexec = shutil.which("pkexec")
                 cmd = ([pkexec] if pkexec and os.geteuid() != 0 else []) + [
                     str(writer), "--iso", str(iso_path), "--device", drive.path, "--seed", str(seed_file),
-                    "--cancel-on-stdin", "--expect-size", str(drive.size_bytes), "--expect-serial", drive.serial,
-                ] + (["--accounts", str(accounts_file)] if accounts_file else [])
+                    "--cancel-on-stdin", "--expect-size", str(drive.size_bytes), "--expect-serial=" + drive.serial,
+                    "--expect-diskseq", drive.diskseq,
+                ] + (["--expect-sha256", iso_sha] if iso_sha else []) + (["--accounts", str(accounts_file)] if accounts_file else [])
                 cancel.check()
                 last_err = ""
                 done_detail = ""

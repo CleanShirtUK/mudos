@@ -18,12 +18,16 @@ FocusScope {
     visible: false
     z: 150
 
+    property var waiting: []         // every device asking now
+    property int opening: 0          // an answer to an earlier opening is not this one's
     function open(request) {
+        const mine = ++opening
         if (!visible) {
             Gamepad.closeKeyboards()   // the PIN needs the controller (P2-29)
             returnFocus = root.Window.activeFocusItem
         }
         root.request = request || null
+        waiting = request ? [request] : []
         digits = [0, 0, 0, 0]
         cursor = 0
         error = ""
@@ -31,16 +35,27 @@ FocusScope {
         visible = true
         if (isTop()) forceActiveFocus()
         Backend.call("streaming.status", {}, (r, e) => {
-            if (e) return
+            if (e || !r || mine !== root.opening) return
             root.status = r
-            if (!root.request && (r.pending || []).length) root.request = r.pending[0]
+            root.waitingAre(r.pending || [])
         })
+    }
+    // The device asked about stopped waiting: on to the next one, or back to
+    // waiting for one. Not while its PIN is being checked.
+    function waitingAre(list) {
+        waiting = Array.from(list)
+        if (busy || request && waiting.some(p => p.id === request.id)) return
+        request = waiting[0] || null
+        digits = [0, 0, 0, 0]
+        cursor = 0
+        error = ""
     }
     function takeFocus() { forceActiveFocus() }
     function isTop() { return !shell || !shell.isTopModal || shell.isTopModal(root) }
     Component.onCompleted: if (shell && shell.registerModal) shell.registerModal(root)
     function close(cancel) {
         if (cancel && request) Backend.call("streaming.cancelPairing", { pairingId: request.id })
+        opening++
         visible = false
         request = null
         if (shell && shell.focusTopModal && shell.focusTopModal(root)) return
@@ -51,15 +66,26 @@ FocusScope {
         const d = digits.slice()
         d[i] = (d[i] + delta + 10) % 10
         digits = d
+        Sounds.play("pin-digit")
         error = ""
     }
     function pair() {
         busy = true
-        Backend.call("streaming.pair", { pin: digits.join(""), pairingId: request.id }, (r, e) => {
-            busy = false
-            if (e) { error = e; return }
-            shell.toast((request.name || "Your device") + " is paired. Pick Console in Moonlight to play.", "good")
-            close(false)
+        const asked = request, mine = opening
+        Backend.call("streaming.pair", { pin: digits.join(""), pairingId: asked.id }, (r, e) => {
+            // B may have been pressed since, and another device be asking.
+            const open = mine === root.opening
+            if (open) busy = false
+            if (e) {
+                if (!open) return
+                error = e
+                Sounds.play("pin-wrong")
+                waitingAre(waiting)
+                if (!error) shell.toast(e, "bad")      // that device is not asking any more
+                return
+            }
+            shell.toast(qsTr("%1 is paired. Pick Console in Moonlight to play.").arg(asked.name || qsTr("Your device")), "good", "", "paired")
+            if (open) close(false)
         })
     }
     onActiveFocusChanged: if (visible && !activeFocus) Qt.callLater(() => { if (visible && isTop()) forceActiveFocus() })
@@ -67,12 +93,10 @@ FocusScope {
     Connections {
         target: Backend
         function onNotification(method, params) {
-            if (method === "streaming.pairingRequested" && root.visible && !root.request) root.request = params
-            else if (method === "streaming.changed" && root.visible && root.request && params.pending
-                     && !params.pending.some(p => p.id === root.request.id) && !root.busy) {
-                root.error = ""
-                root.request = null          // Moonlight gave up waiting: back to waiting for one
-            }
+            if (!root.visible) return
+            if (method === "streaming.pairingRequested")
+                root.waitingAre(root.waiting.filter(p => p.id !== params.id).concat([params]))
+            else if (method === "streaming.changed" && params.pending) root.waitingAre(params.pending)
         }
     }
 
@@ -106,7 +130,7 @@ FocusScope {
             spacing: 24
             Text {
                 width: parent.width
-                text: root.request ? "Pair " + (root.request.name || "this device") + "?" : "Pair a device"
+                text: root.request ? qsTr("Pair %1?").arg(root.request.name || qsTr("this device")) : qsTr("Pair a device")
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textLarge
@@ -121,10 +145,11 @@ FocusScope {
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody
                 text: root.request
-                    ? "Enter the PIN that Moonlight shows" + (root.request.address ? " on " + root.request.address : "") + "."
-                    : "Open Moonlight on your phone, tablet, TV or computer and pick "
-                      + (root.status.name || "this console") + (root.status.address ? " (" + root.status.address + ")" : "")
-                      + ". If it is not listed, add it by that address. Moonlight then shows a PIN."
+                    ? qsTr("Enter the PIN that Moonlight shows on that device.")
+                    : root.status.address
+                    ? qsTr("Open the Moonlight app on your phone, tablet, TV or computer and pick %1. If it is not listed, add %2 there. Moonlight then shows a PIN to enter here.")
+                      .arg(root.status.name || qsTr("this console")).arg(root.status.address)
+                    : qsTr("Open the Moonlight app on your phone, tablet, TV or computer and pick this console. Moonlight then shows a PIN to enter here.")
             }
             Row {
                 visible: !!root.request
@@ -181,8 +206,8 @@ FocusScope {
             HintBar {
                 anchors.right: parent.right
                 hints: root.request
-                    ? [{ button: "a", text: root.cursor < 3 ? "Next" : "Pair" }, { button: "b", text: "Cancel" }]
-                    : [{ button: "b", text: "Cancel" }]
+                    ? [{ button: "a", text: root.cursor < 3 ? qsTr("Next") : qsTr("Pair") }, { button: "b", text: qsTr("Cancel") }]
+                    : [{ button: "b", text: qsTr("Cancel") }]
             }
         }
     }

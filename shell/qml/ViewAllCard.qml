@@ -66,7 +66,7 @@ Item {
                     model: 4
                     Rectangle {
                         width: 22; height: 22; radius: 5
-                        color: card.selected ? Theme.accent : Theme.textDim
+                        color: card.selected ? Theme.accentText : Theme.textDim
                         opacity: card.selected ? 1.0 : 0.75
                     }
                 }
@@ -86,7 +86,7 @@ Item {
                 width: parent.width
                 visible: card.subtitle !== "" || card.count > 0
                 text: card.subtitle || (card.count + (card.count === 1 ? " game" : " games"))
-                color: card.selected ? Theme.accent : Theme.textDim
+                color: card.selected ? Theme.accentText : Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
                 font.weight: Font.DemiBold

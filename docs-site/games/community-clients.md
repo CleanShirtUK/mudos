@@ -10,7 +10,7 @@ Community clients can open new ways to play an existing game, including fan-run 
 | [Northstar](https://github.com/R2Northstar/Northstar) for *Titanfall 2* | Community multiplayer servers, custom game modes and mods. Your EA account is still checked at startup. |
 
 1. Install the base game from Available (Northstar installs into the game's own folder). Open its details from Library.
-2. Select **Install ReSkate** or **Install Northstar** when offered. Follow progress in **Tools › Downloads**.
+2. Select **Install ReSkate** or **Install Northstar** when offered. Follow progress in **System › Files and downloads › Downloads**.
 3. Select **Play** when ready. An installed client can be selected using **Play with Northstar** or the equivalent client action. If you use ReSkate, its first launch signs into Steam and downloads its own supported game build (about 14 GB). Use the controller pointer for its launcher.
 4. For Northstar, choose **Play the original game** to return to the original campaign or multiplayer while leaving Northstar installed. You can switch it back later. ReSkate's original game cannot launch here due to anti-cheat.
 5. To uninstall the client, quit the game first. Choose **Remove Northstar** or **Remove ReSkate** on the details page and confirm. Northstar restores replaced game files while preserving mods you added. ReSkate's separate client folder is removed.

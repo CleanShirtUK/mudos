@@ -1,12 +1,17 @@
 """F23: mudos-reset, on a stand-in root."""
+import contextlib
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import disk_guard  # noqa: E402, F401 - on for the whole process
 
 SCRIPT = Path(__file__).resolve().parents[2] / "system/lib/mudos-reset"
 
@@ -43,16 +48,19 @@ class Reset(unittest.TestCase):
         return subprocess.run([sys.executable, str(SCRIPT), mode], env={**os.environ, "ROOT": str(self.root)},
                               capture_output=True, text=True, check=True)
 
-    def keys(self):
-        con = sqlite3.connect(self.home / ".local/share/mudos/library.db")
+    def keys(self, name="library.db"):
+        con = sqlite3.connect(self.home / ".local/share/mudos" / name)
         try:
             return sorted(r[0] for r in con.execute("SELECT key FROM settings"))
         finally:
             con.close()
 
     def test_settings_keeps_data_and_clears_preferences(self):
+        data = self.home / ".local/share/mudos"
+        shutil.copy(data / "library.db", data / "library.db.bak")
         self.run_reset("settings")
-        self.assertEqual(self.keys(), ["accounts", "library_built", "saves:steam:400"])
+        for name in ("library.db", "library.db.bak"):
+            self.assertEqual(self.keys(name), ["accounts", "library_built", "saves:steam:400"], name)
         self.assertFalse((self.home / ".config/mudos/mudos-shell.conf").exists())
         self.assertTrue((self.home / "Games/saves/x.sav").exists())
         self.assertTrue((self.root / "etc/NetworkManager/system-connections/Home.nmconnection").exists())
@@ -64,8 +72,77 @@ class Reset(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in db.parent.iterdir()), ["library.db.damaged"])
         self.assertFalse((self.home / ".config/mudos/mudos-shell.conf").exists())
 
+    def test_a_damaged_library_comes_back_from_its_copy_without_the_old_settings(self):
+        data = self.home / ".local/share/mudos"
+        shutil.copy(data / "library.db", data / "library.db.bak")
+        (data / "library.db").write_bytes(b"not a database" * 1000)
+        self.run_reset("settings")
+        self.assertEqual(sorted(p.name for p in data.iterdir()), ["library.db.bak", "library.db.damaged"])
+        self.assertEqual(self.keys("library.db.bak"), ["accounts", "library_built", "saves:steam:400"])
+        (data / "library.db.bak").write_bytes(b"not a database" * 1000)      # no use to anybody
+        self.run_reset("settings")
+        self.assertFalse((data / "library.db.bak").exists())
+
+    def test_every_damaged_database_is_kept_with_what_was_not_in_it_yet(self):
+        """A second reset replaced the first damaged copy, and the -wal, often
+        the only good part, was deleted."""
+        folder = self.home / ".local/share/mudos"
+        db = folder / "library.db"
+        for name in ("library.db.damaged", "library.db.damaged-2"):
+            con = sqlite3.connect(db)
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)")
+            con.execute("CREATE TABLE IF NOT EXISTS games (id TEXT)")
+            con.commit()
+            con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            con.execute("INSERT INTO games VALUES ('only in the wal')")
+            con.commit()
+            wal = (folder / "library.db-wal").read_bytes()
+            con.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+            con.close()
+            data = bytearray(db.read_bytes())
+            data[4096:] = b"\xff" * (len(data) - 4096)
+            db.write_bytes(data)
+            self.run_reset("settings")
+            self.assertFalse(db.exists())
+            self.assertEqual((folder / name).read_bytes(), data)
+            self.assertEqual((folder / f"{name}-wal").read_bytes(), wal)
+        self.assertTrue((folder / "library.db.damaged").exists())
+
+    def test_only_damage_sets_it_aside(self):
+        db = self.home / ".local/share/mudos/library.db"
+        con = sqlite3.connect(db)
+        con.execute("DROP TABLE settings")
+        con.commit()
+        con.close()
+        self.run_reset("settings")
+        self.assertTrue(db.exists())
+        from importlib.machinery import SourceFileLoader
+        reset = SourceFileLoader("mudos_reset_damage", str(SCRIPT)).load_module()
+        for code, damage in ((sqlite3.SQLITE_CORRUPT, True), (sqlite3.SQLITE_CORRUPT_INDEX, True),
+                             (sqlite3.SQLITE_NOTADB, True), (sqlite3.SQLITE_IOERR_READ, False),
+                             (sqlite3.SQLITE_BUSY, False), (sqlite3.SQLITE_CONSTRAINT, False), (None, False)):
+            err = sqlite3.DatabaseError("x")
+            err.sqlite_errorcode = code
+            self.assertEqual(reset.is_damage(err), damage, code)
+
+    def test_damage_outside_the_settings_is_found_too(self):
+        db = self.home / ".local/share/mudos/library.db"
+        con = sqlite3.connect(db)
+        con.execute("CREATE TABLE games (id TEXT)")
+        con.executemany("INSERT INTO games VALUES (?)", [("x" * 500,)] * 100)
+        con.commit()
+        page = con.execute("SELECT rootpage FROM sqlite_master WHERE name = 'games'").fetchone()[0]
+        size = con.execute("PRAGMA page_size").fetchone()[0]
+        con.close()
+        data = bytearray(db.read_bytes())
+        data[(page - 1) * size:page * size] = b"\xff" * size
+        db.write_bytes(data)
+        self.run_reset("settings")
+        self.assertEqual(sorted(p.name for p in db.parent.iterdir()), ["library.db.damaged"])
+
     def test_factory_leaves_a_fresh_console(self):
-        self.run_reset("factory")
+        self.run_reset("erase")
         self.assertEqual(sorted(p.name for p in self.home.iterdir()), [".bashrc"])
         self.assertEqual(list((self.root / "etc/NetworkManager/system-connections").iterdir()), [])
         adapter = self.root / "var/lib/bluetooth/AA:AA:AA:AA:AA:AA"
@@ -76,8 +153,218 @@ class Reset(unittest.TestCase):
         (self.root / "etc/mudos").mkdir()
         for name in ("seed.json", "accounts.enc", "profile"):
             (self.root / "etc/mudos" / name).write_text("x")
-        self.run_reset("factory")
+        self.run_reset("erase")
         self.assertEqual([p.name for p in (self.root / "etc/mudos").iterdir()], ["profile"])
+
+    def snapshot(self):
+        return {str(p.relative_to(self.root)): os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else None
+                for p in self.root.rglob("*")}
+
+    def test_what_promises_the_installer_never_erases(self):
+        """"Reinstall Mudos" asked once, said the installer would ask again,
+        and the home was erased where that installer is an old one."""
+        marks = self.root / "usr/lib/mudos"
+        marks.mkdir(parents=True)
+        for installed in (False, True):
+            for safe in (False, True):
+                for name, there in (("recovery-installed", installed), ("recovery-boot-safe", safe)):
+                    (marks / name).write_text("x\n") if there else (marks / name).unlink(missing_ok=True)
+                before = self.snapshot()
+                # "factory": an older shell, after that question or after the two for erasing.
+                for mode in ("reinstall", "factory"):
+                    r = subprocess.run([sys.executable, str(SCRIPT), mode], env={**os.environ, "ROOT": str(self.root)},
+                                       capture_output=True, text=True)
+                    starts = installed and safe and mode == "reinstall"
+                    self.assertEqual(r.returncode, 0 if starts else 3, (mode, installed, safe, r.stderr))
+                    self.assertEqual("would start the on-disk installer" in r.stdout, starts)
+                    self.assertEqual(self.snapshot(), before, (mode, installed, safe))
+
+    def test_erase_is_asked_for_by_name(self):
+        """Older installs too: the shell asked twice, for exactly this."""
+        (self.root / "usr/lib/mudos").mkdir(parents=True)
+        (self.root / "usr/lib/mudos/recovery-installed").write_text("x\n")
+        self.run_reset("erase")
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()), [".bashrc"])
+
+    def load(self):
+        import importlib.machinery
+        import importlib.util
+        from unittest.mock import patch
+        loader = importlib.machinery.SourceFileLoader("mudos_reset_cut", str(SCRIPT))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("mudos_reset_cut", loader))
+        with patch.dict(os.environ, {"ROOT": str(self.root)}):
+            loader.exec_module(mod)
+        return mod
+
+    def test_an_erase_cut_off_anywhere_is_finished_at_the_next_start(self):
+        """The power went partway: the console started with half a home, the
+        Wi-Fi password and the pairings still on it."""
+        import shutil
+        from unittest.mock import patch
+        mod = self.load()
+
+        class PowerCut(BaseException):
+            pass
+        whole = Path(self.tmp.name + "-whole")
+        shutil.copytree(self.root, whole, symlinks=True)
+        self.addCleanup(shutil.rmtree, whole)
+        mark = self.root / "var/lib/mudos/erase-started"
+        real = {(shutil, "rmtree"): shutil.rmtree, (shutil, "copytree"): shutil.copytree,
+                (Path, "unlink"): Path.unlink, (Path, "symlink_to"): Path.symlink_to}
+        cut = 0
+        while True:
+            real[shutil, "rmtree"](self.root)
+            real[shutil, "copytree"](whole, self.root, symlinks=True)
+            done = [0]
+
+            def step(fn):
+                def call(*a, **k):
+                    if done[0] == cut:
+                        raise PowerCut
+                    done[0] += 1
+                    return fn(*a, **k)
+                return call
+            with contextlib.ExitStack() as patches:
+                patches.enter_context(patch.object(mod.sys, "argv", ["mudos-reset", "erase"]))
+                patches.enter_context(patch.object(mod, "run", lambda *_a: None))
+                for (owner, name), fn in real.items():
+                    patches.enter_context(patch.object(owner, name, step(fn)))
+                try:
+                    mod.main()
+                    break
+                except PowerCut:
+                    pass
+            self.assertTrue(mark.exists(), cut)
+            self.run_reset("resume")
+            cut += 1
+            self.assertFalse(mark.exists())
+            self.assertEqual(sorted(p.name for p in self.home.iterdir()), [".bashrc"], cut)
+            self.assertEqual(list((self.root / "etc/NetworkManager/system-connections").iterdir()), [])
+            self.assertEqual(os.readlink(self.root / "etc/localtime"), "../usr/share/zoneinfo/UTC")
+        self.assertGreater(cut, 5)
+        self.assertFalse(mark.exists())
+
+    def pre_start(self):
+        """What root does before every start of the console, run on the stand-in root."""
+        unit = (SCRIPT.parents[1] / "systemd/system/mudos-session.service").read_text()
+        import re
+        import shlex
+        line, = re.findall(r"(?m)^ExecStartPre=\+(/bin/sh -c .*erase.*)$", unit)
+        self.assertLess(unit.index(line), unit.index("\nExecStart="))
+        return subprocess.run(shlex.split(line.replace("/var/lib/mudos", str(self.root / "var/lib/mudos"))), check=False).returncode
+
+    def test_what_was_made_since_is_never_erased_without_asking(self):
+        """Finishing the erase failed, the player got past recovery and
+        played; a later start finished it, with the new saves."""
+        from unittest.mock import patch
+        new = self.home / "Games/saves/new.sav"
+        started, ask = (self.root / "var/lib/mudos" / n for n in ("erase-started", "erase-unfinished"))
+        self.assertEqual(self.pre_start(), 0)       # no such folder yet
+        for way in ("failed", "never ran or was stopped"):
+            started.parent.mkdir(parents=True, exist_ok=True)
+            started.write_text("erase\n")
+            self.assertEqual(self.load().ASK, "var/lib/mudos/erase-unfinished")
+            if way == "failed":
+                mod = self.load()
+                with patch.object(mod.sys, "argv", ["mudos-reset", "resume"]), patch.object(mod, "run", lambda *_a: None), \
+                        patch.object(mod.shutil, "rmtree", lambda *_a, **_k: None):
+                    self.assertEqual(mod.main(), 1)
+            else:
+                self.assertEqual(self.pre_start(), 0)
+            self.assertEqual((started.exists(), ask.exists()), (False, True), way)
+            new.parent.mkdir(parents=True, exist_ok=True)
+            new.write_text("made after")
+            self.assertEqual(self.pre_start(), 0)
+            self.run_reset("resume")
+            self.assertTrue(new.exists(), way)
+            self.assertTrue(ask.exists(), way)
+            self.run_reset("erase")                 # asked again
+            self.assertFalse(new.exists())
+            self.assertFalse(ask.exists() or started.exists())
+        before = self.snapshot()
+        self.assertEqual(self.pre_start(), 0)       # an ordinary start
+        self.assertEqual(self.snapshot(), before)
+
+    def test_an_erase_that_cannot_finish_says_so_at_every_start(self):
+        from unittest.mock import patch
+        mod = self.load()
+        for mode, rc in (("erase", 0), ("resume", 1)):      # the first one restarts, the second stays
+            with patch.object(mod.sys, "argv", ["mudos-reset", mode]), patch.object(mod, "run", lambda *_a: None), \
+                    patch.object(mod.shutil, "rmtree", lambda *_a, **_k: None):
+                self.assertEqual(mod.main(), rc)
+            self.assertEqual([p.name for p in (self.root / "var/lib/mudos").iterdir()],
+                             ["erase-started" if mode == "erase" else "erase-unfinished"])
+        session = SCRIPT.with_name("mudos-session").read_text()
+        self.assertRegex(session, r"if \[ -e /var/lib/mudos/erase-unfinished \]; then\n(?:\s+#.*\n)+\s+MUDOS_RECOVERY=erase\n")
+        menu = (SCRIPT.parents[2] / "shell/qml/RecoveryMenu.qml").read_text()
+        self.assertIn("erase: qsTr(", menu)
+
+    def test_an_ordinary_start_erases_nothing(self):
+        before = self.snapshot()
+        self.run_reset("resume")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_the_session_waits_for_an_unfinished_erase(self):
+        units = SCRIPT.parents[1] / "systemd/system"
+        session = (units / "mudos-session.service").read_text()
+        self.assertRegex(session, r"(?m)^Wants=mudos-reset-resume\.service$")
+        self.assertRegex(session, r"(?m)^After=.*mudos-reset-resume\.service")
+        self.assertIn("ConditionPathExists=/var/lib/mudos/erase-started\n",
+                      (units / "mudos-reset-resume.service").read_text())
+
+    def test_the_helper_takes_every_mode(self):
+        helper = SCRIPT.with_name("mudos-helper").read_text()
+        for mode in ("settings", "factory", "reinstall", "erase"):
+            self.assertRegex(helper, rf"(?m)^mudos-reset:\S*(?<=mudos-reset:){mode}[|)]|^mudos-reset:\S*\|mudos-reset:{mode}[|)]")
+
+    def test_the_helper_never_passes_on_factory(self):
+        """A mudos-reset from before this, after an update that was cut off,
+        would erase on "factory"."""
+        lib = self.root / "lib"
+        lib.mkdir()
+        (lib / "mudos-reset").write_text('#!/bin/sh\necho "mode $1"\n')
+        (lib / "mudos-reset").chmod(0o755)
+        helper = lib / "helper"
+        helper.write_text(SCRIPT.with_name("mudos-helper").read_text().replace("/usr/lib/mudos/", f"{lib}/"))
+        ask = lambda mode: subprocess.run(["bash", str(helper), f"mudos-reset:{mode}"], capture_output=True, text=True,
+                                          env={"PATH": disk_guard.safe_path(lib)}).stdout
+        for installed in (False, True):
+            if installed:
+                (lib / "recovery-installed").write_text("x\n")
+            self.assertEqual([ask(m) for m in ("factory", "reinstall", "erase", "settings")],
+                             ["", "mode reinstall\n", "mode erase\n", "mode settings\n"])
+
+    def test_what_is_mounted_inside_the_home_is_kept(self):
+        """The erase went through a game drive mounted in there."""
+        import shutil
+        from unittest.mock import patch
+        for name in ("Games/SD card/steam/game", ".local/share/other/file", "Games/internal"):
+            (self.home / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.home / name).write_text("x")
+        (self.root / "etc/skel/.local/share").mkdir(parents=True)
+        info = self.root / "mountinfo"
+        info.write_text("29 1 0:26 / / rw - btrfs /dev/x rw\n" + "".join(
+            f"30 29 0:27 / {self.home}/{at} rw - ext4 /dev/y rw\n" for at in ("Games/SD\\040card", ".local/share/other")))
+        mod = self.load()
+        with patch.object(mod.sys, "argv", ["mudos-reset", "erase"]), patch.object(mod, "run", lambda *_a: None), \
+                patch.object(mod, "MOUNTINFO", info):
+            self.assertEqual(mod.main(), 0)
+        self.assertEqual(sorted(str(p.relative_to(self.home)) for p in self.home.rglob("*") if p.is_file()),
+                         [".bashrc", ".local/share/other/file", "Games/SD card/steam/game"])
+        given = []
+        with patch.object(shutil, "chown", lambda path, *_a, **_k: given.append(str(path))):
+            mod.give_to_user(self.home, {self.home / "Games/SD card", self.home / ".local/share/other"})
+        self.assertIn(str(self.home / ".bashrc"), given)
+        self.assertFalse([p for p in given if "SD card" in p or "other" in p])
+
+    def test_a_home_that_leads_to_another_one_is_refused(self):
+        other = self.root / "home/alice"
+        self.home.rename(other)
+        self.home.symlink_to(other)
+        r = subprocess.run([sys.executable, str(SCRIPT), "erase"], env={**os.environ, "ROOT": str(self.root)},
+                           capture_output=True, text=True)
+        self.assertIn("unexpected home directory", r.stderr)
+        self.assertTrue((other / "Games/saves/x.sav").exists())
 
     def test_unknown_mode_refused(self):
         r = subprocess.run([sys.executable, str(SCRIPT), "everything"], env={**os.environ, "ROOT": str(self.root)},
@@ -103,7 +390,7 @@ class OnDiskInstallerGateTest(unittest.TestCase):
     def test_no_installer(self):
         self.assertFalse(self.mod.use_on_disk_installer(self.root))
 
-    def test_old_installer_erases_in_place(self):
+    def test_old_installer_is_not_used(self):
         (self.root / "usr/lib/mudos/recovery-installed").write_text("x\n")
         self.assertFalse(self.mod.use_on_disk_installer(self.root))
 

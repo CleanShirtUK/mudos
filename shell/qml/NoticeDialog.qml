@@ -50,6 +50,9 @@ FocusScope {
         if (returnFocus && returnFocus.visible) returnFocus.forceActiveFocus()
         else shell.focusContent()
     }
+    // The page's button hints step back while it is open.
+    Connections { target: dialog; function onVisibleChanged() { Ui.modalShown(dialog, dialog.visible) } }
+    Component.onDestruction: Ui.modalShown(dialog, false)
     onActiveFocusChanged: if (visible && !activeFocus) Qt.callLater(() => { if (visible && isTop()) menu.forceActiveFocus() })
     // Modal: B closes it, and no other key reaches what is behind it.
     Keys.onPressed: (event) => { if (Buttons.is(event, Buttons.b)) close(); event.accepted = true }

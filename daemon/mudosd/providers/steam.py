@@ -27,6 +27,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import procutil, steam_qr
+from ..redact import redact
+from ..seed_accounts import write_private
 from . import windows
 from .base import NEVER, LaunchSpec, Provider, ProviderError, SignIn
 
@@ -143,11 +145,7 @@ class SteamProvider(Provider):
         changed = False
         if isinstance(config, dict) and any(config.get(k) != v for k, v in wanted.items()):
             config.update(wanted)
-            config_dir.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(config, indent=2) + "\n")
-            tmp.chmod(0o600)
-            tmp.replace(path)
+            write_private(path, (json.dumps(config, indent=2) + "\n").encode())
             changed = True
             log.info("Aurelia configured: %s", wanted)
         verb = "restart" if changed else "start"
@@ -306,7 +304,12 @@ class SteamProvider(Provider):
         # the player is signing in afresh anyway.
         if self.has_credentials():
             self._forget_account()
-            if not await self.account():
+            try:
+                health = await self._json("login", "--health", timeout=30)
+            except ProviderError as err:    # no answer says nothing about the session: it stays
+                log.warning("session health check failed: %s", err)
+                health = None
+            if isinstance(health, dict) and not health.get("logged_in"):
                 log.info("clearing a Steam session Steam no longer accepts before signing in")
                 await self._json("logout", timeout=30, player=True)
         self._login = await asyncio.create_subprocess_exec(
@@ -367,7 +370,7 @@ class SteamProvider(Provider):
                 await self._reject(message)
                 message += (". Steam may be limiting sign-ins after too many attempts: "
                             "wait an hour before trying again.")
-            self.ctx.rpc.notify("signin.failed", {"provider": self.id, "message": message})
+            self.ctx.rpc.notify("signin.failed", {"provider": self.id, "message": redact(message)})
 
     async def _cancel_login(self) -> None:
         proc, self._login = self._login, None
@@ -842,8 +845,7 @@ class SteamProvider(Provider):
                 await self._stop_wedged_client()
         registry = self.ctx.paths.home / ".steam/registry.vdf"
         await asyncio.to_thread(steam_qr.write_client_login, self.client_root, approved, registry)
-        log.info("Steam client sign-in approved for %s; starting it in the background",
-                 approved.account_name)
+        log.info("Steam client sign-in approved; starting it in the background")
         self.ctx.rpc.notify("signin.client", {"provider": self.id, "account": approved.account_name})
         await self.ctx.library.push_provider(self)
         self._bootstrap_task = asyncio.get_running_loop().create_task(self._bootstrap_client())

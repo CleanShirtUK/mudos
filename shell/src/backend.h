@@ -22,6 +22,8 @@ class Backend : public QObject {
     Q_PROPERTY(QVariant running READ running NOTIFY runningChanged)
     Q_PROPERTY(QVariantList jobs READ jobs NOTIFY jobsChanged)
     Q_PROPERTY(QVariantList providers READ providers NOTIFY providersChanged)
+    // Why the store list could not be read; empty once it has been.
+    Q_PROPERTY(QString providersError READ providersError NOTIFY providersErrorChanged)
 
 public:
     // No default argument: a default-constructible singleton would be
@@ -39,6 +41,8 @@ public:
     QVariant running() const { return m_running; }
     QVariantList jobs() const;
     QVariantList providers() const;
+    QString providersError() const { return m_providersError; }
+    Q_INVOKABLE void retryProviders();
 
     // call("library.launch", {gameId: id}, function(result, error) {...})
     // The preview shell only (MUDOS_READONLY): MUDOS_PREVIEW_<name>, e.g. a
@@ -67,6 +71,7 @@ signals:
     void runningChanged();
     void jobsChanged();
     void providersChanged();
+    void providersErrorChanged();   // after each failed try too, with the same words
     void notification(const QString &method, const QVariant &params);
     void error(const QString &message);
 
@@ -75,14 +80,28 @@ private:
     void onReadyRead();
     void onConnected();
     void handleNotification(const QString &method, const QJsonValue &params);
+    void greet();
     void reloadAll();
-    void reloadProviders(int attempt = 0);
+    void reloadGames();
+    void setProvidersError(const QString &error);
+    void reloadProviders();
+    // A list read whole: one read out at a time, and one retry of it.
+    struct Reading {
+        bool asked = false;
+        bool again = false;     // told to read it again meanwhile
+        int tries = 0;          // refused in a row
+        QTimer retry;
+    };
+    void read(Reading &what, const QString &method,
+              const std::function<void(const QJsonValue &, const QString &)> &done);
 
     QLocalSocket m_socket;
     QTimer m_reconnect;
     QByteArray m_buffer;
     int m_nextId = 1;
     bool m_ready = false;
+    QTimer m_greetAgain;
+    Reading m_gamesRead, m_providersRead;
     struct Pending {
         QJSValue callback;
         std::function<void(const QJsonValue &, const QString &)> native;
@@ -96,4 +115,5 @@ private:
     QList<int> m_jobOrder;
     QHash<QString, QVariantMap> m_providers;
     QStringList m_providerOrder;
+    QString m_providersError;
 };

@@ -79,6 +79,24 @@ def detect_handheld_model(dmi_root: Path = DMI_ROOT) -> dict[str, Any]:
     }
 
 
+def _on_mains(ps_root: Path, status: str) -> bool:
+    """Whether the charger is connected. The battery's status alone does not say:
+    the Deck stops near full and holds there ("Not charging"), and a weak charger
+    leaves it discharging. Without a Mains or USB supply listed, the status is all
+    there is."""
+    if status.lower() == "charging":
+        return True
+    online = []
+    for supply in sorted(ps_root.iterdir()):
+        # scope Device: a controller's or a mouse's own supply, not the console's
+        if _read_text(supply / "type").lower() in ("mains", "usb") and _read_text(supply / "scope").lower() != "device":
+            online.append(_read_int(supply / "online"))
+    known = [o for o in online if o is not None]
+    if known:
+        return any(o > 0 for o in known)
+    return status.lower() in ("full", "not charging")
+
+
 def read_battery(ps_root: Path = POWER_SUPPLY_ROOT) -> dict[str, Any]:
     """Read battery percentage, charging status, live wattage, and estimated remaining time."""
     empty = {
@@ -86,6 +104,7 @@ def read_battery(ps_root: Path = POWER_SUPPLY_ROOT) -> dict[str, Any]:
         "percent": -1,
         "status": "Unknown",
         "charging": False,
+        "plugged": False,
         "watts": 0.0,
         "minutesRemaining": -1,
     }
@@ -127,6 +146,7 @@ def read_battery(ps_root: Path = POWER_SUPPLY_ROOT) -> dict[str, Any]:
         "percent": max(0, min(100, cap)) if cap is not None else -1,
         "status": status,
         "charging": status.lower() == "charging",
+        "plugged": _on_mains(ps_root, status),
         "watts": watts,
         "minutesRemaining": mins,
     }

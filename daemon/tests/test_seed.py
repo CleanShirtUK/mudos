@@ -598,5 +598,5 @@ class PlainSeedHasNoSecrets(unittest.TestCase):
     def test_view_strips_when_nothing_is_encrypted(self):
         src = (Path(__file__).resolve().parents[2]
                / "desktop/mudos_desktop/usb_creator/view.py").read_text()
-        self.assertIn("seed_out = strip_secrets(seed_payload)", src)
+        self.assertIn("seed_out, cleaned = without_address_sign_ins(strip_secrets(seed_payload))", src)
         self.assertIn('if accounts_on and seed_payload.get("homesaves", {}).get("host")', src)

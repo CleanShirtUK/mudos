@@ -2,13 +2,25 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
+import os
+import shutil
 import sqlite3
+import tempfile
 import time
+from contextlib import closing
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
+from urllib.parse import quote
+
+from .paths import make_private
+
+log = logging.getLogger("mudosd.db")
 
 SCHEMA_VERSION = 5
+SPARE = 16 << 20        # free space left alone when the library is copied aside
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS games (
@@ -73,11 +85,239 @@ def sort_key(title: str) -> str:
     return lowered
 
 
+def damaged(conn: sqlite3.Connection) -> bool:
+    """Whether a database file is not one, or is broken inside (a disk fault,
+    a file cut short). False when it is only locked or read-only."""
+    try:
+        return conn.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok"
+    except sqlite3.OperationalError:
+        return False
+    except sqlite3.DatabaseError:
+        return True
+
+
+def set_aside(path: Path) -> Path:
+    """Move a damaged database (and its journal, which belongs to it) out of the way."""
+    kept = path.with_name(path.name + ".damaged")
+    for suffix in ("-wal", "-shm"):
+        Path(f"{path}{suffix}").unlink(missing_ok=True)
+    path.replace(kept)
+    return kept
+
+
+# What a damaged library is worth reading for: the player's settings, choices
+# and play time. The stores and look-ups give the rest again.
+_KEPT = ("settings", "user_game", "games", "achievements")
+
+
+def _salvage(conn: sqlite3.Connection) -> dict[str, list[dict]]:
+    """Every row that still reads, from both ends of each table: a damaged
+    page stops a scan, but not one coming the other way."""
+    found: dict[str, list[dict]] = {}
+    for table in _KEPT:
+        rows: dict[Any, dict] = {}
+        for order in ("ASC", "DESC"):
+            try:
+                for row in conn.execute(f"SELECT rowid AS rowid_, * FROM {table} ORDER BY rowid {order}"):
+                    rows[row["rowid_"]] = {k: row[k] for k in row.keys() if k != "rowid_"}
+            except sqlite3.DatabaseError as err:
+                log.warning("damaged library, %s: %s", table, err)
+        found[table] = list(rows.values())
+    return found
+
+
+def _private(path: Path) -> None:
+    """Make a new database file its owner's only, before anything is in it
+    (it holds the paired phones' tokens). SQLite gives -wal and -shm the same
+    mode. One that exists is not opened: closing it would drop SQLite's locks."""
+    if str(path) != ":memory:":
+        with contextlib.suppress(OSError):      # there already, or SQLite says why
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600))
+
+
+def _narrow(path: Path) -> None:
+    """The library and everything beside it (its log, its copy, a damaged
+    one), from before they were made private."""
+    for end in ("", "-wal", "-shm", ".bak", ".bak.tmp", ".new", ".damaged"):
+        make_private(Path(f"{path}{end}"))
+
+
+@contextlib.contextmanager
+def _aside(path: Path) -> Iterator[Path]:
+    """A copy of a database with its log (-wal), in memory-backed storage:
+    reading in place writes beside it, or leaves the latest changes out."""
+    with tempfile.TemporaryDirectory(dir=os.environ.get("XDG_RUNTIME_DIR") or None,
+                                     ignore_cleanup_errors=True) as tmp:
+        copy = Path(tmp) / path.name
+        for end in ("", "-wal"):
+            if (part := path.with_name(path.name + end)).is_file():
+                shutil.copyfile(part, copy.with_name(copy.name + end))
+        yield copy
+
+
 class Database:
     def __init__(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        backup = path.with_name(path.name + ".bak")     # made at every good start
+        self.unsaved = False        # working from memory: see _from_memory
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _narrow(path)
+            lost = backup.is_file() and not (path.is_file() and path.stat().st_size)
+            if not lost:
+                self._connect(path)
+                lost = damaged(self.conn) or self._garbled()
+            if lost:
+                self._recover(path, backup)
+            self._open()
+        except (OSError, sqlite3.OperationalError) as err:
+            if isinstance(err, sqlite3.Error) and err.sqlite_errorcode & 0xff not in (
+                    sqlite3.SQLITE_READONLY, sqlite3.SQLITE_FULL, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_IOERR):
+                raise
+            self._from_memory(path, backup, err)
+            return
+        if not lost:
+            self._back_up(backup)
+
+    def _garbled(self) -> bool:
+        """A setting that is not JSON any more: SQLite can't see that."""
+        try:
+            for row in self.conn.execute("SELECT value FROM settings"):
+                json.loads(row[0])
+        except sqlite3.OperationalError:
+            return False        # a new library
+        except (ValueError, TypeError):
+            return True
+        return False
+
+    def _recover(self, path: Path, backup: Path) -> None:
+        """Never a console that cannot start: what still reads is carried over
+        to a new library (the rest from the copy made at a good start), and
+        the damaged file is kept beside it. It is built to one side and takes
+        its place whole: cut short, everything is as it was, to try again."""
+        new = path.with_name(path.name + ".new")
+
+        def clear() -> None:
+            for end in ("", "-wal", "-shm", "-journal"):
+                Path(f"{new}{end}").unlink(missing_ok=True)
+        clear()
+        try:
+            self._connect(new)
+            self._carry_over(path, backup)
+            if damaged(self.conn):
+                raise OSError("the new library does not read back")
+            self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            self.conn.close()
+            with open(new, "rb") as f:
+                os.fsync(f.fileno())
+            if path.is_file():
+                kept = path.with_name(path.name + ".damaged")
+                kept.unlink(missing_ok=True)
+                os.link(path, kept)
+                for end in ("-wal", "-shm"):    # the damaged one's
+                    Path(f"{path}{end}").unlink(missing_ok=True)
+            new.replace(path)
+        except BaseException:
+            self.conn.close()
+            clear()
+            raise
+        log.error("the library was damaged or gone; it was put together again")
+        self._connect(path)
+
+    def _carry_over(self, path: Path, backup: Path) -> None:
+        """Fill a new library with what still reads in the old one, then with
+        what only the copy has."""
+        self._open()
+        kept: dict[str, list[dict]] = {}
+        for source in (path, backup):
+            if source.is_file():
+                with _aside(source) as copy, closing(sqlite3.connect(copy)) as conn:
+                    conn.row_factory = sqlite3.Row
+                    for table, rows in _salvage(conn).items():
+                        kept.setdefault(table, []).extend(rows)
+        self.conn.execute("BEGIN")
+        for table, rows in kept.items():
+            columns = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            for row in rows:
+                row = {k: v for k, v in row.items() if k in columns}
+                try:
+                    for column in {"value", "data", "art", "extra"} & row.keys():
+                        json.loads(row[column])
+                    self.conn.execute(f"INSERT OR IGNORE INTO {table} ({', '.join(row)})"
+                                      f" VALUES ({', '.join('?' * len(row))})", list(row.values()))
+                except (sqlite3.IntegrityError, sqlite3.InterfaceError, sqlite3.DataError,
+                        ValueError, TypeError) as err:
+                    log.warning("damaged library, a row of %s: %s", table, err)
+        self.conn.execute("COMMIT")
+        log.info("library: carried over %s", ", ".join(f"{len(r)} {t}" for t, r in kept.items()))
+
+    def _from_memory(self, path: Path, backup: Path, why: Exception) -> None:
+        """A full disk, or one Linux made read-only after errors: the console
+        starts with its library as it is, so there is a way to delete
+        something. What changes is not kept, and the player is told."""
+        for how in ("copy", "mode=ro", "immutable=1", "salvage"):
+            self._connect(Path(":memory:"))
+            try:
+                if how == "salvage":
+                    self._carry_over(path, backup)
+                    break
+                with contextlib.nullcontext(path) if how != "copy" else _aside(path) as file:
+                    with closing(sqlite3.connect(f"file:{quote(str(file))}" + (f"?{how}" if file == path else ""),
+                                                 uri=True)) as source:
+                        source.execute("SELECT 1 FROM games LIMIT 1")
+                        source.backup(self.conn)
+                if damaged(self.conn) or self._garbled():
+                    raise sqlite3.DatabaseError("damaged")
+                self._open()
+                break
+            except (OSError, sqlite3.Error) as err:
+                log.warning("reading the library (%s): %s", how, err)
+        else:
+            self._connect(Path(":memory:"))
+            self._open()
+        self.unsaved = True
+        log.error("the library cannot be written (%s): nothing changed now is kept", why)
+
+    def _back_up(self, backup: Path) -> None:
+        """The copy _recover works from. Never made on a nearly full disk, nor
+        from a library that lost most of what the copy has."""
+        tmp = backup.with_name(backup.name + ".tmp")
+
+        def rows(conn: sqlite3.Connection) -> int:
+            return sum(conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in _KEPT)
+        try:
+            tmp.unlink(missing_ok=True)
+            size = self.conn.execute("PRAGMA page_count").fetchone()[0] * 4096
+            if shutil.disk_usage(backup.parent).free < size + SPARE:
+                log.warning("little free space: the library is not copied aside")
+                return
+            if backup.is_file():
+                try:
+                    with closing(sqlite3.connect(f"file:{quote(str(backup))}?immutable=1", uri=True)) as old:
+                        if rows(self.conn) < rows(old) / 2:
+                            log.warning("the library lost more than half of what its copy has: the copy stays")
+                            return
+                except sqlite3.DatabaseError as err:
+                    log.warning("the library's copy does not read, a new one is made: %s", err)
+            _private(tmp)
+            with closing(sqlite3.connect(tmp)) as copy:
+                self.conn.backup(copy)
+            tmp.replace(backup)
+        except (OSError, sqlite3.Error) as err:      # the old copy stays
+            log.warning("could not copy the library aside: %s", err)
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)
+
+    def _connect(self, path: Path) -> None:
+        if hasattr(self, "conn"):
+            self.conn.close()
+        _private(path)
         self.conn = sqlite3.connect(path, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
+        # Sorting a big library would otherwise need room on the disk: a full
+        # one must still list, to have something to delete.
+        self.conn.execute("PRAGMA temp_store=MEMORY")
+
+    def _open(self) -> None:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
@@ -187,6 +427,12 @@ class Database:
             existing = {row["id"]: _game(row) for row in self.conn.execute(
                 "SELECT * FROM games WHERE provider = ?", (provider,))}
             for entry in entries:
+                try:            # one entry that is not text must not stop the rest
+                    f"{entry['key']}{entry.get('install_path') or ''}".encode()
+                except UnicodeEncodeError:
+                    log.warning("%s: an entry was left out, its name is not text: %r", provider, entry["key"])
+                    continue
+                title = str(entry.get("title") or entry["key"]).encode("utf-8", "replace").decode()
                 game_id = f"{provider}:{entry['key']}"
                 seen.add(game_id)
                 old = existing.get(game_id)
@@ -210,8 +456,8 @@ class Database:
                     install_size = old["install_size"]
                     storage_id = old["storage_id"]
                 record = {
-                    "title": entry["title"],
-                    "sort_title": sort_key(entry["title"]),
+                    "title": title,
+                    "sort_title": sort_key(title),
                     "platform": entry.get("platform") or "",
                     "installed": installed,
                     "install_path": install_path,
@@ -285,8 +531,11 @@ class Database:
         self.conn.execute(f"UPDATE games SET {assignments} WHERE id = ?", (*values, game_id))
 
     def record_play(self, game_id: str, started: float, ended: float) -> None:
-        self.conn.execute("UPDATE games SET last_played = ?, playtime = playtime + ? WHERE id = ?",
-                          (started, max(0.0, ended - started), game_id))
+        try:
+            self.conn.execute("UPDATE games SET last_played = ?, playtime = playtime + ? WHERE id = ?",
+                              (started, max(0.0, ended - started), game_id))
+        except sqlite3.OperationalError as err:     # a disk the game filled must not keep it "closing" for ever
+            log.warning("the play time of %s could not be written down: %s", game_id, err)
 
     # ---- settings ----------------------------------------------------------
     def setting(self, key: str, default: Any = None) -> Any:

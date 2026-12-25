@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 
 from .providers.base import PORT_ERROR_PATTERN, first_port_error
 from .rpc import RpcError
+from .seed_accounts import write_private
 
 if TYPE_CHECKING:
     from .context import Context
@@ -94,6 +95,14 @@ def pad_type_env(path: Path = INPUT_PADS) -> dict[str, str]:
 
 FAILED_START_SECONDS = 15
 RETRY_SECONDS = 20         # a game flagged retry_quick_exit that ends sooner is started again
+
+
+def _program(argv: list[str]) -> str:
+    """What a launch runs, for the journal, which the player can export. Never
+    the arguments: a password or a store's one-time sign-in can be in them."""
+    if not argv:
+        return ""
+    return f"{Path(argv[0]).name}, {len(argv) - 1} argument{'' if len(argv) == 2 else 's'}"
 
 
 def unit_name(game_id: str) -> str:
@@ -287,7 +296,7 @@ class Launcher:
         # fire-and-forget to the host's running Steam client without holding a scope.
         if spec.detached:
             env_full = {**os.environ, **self.session_env, **spec.env, "MUDOS_GAME_ID": game["id"]}
-            log.info("launch detached %s: %s", game["id"], spec.argv)
+            log.info("launch detached %s: %s", game["id"], _program(spec.argv))
             await asyncio.create_subprocess_exec(
                 *spec.argv, env=env_full, cwd=spec.cwd or None,
                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
@@ -323,7 +332,7 @@ class Launcher:
         for key in ("INVOCATION_ID", "JOURNAL_STREAM", "NOTIFY_SOCKET", "LISTEN_FDS", "LISTEN_PID"):
             env_full.pop(key, None)
         argv += ["--", *spec.argv]
-        log.info("launch %s: %s (cwd=%s)", game["id"], spec.argv, spec.cwd)
+        log.info("launch %s: %s (cwd=%s)", game["id"], _program(spec.argv), spec.cwd)
         self._write_game_file(unit + ".scope", env, spec.command_rewrite)
         # stdout/stderr go to the journal through the daemon's own streams,
         # tagged by the scope, so a game's log is `journalctl --user -u <unit>.scope`.
@@ -628,6 +637,18 @@ class Launcher:
                 if current:
                     if _is_battlenet_session(game_id):
                         bnet = self.ctx.library.providers.get("battlenet")
+                        if (game_id == BATTLENET_SIGN_IN and bnet and _names_battlenet_callback(url)
+                                and not await _battlenet_callback_ready(bnet)):
+                            # B40: the page would sign in and never get back.
+                            log.warning("battlenet: a sign-in page opened, but the client has no callback certificate")
+                            # Saved since this start: a new start finds it. Not even
+                            # made by the hidden one: starting again changes nothing.
+                            saved = await asyncio.to_thread(bnet.callback_cert_saved)
+                            self.ctx.rpc.notify("notice", {
+                                "title": "Battle.net isn't ready for this sign-in",
+                                "text": "Close Battle.net, then start the sign-in again." if saved else
+                                        "Sign in with your Battle.net email and password instead."})
+                            continue
                         if getattr(self.ctx, "mode", "console") == "desktop":
                             # Mudos Desktop trusts the callback's certificate in
                             # its own sign-in window: the user's NSS is not ours.
@@ -646,14 +667,10 @@ class Launcher:
             if unit is None:
                 path.unlink(missing_ok=True)
                 return
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
             data: dict = {"unit": unit, "env": env}
             if rewrite:
                 data["rewrite"] = rewrite     # a community client's (mudos-game-wrapper)
-            tmp.write_text(json.dumps(data))
-            tmp.chmod(0o600)
-            tmp.replace(path)
+            write_private(path, json.dumps(data).encode())
         except OSError as err:
             log.warning("could not write %s: %s", path, err)
 
@@ -1230,11 +1247,30 @@ def _folder_bytes(folder: Path) -> int:
         return 0
 
 
-BATTLENET_SESSIONS = ("system:battlenet-launcher", "system:battlenet-client", "system:battlenet-install")
+BATTLENET_SIGN_IN = "system:battlenet-client"
+BATTLENET_SESSIONS = ("system:battlenet-launcher", BATTLENET_SIGN_IN, "system:battlenet-install")
 
 
 def _is_battlenet_session(game_id: str) -> bool:
     return game_id in BATTLENET_SESSIONS or game_id.startswith("battlenet:")
+
+
+def _names_battlenet_callback(url: str) -> bool:
+    """A sign-in page that hands back to the client (not "Forgot password")."""
+    return "localbattle.net" in urllib.parse.unquote(urllib.parse.unquote(url)).lower()
+
+
+async def _battlenet_callback_ready(bnet, attempts: int = 8, wait: float = 0.5) -> bool:
+    """Whether the client's sign-in callback answers with its certificate (True
+    when nobody can tell). It opens its browser as it starts listening."""
+    if not hasattr(bnet, "find_local_callback_cert") or not bnet.can_check_callback_cert():
+        return True
+    for attempt in range(attempts):
+        if await asyncio.to_thread(bnet.find_local_callback_cert):
+            return True
+        if attempt + 1 < attempts:
+            await asyncio.sleep(wait)
+    return False
 
 
 async def _battlenet_callback_cert(bnet, attempts: int = 8, wait: float = 0.5) -> dict[str, str]:

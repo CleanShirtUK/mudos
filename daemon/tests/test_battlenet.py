@@ -289,8 +289,15 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         log_file.touch()
         self.assertEqual(self.bnet.client_login_signs(since), (True, True))
 
+    def _save_callback_cert(self, values=("LocalBattlenetCertificate", "LocalBattlenetPrivateKey")):
+        reg = self.bnet.wine_root / "system.reg"
+        reg.parent.mkdir(parents=True, exist_ok=True)
+        reg.write_text("WINE REGISTRY Version 2\n\n"
+                       "[Software\\\\Wow6432Node\\\\Blizzard Entertainment\\\\Battle.net] 1797954924\n#time=1\n"
+                       + "".join(f'"{name}"=hex:30,82,\\\n  01,02\n' for name in values))
+
     async def _watch_sign_in(self, *, name_at=None, logged_in_at=None, token_at=None, token_on_quit=False,
-                             closed_at=None):
+                             closed_at=None, cert_at=0):
         """Run a sign-in on a made-up clock: when it was closed (None: by
         itself), and the notices shown."""
         self._make_runtime_ready(with_token=False)
@@ -311,6 +318,8 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
             clock["now"] += seconds
             if past(token_at):
                 save()
+            if past(cert_at):
+                self._save_callback_cert()
             if past(closed_at):
                 launcher.current = None
             self.assertLess(clock["now"], 3000, "the sign-in was never closed")
@@ -361,6 +370,91 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         closed, notices = await self._watch_sign_in(name_at=3)
         self.assertGreaterEqual(closed, library.LOGIN_NAME_WAIT)
         self.assertEqual(len(notices), 1)
+
+    def test_callback_certificate_is_read_from_the_registry(self):
+        self.assertFalse(self.bnet.callback_cert_saved())
+        self._save_callback_cert(("LocalBattlenetCertificate",))
+        self.assertFalse(self.bnet.callback_cert_saved(), "no key: not usable")
+        self._save_callback_cert()
+        self.assertTrue(self.bnet.callback_cert_saved())
+
+    async def test_seeded_sign_in_does_not_cut_setup_short(self):
+        """B40: the stick's token closed Battle.net in the middle of its Setup,
+        before its callback certificate was made."""
+        from mudosd import library
+        closed, notices = await self._watch_sign_in(token_at=3, cert_at=60)
+        self.assertGreaterEqual(closed, 60)
+        self.assertLess(closed, 70)
+        self.assertEqual(notices, [])
+        (self.bnet.wine_root / "system.reg").unlink()
+        closed, _ = await self._watch_sign_in(token_at=3, cert_at=None)
+        self.assertGreaterEqual(closed, library.CALLBACK_CERT_WAIT)     # never made: not for ever
+
+    async def _sign_in_starts(self, *, cert_at=None, closed_at=None):
+        """client_sign_in on a made-up clock: the quiet windows of each start."""
+        clock = {"now": 1000.0}
+        launcher = self.ctx.launcher
+        launcher.current = None
+        starts, quits, tasks = [], [], []
+
+        async def launch(pseudo, spec):
+            starts.append(tuple(spec.quiet_windows))
+            launcher.current = {"gameId": pseudo["id"]}
+            return {"state": "running"}
+
+        async def quit_():
+            quits.append(clock["now"] - 1000)
+            launcher.current = None
+
+        async def sleep(seconds):
+            clock["now"] += seconds
+            if cert_at is not None and clock["now"] - 1000 >= cert_at:
+                self._save_callback_cert()
+            if closed_at is not None and clock["now"] - 1000 >= closed_at:
+                launcher.current = None
+            self.assertLess(clock["now"], 3000)
+        launcher.launch = AsyncMock(side_effect=launch)
+        launcher.quit = AsyncMock(side_effect=quit_)
+        with patch.object(self.bnet, "available", AsyncMock(return_value=(True, ""))), \
+                patch.object(self.library, "_watch_client", new=Mock(return_value=None)) as watch, \
+                patch("mudosd.library.asyncio.sleep", sleep), \
+                patch("mudosd.library.asyncio.create_task", side_effect=lambda c: tasks.append(c)), \
+                patch("mudosd.library.time", SimpleNamespace(time=lambda: 0.0, monotonic=lambda: clock["now"])):
+            await self.library.rpc_client_sign_in("battlenet")
+            for task in tasks:          # grows as the second start is made
+                if task is not None:
+                    await task
+        return starts, quits, watch.call_count
+
+    async def test_missing_certificate_is_made_out_of_sight_first(self):
+        """B40: the client looks for it only as it starts, so it needs a second start."""
+        self._make_runtime_ready(with_token=False)
+        starts, quits, watched = await self._sign_in_starts(cert_at=30)
+        self.assertEqual(starts, [bn.BATTLENET_QUIET_WINDOWS, ()])
+        self.assertEqual(len(quits), 1)
+        self.assertGreaterEqual(quits[0], 30)
+        self.assertEqual(watched, 1, "only the real sign-in is watched for a login")
+
+    async def test_certificate_never_made_still_opens_the_sign_in_once(self):
+        self._make_runtime_ready(with_token=False)
+        starts, quits, _ = await self._sign_in_starts()
+        self.assertEqual(starts, [bn.BATTLENET_QUIET_WINDOWS, ()])
+        self.assertEqual(len(quits), 1)
+        # Trying again does not wait for it again.
+        self.assertEqual((await self._sign_in_starts())[:2], ([()], []))
+
+    async def test_player_closing_the_preparation_ends_it(self):
+        self._make_runtime_ready(with_token=False)
+        starts, quits, _ = await self._sign_in_starts(closed_at=10)
+        self.assertEqual((len(starts), quits), (1, []))
+
+    async def test_no_extra_start_when_it_is_not_needed(self):
+        self._make_runtime_ready(with_token=False)
+        self._save_callback_cert()
+        self.assertEqual((await self._sign_in_starts())[0], [()])
+        (self.bnet.wine_root / "system.reg").unlink()
+        self._make_runtime_ready()                  # has a token: signs in without the browser
+        self.assertEqual((await self._sign_in_starts())[0], [()])
 
     async def test_closed_by_the_player_while_it_waits(self):
         closed, notices = await self._watch_sign_in(name_at=20, logged_in_at=24, closed_at=30)

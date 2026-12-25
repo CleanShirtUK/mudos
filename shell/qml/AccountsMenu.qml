@@ -12,11 +12,13 @@ FocusScope {
     // is not signed in here; it is heavy Wine setup, done on first play or
     // in System › Accounts. Steam's client sign-in (a QR code) stays.
     property bool deferRuntimes: false
+    // First-run setup: the way on is the last row too, not only a button.
+    property bool offerContinue: false
+    signal continued()
     property Item dialogParent: parent   // full-screen item the confirm dialog covers
     property alias currentIndex: menu.currentIndex
     // The selected row's state, for a DetailPanel beside the list.
     readonly property var currentPanel: (menu.items[menu.currentIndex] || {}).panel || null
-    readonly property real listHeight: menu.contentHeight
     implicitHeight: menu.implicitHeight
 
     MenuList {
@@ -28,6 +30,15 @@ FocusScope {
         focus: true
         items: {
             const rows = []
+            if (Backend.providersError) rows.push({
+                text: qsTr("Couldn't list your stores"),
+                subtitle: Backend.providersError,
+                detail: qsTr("Retry"),
+                busy: root.retrying ? qsTr("Trying again…") : "",
+                panel: { title: qsTr("Couldn't list your stores"), about: Backend.providersError,
+                         note: qsTr("If it keeps failing, restart the console.") },
+                action: () => { root.retrying = true; Backend.retryProviders() },
+            })
             const xbox = Backend.providers.find(x => x.id === "xodus")
             const xboxSignedIn = !!(xbox && xbox.account)
             for (const p of Backend.providers.filter(x => x.needsAccount)) {
@@ -35,9 +46,9 @@ FocusScope {
                 const deferred = root.deferRuntimes && p.id !== "steam"
                 if (p.client && p.account) {
                     facts.push({
-                        label: p.id === "steam" ? qsTr("For games that need it") : qsTr("Runtime"),
-                        value: p.client.signedIn ? (p.client.settingUp ? qsTr("Setting up in the background") : qsTr("Ready")) : deferred ? qsTr("Set up on first play") : qsTr("Needs signing in"),
-                        tone: p.client.signedIn ? "good" : deferred ? "" : "warn",
+                        label: p.id === "steam" ? qsTr("For games that check with Steam") : qsTr("To play its games"),
+                        value: p.client.signedIn ? (p.client.settingUp ? qsTr("Setting up") : qsTr("Ready")) : deferred ? qsTr("Set up on first play") : qsTr("One more sign-in needed"),
+                        tone: p.client.signedIn || deferred ? "" : "warn",
                     })
                 }
                 // P17: "Not linked" only once a check has said so; until then
@@ -50,24 +61,20 @@ FocusScope {
                             ? (p.xboxLink.gamertag ? qsTr("Linked (%1)").arg(p.xboxLink.gamertag) : qsTr("Linked"))
                             : linkKnown ? qsTr("Not linked")
                             : p.xboxLink.error ? qsTr("Couldn't check: %1").arg(p.xboxLink.error) : qsTr("Checking…"),
-                        tone: p.xboxLink.linked ? "good" : linkKnown ? "warn" : p.xboxLink.error ? "bad" : "",
+                        tone: linkKnown ? "" : p.xboxLink.error ? "bad" : "",
                     })
                 }
-                facts.push(
-                    { label: qsTr("Games"), value: p.account ? Format.number(p.games || 0) : "–" },
-                    { label: qsTr("Library"), value: p.refreshing ? qsTr("Updating…") : p.error ? qsTr("Could not update") : p.account ? qsTr("Up to date") : "–",
-                      tone: p.error ? "bad" : "" }
-                )
+                if (p.account) facts.push({ label: qsTr("Games"), value: p.refreshing ? qsTr("Updating…") : Format.number(p.games || 0) })
                 rows.push({
                     text: p.name,
                     subtitle: !p.available ? p.reason : p.account ? qsTr("Signed in as %1").arg(p.account.name) : qsTr("Not signed in"),
                     detail: p.account ? qsTr("Sign out") : p.available ? qsTr("Sign in") : "",
                     enabled: p.available, busy: Busy.text("account:" + p.id),
-                    panel: { title: qsTr("Library access"),
-                             about: p.account ? qsTr("Install games you own from Available.")
+                    panel: { title: p.name,
+                             about: p.account ? ""
                                   : qsTr("Sign in to see and install the games you own here."),
                              facts: facts,
-                             note: p.error ? p.error : "" },
+                             note: p.error || "" },
                     action: () => p.account
                         ? confirm.ask(qsTr("Sign out of %1?").arg(p.name), qsTr("Its games leave your library until you sign in again. Installed files stay."),
                                       qsTr("Sign out"), () => Busy.run("account:" + p.id, qsTr("Signing out of %1…").arg(p.name), "library.signOut", { provider: p.id }))
@@ -75,11 +82,11 @@ FocusScope {
                 })
                 if (p.account && p.xboxLink && xboxSignedIn && !p.xboxLink.linked && linkKnown) rows.push({
                     text: qsTr("Link Xbox to %1").arg(p.name),
-                    subtitle: qsTr("Connect %1 for Game Pass access").arg(xbox.account.name),
+                    subtitle: qsTr("To play its Game Pass games"),
                     detail: qsTr("Link"),
-                    panel: { title: qsTr("Xbox Game Pass linking"),
-                             about: p.xboxLink.instructions || qsTr("Connect your Xbox account on %1's connections page so Game Pass titles unlock.").arg(p.name),
-                             note: qsTr("Mudos checks your connection automatically and returns as soon as Xbox is linked.") },
+                    panel: { title: qsTr("Link Xbox to %1").arg(p.name),
+                             about: p.xboxLink.instructions || qsTr("Some Game Pass games come from %1. Link your Xbox account on its website to play them here.").arg(p.name),
+                             note: qsTr("The page closes by itself once Xbox is linked.") },
                     action: () => root.shell.openXboxLinkPage(p, null),
                 })
                 // A provider's own client some games need (Steam, Battle.net runtime):
@@ -90,15 +97,10 @@ FocusScope {
                     rows.push({
                         text: qsTr("Finish %1 sign-in").arg(p.name), busy: Busy.text("client:" + p.id),
                         subtitle: isSteam
-                            ? qsTr("A few games need it. One more sign-in, once.")
-                            : qsTr("One-time runtime sign-in so Mudos can download and launch games."),
+                            ? qsTr("Some games need it. You do this once.")
+                            : qsTr("Needed to install and play its games. You do this once."),
                         detail: qsTr("Sign in"),
-                        panel: { about: p.client.why,
-                                 note: isSteam
-                                     ? qsTr("It stays out of sight: the console starts it when the console starts.")
-                                     : p.supportsNativeInstall
-                                     ? qsTr("After this one-time sign-in, Mudos downloads and updates games headlessly.")
-                                     : qsTr("After this one-time sign-in, Mudos opens installs straight to the game and closes it when done.") },
+                        panel: { title: qsTr("Finish %1 sign-in").arg(p.name), about: p.client.why },
                         // Steam: a code in the console's own interface (Code 2 of 2).
                         action: isSteam && p.client.qr
                             ? () => root.shell.push(Qt.resolvedUrl("SignInPage.qml"), { shell: root.shell, provider: p, clientOnly: true })
@@ -113,7 +115,7 @@ FocusScope {
                         text: qsTr("Use Steam's own sign-in window"), busy: Busy.text("client:" + p.id),
                         subtitle: qsTr("If the code above does not work"),
                         detail: qsTr("Open"),
-                        panel: { about: p.client.why,
+                        panel: { title: qsTr("Use Steam's own sign-in window"), about: p.client.why,
                                  note: qsTr("Its window opens like a game: the stick moves the pointer and A clicks. It closes by itself once you are signed in.") },
                         action: () => root.openClient(p),
                     })
@@ -124,8 +126,8 @@ FocusScope {
                     text: qsTr("Sign in to the %1 again").arg(p.client.name), busy: Busy.text("client:" + p.id),
                     subtitle: qsTr("If it asks you to sign in when a game starts"),
                     detail: qsTr("Sign in"),
-                    panel: { about: p.client.why,
-                             note: qsTr("Its saved sign-in is set aside and comes back if you close the window without signing in.") },
+                    panel: { title: qsTr("Sign in to the %1 again").arg(p.client.name), about: p.client.why,
+                             note: qsTr("Close the window without signing in to keep the sign-in you have.") },
                     action: () => confirm.ask(qsTr("Sign in to the %1 again?").arg(p.client.name),
                         qsTr("Its sign-in window opens next: use the left stick as a pointer and A to click. Guide + X opens the keyboard. It closes automatically once you are signed in."),
                         qsTr("Continue"), () => root.openClient(p), false),
@@ -141,22 +143,15 @@ FocusScope {
                         text: p.name, busy: Busy.text("client:" + p.id),
                         subtitle: !p.available ? p.reason
                                   : installed && signedIn ? qsTr("Signed in, %1 installed").arg(Format.games(p.games || 0))
-                                  : installed && xboxSignedIn ? qsTr("Installed. Sign in with Xbox for Game Pass")
                                   : installed ? qsTr("%1 installed").arg(Format.games(p.games || 0))
-                                  : xboxSignedIn ? qsTr("Set up automatically on install. Link Xbox for Game Pass")
-                                  : qsTr("Setup required"),
+                                  : qsTr("Not set up yet"),
                         detail: p.available ? action : "",
                         enabled: p.available,
-                        panel: { title: qsTr("Game access"),
-                                 about: xboxSignedIn
-                                     ? qsTr("For Game Pass titles, sign in with your Xbox account (or link Xbox in account connections). Installed games appear in your library when you close it.")
-                                     : qsTr("Sign in and manage downloads in its window. Installed games appear in your library when you close it."),
+                        panel: { title: p.name,
+                                 about: qsTr("Sign in and install games in its own window. They appear in your library when you close it.")
+                                        + (xboxSignedIn ? " " + qsTr("For Game Pass games, sign in there with your Xbox account.") : ""),
                                  facts: [
-                                     { label: qsTr("Launcher"), value: installed ? qsTr("Installed") : qsTr("Not installed yet"),
-                                       tone: installed ? "good" : "" },
-                                     { label: qsTr("Account"), value: signedIn ? qsTr("Signed in") : qsTr("Sign in inside launcher"),
-                                       tone: signedIn ? "good" : "" },
-                                     { label: qsTr("Games"), value: Format.number(p.games || 0) },
+                                     { label: qsTr("Account"), value: signedIn ? qsTr("Signed in") : qsTr("Not signed in") },
                                  ],
                                  note: qsTr("The left stick moves the pointer, A clicks and the right stick scrolls.") },
                         action: () => Busy.run("client:" + p.id, qsTr("Opening %1…").arg(p.name), "library.openLauncher", { provider: p.id }, null,
@@ -164,11 +159,10 @@ FocusScope {
                     })
                     if (xboxSignedIn && linkUrl && !signedIn) rows.push({
                         text: qsTr("Link Xbox to %1").arg(p.name),
-                        subtitle: qsTr("Connect your Xbox account (%1) for Game Pass access").arg(xbox.account.name),
+                        subtitle: qsTr("To play its Game Pass games"),
                         detail: qsTr("Link"),
-                        panel: { title: qsTr("Xbox Game Pass linking"),
-                                 about: qsTr("Opens %1's account connections page in the console browser so Game Pass titles unlock in %1.").arg(p.name),
-                                 note: qsTr("You can also choose Sign in with Xbox directly inside %1.").arg(p.name) },
+                        panel: { title: qsTr("Link Xbox to %1").arg(p.name),
+                                 about: qsTr("Some Game Pass games come from %1. Link your Xbox account on its website to play them here.").arg(p.name) },
                         action: () => root.shell.openPartnerLinkPage(p.id, p.name, linkUrl, null),
                     })
                 }
@@ -177,10 +171,9 @@ FocusScope {
             const ra = root.retro
             rows.push({
                 text: "RetroAchievements",
-                subtitle: ra.signedIn ? "Signed in as " + ra.username
-                          : ra.username ? "Signed in as " + ra.username + ": add your web API key" : "Achievements for emulated games",
-                detail: ra.username ? "Manage" : "Sign in",
-                panel: { about: qsTr("Earn achievements in supported emulated games and see progress on each game's page.") },
+                subtitle: ra.username ? qsTr("Signed in as %1").arg(ra.username) : qsTr("Not signed in"),
+                detail: ra.username ? qsTr("Manage") : qsTr("Sign in"),
+                panel: { title: "RetroAchievements", about: qsTr("Earn achievements in older console games, and see your progress on each game's page.") },
                 action: () => root.shell.push(Qt.resolvedUrl("RetroAchievementsPage.qml"), { shell: root.shell }),
             })
             // Social: Discord friends & rich presence (#33)
@@ -189,24 +182,25 @@ FocusScope {
                 const ready = disc.state === "ready"
                 rows.push({
                     text: "Discord",
-                    subtitle: ready ? "Signed in, friends & presence active"
-                              : "Friends & activity on Discord",
-                    detail: ready ? "Connected" : "Sign in",
-                    panel: { about: qsTr("See your Discord friends online, read messages, and share what you're playing.") },
+                    subtitle: ready ? qsTr("Signed in") : qsTr("Not signed in"),
+                    detail: ready ? qsTr("Manage") : qsTr("Sign in"),
+                    panel: { title: "Discord", about: qsTr("See which friends are online, read messages, and share what you're playing.") },
                     action: () => root.shell.push(Qt.resolvedUrl("DiscordSignInPage.qml"), { shell: root.shell, network: disc }),
                 })
             }
             const fluxer = root.fluxerNet
             if (fluxer) rows.push({
                 text: qsTr("Fluxer"),
-                subtitle: fluxer.signedIn ? (fluxer.account ? qsTr("Signed in as %1").arg(fluxer.account) : qsTr("Signed in")) : qsTr("Friends and direct messages"),
+                subtitle: fluxer.signedIn ? (fluxer.account ? qsTr("Signed in as %1").arg(fluxer.account) : qsTr("Signed in")) : qsTr("Not signed in"),
                 detail: fluxer.signedIn ? qsTr("Manage") : qsTr("Sign in"),
-                panel: { about: qsTr("See your Fluxer friends, their online status and direct messages.") },
+                panel: { title: "Fluxer", about: qsTr("A chat app, like Discord. See which friends are online, and read messages.") },
                 action: () => root.shell.push(Qt.resolvedUrl("FluxerSignInPage.qml"), { shell: root.shell, network: fluxer }),
             })
+            if (root.offerContinue) rows.push({ text: qsTr("Continue"), action: () => root.continued() })
             return rows
         }
     }
+    property bool retrying: false   // the store list, asked for again by the player
     property var retro: ({})
     property var discordNet: null
     property var fluxerNet: null
@@ -224,6 +218,7 @@ FocusScope {
     Component.onCompleted: { loadRetro(); loadSocial() }
     Connections {
         target: Backend
+        function onProvidersErrorChanged() { root.retrying = false }
         function onNotification(method, params) {
             if (method === "achievements.retroChanged") root.retro = params
             else if (method === "social.changed") {

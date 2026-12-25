@@ -72,6 +72,7 @@ FocusScope {
         if (sweeping) { sweepAnim.stop(); land() }
         const old = current
         forward = i > old
+        Sounds.play(forward ? "space-right" : "space-left")
         sweepOld = old
         sweepFrom = innerOf(i, old)
         sweepTo = forward ? innerOf(i, i) : innerOf(old, i)
@@ -180,7 +181,8 @@ FocusScope {
         Rectangle {
             anchors.fill: parent
             radius: 30
-            color: stack.metal ? Qt.rgba(0.05, 0.07, 0.09, 0.78) : Qt.rgba(1, 1, 1, 0.09)
+            color: stack.metal ? Qt.rgba(0.05, 0.07, 0.09, 0.78)
+                 : Theme.fade(Qt.darker(stack.colour, 5), 0.6)   // smoked, so white words read on any blade
             border.color: Qt.rgba(1, 1, 1, 0.38)
             border.width: 2
         }
@@ -191,9 +193,9 @@ FocusScope {
                 width: parent.width; height: parent.height + 40
                 radius: 30
                 gradient: Gradient {
-                    GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0.42) }
-                    GradientStop { position: 0.45; color: Qt.rgba(1, 1, 1, 0.22) }
-                    GradientStop { position: 0.75; color: Qt.rgba(1, 1, 1, 0.12) }
+                    GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0.24) }
+                    GradientStop { position: 0.45; color: Qt.rgba(1, 1, 1, 0.10) }
+                    GradientStop { position: 0.75; color: Qt.rgba(1, 1, 1, 0.05) }
                 }
                 border.color: Qt.rgba(1, 1, 1, 0.5)
                 border.width: 2
@@ -205,22 +207,30 @@ FocusScope {
             height: stack.footer
             radius: 24
             gradient: Gradient {
-                GradientStop { position: 0; color: stack.metal ? Qt.rgba(0, 0, 0, 0.45) : Theme.fade(Qt.darker(stack.face, 1.35), 0.75) }
-                GradientStop { position: 1; color: stack.metal ? Qt.rgba(0, 0, 0, 0.3) : Theme.fade(Qt.darker(stack.face, 1.15), 0.6) }
+                GradientStop { position: 0; color: stack.metal ? Qt.rgba(0, 0, 0, 0.45) : Theme.fade(Qt.darker(stack.face, 2.4), 0.8) }
+                GradientStop { position: 1; color: stack.metal ? Qt.rgba(0, 0, 0, 0.3) : Theme.fade(Qt.darker(stack.face, 2), 0.7) }
             }
             border.color: Qt.rgba(1, 1, 1, 0.22)
         }
         Text {
             x: 40
+            width: headerSide.x - 80   // clear of the status
             height: stack.header
             verticalAlignment: Text.AlignVCenter
+            fontSizeMode: Text.Fit
+            minimumPixelSize: Theme.textBody
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
             text: stack.blades[stack.current] ? (stack.blades[stack.current].title || stack.blades[stack.current].name) : ""
+            textFormat: Text.PlainText
             color: "white"
             font.family: Theme.displayFont
             font.pixelSize: stack.header * 0.38
             style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.3)
         }
         Loader {
+            id: headerSide
             anchors { right: parent.right; rightMargin: 40; verticalCenter: parent.top; verticalCenterOffset: stack.header / 2 }
             sourceComponent: stack.headerRight
         }

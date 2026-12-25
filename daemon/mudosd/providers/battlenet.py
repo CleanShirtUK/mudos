@@ -29,6 +29,8 @@ import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .. import seed_accounts
+from ..seed_accounts import write_private
 from .base import LaunchSpec, ProviderError, SignIn
 from .battlenet_agent import (
     BATTLE_PRODUCTS,
@@ -60,6 +62,8 @@ LOG_GAMEPASS_RE = re.compile(
     re.IGNORECASE,
 )
 BATTLENET_QUIET_WINDOWS = (r"^Battle\.net",)
+LOCAL_CERT_KEYS = (r"Software\Wow6432Node\Blizzard Entertainment\Battle.net",
+                   r"Software\Blizzard Entertainment\Battle.net")
 LOGIN_SITE = "https://account.battle.net/login/en/"     # what the client itself signs in with
 _MAIN_WINDOW_RE = re.compile(
     r"Attempting to show main window\..*?isExpectingLogin=(true|false)",
@@ -536,6 +540,8 @@ class BattleNetProvider(ManagedLauncher):
     def __init__(self, ctx) -> None:
         super().__init__(ctx, BATTLE_NET)
         self._trusted_cert_sha256: str = ""
+        self.making_callback_cert = False     # this start is only for making it (B40)
+        self._callback_cert_tried = False
 
     def sync_local_callback_cert(self) -> bool:
         """Trust Battle.net's loopback ``localbattle.net`` peer cert in NSS (``P,,`` only).
@@ -585,6 +591,25 @@ class BattleNetProvider(ManagedLauncher):
             except OSError:
                 pass
         return False
+
+    def callback_cert_saved(self) -> bool:
+        """Whether the prefix holds the certificate Battle.net's browser
+        sign-ins (Steam, Google…) are called back on. Blizzard's Agent makes it
+        as Setup finishes; the client looks for it only as it starts (B40)."""
+        try:
+            text = (self.wine_root / "system.reg").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return False
+        for key in LOCAL_CERT_KEYS:
+            body = seed_accounts.reg_section(text, key) or []
+            if all(any(line.startswith(f'"{name}"=') and not line.endswith(('=""', "=hex:")) for line in body)
+                   for name in ("LocalBattlenetCertificate", "LocalBattlenetPrivateKey")):
+                return True
+        return False
+
+    def can_check_callback_cert(self) -> bool:
+        """find_local_callback_cert can tell "none" from "could not look"."""
+        return bool(shutil.which("openssl"))
 
     def find_local_callback_cert(self) -> bytes:
         """The DER certificate Battle.net's loopback ``localbattle.net`` callback
@@ -662,11 +687,7 @@ class BattleNetProvider(ManagedLauncher):
             return {}
 
     def _save_auth(self, data: dict[str, Any]) -> None:
-        self.auth_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.auth_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        tmp.chmod(0o600)
-        tmp.replace(self.auth_file)
+        write_private(self.auth_file, (json.dumps(data, indent=2) + "\n").encode())
 
     def _saved_client_account_name(self) -> str:
         users_dir = self.wine_root / "drive_c/users"
@@ -890,7 +911,6 @@ class BattleNetProvider(ManagedLauncher):
         }
 
     def _runtime_seeded(self) -> bool:
-        from .. import seed_accounts
         config = getattr(getattr(self.ctx, "paths", None), "config", None)
         try:
             return config is not None and seed_accounts.BATTLENET_RUNTIME in seed_accounts.pending_runtimes(Path(config))
@@ -1074,7 +1094,16 @@ class BattleNetProvider(ManagedLauncher):
     async def client_sign_in(self, on_stage=None) -> LaunchSpec:
         if not self.has_unified_auth_token():
             await asyncio.to_thread(self._clear_stale_saved_accounts)
+        # B40: a client whose Setup was cut short has no callback certificate.
+        # Its Agent makes one a few seconds into a start, too late for that
+        # start: do one out of sight, then the real one (the library does both).
+        missing = (self.client_installed() and not self.has_unified_auth_token()
+                   and not await asyncio.to_thread(self.callback_cert_saved))
+        self.making_callback_cert = missing and not self._callback_cert_tried
+        self._callback_cert_tried = missing
         spec = await self.open_client(on_stage=on_stage)
+        if self.making_callback_cert:
+            spec.quiet_windows = BATTLENET_QUIET_WINDOWS
         spec.retry_quick_exit = True
         return spec
 

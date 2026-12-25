@@ -19,6 +19,7 @@ FocusScope {
 
     function go(p) {
         history = history.concat([{ page: current, sel: sel, sub: sub }])
+        Sounds.play("space-right")
         arrive(p, 0, 0)
     }
     function back() {
@@ -28,6 +29,7 @@ FocusScope {
         if (!history.length) { if (current.kind !== "index") arrive({ num: 100, kind: "index" }, 0, 0); return }
         const h = history[history.length - 1]
         history = history.slice(0, -1)
+        Sounds.play("space-left")
         arrive(h.page, h.sel, h.sub)
     }
     function arrive(p, s, su) {
@@ -68,7 +70,7 @@ FocusScope {
         if (p.kind === "index") return [
             { text: "Recently played", num: 101, open: { num: 101, kind: "recent" } },
             { text: "Library", num: 200, open: { num: 200, kind: "sources" } },
-            { text: "Available to install", num: 300, open: { num: 300, kind: "stores" } },
+            { text: qsTr("Ready to install"), num: 300, open: { num: 300, kind: "stores" } },
             { text: "Store", num: 400, open: { num: 400, kind: "shop" } },
             { text: "Friends", num: 500, detail: home.friendsDetail, open: { num: 500, kind: "friends" } },
             { text: "Tools", num: 600, open: { num: 600, kind: "tools" } },
@@ -236,7 +238,7 @@ FocusScope {
             TT {
                 visible: home.current.kind !== "index" && !home.game
                 col: 2; row: 2; big: true; fg: "#ffff00"
-                text: ({ recent: "RECENTLY PLAYED", sources: "LIBRARY", stores: "AVAILABLE", shop: "STORE", friends: "FRIENDS", tools: "TOOLS",
+                text: ({ recent: "RECENTLY PLAYED", sources: "LIBRARY", stores: "READY TO INSTALL", shop: "STORE", friends: "FRIENDS", tools: "TOOLS",
                          system: "SYSTEM", power: "POWER" })[home.current.kind] || (home.current.title || "").toUpperCase().slice(0, 40)
             }
             TT {

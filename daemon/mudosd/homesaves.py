@@ -14,12 +14,14 @@ The local backups are in Games/saves/home.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
 import re
 import shlex
 import shutil
+import signal
 import socket
 import tempfile
 import time
@@ -29,6 +31,7 @@ from typing import TYPE_CHECKING
 
 from . import cloud_login, procutil
 from .rpc import RpcError
+from .seed_accounts import write_private
 
 if TYPE_CHECKING:
     from .context import Context
@@ -102,9 +105,19 @@ class HomeSaves:
     # ---- what is set up ---------------------------------------------------------------
     def settings(self) -> dict:
         try:
-            return json.loads((self.dir / "settings.json").read_text())
+            data = json.loads((self.dir / "settings.json").read_text())
         except (OSError, ValueError):
             return {}
+        return data if isinstance(data, dict) else {}
+
+    def _save_settings(self, settings: dict) -> None:
+        """Whole or not at all: a power cut must not turn Home Saves off."""
+        tmp = self.dir / "settings.json.tmp"
+        with open(tmp, "w") as out:
+            out.write(json.dumps(settings))
+            out.flush()
+            os.fsync(out.fileno())
+        tmp.replace(self.dir / "settings.json")
 
     def _ludusavi_bin(self) -> str:
         for cand in (self.ctx.paths.libexec / "bin" / "ludusavi", Path(LUDUSAVI)):
@@ -371,7 +384,7 @@ class HomeSaves:
                 staged_hosts.replace(self.known_hosts)
                 self._write_config(host, port, user, folder)
                 settings = {"on": True, "host": host, "port": port, "user": user, "folder": folder, "hostKey": fingerprint}
-                (self.dir / "settings.json").write_text(json.dumps(settings))
+                self._save_settings(settings)
             finally:
                 staged_hosts.unlink(missing_ok=True)
                 staged_rclone.unlink(missing_ok=True)
@@ -413,12 +426,8 @@ class HomeSaves:
         """A key the seed brought: this console's from now on."""
         self.dir.mkdir(parents=True, exist_ok=True)
         self.dir.chmod(0o700)
-        for path, text, mode in ((self.key, private, 0o600), (self.key.with_suffix(".pub"), public + "\n", 0o644),
-                                 (self.known_hosts, known_hosts, 0o644)):
-            tmp = path.with_name(path.name + ".tmp")
-            tmp.write_text(text if text.endswith("\n") else text + "\n")
-            tmp.chmod(mode)
-            tmp.replace(path)
+        for path, text in ((self.key, private), (self.key.with_suffix(".pub"), public), (self.known_hosts, known_hosts)):
+            write_private(path, (text if text.endswith("\n") else text + "\n").encode())
 
     async def finish_from_seed(self, attempts: int = 40, wait: float = 30) -> bool:
         """Turn Home Saves on with the seeded key once the server answers
@@ -682,7 +691,7 @@ class HomeSaves:
         s = self.settings()
         if s:
             s["on"] = False
-            (self.dir / "settings.json").write_text(json.dumps(s))
+            self._save_settings(s)
         return self.status()
 
     # ---- Ludusavi ----------------------------------------------------------------------
@@ -738,12 +747,17 @@ class HomeSaves:
         bin_path = self._ludusavi_bin()
         proc = await asyncio.create_subprocess_exec(
             bin_path, "--config", str(self.config), update, *args, "--api",
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            start_new_session=True)
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout)
-        except TimeoutError:
-            proc.kill()
+        except (TimeoutError, asyncio.CancelledError) as stopped:
+            # With the rclone it started: neither writes a save after this.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
             await proc.wait()
+            if isinstance(stopped, asyncio.CancelledError):
+                raise
             raise procutil.CommandError([bin_path, *args], -1, "timed out") from None
         def json_in(data: bytes) -> str:
             text = data.decode(errors="replace")

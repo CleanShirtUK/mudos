@@ -23,7 +23,7 @@ The console can update its own interface and services independently of the opera
 
 ## Stable and Dev channels
 
-Under **Advanced** on Updates, highlight **Release channel** and select it to switch between **Stable** (published stable releases) and **Dev** (published prereleases and stable releases). Stable is the sensible everyday choice. Dev gets new features sooner and may expose unfinished changes.
+On Updates, **Get early versions** chooses between finished versions only (**Off**, the sensible everyday choice) and early versions too (**On**), which bring new features sooner and may have more faults.
 
 ## If an update fails
 

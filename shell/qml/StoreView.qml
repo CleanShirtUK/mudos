@@ -55,7 +55,7 @@ FocusScope {
         const all = r.sections || []
         const ports = all.filter(x => String(x.id).startsWith("ports"))
         const rest = all.filter(x => !String(x.id).startsWith("ports"))
-        const merged = ports.length ? [{ id: "ports", title: qsTr("Recomps & Ports"),
+        const merged = ports.length ? [{ id: "ports", title: qsTr("Remade classics"),
                                          items: [].concat(...ports.map(x => x.items || [])) }] : []
         sections = merged.concat(rest)
         unavailable = r.unavailable || []
@@ -297,7 +297,7 @@ FocusScope {
                 spacing: 10
                 Text {
                     text: view.spot ? view.spot.kicker.toUpperCase() : ""
-                    color: Theme.accent
+                    color: Theme.accentText
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall
                     font.weight: Font.Bold
@@ -332,7 +332,8 @@ FocusScope {
             }
         }
 
-        // The categories as a grid as wide as the spotlight, four across, its
+        // The categories as a grid as wide as the spotlight, four across (three
+        // where the page is narrow: Blades, between its edges), its
         // rows sharing the height left under it (no sideways scrolling).
         GridView {
             id: categories
@@ -343,10 +344,10 @@ FocusScope {
             y: spotlight.y + spotlight.height + (spotlight.visible ? 32 : 0) - gap / 2
             height: Math.max(0, parent.height - y - view.footRoom + gap / 2)
             readonly property real gap: 44   // room for the chosen tile's lens beside its neighbours' glass
-            readonly property int columns: 4
+            readonly property int columns: width / 4 - gap < 340 ? 3 : 4
             // Rows as many as last time (remembered): the cards keep their size
             // as the stores answer.
-            readonly property int rows: Math.max(1, Math.ceil(Math.max(count, view.remembered.cards) / columns))
+            readonly property int rows: Math.max(1, Math.ceil(Math.max(cardModel.count, view.remembered.cards) / columns))
             cellWidth: width / columns
             cellHeight: Math.min(260, height / rows)
             model: cardModel
@@ -391,6 +392,7 @@ FocusScope {
                 else view.openCategory(currentIndex)
             }
             Keys.onPressed: (event) => {
+                Sounds.step(categories, event)
                 if (Buttons.is(event, Buttons.a)) { activate(); event.accepted = true }
                 else if (event.key === Qt.Key_Up && spotlight.visible && currentIndex < columns) { spotlight.forceActiveFocus(); event.accepted = true }
             }
@@ -485,6 +487,7 @@ FocusScope {
             }
         }
         Keys.onPressed: (event) => {
+            Sounds.step(grid, event)
             if (Buttons.is(event, Buttons.a)) { view.open(view.current); event.accepted = true }
         }
     }
@@ -495,7 +498,7 @@ FocusScope {
         visible: !view.searching && view.sections.length === 0 && !view.homeLoading
         text: view.error ? qsTr("Could not load the Store. Press X to retry.")
                 : view.unavailable.length ? qsTr("Unavailable: %1. Press X to retry.").arg(view.unavailable.join(", "))
-                : qsTr("Find new games or native versions here. No offers available right now.")
+                : qsTr("No offers right now. Press Y to search every store.")
     }
     BusyDots {   // a search on its way, over what is shown
         anchors { right: parent.right; rightMargin: view.sideMargin; top: parent.top }
@@ -515,7 +518,7 @@ FocusScope {
         Text {
             anchors { fill: parent; leftMargin: 28; rightMargin: 28 }
             verticalAlignment: Text.AlignVCenter
-            text: view.typed ? view.typed + "▏" : "Search Steam, Epic, GOG and native versions"
+            text: view.typed ? view.typed + "▏" : qsTr("Search every store")
             color: view.typed ? Theme.text : Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textLarge

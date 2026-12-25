@@ -15,9 +15,9 @@ SubPage {
     asideMinHeight: 540
     aside: (page.url && !page.signedIn && !page.error) ? {
         title: qsTr("Scan with your phone"),
-        about: qsTr("Opens Fluxer with this code filled in so you can approve the console."),
-        qr: page.url,
-        facts: page.code ? [{ label: qsTr("Code"), value: page.code }] : []
+        about: qsTr("Or open %1 and enter the code.").arg(page.manualUrl.replace(/^https?:\/\//, "")),
+        facts: page.code ? [{ label: qsTr("Code"), value: page.code }] : [],
+        qr: page.url
     } : null
     hints: (signedIn || error ? [{ button: "a", text: qsTr("Select") }] : [])
            .concat([{ button: "b", text: qsTr("Back") }])
@@ -66,7 +66,9 @@ SubPage {
     Backing { target: fluxerBody; padding: 28 }
     Column {
         id: fluxerBody
-        width: page.aside ? page.listWidth : Math.min(parent.width, 1050)
+        readonly property int inset: Theme.bareWallpaper ? 28 : 0   // the panel's edge in line with the title
+        x: inset; y: inset
+        width: (page.aside ? page.listWidth : Math.min(parent.width, 1050)) - 2 * inset
         spacing: 32
         Text {
             width: parent.width
@@ -76,41 +78,19 @@ SubPage {
             font.pixelSize: Theme.textBody
             text: page.signedIn ? (page.account ? qsTr("Signed in as %1").arg(page.account) : qsTr("Signed in to Fluxer"))
                 : page.error ? page.error
-                : page.code ? qsTr("Scan the QR code with your phone to approve this console, or open %1 in a browser and enter this code.").arg(page.manualUrl.replace(/^https?:\/\//, ""))
-                : qsTr("Requesting a sign-in code from Fluxer…")
-        }
-        Rectangle {
-            visible: !!page.code && !page.signedIn
-            width: parent.width
-            height: 150
-            radius: Theme.radius
-            color: Theme.surfaceHigh
-            Text {
-                anchors.centerIn: parent
-                text: page.code
-                color: Theme.text
-                font.family: Theme.font
-                font.pixelSize: Theme.textHero
-                font.weight: Font.DemiBold
-            }
-        }
-        Text {
-            visible: !!page.code && !page.signedIn
-            width: parent.width
-            wrapMode: Text.WordWrap
-            text: qsTr("The approval code expires after five minutes.")
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall
+                : page.code ? qsTr("Allow Mudos in Fluxer on your phone. Your friends and messages then appear in Friends. The code lasts five minutes.")
+                : qsTr("Getting a code from Fluxer…")
         }
         BusyDots { visible: page.busy && !page.signedIn }
         MenuList {
+            id: menu
             width: parent.width
+            backed: false
             focus: visible
             visible: page.signedIn || !!page.error
             items: page.signedIn ? [{ text: qsTr("Sign out"), busy: Busy.text("account:fluxer"), action: () => confirm.ask(qsTr("Sign out of Fluxer?"),
                 qsTr("Your other Fluxer devices stay signed in."), qsTr("Sign out"), () => Busy.run("account:fluxer", qsTr("Signing out…"), "social.signOut", { network: "fluxer" }, () => page.shell.pop(page))) }] : [{ text: qsTr("Try again"), action: () => page.start() }]
         }
     }
-    ConfirmDialog { id: confirm; parent: page; anchors.fill: parent }
+    ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: menu }
 }

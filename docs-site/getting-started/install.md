@@ -98,19 +98,18 @@ All manual methods skip the Desktop pre-seeding steps. Connect to Wi-Fi and sign
 ## Finish first-boot setup
 
 1. At **Welcome**, choose **Get started**. Use **Connect to Wi-Fi** if the console is offline.
-2. If you pre-seeded accounts, **Unlock your accounts** lists them under **From your USB stick**. Enter the six-digit PIN with the controller keypad (D-pad and **A**, **X** to delete a digit). The sixth digit submits it. Mudos imports the accounts and keys, then deletes the encrypted bundle on the console. If you lost the PIN, press **Y** (**No PIN**) and confirm **Delete them** to sign in individually, or press Start (**Later**) to defer the unlock.
-3. At **Steam**, read **Two Steam Guard approvals**. Choose **Scan the two codes** and use Steam Guard in the Steam app on your phone.
+2. If you pre-seeded accounts, **Unlock your accounts** lists them under **From your USB stick**. Enter the six-digit PIN with the controller keypad (D-pad and **A**, **X** to delete a digit). The sixth digit submits it. Mudos imports the accounts and keys, then deletes the encrypted bundle on the console. If you lost the PIN, press **Y** (**I don't have it**) and confirm **Delete them** to sign in individually, or press Start (**Later**) to defer the unlock.
+3. At **Steam**, choose **Scan the codes** and use Steam Guard in the Steam app on your phone.
 
     - **Code 1 of 2** signs in to Steam for your library and downloads.
     - **Code 2 of 2** signs in to Valve's background runtime, which Steam games with DRM need. The second QR code appears automatically after the first approval. Once approved, Valve's client downloads its runtime and signs in silently in the background, without opening its login window.
 
-    Games without DRM need only the first code. Press **X** for **Skip DRM runtime for now** on the second code, or choose **Skip Steam for now** on the Steam step to do it later. If the first approval is already complete, choose **Scan code 2 of 2**. See [Steam sign-in](../games/stores.md#steam-sign-in).
+    Games without DRM need only the first code. Press **X** for **Skip for now** on the second code, or choose **Skip for now** on the Steam step to do it later. If the first approval is already complete, choose **Scan the second code**. See [Steam sign-in](../games/stores.md#steam-sign-in).
 
-4. Choose your **Time zone** if asked (a seeded time zone skips this step), then confirm **Language and region**.
+4. Choose your **Time zone** if asked (a seeded time zone skips this step), then confirm **Dates and numbers**.
 5. At **Your accounts**, sign in to any remaining stores you use. Press **Y** to use your phone for keys and supported sign-ins. Press Start (**Continue**) when ready. Battle.net and Ubisoft Connect runtime sign-ins can be completed when first needed or later from **System › Accounts**, so Wine setup does not hold up onboarding.
-6. At **Frame generation**, set up optional frame generation if you own Lossless Scaling on Steam. Choose **Skip for now** to do it later.
-7. On BC-250 hardware, choose **Tune my BC-250** or **Skip for now** at **BC-250 tuning**.
-8. At **Ready to play**, choose **Start playing**. Your game shelves fill as stores answer and artwork downloads.
+6. On BC-250 hardware, choose **Tune my BC-250** or **Skip for now** at **BC-250 tuning**.
+7. At **Ready to play**, choose **Start playing**. Your game shelves fill as stores answer and artwork downloads.
 
 You should see the console's Home screen. Go to **Available**, choose a game and install it. Find it in **Library** afterwards. [Learn to navigate the console](../everyday/navigation.md).
 

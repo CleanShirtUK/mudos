@@ -32,6 +32,17 @@ QtObject {
                   ubisoft: qsTr("Ubisoft Connect"), discord: "Discord", fluxer: "Fluxer",
                   local: qsTr("Your games") })[id] || id
     }
+    // What the console's battery is doing (handheld.status's battery): the
+    // time to full only while it charges, the time left only while it runs
+    // down. On the charger but held short of full, it is just plugged in.
+    function batteryLine(b) {
+        const mins = b.minutesRemaining
+        const time = !(mins > 0) ? "" : mins < 60 ? qsTr("%1m").arg(number(mins))
+                   : qsTr("%1h %2m").arg(number(Math.floor(mins / 60))).arg(number(mins % 60))
+        if (b.charging) return time ? qsTr("%1 to full").arg(time) : qsTr("Charging")
+        if (String(b.status || "").toLowerCase() === "discharging") return time ? qsTr("%1 left").arg(time) : ""
+        return b.plugged ? qsTr("Plugged in") : ""
+    }
     // A few short facts on one line of text, told apart by space alone (Facts
     // is the same as an item, each fact kept whole). Three at most.
     function spaced(list) {
@@ -41,7 +52,7 @@ QtObject {
     function sourceName(game) {
         if (game && game.partnerLauncher)
             return qsTr("Xbox / Game Pass, %1").arg(providerName(game.partnerLauncher))
-        if (game && game.gamePass)
+        if (game && game.gamePass && game.provider !== "xodus")
             return qsTr("%1, Xbox / Game Pass").arg(providerName(game.provider))
         return (game && game.source) || providerName((game && game.provider) || "")
     }
@@ -95,7 +106,14 @@ QtObject {
     function duration(seconds) {
         if (!seconds || seconds < 60) return ""
         const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60)
+        if (h > 0 && m === 0) return qsTr("%1 h").arg(number(h))
         return h > 0 ? qsTr("%1 h %2 min").arg(number(h)).arg(number(m)) : qsTr("%1 min").arg(number(m))
+    }
+    // How long a download still needs, roughly; "" while that is not known.
+    function timeLeft(job) {
+        if (!job || job.state !== "running" || !(job.rate > 0) || !(job.total > job.downloaded)) return ""
+        const minutes = Math.ceil((job.total - job.downloaded) / job.rate / 60)
+        return minutes <= 1 ? qsTr("Less than a minute left") : qsTr("About %1 left").arg(duration(minutes * 60))
     }
     // Lower case: it always follows "Played".
     function ago(epoch) {

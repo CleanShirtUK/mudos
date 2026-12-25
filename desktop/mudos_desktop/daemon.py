@@ -192,7 +192,7 @@ class DaemonClient:
                 except OSError:
                     pass
                 for cb in pending.values():
-                    GLib.idle_add(cb, None, "Lost connection to mudosd")
+                    GLib.idle_add(cb, None, "Mudos stopped answering. It is starting again: try once more in a moment.")
                 self._set_connected(False)
                 if time.monotonic() - since > RESPAWN_MAX_S:
                     wait = RESPAWN_S

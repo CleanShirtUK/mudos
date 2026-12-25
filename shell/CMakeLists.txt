@@ -10,11 +10,22 @@ find_package(SDL3 REQUIRED CONFIG)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb xcb-xtest xcb-keysyms)
 pkg_check_modules(QRENCODE REQUIRED IMPORTED_TARGET libqrencode)
+pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
 
 qt_standard_project_setup(REQUIRES 6.8)
 
+# For daemon/tests/test_shell_load.py: the same shell, but it loads each QML
+# file in turn, says what is wrong and ends. Never for a console.
+option(MUDOS_LOAD_TEST "Build the QML load test instead of the shell" OFF)
+set(MUDOS_MAIN src/main.cpp)
+set(MUDOS_QML_CACHE)
+if(MUDOS_LOAD_TEST)
+    set(MUDOS_MAIN tests/cpp/tst_load.cpp)
+    set(MUDOS_QML_CACHE NO_CACHEGEN)      # quicker to build
+endif()
+
 qt_add_executable(mudos-shell
-    src/main.cpp
+    ${MUDOS_MAIN}
     src/backend.cpp src/backend.h
     src/boot.cpp src/boot.h
     src/gamemodel.cpp src/gamemodel.h
@@ -23,6 +34,7 @@ qt_add_executable(mudos-shell
     src/qrprovider.cpp src/qrprovider.h
     src/regional.cpp src/regional.h
     src/requestheaders.cpp src/requestheaders.h
+    src/soundplayer.cpp src/soundplayer.h
     src/themes.cpp src/themes.h
 )
 
@@ -43,6 +55,7 @@ set_source_files_properties(qml/Placeholders.qml PROPERTIES QT_QML_SINGLETON_TYP
 qt_add_qml_module(mudos-shell
     URI Mudos
     VERSION 1.0
+    ${MUDOS_QML_CACHE}
     QML_FILES ${QML_FILES}
     RESOURCES ${ASSET_FILES}
 )
@@ -66,7 +79,7 @@ qt_add_shaders(mudos-shell "mudos_shaders"
 
 target_link_libraries(mudos-shell PRIVATE
     Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::Network Qt6::Quick Qt6::QuickControls2 Qt6::Svg
-    Qt6::WebEngineCore Qt6::WebEngineQuick SDL3::SDL3 PkgConfig::XCB PkgConfig::QRENCODE)
+    Qt6::WebEngineCore Qt6::WebEngineQuick SDL3::SDL3 PkgConfig::XCB PkgConfig::QRENCODE PkgConfig::PULSE)
 
 target_compile_definitions(mudos-shell PRIVATE MUDOS_VERSION="${PROJECT_VERSION}")
 

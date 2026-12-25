@@ -1,0 +1,242 @@
+import QtQuick
+import QtQuick.Controls
+import QtTest
+import Mudos
+
+// The shell's real pages, off screen: a test answers what they ask, in the
+// order it likes. daemon/tests/test_shell_pages.py puts the module together.
+Item {
+    id: root
+    width: 1280; height: 720
+
+    // What pages use of Main.qml.
+    Item {
+        id: shell
+        anchors.fill: parent
+        property var said: []
+        property bool canSuspend: true
+        property var idle: null
+        function toast(text, kind) { said = said.concat([text]) }
+        function notice(title, text) { said = said.concat([title]) }
+        function push(file, props) { return stack.push(file, props || {}) }
+        function pop(expected) { if (stack.depth > 1 && (!expected || stack.currentItem === expected)) stack.pop() }
+        function focusContent() {}
+        StackView { id: stack; anchors.fill: parent }
+    }
+    Component { id: plain; Item {} }
+
+    TestCase {
+        id: test
+        name: "Pages"
+        when: windowShown
+
+        function init() {
+            Backend.calls = []
+            Backend.providers = []
+            Backend.connected = true
+            Busy.active = {}
+            shell.said = []
+            stack.clear(StackView.Immediate)
+            stack.push(plain, StackView.Immediate)
+        }
+        function open(file, props) {
+            const before = stack.depth
+            const page = stack.push(Qt.resolvedUrl(file), Object.assign({ shell: shell }, props || {}), StackView.Immediate)
+            compare(stack.depth, before + 1, file)      // it loaded
+            return page
+        }
+        function asked(method) { return Backend.asked(method) }
+        function answer(method, result, error, which) {
+            const all = asked(method)
+            verify(all.length, method + " was not asked")
+            all[which === undefined ? all.length - 1 : which].answer(result, error || "")
+        }
+
+        // ---- recovery ---------------------------------------------------------
+        Component { id: recoveryMenu; RecoveryMenu {} }
+        function test_a_half_erased_console_is_not_gone_on_with() {
+            const goOn = ["Continue to the console", "Start the console", "Start an earlier version"]
+            for (const installer of [false, true]) for (const standalone of [false, true]) {
+                Boot.hasInstaller = installer
+                Boot.standalone = standalone
+                for (const reason of ["erase", "requested"]) {
+                    Boot.reason = reason
+                    const menu = createTemporaryObject(recoveryMenu, root)
+                    const texts = menu.mainPage().items.map(i => i.text)
+                    compare(texts.filter(t => goOn.includes(t)).length, reason === "erase" ? 0 : 2, texts)
+                    compare(texts.filter(t => t === "Erase everything").length, reason === "erase" || !installer ? 1 : 0, texts)
+                    compare(texts.includes("Reinstall Mudos"), installer)
+                }
+            }
+            Boot.hasInstaller = Boot.standalone = false
+            Boot.reason = ""
+        }
+
+        // ---- signing in -------------------------------------------------------
+        function steam(signedIn) {
+            return [{ id: "steam", name: "Steam", account: signedIn ? { name: "Player" } : null, client: { signedIn: false, qr: true } }]
+        }
+        function firstCode() {
+            Backend.providers = steam(false)
+            const page = open("SignInPage.qml", { provider: Backend.providers[0] })
+            answer("library.signIn", { method: "qr", url: "https://example.org/1", message: "Scan" })
+            return page
+        }
+        function test_steam_goes_on_to_the_second_code() {
+            const page = firstCode()
+            Backend.providers = steam(true)
+            compare(page.part, "client")
+            compare(asked("library.clientSignInQr").length, 1)
+        }
+        function test_steam_approved_after_back_asks_for_no_second_code() {
+            const page = firstCode()
+            stack.pop()                       // leaves with its animation
+            verify(stack.busy)
+            Backend.providers = steam(true)
+            compare(asked("library.clientSignInQr").length, 0)
+            compare(shell.said.length, 1)     // it did sign in
+            tryCompare(stack, "busy", false)
+            compare(asked("library.cancelSignIn").length, 0)
+        }
+        function test_steam_approved_while_another_page_is_on_top() {
+            const page = firstCode()
+            stack.push(plain, StackView.Immediate)
+            Backend.providers = steam(true)
+            compare(asked("library.clientSignInQr").length, 1)
+        }
+        function test_discord_shows_only_its_own_attempt() {
+            const page = open("DiscordSignInPage.qml", { network: { state: "signedOut" } })
+            Backend.notification("signin.failed", { provider: "discord", message: "The code expired." })   // an earlier one's
+            compare(page.error, "")
+            answer("social.signIn", { url: "https://example.org", code: "ABCD" })
+            compare(page.code, "ABCD")
+            Backend.notification("signin.failed", { provider: "discord", message: "The code expired." })
+            compare(page.error, "The code expired.")
+        }
+
+        // ---- erasing a drive --------------------------------------------------
+        function drive(more) {
+            return Object.assign({ id: "d", name: "Stick", devName: "mudostest0", total: 1000, needsFormat: true, contents: [] }, more)
+        }
+        function test_erase_needs_the_services_mark() {
+            const page = open("StoragePage.qml")
+            answer("storage.list", { drives: [drive({ formatId: "S1#4" })], defaultId: "" })
+            verify(page.menuItems[0].enabled !== false)
+            verify(page.same(page.drives[0], drive({ formatId: "S1#4" })))
+            for (const none of [{}, { formatId: "" }, { formatId: null }]) {
+                page.drives = [drive(none)]
+                compare(page.menuItems[0].enabled, false)
+                verify(page.menuItems[0].subtitle)
+                verify(!page.same(page.drives[0], drive(none)))
+            }
+        }
+
+        // ---- first setup ------------------------------------------------------
+        function lastStep() {
+            const page = open("OnboardingPage.qml")
+            page.step = page.ids.indexOf("ready")
+            page.finish()
+            verify(page.finishing)
+            return page
+        }
+        function test_late_answers_leave_the_last_step_alone() {
+            const page = lastStep()
+            answer("seed.status", { pendingAccounts: true, accounts: [] })
+            compare(page.at, "ready")
+            answer("system.timezone", { zones: [{ id: "Europe/London", city: "London" }], zone: "UTC", chosen: false })
+            compare(page.at, "ready")
+        }
+        function test_what_came_late_is_asked_again_if_setup_could_not_finish() {
+            const page = lastStep()
+            answer("seed.status", { pendingAccounts: true, accounts: [] })
+            answer("system.finishOnboarding", null, "no")
+            verify(!page.finishing)
+            compare(asked("seed.status").length, 2)
+            answer("seed.status", { pendingAccounts: true, accounts: [] })
+            compare(page.at, "pin")
+        }
+        function test_library_setup_leaves_once_it_is_on_top_again() {
+            const page = open("LibrarySetupPage.qml")
+            stack.push(plain, StackView.Immediate)
+            Backend.notification("library.setup", { state: "done" })
+            wait(1800)
+            compare(stack.depth, 3)
+            stack.pop(StackView.Immediate)
+            tryCompare(stack, "depth", 1, 4000)
+        }
+
+        // ---- controllers ------------------------------------------------------
+        function test_an_older_search_refused_does_not_end_the_new_one() {
+            const page = open("ControllersPage.qml")
+            page.setPairing(true); page.setPairing(false); page.setPairing(true)
+            const all = asked("system.bluetoothAutoPair")
+            compare(all.length, 3)
+            all[0].answer({ active: false }, "")
+            verify(page.pairing)
+            all[2].answer({ active: false, error: "Bluetooth is unavailable." }, "")
+            verify(!page.pairing)
+        }
+        function test_the_no_controller_screen_too() {
+            const screen = open("NoControllerOverlay.qml", { visible: false })
+            screen.visible = true; screen.visible = false; screen.visible = true
+            const on = asked("system.bluetoothAutoPair").filter(c => c.params.active)
+            compare(on.length, 2)
+            on[0].answer({ active: false }, "")
+            verify(screen.btAvailable)
+            on[1].answer({ active: false }, "")
+            verify(!screen.btAvailable)
+        }
+
+        // ---- System -----------------------------------------------------------
+        function test_fresh_news_ends_couldnt_check() {
+            const tab = open("SystemTab.qml")
+            tab.refresh()
+            for (const [name, status] of [["remote", "remote.status"], ["updates", "updates.status"]]) {
+                answer(status, null, "no")
+                verify(tab.failed[name])
+                tab.refresh()
+                Backend.notification(name + ".changed", { enabled: true })
+                verify(!tab.failed[name], name)
+                answer(status, { enabled: false })      // asked before that
+                compare(tab[name].enabled, true)
+                tab.refresh()
+                answer(status, null, "no")
+                verify(tab.failed[name])
+            }
+        }
+
+        // ---- pairing for streaming ---------------------------------------------
+        function pinFor(id) {
+            const dialog = open("PairingDialog.qml")
+            dialog.open({ id: id, name: id })
+            dialog.pair()
+            verify(dialog.busy)
+            return dialog
+        }
+        function test_a_device_that_left_while_its_pin_was_checked() {
+            const dialog = pinFor("a")
+            Backend.notification("streaming.pairingRequested", { id: "b", name: "b" })
+            Backend.notification("streaming.changed", { pending: [{ id: "b", name: "b" }] })
+            compare(dialog.request.id, "a")
+            answer("streaming.pair", null, "That PIN did not match.")
+            compare(dialog.request.id, "b")
+            compare(dialog.error, "")
+            compare(shell.said.length, 1)
+        }
+        function test_a_device_that_still_waits_can_try_again() {
+            const dialog = pinFor("a")
+            Backend.notification("streaming.changed", { pending: [{ id: "a", name: "a" }, { id: "b", name: "b" }] })
+            answer("streaming.pair", null, "That PIN did not match.")
+            compare(dialog.request.id, "a")
+            compare(dialog.error, "That PIN did not match.")
+        }
+        function test_the_next_device_after_one_that_gave_up() {
+            const dialog = open("PairingDialog.qml")
+            dialog.open({ id: "a", name: "a" })
+            Backend.notification("streaming.changed", { pending: [{ id: "b", name: "b" }] })
+            compare(dialog.request.id, "b")
+            Backend.notification("streaming.changed", { pending: [] })
+            compare(dialog.request, null)
+        }
+    }
+}

@@ -47,7 +47,7 @@ BUILTIN_GAMEPAD: dict = {
 
 BUILTIN_KBM: dict = {
     "id": "kbm",
-    "name": "KB/M Emulation",
+    "name": "Keyboard and mouse",
     "mode": "kbm",
     "builtin": True,
     "description": "Left stick is WASD, right stick is the mouse.",

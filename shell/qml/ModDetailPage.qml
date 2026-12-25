@@ -18,17 +18,17 @@ SubPage {
                                  : detail.thumbnail ? [detail.thumbnail] : []
     property int at: 0
     property bool full: false
-    readonly property string status: !compatible ? qsTr("No compatible downloads")
+    readonly property string status: !compatible ? qsTr("Can't be used here")
         : installed ? (detail.version && installed.version && detail.version !== installed.version && !detail.chooseFile
-                       ? qsTr("Update available") : installed.enabled ? qsTr("Installed") : qsTr("Installed, disabled"))
-        : detail.compatibility === "unknown" ? qsTr("Download compatibility unknown") : qsTr("Available")
+                       ? qsTr("Update available") : installed.enabled ? qsTr("Installed") : qsTr("Installed, off"))
+        : detail.compatibility === "unknown" ? qsTr("May not work") : ""
     readonly property bool canChange: !!storePage && !loading && !working && !storePage.busy && !download
     readonly property real gap: 48
     readonly property real rightWidth: Math.min(700, Math.round(area.width * 0.46))
     title: detail.name || mod.name || ""
     subtitle: qsTr("Mod details")
     hints: (shots.length > 1 ? [{ button: "lb", text: qsTr("Previous image") }, { button: "rb", text: qsTr("Next image") }] : [])
-           .concat([{ button: "lr", text: qsTr("Description / actions") }, { button: "a", text: qsTr("Select") },
+           .concat([{ button: "lr", text: qsTr("Description") }, { button: "a", text: qsTr("Select") },
                     { button: "b", text: qsTr("Back") }])
     onBack: () => {
         if (full) { closeFull(); return true }
@@ -78,7 +78,7 @@ SubPage {
         Backend.call("mods.files", { gameId: storePage.gameId, package: mod.id }, (files, error) => {
             working = false
             if (error || !files || !files.length) {
-                shell.toast(error || qsTr("This mod has no compatible downloads."), "bad")
+                shell.toast(error || qsTr("This mod can't be used here."), "bad")
                 load()
                 return
             }
@@ -94,8 +94,8 @@ SubPage {
 
     function confirmInstall(fileId, fileName) {
         const action = installed ? qsTr("Update") : qsTr("Install")
-        const message = fileName || (mod.source === "Steam Workshop" ? qsTr("Installs and subscribes to this Workshop item.")
-                                    : qsTr("Downloads and enables this mod and any required mods."))
+        const message = fileName || (mod.source === "Steam Workshop" ? qsTr("It is also added to your Steam Workshop subscriptions.")
+                                    : qsTr("Any other mods it needs are installed too."))
         confirm.ask(qsTr("%1 %2?").arg(action).arg(detail.name), message, action, () => {
             working = true
             installing = true
@@ -112,7 +112,7 @@ SubPage {
         if (!entry) return
         const workshop = entry.kind === "workshop"
         confirm.ask(qsTr("Uninstall %1?").arg(detail.name),
-                    workshop ? qsTr("Unsubscribes and removes the Workshop download.") : "", qsTr("Uninstall"), () => {
+                    workshop ? qsTr("It is also removed from your Steam Workshop subscriptions.") : "", qsTr("Uninstall"), () => {
             if (workshop) storePage.call("removeWorkshop", { modId: entry.id })
             else storePage.edit(entry.id, "remove")
         })
@@ -193,7 +193,7 @@ SubPage {
                 Rectangle { width: parent.width; height: 1; color: Theme.fade(Theme.text, 0.2) }
                 Text {
                     width: parent.width
-                    text: page.detail.description || (page.loading ? qsTr("Loading description…") : qsTr("No description available."))
+                    text: page.detail.description || (page.loading ? qsTr("Loading…") : qsTr("No description available."))
                     textFormat: Text.PlainText
                     color: Theme.text
                     font.family: Theme.font
@@ -208,7 +208,7 @@ SubPage {
         Text {
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 32; bottomMargin: 20 }
             visible: description.contentHeight > description.height
-            text: qsTr("↑ / ↓  Scroll description")
+            text: qsTr("Up and Down to read on")
             color: description.activeFocus ? Theme.text : Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
@@ -268,17 +268,17 @@ SubPage {
             focus: true
             items: {
                 const rows = []
-                if (page.loading) rows.push({ text: qsTr("Loading mod details…"), enabled: false })
-                if (page.loadError) rows.push({ text: qsTr("Retry mod details"), subtitle: page.loadError, action: () => page.load() })
+                if (page.loading) rows.push({ text: qsTr("Loading…"), enabled: false })
+                if (page.loadError) rows.push({ text: qsTr("Try again"), subtitle: page.loadError, action: () => page.load() })
                 if (page.download) rows.push({ text: qsTr("Cancel download"), subtitle: page.download.stage,
                     busy: Busy.text("job:" + page.download.id),
-                    action: () => Busy.run("job:" + page.download.id, qsTr("Cancelling…"), "jobs.cancel", { jobId: page.download.id }) })
+                    action: () => page.shell.cancelDownload(confirm, page.download) })
                 if (page.compatible && (!page.installed || page.detail.chooseFile || page.detail.source === "Steam Workshop"
                         || (page.detail.version && page.detail.version !== page.installed.version))) {
                     rows.push({ text: page.detail.chooseFile ? qsTr("Choose file") : page.installed ? qsTr("Update") : qsTr("Install"),
                                 busy: page.installing ? qsTr("Starting the download…") : page.working ? qsTr("Looking for its files…") : "",
                                 enabled: page.canChange && !page.loadError, action: () => page.install() })
-                } else if (!page.compatible) rows.push({ text: qsTr("No compatible downloads"), enabled: false })
+                } else if (!page.compatible) rows.push({ text: qsTr("Can't be used here"), enabled: false })
                 if (page.installed) rows.push({ text: qsTr("Uninstall"), danger: true,
                     busy: page.storePage && page.installed.id === page.storePage.changing ? qsTr("Uninstalling…") : "",
                     enabled: page.canChange, action: () => page.uninstall() })

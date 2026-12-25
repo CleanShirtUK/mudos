@@ -33,6 +33,7 @@ FocusScope {
         if (i < 0 || i >= categories.length || i === cat) return
         const m = Object.assign({}, marks); m[cat] = list.currentIndex; marks = m
         closeAll()
+        Sounds.play(i > cat ? "space-right" : "space-left")
         cat = i
         list.currentIndex = Math.min(marks[i] || 0, Math.max(0, list.count - 1))
         Qt.callLater(snapSelection)

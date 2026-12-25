@@ -40,13 +40,14 @@ class Status(unittest.IsolatedAsyncioTestCase):
         self.sent = []
         self.service = network.NetworkService(SimpleNamespace(
             rpc=SimpleNamespace(notify=lambda method, params: self.sent.append((method, params)))))
+        self.dev_rc = 0
         self.dev, self.connectivity, self.signal, self.checked = WIFI, "full", 70, 0
 
         async def nmcli(*args, timeout=20.0):
             if args[:1] == ("radio",):
                 return 0, "enabled\n", ""
             if "DEVICE,TYPE,STATE,CONNECTION" in args:
-                return 0, self.dev, ""
+                return self.dev_rc, self.dev if not self.dev_rc else "", ""
             if "IP4.ADDRESS" in args:
                 return 0, "192.168.1.5/24\n", ""
             if "ACTIVE,SIGNAL" in args:
@@ -72,6 +73,14 @@ class Status(unittest.IsolatedAsyncioTestCase):
     async def test_wifi(self):
         st = await self.service.rpc_status()
         self.assertEqual((st["state"], st["signal"], st["connection"], st["online"]), ("wifi", 70, "Home", True))
+
+    async def test_a_refused_query_is_not_a_console_without_wifi(self):
+        for self.dev_rc in (8, 124):        # NetworkManager stopped; no answer in time
+            status = await self.service.rpc_status()
+            self.assertFalse(status["available"])
+            self.assertEqual(status["state"], "unknown")
+        self.dev_rc = 0
+        self.assertTrue((await self.service.rpc_status())["available"])
 
     async def test_connecting(self):
         self.dev = "wlan0:wifi:connecting (getting IP configuration):Home\n"

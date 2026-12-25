@@ -230,7 +230,7 @@ class ProviderTestCase(unittest.TestCase):
         self.jobs = FakeJobs()
         self.library = SimpleNamespace(refresh=Mock(), refresh_now=AsyncMock(), rpc_launch=AsyncMock(),
                                        rpc_uninstall=Mock())
-        self.saves = SimpleNamespace(_snapshot_prefix_users=Mock())
+        self.saves = SimpleNamespace(keep_prefix_saves=Mock(return_value=True))
         self.ctx = SimpleNamespace(paths=paths, jobs=self.jobs, library=self.library, saves=self.saves,
                                    rpc=SimpleNamespace(notify=Mock()))
         self.p = LocalGameProvider(self.ctx)
@@ -268,7 +268,10 @@ class LocalProvider(ProviderTestCase):
         self.assertEqual(folder.parent, self.ctx.paths.games / "local")
         m = json.loads((folder / MANIFEST).read_text())
         self.assertEqual((m["exe"], m["platform"], m["source"]), ("hollow.x86_64", "linux", "folder"))
+        self.assertEqual((folder / MANIFEST).stat().st_mode & 0o777, 0o600)     # its arguments can hold a password
+        (folder / MANIFEST).chmod(0o644)            # an earlier version's
         cat = asyncio.run(self.p.catalogue())
+        self.assertEqual((folder / MANIFEST).stat().st_mode & 0o777, 0o600)
         self.assertEqual([(e["key"], e["installed"]) for e in cat], [(key, True)])
         spec = asyncio.run(self.p.launch(self.game(key)))
         self.assertEqual(spec.argv, [str((folder / "hollow.x86_64").resolve())])
@@ -382,8 +385,12 @@ class LocalProvider(ProviderTestCase):
         (prefix / "drive_c/Program Files/Saver").mkdir(parents=True)
         (prefix / "drive_c/Program Files/Saver/Saver.exe").write_bytes(PE)
         asyncio.run(self.p.after_installer(key))
+        self.saves.keep_prefix_saves.return_value = False       # not safe: nothing goes
+        with self.assertRaises(ProviderError):
+            asyncio.run(self.p.uninstall(self.game(key)))
+        self.assertTrue(prefix.exists())
+        self.saves.keep_prefix_saves.return_value = True
         asyncio.run(self.p.uninstall(self.game(key)))
-        self.saves._snapshot_prefix_users.assert_called_once()
         self.assertFalse(prefix.exists())
 
     def test_import_from_a_drive_cannot_leave_it(self):

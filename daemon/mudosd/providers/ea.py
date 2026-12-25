@@ -27,6 +27,8 @@ import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..redact import redact
+from ..seed_accounts import write_private
 from .base import LaunchSpec, Provider, ProviderError, SignIn
 from .managed_launchers import EA, XBOX_LINK_URLS, partner_title
 from .windows import proton_path, umu_run
@@ -688,14 +690,18 @@ def _login_port_free(port: int = _MAXIMA_LOGIN_PORT) -> bool:
     return True
 
 
-def _signin_helper_failure(output: str, rc: int | None) -> str:
-    """Why maxima-cli's login stopped before Mudos could hand it the sign-in."""
-    clean = _strip_ansi(output).strip()
+def _signin_failure(output: str, rc: int | None) -> str:
+    """Why maxima-cli's login failed, in Mudos's words: its own can repeat
+    the code or cookie it was given."""
+    clean = _strip_ansi(output)
     if "address in use" in clean.lower() or "os error 98" in clean.lower():
         return _LOGIN_PORT_BUSY
-    lines = [line.strip() for line in clean.splitlines() if line.strip()]
-    tail = lines[-1] if lines else f"exit {rc}"
-    return f"EA sign-in stopped before it could finish: {tail[:240]}"
+    if _is_rate_limit_error(redact(clean)):
+        return "EA temporarily refused more sign-ins (HTTP 429). Wait a few minutes and try again."
+    if re.search(r"(?i)unreachable|error sending request|dns error|timed out|connection (?:refused|reset)", clean):
+        return "Can't reach EA. Check the internet connection, then try again."
+    log.warning("EA sign-in: maxima-cli stopped (exit %s)", rc)
+    return f"EA sign-in did not finish (error {rc}). Please try again."
 
 
 def _friendly_maxima_error(output: str, rc: int) -> str:
@@ -883,11 +889,7 @@ class EaProvider(Provider):
             return {}
 
     def _save_auth(self, data: dict[str, Any]) -> None:
-        self.auth_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.auth_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        tmp.chmod(0o600)
-        tmp.replace(self.auth_file)
+        write_private(self.auth_file, (json.dumps(data, indent=2) + "\n").encode())
 
     def _read_maxima_auth(self) -> dict[str, Any]:
         path = self._maxima_auth_path()
@@ -1132,7 +1134,7 @@ class EaProvider(Provider):
                 await proc.wait()
             shutil.rmtree(tmpdir, ignore_errors=True)
             raise ProviderError(
-                f"Could not start EA sign-in: {out[:240]}" if out else "Could not start EA sign-in (timed out waiting for EA login URL)."
+                _signin_failure(out, proc.returncode) if out else "Could not start EA sign-in (timed out waiting for EA login URL)."
             )
 
         parsed_url = urllib.parse.urlparse(oauth_url)
@@ -1191,7 +1193,7 @@ class EaProvider(Provider):
                     pass    # it exited while the user signed in: its output says why
             stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=30.0)
             if not handed_over:
-                raise ProviderError(_signin_helper_failure(stdout.decode("utf-8", errors="replace"), proc.returncode))
+                raise ProviderError(_signin_failure(stdout.decode("utf-8", errors="replace"), proc.returncode))
         except TimeoutError:
             proc.kill()
             await proc.wait()
@@ -1201,8 +1203,7 @@ class EaProvider(Provider):
 
         text = _strip_ansi(stdout.decode("utf-8", errors="replace"))
         if proc.returncode != 0:
-            detail = text.strip().splitlines()[-1] if text.strip() else f"exit {proc.returncode}"
-            raise ProviderError(f"EA sign-in failed: {detail[:240]}")
+            raise ProviderError(_signin_failure(text, proc.returncode))
 
         acct = self._read_maxima_auth()
         if not (acct.get("refresh_token") or acct.get("access_token")):

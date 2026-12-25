@@ -11,6 +11,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import disk_guard  # noqa: E402, F401 - on for the whole process
+
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "builds/common"))
 
@@ -95,7 +98,7 @@ class LiveMediaFromRam(unittest.TestCase):
         with patch.object(recovery, "Path", side_effect=self._path), \
                 patch.object(recovery, "LIVE_MOUNT", self.tmp / "bootmnt-gone"), \
                 patch.object(recovery, "COPYTORAM", self.ram), \
-                patch.object(recovery, "live_iso_device", return_value=self.real_path("/dev/sdx")), \
+                patch.object(recovery, "live_iso_device", return_value=self.real_path("/dev/sdzzx")), \
                 patch.object(recovery.subprocess, "run", side_effect=run), \
                 recovery.live_payload() as (version, linux, initrd, live_fs, options):
             self.assertEqual(version, "v2026.12.22-dev.9")
@@ -119,7 +122,7 @@ class LiveMediaFromRam(unittest.TestCase):
         cmdline.write_text("archisobasedir=arch archisosearchuuid=2026-12-22-12-35-12-00 copytoram=y\n")
         by_uuid = self.tmp / "by-uuid"
         by_uuid.mkdir()
-        dev = self.tmp / "sdc1"
+        dev = self.tmp / "sdzzc1"
         dev.write_text("")
         (by_uuid / "2026-12-22-12-35-12-00").symlink_to(dev)
 
@@ -139,6 +142,34 @@ class BootEntries(unittest.TestCase):
         self.assertNotIn("copytoram=n cow_spacesize", script)
         # The on-disk installer's own entry stays on its disk.
         self.assertIn("copytoram=n", (REPO / "builds/common/mudos_recovery_media.py").read_text())
+
+
+class CutOffImport(unittest.TestCase):
+    def test_what_an_import_cut_off_by_the_power_left_goes_at_the_next(self):
+        """Gigabytes on the recovery partition, which nothing removed."""
+        import contextlib
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("mudos_recovery_cli", str(REPO / "system/lib/mudos-recovery"))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("mudos_recovery_cli", loader))
+        loader.exec_module(mod)
+        with tempfile.TemporaryDirectory() as td:
+            versions = Path(td) / "media/versions"
+            (versions / ".staging-abc/v2").mkdir(parents=True)
+            (versions / ".staging-abc/v2/live").write_bytes(b"x" * 100)
+            (versions / "v2026.12.20").mkdir()
+            source = Path(td) / "bundle"
+            source.mkdir()
+            (source / "live").write_text("new")
+            with patch.object(mod, "profile", return_value="pc"), patch.object(mod.os, "sync"), \
+                    patch.multiple(mod.recovery, validate_bundle=lambda *_a: {"files": {"live": "x"}},
+                                   attr=lambda *_a: "id", get=lambda *_a: "id", rebind_bundle=lambda *_a: None,
+                                   record_installation=lambda media, _root: (media / "installation.json").touch(),
+                                   stage_efi=lambda *_a: None, keep_versions=lambda *_a: [],
+                                   mount_partition=lambda *_a, **_k: contextlib.nullcontext(Path(td) / "media")):
+                mod.import_version("disk", "device", source, "v2026.12.22")
+            self.assertEqual(sorted(p.name for p in versions.iterdir()), ["v2026.12.20", "v2026.12.22"])
+            self.assertTrue((Path(td) / "media/installation.json").exists())
 
 
 if __name__ == "__main__":
