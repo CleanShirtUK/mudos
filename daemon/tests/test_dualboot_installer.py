@@ -967,7 +967,7 @@ class InstallerCli(unittest.TestCase):
             half.write_text("half")
             said, kept = [slow, "error: mesa.pkg : HTTP server does not seem to support byte ranges. Cannot resume."], []
 
-            def run(cmd):
+            def run(cmd, **_k):
                 kept.append(half.exists())
                 if said:
                     raise mod.subprocess.CalledProcessError(1, cmd, output=said.pop(0))
@@ -983,6 +983,36 @@ class InstallerCli(unittest.TestCase):
                     with self.assertRaises(mod.subprocess.CalledProcessError):
                         mod.run_downloading(["pacstrap"], cache)
                     self.assertEqual(len(kept), tries)
+
+    def test_the_long_steps_show_how_far_they_are(self):
+        mod = self.mod
+        shown = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(mod, "JSON_PROGRESS", True), \
+                patch.object(mod, "_log_line"), contextlib.redirect_stdout(shown):
+            (Path(tmp) / "old.pkg").write_bytes(bytes(1 << 20))
+            mod.emit("Downloading…", 0.22)
+            progress = mod.PackageProgress(Path(tmp))
+            progress.line("Packages (2) linux-1  mesa-2")
+            progress.line("Total Download Size:   3.00 MiB")
+            (Path(tmp) / "download-x").mkdir()          # what is under way counts too
+            (Path(tmp) / "download-x/mesa.pkg.part").write_bytes(bytes(1 << 20))
+            progress.look()
+            progress.look()
+            progress.line("installing linux...")
+            progress.look()
+        said = [json.loads(ln) for ln in shown.getvalue().splitlines()]
+        self.assertEqual([(e["stage"], e["progress"], e["detail"]) for e in said],
+                         [("Downloading…", 0.22, ""), ("Downloading…", 0.32, "Downloaded 2 of 4 MB"),
+                          ("Downloading…", 0.495, "Installing part 1 of 2")])
+
+    def test_only_what_was_copied_is_named(self):
+        words = self.mod.copied_words
+        self.assertEqual(words(None, None), [])
+        self.assertEqual(words(b'{"version": 1, "wifi": {"ssid": "Home", "psk": "x"}}', None), ["Wi-Fi"])
+        self.assertEqual(words(b'{"version": 1, "wifi": null, "timezone": "Europe/London"}', b"x"),
+                         ["settings", "sign-ins"])
+        for damaged in (b"{", b"[]", b'{"wifi": "Home"}'):
+            self.assertEqual(words(damaged, None), [])
 
     def test_no_internet_is_found_before_the_drive_is_touched(self):
         mod = self.mod

@@ -35,6 +35,7 @@ class LateAnswers(unittest.TestCase):
 
     def window(self, screen="confirm"):
         win = SimpleNamespace(_screen_ticket=4, confirm_body=Mock(), btn_confirm_cancel=Mock(), btn_confirm_go=Mock(),
+                              selected_disk=None,
                               step_pill=Mock(), step_prog=Mock(), stack=Mock(), _render_hints=Mock(),
                               _set_focusables=Mock(), _set_confirm_go=Mock())
         win.stack.get_visible_child_name.return_value = screen
@@ -67,6 +68,39 @@ class LateAnswers(unittest.TestCase):
         win.confirm_power = Mock()
         ui.InstallerWindow._show_power(win, "confirm", False)
         win._set_focusables.assert_called_once_with([win.btn_confirm_cancel, win.btn_confirm_go], 0)
+
+
+@unittest.skipUnless(ui, "requires GTK 4 and libadwaita")
+class PlainWords(unittest.TestCase):
+    def test_drives_go_by_make_and_size(self):
+        tb = 1000204886016
+        disks = [{"path": f"/dev/mudostest{i}", "model": m, "size": s, "size_gb": 1.0, "serial": n, "tran": t}
+                 for i, (m, s, n, t) in enumerate((("Samsung SSD 990", tb, "A1", "nvme"), ("Samsung SSD 990", tb, "B2", "nvme"),
+                                                   ("WD Blue", 500107862016, "C3", "sata"),
+                                                   ("Disk", tb, "", "virt"), ("Disk", tb, "", "virt")))]
+        ui.name_drives(disks)
+        self.assertEqual([d["name"] for d in disks],
+                         ["Samsung SSD 990, 1 TB, serial number A1", "Samsung SSD 990, 1 TB, serial number B2",
+                          "WD Blue, 500 GB", "Disk, 1 TB, /dev/mudostest3", "Disk, 1 TB, /dev/mudostest4"])
+        self.assertEqual(disks[2]["about"], "SATA drive, serial number C3")
+
+    def test_the_last_screen_names_only_what_was_copied(self):
+        for copied, words in (([], ""), (["Wi-Fi"], "your Wi-Fi."), (["settings", "sign-ins"], "your settings and sign-ins."),
+                              (["Wi-Fi", "settings", "sign-ins"], "your Wi-Fi, settings and sign-ins.")):
+            text = ui.done_text(copied)
+            self.assertIn(words, text)
+            self.assertIn("unplug", text)
+            self.assertEqual("PIN" in text, "sign-ins" in copied)
+            self.assertEqual("opied" in text, bool(copied))
+        self.assertTrue(ui.done_text(["Wi-Fi"], "Delete the file.").endswith("Delete the file."))
+
+    def test_after_a_failure_nothing_says_do_not_power_off(self):
+        win = SimpleNamespace(installing=True, install_args=[], selected_disk={}, inst_stage=Mock(), inst_detail=Mock(),
+                              inst_clock=Mock(), step_pill=Mock(), _render_hints=Mock(), btn_inst_retry=Mock(),
+                              _set_focusables=Mock())
+        ui.InstallerWindow._finish_install(win, False, "The download stopped.")
+        win._render_hints.assert_called_once_with([("a", "Back to Drive Selection")])
+        self.assertFalse(ui.InstallerWindow._show_clock(win))
 
 
 @unittest.skipUnless(ui, "requires GTK 4 and libadwaita")
