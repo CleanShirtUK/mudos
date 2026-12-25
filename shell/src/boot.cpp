@@ -210,7 +210,12 @@ void Boot::finished() {
     if (QFile::exists("/var/lib/mudos/update-trial")) helper("trial-ok");
 }
 
-void Boot::startEntry(const QString &id) { helper("boot:" + id); }
+void Boot::startEntry(const QString &id) {
+    // The player leaves this start on purpose: one that stood in recovery is
+    // no unfinished start, and the next one, if it is good, goes to Home.
+    if (!readOnly("boot entry")) QFile::remove(stateDir() + "/boot-pending");
+    helper("boot:" + id);
+}
 
 void Boot::restoreSnapshot(int id) {
     if (id < 0 || id != m_bootedSnapshot) return;

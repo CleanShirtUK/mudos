@@ -101,7 +101,7 @@ FocusScope {
     readonly property string resetQuestion: qsTr("Reset settings?")
     readonly property string resetNote: qsTr("Everything you chose in Mudos goes back to how it was, with a BC-250's cores, speeds and fan, and setup runs again. Your games, saves, sign-ins and downloads stay.")
     readonly property string factoryQuestion: qsTr("Erase everything?")
-    readonly property string factoryNote: qsTr("Your games, sign-ins, Wi-Fi networks, paired controllers, settings, and the saves kept only on this console are erased. Saves kept online by a store or on a computer at home are not touched.")
+    readonly property string factoryNote: qsTr("Your games, sign-ins, Wi-Fi networks, paired controllers, settings, the earlier versions of the system, and the saves kept only on this console are erased. Saves kept online by a store or on a computer at home are not touched.")
     function twicePage(question, note, yesText, yes) {
         return { title: question, note: note, items: [
             { text: qsTr("No"), action: () => menu.back() },
