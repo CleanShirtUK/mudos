@@ -160,15 +160,128 @@ class PointerModalTests(unittest.TestCase):
         self.assertNotIn("_savedGamepadProfile", pushes[-1])
 
     def test_main_qml_preserves_shell_profile_across_pointer_modal(self):
+        import os
+        import subprocess
+        import tempfile
         from pathlib import Path
 
-        qml = (Path(__file__).resolve().parents[2] / "shell/qml/Main.qml").read_text(encoding="utf-8")
-        self.assertIn("property bool announcedPointer: false", qml)
-        self.assertIn("property var profileBeforePointer: null", qml)
-        self.assertIn("if (runningId && isPointer && !announcedPointer)", qml)
-        self.assertIn("profileBeforePointer = activeGamepadProfile", qml)
-        self.assertIn("const leavingPointer = runningId && !isPointer && announcedPointer", qml)
-        self.assertIn("applyGamepadProfile(restore || prof || gamepadProfiles[0])", qml)
+        qml_src = (Path(__file__).resolve().parents[2] / "shell/qml/Main.qml").read_text(encoding="utf-8")
+
+        def extract_block(marker: str) -> str:
+            start = qml_src.index(marker)
+            brace = qml_src.index("{", start)
+            depth = 0
+            for idx in range(brace, len(qml_src)):
+                if qml_src[idx] == "{":
+                    depth += 1
+                elif qml_src[idx] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return qml_src[start:idx + 1]
+            raise AssertionError(f"unclosed block for {marker}")
+
+        apply_fn = extract_block("function applyGamepadProfile(prof)")
+        remember_fn = extract_block("function rememberGameControls(result)")
+        cycle_list_fn = extract_block("function gamepadCycleList()")
+        cycle_fn = extract_block("function cycleGamepadMode()")
+        running_changed = extract_block("onRunningChanged:")
+
+        qml_test = f"""
+import QtQuick
+import QtTest
+import "."
+
+Item {{
+    id: home
+    readonly property var gamepadProfiles: [
+        {{ id: "gamepad", name: "Gamepad", mode: "gamepad" }},
+        {{ id: "kbm", name: "Keyboard and mouse", mode: "kbm" }},
+        {{ id: "custom", name: "Custom", mode: "custom" }}
+    ]
+    property var activeGamepadProfile: gamepadProfiles[0]
+    property string activeGamepadProfileId: "gamepad"
+    property var gameControlsOverride: null
+    property bool managedLauncherRunning: false
+    property string announcedProfileId: ""
+    property bool announcedPointer: false
+    property var profileBeforePointer: null
+    property var running: null
+    readonly property string runningId: running && running.gameId ? running.gameId : ""
+    function toast(_msg, _kind) {{}}
+
+    {apply_fn}
+    {remember_fn}
+    {cycle_list_fn}
+    {cycle_fn}
+    {running_changed}
+
+    onRunningIdChanged: {{
+        gameControlsOverride = null
+        profileBeforePointer = null
+        announcedPointer = !!(running && running.pointer)
+        if (runningId) {{
+            const prof = (running && running.gamepadProfile) ? running.gamepadProfile : gamepadProfiles[0]
+            announcedProfileId = running.gamepadProfile ? prof.id : ""
+            applyGamepadProfile(prof)
+        }} else {{
+            announcedProfileId = ""
+            applyGamepadProfile(gamepadProfiles[0])
+        }}
+    }}
+
+    TestCase {{
+        name: "PointerModalProfiles"
+
+        function test_preserves_pre_modal_and_in_modal_profile_changes() {{
+            const setupPointer = {{ id: "setup_pointer", name: "Pointer", mode: "pointer" }}
+            // Start game with default gamepad profile.
+            home.running = {{ gameId: "xodus:1", pointer: false, gamepadProfile: home.gamepadProfiles[0] }}
+            compare(home.activeGamepadProfileId, "gamepad")
+
+            // Cycle to kbm before modal opens; modal open -> dismiss restores kbm.
+            home.cycleGamepadMode()
+            compare(home.activeGamepadProfileId, "kbm")
+            home.running = {{ gameId: "xodus:1", pointer: true, gamepadProfile: setupPointer }}
+            compare(home.activeGamepadProfileId, "setup_pointer")
+            // Duplicate pointer=true update must not clobber saved profile.
+            home.running = {{ gameId: "xodus:1", pointer: true, gamepadProfile: setupPointer }}
+            home.running = {{ gameId: "xodus:1", pointer: false, gamepadProfile: home.gamepadProfiles[0] }}
+            compare(home.activeGamepadProfileId, "kbm")
+
+            // Open modal, cycle to custom while modal is open, dismiss -> restores custom.
+            home.running = {{ gameId: "xodus:1", pointer: true, gamepadProfile: setupPointer }}
+            home.cycleGamepadMode()
+            compare(home.activeGamepadProfileId, "gamepad")
+            home.cycleGamepadMode()
+            compare(home.activeGamepadProfileId, "kbm")
+            home.cycleGamepadMode()
+            compare(home.activeGamepadProfileId, "custom")
+            home.running = {{ gameId: "xodus:1", pointer: false, gamepadProfile: home.gamepadProfiles[0] }}
+            compare(home.activeGamepadProfileId, "custom")
+
+            // Open modal, save profile via rememberGameControls during modal, dismiss -> restores saved choice.
+            const saved = {{ id: "saved_ctrl", name: "Saved", mode: "custom" }}
+            home.running = {{ gameId: "xodus:1", pointer: true, gamepadProfile: setupPointer }}
+            home.rememberGameControls({{ gameId: "xodus:1", profile: saved }})
+            compare(home.activeGamepadProfileId, "saved_ctrl")
+            home.running = {{ gameId: "xodus:1", pointer: false, gamepadProfile: home.gamepadProfiles[0] }}
+            compare(home.activeGamepadProfileId, "saved_ctrl")
+        }}
+    }}
+}}
+"""
+        runner = "/usr/lib/qt6/bin/qmltestrunner"
+        self.assertTrue(Path(runner).exists(), "qmltestrunner is required to test Main.qml behavior")
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            (td / "qmldir").write_text("singleton Gamescope 1.0 Gamescope.qml\nsingleton Gamepad 1.0 Gamepad.qml\n", encoding="utf-8")
+            (td / "Gamescope.qml").write_text("pragma Singleton\nimport QtQuick\nQtObject { property var quietWindows: [] }\n", encoding="utf-8")
+            (td / "Gamepad.qml").write_text("pragma Singleton\nimport QtQuick\nQtObject { property var profile: null }\n", encoding="utf-8")
+            path = td / "tst_pointer_modal_profiles.qml"
+            path.write_text(qml_test, encoding="utf-8")
+            env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+            res = subprocess.run([runner, "-input", str(path)], env=env, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f"{res.stdout}\n{res.stderr}")
 
 
 if __name__ == "__main__":
