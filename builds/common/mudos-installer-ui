@@ -108,9 +108,8 @@ window, .mudos-root {
     border: 2px solid rgba(255, 255, 255, 0.14);
 }
 .mudos-btn-primary {
-    background-color: #2f7cf6;
-    color: #ffffff;
-    border: 2px solid rgba(160, 205, 255, 0.55);
+    /* Not filled: only the button that is chosen now is blue. */
+    border: 2px solid rgba(130, 185, 255, 0.55);
 }
 .mudos-btn-danger {
     background-color: #c01c28;
@@ -1041,8 +1040,12 @@ class InstallerWindow(Adw.ApplicationWindow):
         self._render_hints(hints)
 
         if name == "welcome":
-            self._set_focusables([self.btn_cancel_reinstall, self.btn_begin, self.btn_poweroff] if ON_DISK_RECOVERY
-                                 else [self.btn_begin, self.btn_poweroff], 0)
+            # In the order of the screen. Reinstalling erases the console, so
+            # the button that leaves it as it is comes chosen.
+            if ON_DISK_RECOVERY:
+                self._set_focusables([self.btn_begin, self.btn_cancel_reinstall, self.btn_poweroff], 1)
+            else:
+                self._set_focusables([self.btn_begin, self.btn_poweroff], 0)
         elif name == "network":
             self._refresh_network(scan=True)
         elif name == "disks":

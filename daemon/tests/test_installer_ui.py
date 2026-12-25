@@ -102,6 +102,17 @@ class PlainWords(unittest.TestCase):
         win._render_hints.assert_called_once_with([("a", "Back to Drive Selection")])
         self.assertFalse(ui.InstallerWindow._show_clock(win))
 
+    def test_reinstall_buttons_are_in_the_order_of_the_screen(self):
+        win = LateAnswers.window(self)
+        win.btn_begin, win.btn_cancel_reinstall, win.btn_poweroff = "drive", "restart", "off"
+        with patch.object(ui, "ON_DISK_RECOVERY", True):
+            ui.InstallerWindow._show_screen(win, "welcome")
+        win._set_focusables.assert_called_with(["drive", "restart", "off"], 1)      # the harmless one is chosen
+        text = UI.read_text()
+        build = text[text.index("def _build_welcome"):text.index("def _build_network")]
+        order = [build.index(f"panel.append({b})") for b in ("self.btn_begin", "back", "self.btn_poweroff")]
+        self.assertEqual(order, sorted(order))
+
 
 @unittest.skipUnless(ui, "requires GTK 4 and libadwaita")
 class Wifi(unittest.TestCase):
