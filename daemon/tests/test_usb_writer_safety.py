@@ -13,6 +13,7 @@ import runpy
 import sys
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -369,7 +370,9 @@ class WrongImageOrDrive(unittest.TestCase):
         main = w["main"]
         src = Path(tempfile.mkdtemp()) / "a.iso"
         src.write_bytes(b"x")
-        with patch.object(sys, "argv", ["w", "--iso", str(src), "--device", "/dev/sdzzx"]), \
+        # Without what other tests left open: Python would warn about it in stderr.
+        with warnings.catch_warnings(action="ignore", category=ResourceWarning), \
+                patch.object(sys, "argv", ["w", "--iso", str(src), "--device", "/dev/sdzzx"]), \
                 patch.object(w["os"], "geteuid", return_value=0), contextlib.redirect_stderr(io.StringIO()) as err, \
                 patch.dict(main.__globals__, {
                     "check_image": Mock(), "check_fits": Mock(), "verify_usb_target": lambda *_: None,
