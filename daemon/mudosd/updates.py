@@ -399,19 +399,20 @@ class Updates:
 
     # ---- started from a snapshot ---------------------------------------------------
     def _repair_state(self) -> str:
-        """Read root's per-boot post-restore marker ('restore-in-progress', 'repair-pending', 'reboot-pending', or '')."""
+        """Read root's per-boot post-restore marker ('restore-in-progress', 'repair-pending', 'reboot-pending', 'invalid', or '')."""
         try:
             text = self.repair_marker.read_text()
         except FileNotFoundError:
             return ""
         except OSError:
-            return "repair-pending"
+            return "invalid"
         for line in text.splitlines():
             if line.startswith("state="):
                 val = line.split("=", 1)[1].strip()
                 if val in ("restore-in-progress", "repair-pending", "reboot-pending"):
                     return val
-        return "repair-pending"
+                return "invalid"
+        return "invalid"
 
     def _repair_snapshot(self) -> int | None:
         """Read the snapshot number recorded in the post-restore marker, if present."""
@@ -437,6 +438,9 @@ class Updates:
         if state == "restore-in-progress":
             return ("A restore of this version was already started. Do not restore it again. "
                     "Retry updating the boot menu or restart.")
+        if state == "invalid":
+            return ("A restore of this version may have started, but its status could not be read. "
+                    "Do not restore it again.")
         return ("This version was restored, so do not restore it again. "
                 "Only the boot menu update failed. Retry updating the boot menu.")
 
@@ -490,12 +494,12 @@ class Updates:
         if self.snapshot is None:
             raise RpcError("The console is not running from a snapshot", code=409)
         repair_state = self._active_repair_state()
-        if not repair_state:
-            raise RpcError("No pending snapshot restore needs boot menu repair.", code=409)
+        if repair_state not in ("repair-pending", "reboot-pending"):
+            raise RpcError("No completed snapshot restore is waiting for boot menu repair.", code=409)
         saved_snap = self._repair_snapshot()
-        if saved_snap is not None and saved_snap != self.snapshot:
+        if saved_snap is None or saved_snap != self.snapshot:
             raise RpcError(
-                f"Pending repair is for Snapshot #{saved_snap}, not #{self.snapshot}.", code=409)
+                f"Pending repair does not match Snapshot #{self.snapshot}.", code=409)
         if self._playing():
             raise RpcError("Quit the game first.", code=409)
         if self._restoring:

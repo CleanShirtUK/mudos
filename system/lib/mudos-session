@@ -87,8 +87,8 @@ limine_default_matches() {
             if (proto[n] == "") proto[n] = tolower(p)
         }
         n > 0 && /^[ \t]*(cmdline|kernel_cmdline)[ \t]*:/ {
-            if ($0 ~ /(^|[\/,=])\.?snapshots\/[0-9]+\/snapshot([[:space:],]|$)/ ||
-                $0 ~ /rootflags=[^[:space:]]*subvol=[^[:space:]]*\/[0-9]+\/snapshot([[:space:],]|$)/) {
+            if ($0 ~ /(^|[\/,=])\.?snapshots\/[0-9]+\/snapshot([\/[:space:],]|$)/ ||
+                $0 ~ /rootflags=[^[:space:]]*subvol=[^[:space:]]*\/[0-9]+\/snapshot([\/[:space:],]|$)/) {
                 snap_cmd[n] = 1
             }
         }

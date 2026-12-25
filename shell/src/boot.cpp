@@ -54,7 +54,7 @@ QString readBootRepairState() {
                                               QStringLiteral("/run/mudos-boot-repair-pending"));
     QFile f(path);
     if (!f.exists()) return {};
-    if (!f.open(QIODevice::ReadOnly)) return QStringLiteral("repair-pending");
+    if (!f.open(QIODevice::ReadOnly)) return QStringLiteral("invalid");
     for (const QByteArray &line : f.readAll().split('\n')) {
         if (line.startsWith("state=")) {
             const QString val = QString::fromUtf8(line.mid(6)).trimmed();
@@ -62,9 +62,10 @@ QString readBootRepairState() {
                 val == QLatin1String("repair-pending") ||
                 val == QLatin1String("reboot-pending"))
                 return val;
+            return QStringLiteral("invalid");
         }
     }
-    return QStringLiteral("repair-pending");
+    return QStringLiteral("invalid");
 }
 
 int readBootRepairSnapshot() {
@@ -346,9 +347,11 @@ void Boot::restoreSnapshot(int id) {
 void Boot::repairBootConfig() {
     if (m_bootedSnapshot < 0) return;
     syncBootRepairState();
-    if (!m_bootRepairNeeded) return;
+    if (m_bootRepairState != QLatin1String("repair-pending") &&
+        m_bootRepairState != QLatin1String("reboot-pending"))
+        return;
     const int savedSnap = readBootRepairSnapshot();
-    if (savedSnap >= 0 && savedSnap != m_bootedSnapshot) return;
+    if (savedSnap != m_bootedSnapshot) return;
     ask(QStringLiteral("repair-boot-config"), QStringLiteral("keep"));
 }
 
