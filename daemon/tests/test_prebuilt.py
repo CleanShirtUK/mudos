@@ -96,6 +96,14 @@ class ImageKeepsTheModesTest(unittest.TestCase):
         self.assertLess(modes, made)
         self.assertLess(made, look)
 
+    def test_the_source_copys_scripts_are_run_with_bash(self):
+        # The image's copy of the source has no modes either.
+        for name in ("install.sh", "builds/common/mudos-live-installer"):
+            for line in (ROOT / name).read_text().splitlines():
+                if "configure-signed-repo.sh" in line and "=" not in line:
+                    self.assertIn("bash", line, name)
+        self.assertIn('run(["bash", str(configure_repo)', (ROOT / "builds/common/mudos-live-installer").read_text())
+
     def test_no_git_advice_on_the_players_screen(self):
         for tool in ("aurelia", "inputplumber"):
             text = (ROOT / f"builds/common/{tool}/build.sh").read_text()

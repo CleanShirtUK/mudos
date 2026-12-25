@@ -563,7 +563,7 @@ def reinstall(disk: str, profile: str, source: tuple[str, str, Path]) -> None:
     run(["arch-chroot", str(MOUNT_ROOT), "pacman-key", "--init"])
     run(["arch-chroot", str(MOUNT_ROOT), "pacman-key", "--populate", "archlinux", "cachyos"])
     if profile == "bc250":
-        run(["arch-chroot", str(MOUNT_ROOT), "/opt/mudos/builds/bc250/pkgs/configure-signed-repo.sh",
+        run(["arch-chroot", str(MOUNT_ROOT), "bash", "/opt/mudos/builds/bc250/pkgs/configure-signed-repo.sh",
              "/etc/pacman.conf", "/etc/pacman.d/gnupg"])
     run(["arch-chroot", str(MOUNT_ROOT), "limine-update"])
     retarget_boot_entries(MOUNT_ROOT / "boot", root_uuid)
@@ -635,7 +635,7 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
 
     if profile == "bc250":
         configure_repo = BUNDLED_SRC / "builds/bc250/pkgs/configure-signed-repo.sh"
-        run([str(configure_repo), "/etc/pacman.conf", "/etc/pacman.d/gnupg"])
+        run(["bash", str(configure_repo), "/etc/pacman.conf", "/etc/pacman.d/gnupg"])
     pkgs = read_profile_packages(profile)
     check_downloads(pkgs)
 

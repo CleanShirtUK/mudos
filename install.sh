@@ -156,7 +156,7 @@ if [[ -f $RECORD ]]; then
 fi
 
 if [[ "$PROFILE" == bc250 ]] && grep -qx '\[mudos-bc250\]' /etc/pacman.conf; then
-    "$SRC/builds/bc250/pkgs/configure-signed-repo.sh" /etc/pacman.conf /etc/pacman.d/gnupg
+    bash "$SRC/builds/bc250/pkgs/configure-signed-repo.sh" /etc/pacman.conf /etc/pacman.d/gnupg
 fi
 
 # --- packages ---------------------------------------------------------------
