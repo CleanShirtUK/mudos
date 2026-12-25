@@ -244,6 +244,47 @@ class Reset(unittest.TestCase):
         self.assertGreater(cut, 5)
         self.assertFalse(mark.exists())
 
+    def pre_start(self):
+        """What root does before every start of the console, run on the stand-in root."""
+        unit = (SCRIPT.parents[1] / "systemd/system/mudos-session.service").read_text()
+        import re
+        import shlex
+        line, = re.findall(r"(?m)^ExecStartPre=\+(/bin/sh -c .*erase.*)$", unit)
+        self.assertLess(unit.index(line), unit.index("\nExecStart="))
+        return subprocess.run(shlex.split(line.replace("/var/lib/mudos", str(self.root / "var/lib/mudos"))), check=False).returncode
+
+    def test_what_was_made_since_is_never_erased_without_asking(self):
+        """Finishing the erase failed, the player got past recovery and
+        played; a later start finished it, with the new saves."""
+        from unittest.mock import patch
+        new = self.home / "Games/saves/new.sav"
+        started, ask = (self.root / "var/lib/mudos" / n for n in ("erase-started", "erase-unfinished"))
+        self.assertEqual(self.pre_start(), 0)       # no such folder yet
+        for way in ("failed", "never ran or was stopped"):
+            started.parent.mkdir(parents=True, exist_ok=True)
+            started.write_text("erase\n")
+            self.assertEqual(self.load().ASK, "var/lib/mudos/erase-unfinished")
+            if way == "failed":
+                mod = self.load()
+                with patch.object(mod.sys, "argv", ["mudos-reset", "resume"]), patch.object(mod, "run", lambda *_a: None), \
+                        patch.object(mod.shutil, "rmtree", lambda *_a, **_k: None):
+                    self.assertEqual(mod.main(), 1)
+            else:
+                self.assertEqual(self.pre_start(), 0)
+            self.assertEqual((started.exists(), ask.exists()), (False, True), way)
+            new.parent.mkdir(parents=True, exist_ok=True)
+            new.write_text("made after")
+            self.assertEqual(self.pre_start(), 0)
+            self.run_reset("resume")
+            self.assertTrue(new.exists(), way)
+            self.assertTrue(ask.exists(), way)
+            self.run_reset("erase")                 # asked again
+            self.assertFalse(new.exists())
+            self.assertFalse(ask.exists() or started.exists())
+        before = self.snapshot()
+        self.assertEqual(self.pre_start(), 0)       # an ordinary start
+        self.assertEqual(self.snapshot(), before)
+
     def test_an_erase_that_cannot_finish_says_so_at_every_start(self):
         from unittest.mock import patch
         mod = self.load()
@@ -251,9 +292,10 @@ class Reset(unittest.TestCase):
             with patch.object(mod.sys, "argv", ["mudos-reset", mode]), patch.object(mod, "run", lambda *_a: None), \
                     patch.object(mod.shutil, "rmtree", lambda *_a, **_k: None):
                 self.assertEqual(mod.main(), rc)
-            self.assertTrue((self.root / "var/lib/mudos/erase-started").exists())
+            self.assertEqual([p.name for p in (self.root / "var/lib/mudos").iterdir()],
+                             ["erase-started" if mode == "erase" else "erase-unfinished"])
         session = SCRIPT.with_name("mudos-session").read_text()
-        self.assertRegex(session, r"if \[ -e /var/lib/mudos/erase-started \]; then\n(?:\s+#.*\n)+\s+MUDOS_RECOVERY=erase\n")
+        self.assertRegex(session, r"if \[ -e /var/lib/mudos/erase-unfinished \]; then\n(?:\s+#.*\n)+\s+MUDOS_RECOVERY=erase\n")
         menu = (SCRIPT.parents[2] / "shell/qml/RecoveryMenu.qml").read_text()
         self.assertIn("erase: qsTr(", menu)
 

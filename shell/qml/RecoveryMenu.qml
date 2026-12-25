@@ -58,10 +58,16 @@ FocusScope {
             { text: qsTr("Go back to the latest version"), detail: qsTr("Restarts the console"),
               action: () => menu.open(confirmPage(qsTr("Go back to the latest version?"), () => Boot.restart())) },
         ]
-        return { title: qsTr("Recovery"), items: cores.concat(snap).concat([
+        const erase = { text: qsTr("Erase everything"), detail: qsTr("Makes the console like new"),
+                        action: () => menu.open(twicePage(menu.factoryQuestion, menu.factoryNote, qsTr("Erase everything and restart"),
+                                                () => { Boot.factoryRestore(); menu.say(qsTr("Erasing. The console restarts by itself.")) })) }
+        // Half erased: not a console to go on with, in this version or an earlier one.
+        const start = menu.reason === "erase" ? (Boot.hasInstaller ? [erase] : []) : [
             { text: Boot.standalone ? qsTr("Start the console") : qsTr("Continue to the console"), action: () => menu.continued() },
             { text: qsTr("Start an earlier version"), detail: qsTr("How the console was before an update. You can go back afterwards."),
               action: () => menu.open(versionsPage()) },
+        ]
+        return { title: qsTr("Recovery"), items: cores.concat(snap).concat(start).concat([
             { text: qsTr("Use the standard theme"), detail: qsTr("If the screen looks wrong since you changed the theme"),
               action: () => { Boot.resetAppearance(); menu.say(qsTr("The console now uses the standard theme.")) } },
             { text: qsTr("Restart Mudos only"), detail: qsTr("Takes a few seconds"),
@@ -69,13 +75,10 @@ FocusScope {
             { text: qsTr("Reset settings"), detail: qsTr("Keeps your games, saves and sign-ins"),
               action: () => menu.open(twicePage(menu.resetQuestion, menu.resetNote, qsTr("Reset and restart"),
                                                 () => { Boot.resetMudos(); menu.say(qsTr("Resetting. The console restarts by itself.")) })) },
-            { text: Boot.hasInstaller ? qsTr("Reinstall Mudos") : qsTr("Erase everything"),
-              detail: Boot.hasInstaller ? qsTr("Restarts into the installer") : qsTr("Makes the console like new"),
-              action: () => Boot.hasInstaller
-                  ? menu.open(confirmPage(qsTr("Restart into the installer?"), () => Boot.reinstall(),
-                                          qsTr("Nothing is erased until you confirm the reinstall there.")))
-                  : menu.open(twicePage(menu.factoryQuestion, menu.factoryNote, qsTr("Erase everything and restart"),
-                                                () => { Boot.factoryRestore(); menu.say(qsTr("Erasing. The console restarts by itself.")) })) },
+            !Boot.hasInstaller ? erase :
+            { text: qsTr("Reinstall Mudos"), detail: qsTr("Restarts into the installer"),
+              action: () => menu.open(confirmPage(qsTr("Restart into the installer?"), () => Boot.reinstall(),
+                                                  qsTr("Nothing is erased until you confirm the reinstall there."))) },
             { text: qsTr("Restart and show the start menu"), detail: qsTr("For experts. Needs a keyboard: press any key while the screen is black."),
               action: () => menu.open(confirmPage(qsTr("Restart and show the start menu?"), () => Boot.showBootMenuNextTime())) },
             { text: qsTr("Open a text console"), detail: qsTr("For experts. Needs a keyboard."),

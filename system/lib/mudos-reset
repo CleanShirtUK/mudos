@@ -17,7 +17,9 @@
                            other disks) and the games on them are kept. The
                            console starts as it did after the installer, at setup.
                            Only after the player was asked for exactly that.
-    mudos-reset resume     At start-up: finish an erase the power cut off.
+    mudos-reset resume     At start-up: finish an erase the power cut off. Once: if
+                           that fails, or the console was started since, it is
+                           only done again when the player asks for it again.
     mudos-reset factory    What shells before "reinstall" and "erase" ask for, after
                            either question: which one is not known here. Refused.
 
@@ -49,6 +51,10 @@ KEEP_PREFIXES = ("saves:",)
 
 # There while everything is being erased; the power can go at any point of it.
 STARTED = "var/lib/mudos/erase-started"
+# In its place once the console may have been used since, or finishing failed:
+# what is there now was not all there when the player agreed. Never erased
+# without asking again; mudos-session shows recovery while it is there.
+ASK = "var/lib/mudos/erase-unfinished"
 MOUNTINFO = Path("/proc/self/mountinfo")
 FLATHUB = "/usr/share/flatpak/remotes.d/flathub.flatpakrepo"
 
@@ -321,11 +327,14 @@ def main() -> int:
         except OSError as err:
             log(f"the erase did not finish: {err}")
             if mode == "resume":
+                os.replace(ROOT / STARTED, ROOT / ASK)
+                os.sync()
                 return 1        # no restart, it would only end up here again: the session says so
     bc250_stock()
     if mode != "settings" and erased:
         try:
             os.sync()           # what was erased first, then the mark
+            (ROOT / ASK).unlink(missing_ok=True)
             (ROOT / STARTED).unlink(missing_ok=True)
             os.sync()
         except OSError as err:

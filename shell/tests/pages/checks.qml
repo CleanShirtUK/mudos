@@ -52,6 +52,26 @@ Item {
             all[which === undefined ? all.length - 1 : which].answer(result, error || "")
         }
 
+        // ---- recovery ---------------------------------------------------------
+        Component { id: recoveryMenu; RecoveryMenu {} }
+        function test_a_half_erased_console_is_not_gone_on_with() {
+            const goOn = ["Continue to the console", "Start the console", "Start an earlier version"]
+            for (const installer of [false, true]) for (const standalone of [false, true]) {
+                Boot.hasInstaller = installer
+                Boot.standalone = standalone
+                for (const reason of ["erase", "requested"]) {
+                    Boot.reason = reason
+                    const menu = createTemporaryObject(recoveryMenu, root)
+                    const texts = menu.mainPage().items.map(i => i.text)
+                    compare(texts.filter(t => goOn.includes(t)).length, reason === "erase" ? 0 : 2, texts)
+                    compare(texts.filter(t => t === "Erase everything").length, reason === "erase" || !installer ? 1 : 0, texts)
+                    compare(texts.includes("Reinstall Mudos"), installer)
+                }
+            }
+            Boot.hasInstaller = Boot.standalone = false
+            Boot.reason = ""
+        }
+
         // ---- signing in -------------------------------------------------------
         function steam(signedIn) {
             return [{ id: "steam", name: "Steam", account: signedIn ? { name: "Player" } : null, client: { signedIn: false, qr: true } }]
