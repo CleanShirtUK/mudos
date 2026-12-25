@@ -167,7 +167,7 @@ FocusScope {
                 if (!g) return ""
                 if (tab.currentRunning && !tab.shell.launchCover) return Format.spaced([qsTr("Paused"), Format.sourceName(g)])
                 const parts = [Format.sourceName(g)]
-                if (!g.installed) parts.push(qsTr("Recently added, available to install"))
+                if (!g.installed) parts.push(qsTr("Recently added, ready to install"))
                 else if (tab.currentEntry && tab.currentEntry.badge === "Installed") parts.push(qsTr("Recently installed"))
                 const time = g.playtime >= 60 ? Format.duration(g.playtime) : ""
                 if (g.lastPlayed) parts.push(time ? qsTr("Played %1, %2 in all").arg(Format.ago(g.lastPlayed)).arg(time)

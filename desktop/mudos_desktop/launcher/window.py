@@ -28,7 +28,7 @@ REFRESH_DEBOUNCE_MS = 600
 NAV_ITEMS = [
     ("home", "Home", "go-home-symbolic"),
     ("library", "Library", "applications-games-symbolic"),
-    ("available", "Available", "folder-download-symbolic"),
+    ("available", "Ready to Install", "folder-download-symbolic"),
     ("store", "Store & Ports", "system-software-install-symbolic"),
     ("downloads", "Downloads", "emblem-synchronizing-symbolic"),
     ("usb", "USB Creator", "drive-removable-media-symbolic"),
@@ -664,7 +664,7 @@ class LauncherWindow(Adw.ApplicationWindow):
         self._clear(self.home_box)
         installed = [g for g in self.games if g.get("installed")]
         available = [g for g in self.games if not g.get("installed") and not g.get("unsupported")]
-        self.page_title.set_subtitle(f"{len(installed)} installed, {len(available)} available")
+        self.page_title.set_subtitle(f"{len(installed)} installed, {len(available)} ready to install")
 
         now = time.time()
         window = 14 * 86400
@@ -679,11 +679,11 @@ class LauncherWindow(Adw.ApplicationWindow):
                 cards.append(GameCardWidget(g, self._open_game, badge="Installed" if fresh else "", badge_tone="good"))
             self.home_box.append(self._make_shelf("Jump Back In", "Recently played and recently installed games", cards))
 
-        # Shelf 2: Recently Added to Available ("New" badge)
+        # Shelf 2: recently added and ready to install ("New" badge)
         newest = sorted(available, key=lambda g: (-(g.get("addedAt") or 0), g.get("sortTitle", "")))[:12]
         if newest:
             cards = [GameCardWidget(g, self._open_game, badge="New", badge_tone="accent") for g in newest]
-            self.home_box.append(self._make_shelf("Recently Added to Available", "Ready to install from your connected libraries", cards))
+            self.home_box.append(self._make_shelf("Recently Added, Ready to Install", "New games from the stores you signed in to", cards))
 
         if not recent and not newest:
             status = Adw.StatusPage(
@@ -760,7 +760,7 @@ class LauncherWindow(Adw.ApplicationWindow):
         total = len(avail)
         shown = avail[:self.avail_limit]
         self.page_title.set_subtitle(
-            f"Showing {len(shown)} of {total} available" if total > len(shown) else f"{total} available to install"
+            f"Showing {len(shown)} of {total} ready to install" if total > len(shown) else f"{total} ready to install"
         )
         for g in shown:
             prov_lbl = PROVIDER_NAMES.get(str(g.get("provider") or ""), str(g.get("provider") or "").title())
@@ -779,7 +779,7 @@ class LauncherWindow(Adw.ApplicationWindow):
             self.avail_empty_box.set_visible(True)
             status = Adw.StatusPage(
                 icon_name="folder-download-symbolic",
-                title="Nothing Available to Install",
+                title="Nothing Ready to Install",
                 description="Sign in to Epic, GOG, RomM, or add a Steam Web API key in Settings — or clear your current filter.",
             )
             self.avail_empty_box.append(status)

@@ -132,7 +132,7 @@ def format_ago(ts: float) -> str:
 
 
 class GameCardWidget(Gtk.Button):
-    """Uniform 2:3 portrait game tile shared across Home, Library, Available, and Store/Ports."""
+    """Uniform 2:3 portrait game tile shared across Home, Library, Ready to Install, and Store/Ports."""
 
     def __init__(
         self,
