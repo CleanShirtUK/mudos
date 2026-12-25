@@ -189,6 +189,72 @@ class HomeServer(Case):
         self.assertEqual((self.here(), self.backup()), ("2h there", "2h there"))
         self.assertFalse(self.saves._agreed_copy("G").exists())
 
+    def test_sync_killed_before_cleanup_does_not_ask(self):
+        # First sync completed, killed right before _drop_agreed (empty kept copy).
+        self.here("1h")
+        self.backup("1h")
+        self.server = "1h"
+        self.saves._agreed_copy("G").mkdir(parents=True)
+        self.sync("down")
+        self.assertEqual((self.here(), self.backup(), self.server), ("1h", "1h", "1h"))
+        self.assertFalse(self.saves._agreed_copy("G").exists())
+
+        # Later sync completed (all three hold "2h"), killed right before _drop_agreed.
+        self.saves._keep_agreed("G")  # keeps old "1h"
+        self.here("2h")
+        self.backup("2h")
+        self.server = "2h"
+        self.sync("down")
+        self.assertEqual((self.here(), self.backup(), self.server), ("2h", "2h", "2h"))
+        self.assertFalse(self.saves._agreed_copy("G").exists())
+
+        # Mid-upload kill (server still holds "1h"): must restore old backup and upload.
+        self.saves._keep_agreed("G")  # keeps "2h"
+        self.here("3h")
+        self.backup("3h")
+        self.sync("up")
+        self.assertEqual((self.here(), self.backup(), self.server), ("3h", "3h", "3h"))
+        self.assertFalse(self.saves._agreed_copy("G").exists())
+
+        # Mid-download kill (live still holds "3h", backup has "4h"): must restore old backup and re-download.
+        self.saves._keep_agreed("G")  # keeps "3h"
+        self.here("3h")
+        self.backup("4h")
+        self.server = "4h"
+        self.sync("down")
+        self.assertEqual((self.here(), self.backup(), self.server), ("4h", "4h", "4h"))
+        self.assertFalse(self.saves._agreed_copy("G").exists())
+
+        # Mid-restore kill (live is half-written, backup has "5h"): must restore old backup and ask.
+        self.saves._keep_agreed("G")  # keeps "4h"
+        self.here("half")
+        self.backup("5h")
+        self.server = "5h"
+        self.assert_asked("half", "5h")
+        self.assertEqual(self.backup(), "4h")
+        self.assertFalse(self.saves._agreed_copy("G").exists())
+
+    def test_sync_killed_before_cleanup_offline_keeps_backup(self):
+        self.agreed()
+        self.saves._keep_agreed("G")  # keeps old "1h"
+        self.here("2h")
+        self.backup("2h")
+        self.server = "2h"
+        real_checks = self.checks
+
+        async def offline(*commands):
+            return [{"errors": {"cloudSyncFailed": {}}} for _ in commands]
+
+        self.saves.home.checks = offline
+        with self.assertRaises(ProviderError):
+            self.sync("down")
+        self.assertEqual(self.backup(), "2h")
+        self.assertTrue(self.saves._agreed_copy("G").is_dir())
+        self.saves.home.checks = real_checks
+        self.sync("down")
+        self.assertEqual((self.here(), self.backup(), self.server), ("2h", "2h", "2h"))
+        self.assertFalse(self.saves._agreed_copy("G").exists())
+
     def test_resolving_waits_for_the_game_to_end(self):
         self.running = {"gameId": "epic:1"}
         with self.assertRaisesRegex(RpcError, "Quit the game"):

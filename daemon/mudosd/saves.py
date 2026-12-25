@@ -887,11 +887,33 @@ class CloudSaves:
             return out
 
         prefix = self._home_prefix(game)
-        await asyncio.to_thread(self._put_agreed_back, name)
         look = [("backup", "--preview", *prefix, name)]
         if not force:
             look.append(("cloud", "upload", "--preview", name))
-        answers = [check(out) for out in await home.checks(*look)]
+        kept = await asyncio.to_thread(lambda: self._agreed_copy(name).is_dir())
+        answers = None
+        if kept and not force and await asyncio.to_thread(self._home_backup, name):
+            # A sync killed right before _drop_agreed leaves the backup, live
+            # saves, and server identical; restoring the old copy would invent
+            # a conflict between them.
+            raw = await home.checks(*look)
+            offline = next((out for out in raw if "cloudSyncFailed" in (out.get("errors") or {})), None)
+            if offline is not None:
+                check(offline)
+            try:
+                checked = [check(out) for out in raw]
+            except ProviderError:
+                checked = None
+            if checked is not None:
+                live = checked[0].get("games", {}).get(name, {})
+                if live.get("change") == "Same" and not checked[1].get("cloud"):
+                    await asyncio.to_thread(self._drop_agreed, name)
+                    kept = False
+                    answers = checked
+        if kept:
+            await asyncio.to_thread(self._put_agreed_back, name)
+        if answers is None:
+            answers = [check(out) for out in await home.checks(*look)]
         live = answers[0].get("games", {}).get(name, {})
         files = [Path(f) for f in live.get("files") or {}]
         self._in_game(game, files)
