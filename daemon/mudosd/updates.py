@@ -399,7 +399,7 @@ class Updates:
 
     # ---- started from a snapshot ---------------------------------------------------
     def _repair_state(self) -> str:
-        """Read root's per-boot post-restore marker ('repair-pending', 'reboot-pending', or '')."""
+        """Read root's per-boot post-restore marker ('restore-in-progress', 'repair-pending', 'reboot-pending', or '')."""
         try:
             text = self.repair_marker.read_text()
         except FileNotFoundError:
@@ -409,9 +409,22 @@ class Updates:
         for line in text.splitlines():
             if line.startswith("state="):
                 val = line.split("=", 1)[1].strip()
-                if val in ("repair-pending", "reboot-pending"):
+                if val in ("restore-in-progress", "repair-pending", "reboot-pending"):
                     return val
         return "repair-pending"
+
+    def _repair_snapshot(self) -> int | None:
+        """Read the snapshot number recorded in the post-restore marker, if present."""
+        try:
+            text = self.repair_marker.read_text()
+        except OSError:
+            return None
+        for line in text.splitlines():
+            if line.startswith("snapshot="):
+                val = line.split("=", 1)[1].strip()
+                if val.isdigit() and val.isascii():
+                    return int(val)
+        return None
 
     def _active_repair_state(self) -> str:
         return self._repair_state() or self._repair_latch
@@ -421,6 +434,9 @@ class Updates:
         if state == "reboot-pending":
             return ("This version was restored and the boot menu was updated, "
                     "but the console could not restart. Restart to finish.")
+        if state == "restore-in-progress":
+            return ("A restore of this version was already started. Do not restore it again. "
+                    "Retry updating the boot menu or restart.")
         return ("This version was restored, so do not restore it again. "
                 "Only the boot menu update failed. Retry updating the boot menu.")
 
@@ -449,9 +465,16 @@ class Updates:
             await procutil.run_helper(f"restore-snapshot:{self.snapshot}", timeout=1500)
         except procutil.CommandError as err:
             log.warning("snapshot %s was not restored: %s", self.snapshot, err)
-            if err.code == 5 or self._repair_state():
-                state = self._repair_state() or (
-                    "reboot-pending" if "could not reboot" in err.output else "repair-pending")
+            ambiguous = any(s in err.output for s in ("post-restore marker", "already restored", "may have finished"))
+            if err.code == 5 or self._repair_state() or ambiguous:
+                if self._repair_state():
+                    state = self._repair_state()
+                elif "could not reboot" in err.output:
+                    state = "reboot-pending"
+                elif "post-restore marker" in err.output or "may have finished" in err.output:
+                    state = "restore-in-progress"
+                else:
+                    state = "repair-pending"
                 self._repair_latch = state
                 raise RpcError(self._repair_message(state), code=409,
                                data={"bootRepairNeeded": True, "bootRepairState": state}) from err
@@ -464,6 +487,15 @@ class Updates:
     async def rpc_repair_boot_config(self) -> dict:
         """Retry only the post-restore Limine default-entry repair (without
         rerunning limine-snapper-restore)."""
+        if self.snapshot is None:
+            raise RpcError("The console is not running from a snapshot", code=409)
+        repair_state = self._active_repair_state()
+        if not repair_state:
+            raise RpcError("No pending snapshot restore needs boot menu repair.", code=409)
+        saved_snap = self._repair_snapshot()
+        if saved_snap is not None and saved_snap != self.snapshot:
+            raise RpcError(
+                f"Pending repair is for Snapshot #{saved_snap}, not #{self.snapshot}.", code=409)
         if self._playing():
             raise RpcError("Quit the game first.", code=409)
         if self._restoring:

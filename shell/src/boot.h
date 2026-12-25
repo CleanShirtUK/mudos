@@ -32,6 +32,7 @@ class Boot : public QObject {
     // repair or reboot is pending: retries must run repairBootConfig(), never restore again.
     Q_PROPERTY(bool bootRepairNeeded READ bootRepairNeeded NOTIFY bootRepairNeededChanged)
     Q_PROPERTY(QString bootRepairState READ bootRepairState NOTIFY bootRepairNeededChanged)
+    Q_PROPERTY(bool trialFallbackError READ trialFallbackError NOTIFY trialFallbackFailed)
 
 public:
     explicit Boot(bool standalone, QObject *parent = nullptr);
@@ -45,6 +46,7 @@ public:
     int bootedSnapshot() const { return m_bootedSnapshot; }
     bool bootRepairNeeded() const { return m_bootRepairNeeded; }
     QString bootRepairState() const { return m_bootRepairState; }
+    bool trialFallbackError() const { return m_trialFallbackError; }
 
     // What the loader can start: [{ id, title, detail, current }], newest first.
     Q_INVOKABLE QVariantList entries() const;
@@ -94,5 +96,6 @@ private:
     bool m_online = false;
     bool m_bootRepairNeeded = false;
     QString m_bootRepairState;
+    bool m_trialFallbackError = false;
     int m_bootedSnapshot = -1;
 };

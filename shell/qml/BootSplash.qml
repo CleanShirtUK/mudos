@@ -12,7 +12,7 @@ FocusScope {
     id: splash
     anchors.fill: parent
     z: 1000
-    visible: opacity > 0
+    visible: splashOpacity > 0 || fallbackWarning !== ""
 
     property bool homeReady: false
     readonly property real maxWait: 30000      // never longer than this
@@ -21,6 +21,11 @@ FocusScope {
     readonly property real elapsed: now - started
     property bool showRecovery: Boot.reason !== ""
     property bool done: false
+    property string fallbackWarning: Boot.trialFallbackError
+        ? qsTr("The fallback start could not be saved. Recovery may appear again next time.")
+        : ""
+    property real splashOpacity: done && !playing ? 0 : 1
+    Behavior on splashOpacity { NumberAnimation { duration: splash.liquid ? 150 : 450; easing.type: Easing.InOutQuad } }
     signal finished()
     signal recoveryChosen()
 
@@ -53,6 +58,9 @@ FocusScope {
             if (!Boot.online || (splash.done && splash.onlineAt > 0)) return
             splash.onlineAt = Date.now()
             if (Backend.connected) Backend.call("library.refresh", {})
+        }
+        function onTrialFallbackFailed(code) {
+            splash.fallbackWarning = qsTr("The fallback start could not be saved. Recovery may appear again next time.")
         }
     }
     onReadyChanged: if (ready) finish()
@@ -99,8 +107,7 @@ FocusScope {
             }
         }
     }
-    opacity: done && !playing ? 0 : 1
-    Behavior on opacity { NumberAnimation { duration: splash.liquid ? 150 : 450; easing.type: Easing.InOutQuad } }
+    // splashVisuals owns the fade-out so fallbackBanner stays visible after done.
 
     // ---- Liquid: the wait shows the lines, the finish is the boot ------------------
     // Plymouth's frame first, exactly; then the ground clears to show the lines
@@ -149,6 +156,7 @@ FocusScope {
     // ---- View + Menu held: recovery ------------------------------------------------
     property var held: ({})
     Keys.onPressed: (event) => {
+        if (splash.done) return
         if (event.key === Buttons.select || event.key === Buttons.start) {
             held[event.key] = true
             if (held[Buttons.select] && held[Buttons.start]) holdTimer.restart()
@@ -156,7 +164,7 @@ FocusScope {
         event.accepted = true
     }
     Keys.onReleased: (event) => {
-        if (event.isAutoRepeat) return
+        if (splash.done || event.isAutoRepeat) return
         delete held[event.key]
         holdTimer.stop()
         event.accepted = true
@@ -168,80 +176,115 @@ FocusScope {
     }
 
     // ---- what it looks like -------------------------------------------------------
-    Rectangle {
-        id: ground
+    Item {
+        id: splashVisuals
         anchors.fill: parent
-        color: "#0b0d12"
-        opacity: splash.waitShown ? 0 : 1
-        Behavior on opacity { enabled: !finale.running; NumberAnimation { duration: 1400; easing.type: Easing.InOutSine } }
-    }
-    // The drop the logo becomes (Liquid): it breathes while the console waits.
-    LiquidGlass {
-        id: drop
-        visible: splash.liquid && opacity > 0
-        readonly property real rest: logo.height * 2.1
-        property real size: rest
-        property real cx: splash.width / 2
-        property real cy: splash.height / 2
-        x: cx - width / 2
-        y: cy - height / 2
-        width: size * breath
-        height: size * breath
-        radius: width / 2
-        bevel: width / 2
-        refraction: 60
-        aberration: 1.2
-        frost: 3
-        shine: 1.4
-        tint: Theme.fade(Theme.accent, 0.18)
-        opacity: splash.waitShown || finale.running ? 1 : 0
-        Behavior on opacity { enabled: !finale.running; NumberAnimation { duration: 900 } }
-        property real breath: 1
-        SequentialAnimation on breath {
-            running: splash.waitShown
-            loops: Animation.Infinite
-            NumberAnimation { to: 1.05; duration: 1600; easing.type: Easing.InOutSine }
-            NumberAnimation { to: 0.97; duration: 1600; easing.type: Easing.InOutSine }
+        visible: splash.splashOpacity > 0
+        opacity: splash.splashOpacity
+
+        Rectangle {
+            id: ground
+            anchors.fill: parent
+            color: "#0b0d12"
+            opacity: splash.waitShown ? 0 : 1
+            Behavior on opacity { enabled: !finale.running; NumberAnimation { duration: 1400; easing.type: Easing.InOutSine } }
+        }
+        // The drop the logo becomes (Liquid): it breathes while the console waits.
+        LiquidGlass {
+            id: drop
+            visible: splash.liquid && opacity > 0
+            readonly property real rest: logo.height * 2.1
+            property real size: rest
+            property real cx: splash.width / 2
+            property real cy: splash.height / 2
+            x: cx - width / 2
+            y: cy - height / 2
+            width: size * breath
+            height: size * breath
+            radius: width / 2
+            bevel: width / 2
+            refraction: 60
+            aberration: 1.2
+            frost: 3
+            shine: 1.4
+            tint: Theme.fade(Theme.accent, 0.18)
+            opacity: splash.waitShown || finale.running ? 1 : 0
+            Behavior on opacity { enabled: !finale.running; NumberAnimation { duration: 900 } }
+            property real breath: 1
+            SequentialAnimation on breath {
+                running: splash.waitShown
+                loops: Animation.Infinite
+                NumberAnimation { to: 1.05; duration: 1600; easing.type: Easing.InOutSine }
+                NumberAnimation { to: 0.97; duration: 1600; easing.type: Easing.InOutSine }
+            }
+        }
+        Image {
+            id: logo
+            source: "qrc:/qt/qml/Mudos/assets/boot-logo.png"
+            // Integer sizes and positions, rounded as Plymouth's script does.
+            height: Math.floor(splash.height * 0.11)
+            width: Math.floor(sourceSize.width * height / sourceSize.height)
+            x: Math.floor((splash.width - width) / 2)
+            y: Math.floor((splash.height - height) / 2)
+            smooth: true
+            mipmap: true
+        }
+        // Only when it takes a while: what it is waiting for, faded in below.
+        Column {
+            anchors { horizontalCenter: parent.horizontalCenter; top: logo.bottom; topMargin: splash.height * 0.08 }
+            spacing: splash.height * 0.02
+            opacity: splash.elapsed > 2500 && !splash.done && !splash.showRecovery ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 600 } }
+            BusyDots { anchors.horizontalCenter: parent.horizontalCenter; scale: splash.height / 1080; visible: !splash.liquid }
+            Item {   // over the lines (Liquid), on a pill of glass: nothing on the bare wallpaper
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: waitText.implicitWidth + (splash.liquid ? 56 : 0)
+                height: waitText.implicitHeight + (splash.liquid ? 24 : 0)
+                LiquidGlass { anchors.fill: parent; visible: splash.liquid; frost: 8 }
+                Text {
+                    id: waitText
+                    anchors.centerIn: parent
+                    text: {
+                        if (!Backend.connected || !splash.homeReady) return "Starting…"
+                        if (!Boot.online) return "Connecting to the network…"
+                        const signing = splash.busy.filter(p => p.needsAccount).map(p => p.name)
+                        if (signing.length) return "Signing in to " + signing.join(", ") + "…"
+                        if (splash.busy.length) return "Reading " + splash.busy.map(p => p.name).join(", ") + "…"
+                        return "Starting…"
+                    }
+                    color: splash.liquid ? "white" : "#8a93a3"
+                    font.family: "Noto Sans"
+                    font.pixelSize: Math.round(splash.height * 0.022)
+                }
+            }
         }
     }
-    Image {
-        id: logo
-        source: "qrc:/qt/qml/Mudos/assets/boot-logo.png"
-        // Integer sizes and positions, rounded as Plymouth's script does.
-        height: Math.floor(splash.height * 0.11)
-        width: Math.floor(sourceSize.width * height / sourceSize.height)
-        x: Math.floor((splash.width - width) / 2)
-        y: Math.floor((splash.height - height) / 2)
-        smooth: true
-        mipmap: true
-    }
-    // Only when it takes a while: what it is waiting for, faded in below.
-    Column {
-        anchors { horizontalCenter: parent.horizontalCenter; top: logo.bottom; topMargin: splash.height * 0.08 }
-        spacing: splash.height * 0.02
-        opacity: splash.elapsed > 2500 && !splash.done && !splash.showRecovery ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: 600 } }
-        BusyDots { anchors.horizontalCenter: parent.horizontalCenter; scale: splash.height / 1080; visible: !splash.liquid }
-        Item {   // over the lines (Liquid), on a pill of glass: nothing on the bare wallpaper
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: waitText.implicitWidth + (splash.liquid ? 56 : 0)
-            height: waitText.implicitHeight + (splash.liquid ? 24 : 0)
-            LiquidGlass { anchors.fill: parent; visible: splash.liquid; frost: 8 }
-            Text {
-                id: waitText
-                anchors.centerIn: parent
-                text: {
-                    if (!Backend.connected || !splash.homeReady) return "Starting…"
-                    if (!Boot.online) return "Connecting to the network…"
-                    const signing = splash.busy.filter(p => p.needsAccount).map(p => p.name)
-                    if (signing.length) return "Signing in to " + signing.join(", ") + "…"
-                    if (splash.busy.length) return "Reading " + splash.busy.map(p => p.name).join(", ") + "…"
-                    return "Starting…"
-                }
-                color: splash.liquid ? "white" : "#8a93a3"
-                font.family: "Noto Sans"
-                font.pixelSize: Math.round(splash.height * 0.022)
-            }
+    // Persistent warning when accepting the intended fallback kernel fails.
+    Rectangle {
+        id: fallbackBanner
+        objectName: "trialFallbackBanner"
+        visible: splash.fallbackWarning !== ""
+        anchors {
+            horizontalCenter: parent.horizontalCenter
+            bottom: parent.bottom
+            bottomMargin: Math.round(splash.height * 0.05)
+        }
+        width: Math.min(parent.width * 0.85, fallbackLabel.implicitWidth + 56)
+        height: fallbackLabel.implicitHeight + 28
+        radius: 14
+        color: "#e61a1e26"
+        border.color: "#f5b864"
+        border.width: 2
+        Text {
+            id: fallbackLabel
+            anchors.centerIn: parent
+            width: Math.min(implicitWidth, splash.width * 0.8)
+            wrapMode: Text.WordWrap
+            horizontalAlignment: Text.AlignHCenter
+            text: splash.fallbackWarning
+            color: "#eceff4"
+            font.family: "Noto Sans"
+            font.pixelSize: Math.max(18, Math.round(splash.height * 0.022))
         }
     }
 }

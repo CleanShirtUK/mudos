@@ -64,10 +64,10 @@ limine_default_matches() {
         systemctl start --wait "$unit" >/dev/null 2>&1
         return $?
     fi
-    raw=$(sed -nE 's/^default_entry:[[:space:]]*\+?(.*[^[:space:]])[[:space:]]*$/\1/p' "$conf" | head -1)
+    raw=$(sed -nE 's/^[[:space:]]*default_entry[[:space:]]*:[[:space:]]*\+?(.*[^[:space:]])[[:space:]]*$/\1/p' "$conf" | head -1)
     [ -n "$raw" ] || return 1
     resolved=$(RAW="$raw" awk '
-        /^default_entry:/ { dcnt++; next }
+        /^[[:space:]]*default_entry[[:space:]]*:/ { dcnt++; next }
         /^[ \t]*\/+[^\/]/ {
             line = $0; sub(/^[ \t]*/, "", line); sub(/[ \t\r]+$/, "", line)
             match(line, /^\/+/); d = RLENGTH; name = substr(line, d + 1)
@@ -79,12 +79,18 @@ limine_default_matches() {
             path[d] = (d > 1 ? path[d - 1] "/" : "") name
             shown[n] = 1
             for (i = 1; i < d; i++) shown[n] = shown[n] && open[i]
-            full[n] = path[d]; proto[n] = ""
+            full[n] = path[d]; proto[n] = ""; snap_cmd[n] = 0
             next
         }
         n > 0 && /^[ \t]*protocol:[ \t]*/ {
             p = $0; sub(/^[ \t]*protocol:[ \t]*/, "", p); sub(/[ \t\r]+$/, "", p)
             if (proto[n] == "") proto[n] = tolower(p)
+        }
+        n > 0 && /^[ \t]*(cmdline|kernel_cmdline)[ \t]*:/ {
+            if ($0 ~ /(^|[\/,=])\.?snapshots\/[0-9]+\/snapshot([[:space:],]|$)/ ||
+                $0 ~ /rootflags=[^[:space:]]*subvol=[^[:space:]]*\/[0-9]+\/snapshot([[:space:],]|$)/) {
+                snap_cmd[n] = 1
+            }
         }
         END {
             if (dcnt != 1) exit 1
@@ -94,7 +100,8 @@ limine_default_matches() {
                 for (i = 1; i <= n; i++) {
                     if (shown[i]) {
                         idx++
-                        if (idx == raw + 0 && !is_dir[i] && proto[i] == "linux" && full[i] !~ /\/Snapshots\//) {
+                        if (idx == raw + 0 && !is_dir[i] && proto[i] == "linux" && !snap_cmd[i] &&
+                            full[i] !~ /(^|\/)Snapshots(\/|$)/) {
                             print full[i]; exit 0
                         }
                     }
@@ -102,7 +109,8 @@ limine_default_matches() {
                 exit 1
             }
             for (i = 1; i <= n; i++) {
-                if (full[i] == raw && !is_dir[i] && proto[i] == "linux" && full[i] !~ /\/Snapshots\//) {
+                if (full[i] == raw && !is_dir[i] && proto[i] == "linux" && !snap_cmd[i] &&
+                    full[i] !~ /(^|\/)Snapshots(\/|$)/) {
                     print full[i]; exit 0
                 }
             }
