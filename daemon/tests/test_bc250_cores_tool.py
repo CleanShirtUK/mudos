@@ -55,7 +55,7 @@ class CoresTool(unittest.TestCase):
         self.mod.SOURCE.write_bytes(b"MZ efi")
         self.fw = FakeFirmware(BOOT)
         self.mod.efibootmgr = self.fw
-        self.mod.esp_disk = lambda: ("/dev/nvme0n1", "1")
+        self.mod.esp_disk = lambda: ("/dev/nvme90n1", "1")
         ioctl = mock.patch.object(self.mod.fcntl, "ioctl", lambda f, req, arg: b"\0\0\0\0")
         ioctl.start()
         self.addCleanup(ioctl.stop)

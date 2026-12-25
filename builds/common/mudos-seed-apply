@@ -35,6 +35,11 @@ ACCOUNTS_STAMP = Path("/var/lib/mudos/seed-accounts-handed-over")
 RUNTIME_DIR = Path("/run/mudos-seed-apply")
 SEED_WINDOW = Path("/var/lib/mudos/seed-window")
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
+# The theme and Wi-Fi were set by an earlier try: never again, or a seed the
+# daemon keeps refusing undid the player's own choices every 30 seconds.
+PREPARED_STAMP = Path("/var/lib/mudos/seed-prepared")
+TRIES = Path("/run/mudos-seed-tries")      # failed tries since this start
+MAX_TRIES = 20
 SEED_LABEL = Path("/dev/disk/by-label/MUDOS-SEED")
 NM_CONNECTIONS = Path("/etc/NetworkManager/system-connections")
 MOUNT_OPTIONS = "ro,nosuid,nodev,noexec,nosymfollow"
@@ -392,6 +397,35 @@ def retain_locally(data: dict) -> None:
         json.dump(data, stream)
 
 
+def section(data: dict, name: str) -> dict:
+    value = data.get(name)
+    return value if isinstance(value, dict) else {}
+
+
+def give_up_for_now() -> bool:
+    """Count a failed try; True once there were enough until the next start."""
+    try:
+        count = int(TRIES.read_text(encoding="ascii"))
+    except (OSError, ValueError):
+        count = 0
+    try:
+        TRIES.write_text(f"{count + 1}\n", encoding="ascii")
+    except OSError:
+        pass
+    return count + 1 >= MAX_TRIES
+
+
+def drop_unusable(seed_file: Path) -> int:
+    """A damaged seed never gets better: it is not tried again. A stick that
+    is still in during the first start is read once instead of the copy."""
+    log.error("The seed file is damaged and was not used. Set the console up by hand.")
+    if seed_file == LOCAL_SEED:
+        LOCAL_SEED.unlink(missing_ok=True)
+        return 1
+    close_stick_window()
+    return 0
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(name)s: %(levelname)s: %(message)s")
     window_open = stick_window_open()
@@ -409,22 +443,31 @@ def main() -> int:
         return 0
     try:
         user = target_user()
-        data = json.loads(read_regular(seed_file, MAX_SEED_BYTES).decode("utf-8"))
-        if not isinstance(data, dict):
-            log.error("Seed file must contain a JSON object.")
-            return 1
-        apply_appearance(data.get("appearance") or {}, user)
+        raw = read_regular(seed_file, MAX_SEED_BYTES)
         try:
-            apply_wifi(data.get("wifi") or {})
-        except (OSError, subprocess.SubprocessError):
-            # TimeoutExpired contains the command and its Wi-Fi password.
-            log.warning("Wi-Fi setup did not complete; continuing with the other seed settings.")
+            data = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            return drop_unusable(seed_file)
+        if not PREPARED_STAMP.exists():
+            try:
+                apply_appearance(section(data, "appearance"), user)
+            except configparser.Error:
+                log.warning("The theme was not set; continuing with the other seed settings.")
+            try:
+                apply_wifi(section(data, "wifi"))
+            except (OSError, subprocess.SubprocessError):
+                # TimeoutExpired contains the command and its Wi-Fi password.
+                log.warning("Wi-Fi setup did not complete; continuing with the other seed settings.")
+            PREPARED_STAMP.parent.mkdir(parents=True, exist_ok=True)
+            PREPARED_STAMP.write_text("done\n", encoding="utf-8")
         with private_seed_copy(data, user) as seed_copy:
             if not call_mudosd_apply(seed_copy, user):
                 if seed_file != LOCAL_SEED:
                     retain_locally(data)
                 log.error("Seed retained for another attempt.")
-                return 1
+                return 0 if give_up_for_now() else 1
         APPLIED_STAMP.parent.mkdir(parents=True, exist_ok=True)
         APPLIED_STAMP.write_text("applied\n", encoding="utf-8")
         LOCAL_SEED.unlink(missing_ok=True)
@@ -434,7 +477,7 @@ def main() -> int:
     except (OSError, ValueError, KeyError, configparser.Error, subprocess.SubprocessError) as err:
         # Error text may contain seed values; only report the error class.
         log.error("Seed application failed (%s); another attempt will be made.", type(err).__name__)
-        return 1
+        return 0 if give_up_for_now() else 1
     finally:
         if mount_dir:
             unmount_stick(mount_dir)

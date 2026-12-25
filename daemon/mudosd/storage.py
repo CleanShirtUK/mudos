@@ -185,6 +185,9 @@ class StorageManager:
         self._cache_ts: float = 0.0
         self._last_ids: tuple[tuple[str, bool, str], ...] = ()
         self._ejected_ids: set[str] = set()
+        # Drives the helper refused, and how they looked then: not tried again
+        # (mounted and unmounted every scan) until they are changed or replugged.
+        self._refused: dict[str, tuple] = {}
 
     # ---- settings ----------------------------------------------------------
     def _cfg(self) -> dict[str, Any]:
@@ -584,8 +587,10 @@ class StorageManager:
         drives = self._drives_cache or await self._refresh_drives()
         present_ids = {d["id"] for d in drives}
         self._ejected_ids &= present_ids
+        looks = {d["id"]: (d.get("partName"), d.get("fstype"), d.get("total"), d.get("mountPoint")) for d in drives}
+        self._refused = {i: look for i, look in self._refused.items() if looks.get(i) == look}
         for d in drives:
-            if d["id"] in self._ejected_ids:
+            if d["id"] in self._ejected_ids or d["id"] in self._refused:
                 continue
             if (d.get("needsMount") and d.get("partName")
                     and (d["id"] in known or d["name"].upper().startswith("MUDOS"))):
@@ -593,6 +598,8 @@ class StorageManager:
                     await self._run_helper(f"storage_mount:{d['partName']}")
                 except (RpcError, procutil.CommandError, OSError) as err:
                     log.warning("auto-mount %s skipped: %s", d["partName"], err)
+                    if "refusing" in str(err):
+                        self._refused[d["id"]] = looks[d["id"]]
                     continue
                 log.info("auto-mounted game drive %s (%s)", d["name"], d["partName"])
                 await self._refresh_drives()

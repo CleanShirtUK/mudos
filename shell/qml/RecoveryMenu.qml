@@ -20,6 +20,7 @@ FocusScope {
     readonly property string font: "Noto Sans"
 
     readonly property var reasons: ({
+        erase: qsTr("Erasing this console didn't finish. Choose to erase everything again. If this screen comes back, install Mudos again from a USB stick."),
         requested: qsTr("You asked to start in recovery."),
         held: qsTr("You held View and Menu while the console started."),
         unfinished: qsTr("The console didn't finish starting last time."),

@@ -294,7 +294,7 @@ class LauncherWindow(Adw.ApplicationWindow):
         if connected:
             self._reload_all()
         else:
-            self.page_title.set_subtitle("Connecting to mudosd…")
+            self.page_title.set_subtitle("Starting Mudos…")
 
     def _reload_all(self) -> None:
         self.daemon.call("library.list", {}, self._on_games_list)
@@ -796,10 +796,10 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.daemon.call("store.home", {}, self._on_store_loaded)
 
     def _on_store_loaded(self, r, err) -> None:
-        self.store_loaded = True
+        self.store_loaded = bool(r) and not err     # failed: read again on the next visit
         if err or not r:
             self._clear(self.store_box)
-            self.store_box.append(Adw.StatusPage(title="Store unavailable", description=err or "Could not reach stores"))
+            self.store_box.append(Adw.StatusPage(title="Store unavailable", description=GLib.markup_escape_text(err or "Could not reach stores")))
             return
         self.store_sections = r.get("sections") or []
         self._render_store()

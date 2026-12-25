@@ -96,7 +96,7 @@ def build_seed_payload(
             **({"consoleKey": dict(homesaves_key)} if homesaves_key and homesaves_key.get("key") else {}),
         },
         "wifi": {
-            "ssid": wifi_ssid.strip(),
+            "ssid": wifi_ssid if wifi_ssid.strip() else "",      # exactly: a name can end in a space
             "psk": wifi_psk,
         },
         # The seeding machine's zone (B23): a seeded console skips the step.

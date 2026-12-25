@@ -21,6 +21,10 @@ from . import install_paths
 log = logging.getLogger("mudos_desktop.daemon")
 
 
+RESPAWN_S = 5.0
+RESPAWN_MAX_S = 60.0
+
+
 def default_socket_path() -> Path:
     if env := os.environ.get("MUDOS_DESKTOP_SOCKET"):
         return Path(env)
@@ -124,22 +128,28 @@ class DaemonClient:
                 GLib.idle_add(cb, value)
 
     def _run(self) -> None:
-        spawned_once = False
+        # Started at once, and again when it stops later (it crashed, or was
+        # killed): the window stayed on "starting" until the app was closed.
+        # One that keeps stopping is tried less and less often.
+        spawn_at = 0.0
+        wait = RESPAWN_S
         while not self._closing:
             sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             try:
                 sock.connect(str(self.sock_path))
             except OSError:
                 sock.close()
-                if not spawned_once:
-                    spawned_once = True
+                if not self._closing and time.monotonic() >= spawn_at:
                     self._spawn_daemon()
+                    spawn_at = time.monotonic() + wait
+                    wait = min(wait * 2, RESPAWN_MAX_S)
                 time.sleep(0.35)
                 continue
 
             with self._lock:
                 self._sock = sock
             self._set_connected(True)
+            since = time.monotonic()
             # Hand over desktop display env
             env = {k: os.environ[k] for k in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
                                               "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP",
@@ -182,8 +192,12 @@ class DaemonClient:
                 except OSError:
                     pass
                 for cb in pending.values():
-                    GLib.idle_add(cb, None, "Lost connection to mudosd")
+                    GLib.idle_add(cb, None, "Mudos stopped answering. It is starting again: try once more in a moment.")
                 self._set_connected(False)
+                if time.monotonic() - since > RESPAWN_MAX_S:
+                    wait = RESPAWN_S
+                # A service being restarted by someone else is back by then.
+                spawn_at = max(spawn_at, time.monotonic() + RESPAWN_S)
                 if not self._closing:
                     time.sleep(1.0)
 

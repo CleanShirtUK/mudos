@@ -121,6 +121,10 @@ def import_version(disk: str, device: str, source: Path, version: str) -> None:
         target = versions / version
         if target.exists():
             raise ValueError("That version is already on the console.")
+        # Left by an import the power cut off: gigabytes nothing else removes.
+        # Only one import runs at a time (the lock in main).
+        for left in versions.glob(".staging-*"):
+            shutil.rmtree(left, ignore_errors=True)
         with tempfile.TemporaryDirectory(dir=versions, prefix=".staging-") as stage:
             work = Path(stage) / version
             for name in manifest["files"]:
@@ -137,6 +141,7 @@ def import_version(disk: str, device: str, source: Path, version: str) -> None:
         except OSError:
             shutil.rmtree(target)
             raise
+        recovery.record_installation(media, Path("/"))
         choice = media / "current.new"
         choice.write_text(version + "\n")
         choice.replace(media / "current")

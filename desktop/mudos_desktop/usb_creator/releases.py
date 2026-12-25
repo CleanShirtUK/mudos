@@ -147,6 +147,14 @@ def _pick_iso(releases: list, spec: BuildSpec, channel: str) -> dict | None:
     return None
 
 
+SPARE_BYTES = 200 << 20         # left free on the PC beside the download
+
+
+def _no_space(need: int, folder: Path) -> str:
+    return (f"This PC has too little free space: the download needs {need / 1000 ** 3:.1f} GB and "
+            f"{shutil.disk_usage(folder).free / 1000 ** 3:.1f} GB is free. Make some room, then try again.")
+
+
 def download_iso(
     asset: dict,
     on_progress: Callable[[float, str], None],
@@ -176,6 +184,7 @@ def download_iso(
     if not SHA256_RE.fullmatch(expected_sha):
         raise ValueError("The release's SHA-256 checksum file is not valid.")
 
+    asset["sha256"] = expected_sha      # the writer checks what it writes against it
     check()
     if dst.is_file() and dst.stat().st_size == asset.get("size", -1):
         on_progress(1.0, f"Checking cached {dst.name}…")
@@ -185,6 +194,8 @@ def download_iso(
             return dst
 
     total = int(asset.get("size") or 0)
+    if total and shutil.disk_usage(dst.parent).free < total + SPARE_BYTES:
+        raise ValueError(_no_space(total, dst.parent))
     with tempfile.NamedTemporaryFile(dir=dst.parent, prefix=dst.name + ".", suffix=".part", delete=False) as part:
         tmp = Path(part.name)
 
@@ -270,6 +281,10 @@ def _download_cancellable(curl: str, url: str, dst: Path, total: int,
                 progress(dst.stat().st_size, total)
             if cancelled.is_set():
                 raise Cancelled()
+            if process.returncode == 23:        # could not write what arrived
+                raise RuntimeError(_no_space(total, dst.parent))
+            if process.returncode in (5, 6, 7, 18, 28, 35, 52, 55, 56):     # the connection
+                raise RuntimeError("The download stopped. Check the internet connection, then try again.")
             if process.returncode:
                 errors.seek(0)
                 raise RuntimeError(errors.read(4096).decode(errors="replace").strip() or "ISO download failed.")

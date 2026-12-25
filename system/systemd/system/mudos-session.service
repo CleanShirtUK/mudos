@@ -6,7 +6,8 @@ Documentation=file:///usr/share/doc/mudos/architecture.md
 # keeps its last frame up for the shell), so Plymouth's own quit, which would
 # blank the screen first, does not run; nor does the recovery menu.
 Conflicts=getty@tty1.service plymouth-quit.service mudos-recovery.service
-After=systemd-user-sessions.service plymouth-start.service getty@tty1.service systemd-logind.service
+Wants=mudos-reset-resume.service
+After=mudos-reset-resume.service systemd-user-sessions.service plymouth-start.service getty@tty1.service systemd-logind.service
 # mudos-session retries quick crashes internally (up to 3 times) and exits
 # non-zero to hand straight over to mudos-recovery without fighting it.
 StartLimitIntervalSec=0

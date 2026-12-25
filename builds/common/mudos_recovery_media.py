@@ -140,7 +140,55 @@ def check_reinstall_target(disk: str, boot: str) -> tuple[str, str]:
         found[label] = partition
     if Path(found[RECOVERY_LABEL]).resolve() != Path(boot).resolve():
         raise ValueError("The recovery partition is not the installer source.")
+    check_same_installation(found, attr(boot, "PARTUUID"))
     return found[ESP_LABEL], found[ROOT_LABEL]
+
+
+INSTALLATION = "installation.json"      # on the recovery partition: the PARTUUIDs it belongs to
+NOT_THIS_INSTALL = ("The system partition on this drive is not the one Mudos was installed on, so nothing was changed. "
+                    "Use a Mudos USB stick to install again.")
+
+
+def record_installation(media: Path, root: Path) -> None:
+    """Which partitions the kept installer may restore, by their own ids: a
+    name can be given to any partition. ``root``: where that Mudos is mounted."""
+    ids = {}
+    for label, at in ((ESP_LABEL, root / "boot"), (ROOT_LABEL, root)):
+        ids[label] = attr(get("findmnt", "-n", "-v", "-o", "SOURCE", "--mountpoint", str(at)), "PARTUUID").lower()
+        if not ID_RE.fullmatch(ids[label]):
+            raise ValueError("Could not identify the recovery and system partitions.")
+    staged = media / (INSTALLATION + ".new")
+    staged.write_text(json.dumps(ids) + "\n")
+    staged.replace(media / INSTALLATION)
+
+
+def check_same_installation(found: dict[str, str], recovery_id: str) -> None:
+    """Refuse to format a root that is not this recovery partition's own."""
+    record = LIVE_MOUNT / INSTALLATION
+    if record.exists():
+        try:
+            ids = json.loads(record.read_text())
+            same = all(attr(found[label], "PARTUUID").lower() == ids[label] for label in (ESP_LABEL, ROOT_LABEL))
+        except (OSError, ValueError, KeyError, TypeError) as err:
+            raise ValueError(NOT_THIS_INSTALL) from err
+    else:       # kept by an older Mudos: the system itself names its recovery partition
+        same = named_recovery(found[ROOT_LABEL]).lower() == recovery_id.lower()
+    if not same:
+        raise ValueError(NOT_THIS_INSTALL)
+
+
+def named_recovery(root: str) -> str:
+    """The recovery partition's PARTUUID the Mudos on this partition has, or ""."""
+    with tempfile.TemporaryDirectory(prefix="mudos-root-") as folder:
+        if subprocess.run(["mount", "-t", "btrfs", "-o", "ro,rescue=nologreplay,subvol=@,nosuid,nodev,noexec", root,
+                           folder], capture_output=True, check=False).returncode:
+            return ""
+        try:
+            return (Path(folder) / "usr/lib/mudos/recovery-installed").read_text().strip()
+        except (OSError, ValueError):
+            return ""
+        finally:
+            subprocess.run(["umount", folder], check=True)
 
 
 def digest(path: Path) -> str:
@@ -319,6 +367,7 @@ def _capture(device: str, clean_root: Path, profile: str, root_uuid: str,
         # Keep a duplicate of the boot payload on the existing ESP so the
         # firmware can load it. The version itself stays on recovery.
         stage_efi(clean_root / "boot", target)
+        record_installation(media, clean_root)
         (media / "current").write_text(version + "\n")
         os.sync()
 

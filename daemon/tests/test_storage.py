@@ -78,6 +78,34 @@ class StorageTests(unittest.TestCase):
                 self.assertEqual(ctx.storage.install_root_for("fake"), sd.resolve() / "fake")
                 self.assertEqual(ctx.storage.storage_id_for_path(sd.resolve() / "fake" / "g1"), sd_id)
 
+    def test_a_refused_drive_is_not_tried_again_until_it_changes(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx, _ = self._make_ctx(Path(td))
+            ctx.mode = "console"
+            drive = {"id": "uuid:1", "name": "MUDOS-ROOT", "needsMount": True, "partName": "sdzzb1", "fstype": "btrfs",
+                     "total": 100}
+            st = ctx.storage
+            helper = AsyncMock(side_effect=RpcError("Storage action failed: refusing a partition with another "
+                                                    "operating system: /dev/sdzzb1"))
+
+            def scans(*drives, n=3):
+                async def go():
+                    for _ in range(n):
+                        st._drives_cache = list(drives) or [{"id": "internal", "name": "Internal"}]
+                        await st._auto_mount_known()
+                helper.reset_mock()
+                asyncio.run(go())
+                return helper.await_count
+            with patch.object(st, "_run_helper", helper):
+                self.assertEqual(scans(drive), 1)
+                self.assertEqual(scans(drive), 0)
+                self.assertEqual(scans({**drive, "total": 90}), 1)      # partitioned anew
+                scans()                                                 # pulled out
+                self.assertEqual(scans({**drive, "total": 90}), 1)
+                helper.side_effect = RpcError("Storage action failed: timed out")
+                scans()
+                self.assertEqual(scans(drive), 3)                       # not a refusal: tried again
+
     def test_disconnected_drive_preserves_installed_game(self):
         with tempfile.TemporaryDirectory() as td:
             ctx, _ = self._make_ctx(Path(td))
@@ -133,7 +161,7 @@ class StorageTests(unittest.TestCase):
                 "children": [],
             }]
             with patch("mudosd.storage._lsblk", return_value=fake_lsblk), \
-                 patch("mudosd.storage._root_disk_name", return_value="nvme0n1"):
+                 patch("mudosd.storage._root_disk_name", return_value="nvme90n1"):
                 out = ctx.storage.rpc_list()
                 sd = next(d for d in out["drives"] if d["id"] == "disk:mmcblk0")
                 self.assertEqual(sd["kind"], "sdcard")
@@ -147,19 +175,19 @@ class StorageTests(unittest.TestCase):
                     "fstype": None, "mountpoint": None, "label": None, "uuid": None, "model": "SSD",
                     "rm": rm, "tran": tran, "hotplug": rm, "pkname": None, "children": children}
         win = [
-            {"name": "nvme1n1p1", "size": 100 << 20, "fstype": "vfat", "parttype": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"},
-            {"name": "nvme1n1p2", "size": 16 << 20, "fstype": None, "parttype": "e3c9e316-0b5c-4db8-817d-f92df00215ae"},
-            {"name": "nvme1n1p3", "size": 500 << 30, "fstype": "ntfs", "label": "Windows",
+            {"name": "nvme91n1p1", "size": 100 << 20, "fstype": "vfat", "parttype": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"},
+            {"name": "nvme91n1p2", "size": 16 << 20, "fstype": None, "parttype": "e3c9e316-0b5c-4db8-817d-f92df00215ae"},
+            {"name": "nvme91n1p3", "size": 500 << 30, "fstype": "ntfs", "label": "Windows",
              "parttype": "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"},
         ]
         usb_ntfs = [{"name": "sdzzz1", "size": 64 << 30, "fstype": "ntfs", "parttype": "0x7"}]
         with tempfile.TemporaryDirectory() as td:
             ctx, _ = self._make_ctx(Path(td))
-            fake = [disk("nvme1n1", False, win), disk("sdzzz", True, usb_ntfs, tran="usb")]
+            fake = [disk("nvme91n1", False, win), disk("sdzzz", True, usb_ntfs, tran="usb")]
             with patch("mudosd.storage._lsblk", return_value=fake), \
-                 patch("mudosd.storage._root_disk_name", return_value="nvme0n1"):
+                 patch("mudosd.storage._root_disk_name", return_value="nvme90n1"):
                 out = ctx.storage.rpc_list()
-                nv = next(d for d in out["drives"] if d["id"] == "disk:nvme1n1")
+                nv = next(d for d in out["drives"] if d["id"] == "disk:nvme91n1")
                 self.assertFalse(nv["needsFormat"])
                 self.assertEqual(nv["osDisk"], "Windows")
                 self.assertEqual([c["fstype"] for c in nv["contents"]], ["vfat", "", "ntfs"])
@@ -172,7 +200,7 @@ class StorageTests(unittest.TestCase):
                     helper_calls.append(action)
                 ctx.storage._run_helper = helper
                 with self.assertRaises(RpcError) as err:
-                    asyncio.run(ctx.storage.rpc_format("nvme1n1", nv["formatId"], nv["total"]))
+                    asyncio.run(ctx.storage.rpc_format("nvme91n1", nv["formatId"], nv["total"]))
                 self.assertIn("Windows", str(err.exception))
                 self.assertEqual(helper_calls, [])
 
@@ -180,7 +208,7 @@ class StorageTests(unittest.TestCase):
         def disk(serial="A1", seq="7", size=64 << 30, name="sdzzz", **more):
             return {"name": name, "path": f"/dev/{name}", "size": size, "type": "disk", "tran": "usb",
                     "rm": True, "serial": serial, "diskseq": seq, "children": [], **more}
-        with tempfile.TemporaryDirectory() as td, patch("mudosd.storage._root_disk_name", return_value="nvme0n1"), \
+        with tempfile.TemporaryDirectory() as td, patch("mudosd.storage._root_disk_name", return_value="nvme90n1"), \
                 patch("mudosd.storage.asyncio.sleep", AsyncMock()):
             ctx, _ = self._make_ctx(Path(td))
             ctx.storage._run_helper = AsyncMock()
@@ -210,7 +238,7 @@ class StorageTests(unittest.TestCase):
         def disk(uuid):
             return {"name": "sdzzz", "size": 64 << 30, "type": "disk", "tran": "usb", "rm": True, "children": [
                 {"name": "sdzzz1", "size": 64 << 30, "fstype": "ext4", "uuid": uuid}]}
-        with tempfile.TemporaryDirectory() as td, patch("mudosd.storage._root_disk_name", return_value="nvme0n1"):
+        with tempfile.TemporaryDirectory() as td, patch("mudosd.storage._root_disk_name", return_value="nvme90n1"):
             ctx, _ = self._make_ctx(Path(td))
             ctx.storage._run_helper = AsyncMock()
             for call in (lambda: ctx.storage.rpc_mount("sdzzz1", "uuid:one"), lambda: ctx.storage.rpc_eject("uuid:one")):
@@ -393,7 +421,7 @@ class StorageTests(unittest.TestCase):
                     disk["children"][0]["mountpoint"] = str(mountpoint)
 
                 with patch("mudosd.storage._lsblk", side_effect=lambda: list(devices)), \
-                     patch("mudosd.storage._root_disk_name", return_value="nvme0n1"), \
+                     patch("mudosd.storage._root_disk_name", return_value="nvme90n1"), \
                      patch("mudosd.storage.WATCH_INTERVAL", 0.01), \
                      patch.object(manager, "_run_helper", side_effect=mount), \
                      patch.object(ctx.rpc, "notify", side_effect=lambda method, params: notifications.append(method)), \
@@ -439,7 +467,7 @@ class StorageTests(unittest.TestCase):
 
                 with patch.object(manager, "_scan_drives", side_effect=unstable), \
                      patch("mudosd.storage._lsblk", return_value=[]), \
-                     patch("mudosd.storage._root_disk_name", return_value="nvme0n1"), \
+                     patch("mudosd.storage._root_disk_name", return_value="nvme90n1"), \
                      self.assertLogs("mudosd.storage", level="ERROR") as logs:
                     manager.start()
                     try:

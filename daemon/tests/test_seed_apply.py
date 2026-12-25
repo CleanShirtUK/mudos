@@ -45,6 +45,8 @@ class SeedApplyTests(unittest.TestCase):
         self.boot_id.write_text("boot-one\n")
         self.enterContext(patch.object(seed, "SEED_WINDOW", self.window))
         self.enterContext(patch.object(seed, "BOOT_ID", self.boot_id))
+        self.enterContext(patch.object(seed, "PREPARED_STAMP", self.root / "state" / "seed-prepared"))
+        self.enterContext(patch.object(seed, "TRIES", self.root / "tries"))
         self.enterContext(patch.object(seed, "SEED_LABEL", self.root / "no-such-label"))
         self.nm = self.root / "system-connections"
         self.enterContext(patch.object(seed, "NM_CONNECTIONS", self.nm))
@@ -162,6 +164,41 @@ class SeedApplyTests(unittest.TestCase):
         self.local.write_text(json.dumps(self.data))
         self.assertEqual(seed.main(), 0)
         self.assertFalse(self.local.exists())
+
+    def test_a_refused_seed_sets_the_theme_and_wifi_once_then_waits_for_the_next_start(self):
+        self.local.write_text(json.dumps({"appearance": {"theme": "blades"}, "wifi": {"ssid": "Home"}}))
+        conf = self.home / ".config/mudos/mudos-shell.conf"
+        with patch.object(seed, "target_user", return_value=self.user), \
+             patch.object(seed, "apply_wifi") as wifi, \
+             patch.object(seed, "call_mudosd_apply", return_value=False), self.assertLogs(seed.log, "ERROR"):
+            self.assertEqual(seed.main(), 1)
+            self.assertIn("theme=blades", conf.read_text())
+            conf.write_text("[appearance]\ntheme=liquid\n")       # the player picks another
+            tries = []
+            for _ in range(seed.MAX_TRIES - 1):
+                self.runtime.rmdir()        # as systemd does after a failed run
+                tries.append(seed.main())
+        self.assertIn("theme=liquid", conf.read_text())
+        wifi.assert_called_once()
+        self.assertEqual(tries, [1] * (seed.MAX_TRIES - 2) + [0])   # systemd stops restarting it
+        self.assertTrue(self.local.exists())
+
+    def test_a_damaged_seed_is_dropped_not_tried_for_ever(self):
+        for damaged in (b'{"wifi": {"ssi', b"\xff\xfe", b"[]", b""):
+            self.local.write_bytes(damaged)
+            with patch.object(seed, "target_user", return_value=self.user), \
+                 self.assertLogs(seed.log, "ERROR"), patch.object(seed, "call_mudosd_apply") as call:
+                self.assertEqual(seed.main(), 1)       # once more: a good stick may be in
+                call.assert_not_called()
+            self.assertFalse(self.local.exists())
+            self.assertEqual(seed.main(), 0)
+
+    def test_sections_of_the_wrong_kind_are_skipped(self):
+        self.local.write_text(json.dumps({"appearance": "blades", "wifi": ["Home"]}))
+        with patch.object(seed, "target_user", return_value=self.user), \
+             patch.object(seed, "call_mudosd_apply", return_value=True):
+            self.assertEqual(seed.main(), 0)
+        self.assertTrue(self.stamp.exists())
 
     def test_daemon_wait_retries_connection_and_uses_target_uid(self):
         first = MagicMock()

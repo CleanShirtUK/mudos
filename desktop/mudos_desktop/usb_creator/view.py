@@ -63,6 +63,9 @@ def _find_usb_writer() -> Path | None:
     return install_paths.usb_writer()
 
 
+MAX_ACCOUNTS_BYTES = 8 << 20       # as the writer, the installer and the console
+
+
 def write_private(path: Path, text: str) -> None:
     """The seed holds Wi-Fi and server passwords: created 0600, never
     readable by others for a moment as write_text then chmod left it
@@ -110,6 +113,16 @@ def plain_export(payload: dict[str, Any], *, wifi_password: bool) -> tuple[dict[
     return without_address_sign_ins(out)
 
 
+def same_as(drive: UsbDrive | None, drives: list[UsbDrive]) -> int | None:
+    """Where this same stick is in a newer list, if it still is."""
+    if drive is None:
+        return None
+    return next((i for i, d in enumerate(drives)
+                 if (d.path, d.serial, d.size_bytes) == (drive.path, drive.serial, drive.size_bytes)
+                 # Without a serial number, a stick put in since is not known to be the same one.
+                 and (d.serial or d.diskseq == drive.diskseq)), None)
+
+
 class UsbCreatorView(Gtk.ScrolledWindow):
     def __init__(
         self,
@@ -125,10 +138,13 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         self.selected_channel: str = "main"
         self.local_iso: Path | None = None
         self.drives: list[UsbDrive] = []
+        self._choose_again = False      # the chosen stick was unplugged
+        self._last_chosen: UsbDrive | None = None
         self._flashing = False
         self._flash_cancel: FlashCancellation | None = None
         self._close_after_flash = False
         self._pin_dialog: Adw.Dialog | None = None
+        self._stop_dialog: Adw.AlertDialog | None = None
         self._ra_token: str = ""
         self._hs_port: int = 22
         self._auto_imported = False
@@ -446,13 +462,27 @@ class UsbCreatorView(Gtk.ScrolledWindow):
     def _show_drives(self, scan: int, drives: list[UsbDrive]) -> bool:
         if scan != self._drive_scan:
             return False    # a newer scan is on its way
+        # A stick plugged in or out reloads the list: the choice stays on the
+        # same stick, and never moves to another one by itself.
+        # Nor when every stick was out for a moment.
+        self._last_chosen = chosen = self._chosen_drive() or self._last_chosen
+        self._choose_again = bool(drives and chosen) and same_as(chosen, drives) is None
         self.drives = drives
         self._fill_drive_combo()
+        if (keep := same_as(chosen, drives)) is not None:
+            self.drive_combo.set_selected(keep)
         return False
+
+    def _chosen_drive(self) -> UsbDrive | None:
+        at = self.drive_combo.get_selected() - int(self._choose_again)
+        return self.drives[at] if 0 <= at < len(self.drives) else None
 
     def _fill_drive_combo(self) -> None:
         if self.drives:
-            self.drive_combo.set_model(Gtk.StringList.new([d.label for d in self.drives]))
+            # First in the list once the chosen stick is gone: the row cannot
+            # show "nothing chosen" by itself.
+            ask = ["Choose a USB drive"] if self._choose_again else []
+            self.drive_combo.set_model(Gtk.StringList.new(ask + [d.label for d in self.drives]))
             self.drive_combo.set_sensitive(True)
             self.flash_btn.set_sensitive(not self._flashing)
         else:
@@ -582,10 +612,10 @@ class UsbCreatorView(Gtk.ScrolledWindow):
     def _confirm_flash(self) -> None:
         if self._flashing or not self.drives:
             return
-        idx = self.drive_combo.get_selected()
-        if idx < 0 or idx >= len(self.drives):
+        drive = self._chosen_drive()
+        if drive is None:
+            self.on_toast("Choose a USB drive first.")
             return
-        drive = self.drives[idx]
         spec = next(b for b in BUILDS if b.id == self.selected_build)
         body = (f"ALL DATA on {drive.label} will be permanently erased and replaced with a bootable "
                 f"Mudos ({spec.name}) installer + your MUDOS-SEED configuration.")
@@ -670,8 +700,33 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             return True
         if self._flash_cancel is None:
             return False
-        self._close_after_flash = True
-        self._cancel_flash()
+        if self._flash_cancel.event.is_set():
+            self._close_after_flash = True      # already stopping: close once it has
+            return True
+        if self._stop_dialog is not None:
+            return True
+        # Closing used to stop the write without a word, leaving a stick that
+        # looks finished and does not start.
+        ask = Adw.AlertDialog(
+            heading="Stop Creating the USB Stick?",
+            body="The stick is not finished. If you stop now, create it again before using it.")
+        ask.add_response("back", "Keep Going")
+        ask.add_response("stop", "Stop and Close")
+        ask.set_response_appearance("stop", Adw.ResponseAppearance.DESTRUCTIVE)
+        ask.set_default_response("back")
+        ask.set_close_response("back")
+
+        def stop_answered(_d, response: str) -> None:
+            self._stop_dialog = None
+            if response != "stop":
+                return
+            if self._flash_cancel is None:      # it finished meanwhile: its result stays on screen
+                return
+            self._close_after_flash = True
+            self._cancel_flash()
+        ask.connect("response", stop_answered)
+        self._stop_dialog = ask
+        ask.present(self.parent_win)
         return True
 
     def _finish_flash(self, ok: bool, message: str, *, cancelled: bool = False,
@@ -679,6 +734,9 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         def apply() -> bool:
             self._flashing = False
             self._flash_cancel = None
+            if self._stop_dialog is not None:
+                self._stop_dialog.force_close()
+                self._stop_dialog = None
             self.cancel_btn.set_visible(False)
             self.flash_btn.set_sensitive(bool(self.drives))
             # Sign-ins not taken by the stick: the staging daemon comes back.
@@ -803,6 +861,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             accounts_file = None
             seed_out = seed_payload
             success = stopped = accounts_missed = False
+            iso_sha = ""
             message = "USB creation failed."
             try:
                 cancel.check()
@@ -825,6 +884,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                         lambda f, msg: self._set_progress(f * 0.45, "Downloading Mudos OS ISO…", msg),
                         cancel.event,
                     )
+                    iso_sha = asset["sha256"]
 
                 cancel.check()
                 # Step 2: Write temporary restricted seed file, with a Home
@@ -844,6 +904,9 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                     from mudosd.seed import split_seed
                     plain, secret = split_seed(seed_payload)
                     bundle = self.accounts.build_bundle(secret, pin=accounts_pin, runtimes=accounts_runtimes)
+                    if bundle and len(bundle) > MAX_ACCOUNTS_BYTES:
+                        raise RuntimeError("Your sign-ins are too big for a Mudos stick. The drive was not touched. "
+                                           "Sign out of one account here and try again.")
                     if bundle:
                         seed_out = {**plain, "accountsOneTime": accounts_one_time}
                         fd, tmp_name = tempfile.mkstemp(prefix="mudos-accounts-", suffix=".enc")
@@ -875,8 +938,9 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                 pkexec = shutil.which("pkexec")
                 cmd = ([pkexec] if pkexec and os.geteuid() != 0 else []) + [
                     str(writer), "--iso", str(iso_path), "--device", drive.path, "--seed", str(seed_file),
-                    "--cancel-on-stdin", "--expect-size", str(drive.size_bytes), "--expect-serial", drive.serial,
-                ] + (["--accounts", str(accounts_file)] if accounts_file else [])
+                    "--cancel-on-stdin", "--expect-size", str(drive.size_bytes), "--expect-serial=" + drive.serial,
+                    "--expect-diskseq", drive.diskseq,
+                ] + (["--expect-sha256", iso_sha] if iso_sha else []) + (["--accounts", str(accounts_file)] if accounts_file else [])
                 cancel.check()
                 last_err = ""
                 done_detail = ""

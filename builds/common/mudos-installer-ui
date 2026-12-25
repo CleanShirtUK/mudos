@@ -217,6 +217,16 @@ def detect_iso_profile() -> str:
     return "pc"
 
 
+def usable_seed(data: Any) -> dict[str, Any]:
+    """The seed's sections. A damaged file is said, never a crash: the
+    installer starts again and again when this window cannot open."""
+    if not isinstance(data, dict) or any(
+            data.get(k) and not isinstance(data[k], dict)
+            for k in ("wifi", "metadata", "romm", "retroachievements", "homesaves")):
+        return {"unreadable": True}
+    return data
+
+
 def read_seed_preview() -> dict[str, Any]:
     """Read MUDOS-SEED/mudos-seed.json read-only (if present on USB) to show seed summary & auto-Wi-Fi."""
     dev = Path("/dev/disk/by-label/MUDOS-SEED")
@@ -230,16 +240,46 @@ def read_seed_preview() -> dict[str, Any]:
         src = mnt / "mudos-seed.json"
         if not src.is_file():
             return {}
-        data = json.loads(src.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
+        return usable_seed(json.loads(src.read_text(encoding="utf-8")))
     except (OSError, ValueError):
-        return {}
+        return {"unreadable": True}
     finally:
         subprocess.run(["umount", str(mnt)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             mnt.rmdir()
         except OSError:
             pass
+
+
+def nmcli_fields(line: str) -> list[str]:
+    """One `nmcli -t` line: ":" between fields, "\\:" and "\\\\" inside one."""
+    return [re.sub(r"\\(.)", r"\1", f) for f in re.findall(r"(?:^|:)((?:\\.|[^:\\])*)", line)]
+
+
+WIFI_WAIT = 45      # seconds: a wrong password takes the radio up to about 30
+
+
+def join_wifi(ssid: str, password: str) -> str:
+    """Join a network: "" once connected, else what to tell the player."""
+    cmd = ["nmcli", "--wait", str(WIFI_WAIT), "dev", "wifi", "connect", ssid]
+    if password:
+        cmd += ["password", password]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=WIFI_WAIT + 10, check=False)
+    except subprocess.TimeoutExpired:
+        return "It took too long. Check the password, or move closer to the router, then try again."
+    except OSError:
+        return "Wi-Fi is not available in this installer. Connect a network cable."
+    if r.returncode == 0:
+        return ""
+    said = (r.stderr or r.stdout or "").strip()
+    if "Secrets were required" in said or "wireless-security" in said:
+        return "The password is not right. Choose the network to try again."
+    if "No network with SSID" in said:
+        return "The network is out of range."
+    if r.returncode == 3 or "Timeout" in said:
+        return "It took too long. Check the password, or move closer to the router, then try again."
+    return said.splitlines()[-1].removeprefix("Error: ") if said else "Connection failed."
 
 
 def check_network() -> tuple[bool, str]:
@@ -250,7 +290,7 @@ def check_network() -> tuple[bool, str]:
             capture_output=True, text=True, timeout=6,
         )
         for line in r.stdout.splitlines():
-            parts = line.split(":", 2)
+            parts = nmcli_fields(line)
             if len(parts) == 3 and parts[1] == "connected" and parts[0] in ("ethernet", "wifi"):
                 return True, f"{parts[2]} ({parts[0]})"
     except (OSError, subprocess.SubprocessError):
@@ -269,11 +309,11 @@ def scan_wifi() -> list[dict[str, Any]]:
         return []
     seen: dict[str, dict[str, Any]] = {}
     for line in r.stdout.splitlines():
-        parts = line.split(":")
+        parts = nmcli_fields(line)
         if len(parts) < 4:
             continue
-        ssid = parts[0].strip()
-        if not ssid:
+        ssid = parts[0]         # exactly: "Home " is another network than "Home"
+        if not ssid.strip():
             continue
         try:
             sig = int(parts[1] or 0)
@@ -484,12 +524,17 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.pending_ssid = ""
         self.installing = False
         self._focusables: list[Gtk.Widget] = []
+        self._list_focus: dict[str, tuple[list[Gtk.Widget], int]] = {}      # screen: its buttons
         self._focus_idx = 0
         self._wifi_auto_tried = False
         self._gamepad_style = "xbox"
         if not preview_mode and (self.seed.get("wifi") or {}).get("ssid"):
             threading.Thread(target=self._join_seeded_wifi, daemon=True).start()
         self._current_hints: list[tuple[str, str]] = []
+        # Work that answers late (a plan, a Wi-Fi scan) is dropped when the
+        # screen it was for has gone: see _show_screen.
+        self._screen_ticket = 0
+        self._net_ticket = 0
 
         # Always set explicit 1280x800 default + maximize before fullscreen so Gamescope
         # Wayland never renders a narrower surface with a right-edge black margin (#20).
@@ -588,6 +633,12 @@ class InstallerWindow(Adw.ApplicationWindow):
             seed_parts.append("RetroAchievements")
         if (self.seed.get("homesaves") or {}).get("host"):
             seed_parts.append("Home Saves")
+        if self.seed.get("unreadable"):
+            note = Gtk.Label(label="The setup file on this USB stick is damaged. You can still install Mudos: "
+                                   "you set up Wi-Fi and sign in on the console.",
+                             wrap=True, justify=Gtk.Justification.CENTER)
+            note.add_css_class("warning")
+            panel.append(note)
         if seed_parts:
             badge = Gtk.Label(
                 label="✓ Pre-seeded USB config detected: " + ", ".join(seed_parts),
@@ -784,6 +835,11 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.confirm_power.set_visible(on_battery)
             self._on_battery = on_battery
             self._set_confirm_go(self._confirm_go_allowed)
+            # The controller reaches Install again once the charger is in.
+            focus = [self.btn_confirm_cancel, self.btn_confirm_go]
+            if [w for w in focus if w.get_sensitive()] != self._focusables and \
+                    self.stack.get_visible_child_name() == "confirm":
+                self._set_focusables(focus, 0)
         elif screen == "installing" and on_battery and self.installing:
             # Started on the charger: a pulled charger warns, it doesn't stop the install.
             self.inst_detail.set_text("Running on battery: plug the charger back in until the install finishes.")
@@ -834,6 +890,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             wrap=True, justify=Gtk.Justification.CENTER,
         )
         sub.add_css_class("mudos-hero-sub")
+        self.done_sub = sub
         panel.append(icon)
         panel.append(title)
         panel.append(sub)
@@ -910,6 +967,10 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.hint_bar.append(item)
 
     def _show_screen(self, name: str) -> None:
+        self._screen_ticket += 1
+        # The last screen's buttons go with it: a press while this one is
+        # still loading, or during the install, used to press them unseen.
+        self._set_focusables([])
         self.stack.set_visible_child_name(name)
         meta: dict[str, tuple[str, float, list[tuple[str, str]]]] = {
             "welcome": ("Step 1 of 4: Welcome", 0.20, [("dpad", "Navigate"), ("a", "Select / Tap")]),
@@ -937,6 +998,8 @@ class InstallerWindow(Adw.ApplicationWindow):
         elif name == "confirm":
             self._set_focusables([self.btn_confirm_cancel, self.btn_confirm_go], 0)
             self._check_power()
+        elif name in ("mode", "size"):      # Back to a list that is still filled in
+            self._set_focusables(*self._list_focus.get(name, ([], 0)))
         elif name == "done":
             self._set_focusables([self.btn_reboot, self.btn_done_off], 0)
 
@@ -976,7 +1039,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             self._apply_focus()
         elif action == "a" and self._focusables:
             w = self._focusables[self._focus_idx]
-            if isinstance(w, Gtk.Button):
+            if isinstance(w, Gtk.Button) and w.get_sensitive():
                 w.emit("clicked")
         elif action == "b":
             if screen == "network":
@@ -1024,13 +1087,12 @@ class InstallerWindow(Adw.ApplicationWindow):
         for _ in range(12):
             if check_network()[0]:
                 break
-            subprocess.run(["nmcli", "dev", "wifi", "rescan", "ssid", ssid], capture_output=True, timeout=15)
-            cmd = ["nmcli", "dev", "wifi", "connect", ssid] + (["password", psk] if psk else [])
             try:
-                if subprocess.run(cmd, capture_output=True, timeout=40).returncode == 0:
-                    break
-            except subprocess.TimeoutExpired:
+                subprocess.run(["nmcli", "dev", "wifi", "rescan", "ssid", ssid], capture_output=True, timeout=15)
+            except (OSError, subprocess.SubprocessError):
                 pass
+            if not join_wifi(ssid, psk):
+                break
             time.sleep(5)
         def show() -> bool:      # on the main loop: the screen, if it is up
             stack = getattr(self, "stack", None)
@@ -1039,7 +1101,9 @@ class InstallerWindow(Adw.ApplicationWindow):
             return False
         GLib.idle_add(show)
 
-    def _refresh_network(self, *, scan: bool = False) -> None:
+    def _refresh_network(self, *, scan: bool = False, problem: str = "") -> None:
+        self._net_ticket += 1
+        ticket = self._net_ticket
         self.net_status_lbl.set_text("Checking network & scanning Wi-Fi…")
         self._clear_box(self.wifi_list_box)
 
@@ -1052,14 +1116,13 @@ class InstallerWindow(Adw.ApplicationWindow):
                 ssid = str(seed_wifi["ssid"])
                 psk = str(seed_wifi.get("psk") or "")
                 GLib.idle_add(self.net_status_lbl.set_text, f"Auto-connecting to pre-seeded Wi-Fi “{ssid}”…")
-                cmd = ["nmcli", "dev", "wifi", "connect", ssid]
-                if psk:
-                    cmd += ["password", psk]
-                subprocess.run(cmd, capture_output=True, timeout=25)
+                join_wifi(ssid, psk)
                 online, desc = check_network()
             nets = scan_wifi() if (scan or not online) else []
 
             def apply() -> bool:
+                if ticket != self._net_ticket:
+                    return False        # a newer scan, or a network being joined
                 self._clear_box(self.wifi_list_box)
                 focus: list[Gtk.Widget] = []
                 if online:
@@ -1067,7 +1130,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                     self.btn_net_continue.set_visible(True)
                     focus.append(self.btn_net_continue)
                 else:
-                    self.net_status_lbl.set_text("Connect Ethernet or select a Wi-Fi network below:")
+                    self.net_status_lbl.set_text(problem or "Connect Ethernet or select a Wi-Fi network below:")
                     self.btn_net_continue.set_visible(False)
 
                 for net in nets[:12]:
@@ -1100,21 +1163,17 @@ class InstallerWindow(Adw.ApplicationWindow):
     def _connect_wifi_with_password(self, password: str) -> None:
         ssid = self.pending_ssid
         self._show_screen("network")
+        self._net_ticket += 1       # the scan that just started must not overwrite this
+        self.btn_net_continue.set_visible(False)
         self.net_status_lbl.set_text(f"Connecting to “{ssid}”…")
+        self._set_focusables([self.btn_net_back])
 
         def worker() -> None:
-            cmd = ["nmcli", "dev", "wifi", "connect", ssid]
-            if password:
-                cmd += ["password", password]
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
-            ok = r.returncode == 0
-            err = (r.stderr or r.stdout or "Connection failed").strip()
+            why = join_wifi(ssid, password)
 
             def done() -> bool:
-                if ok:
-                    self._refresh_network(scan=False)
-                else:
-                    self.net_status_lbl.set_text(f"Could not connect to “{ssid}”: {err}")
+                self._refresh_network(scan=bool(why),
+                                      problem=f"Could not connect to “{ssid}”. {why}" if why else "")
                 return False
 
             GLib.idle_add(done)
@@ -1178,8 +1237,8 @@ class InstallerWindow(Adw.ApplicationWindow):
     def _show_mode(self, disk: dict[str, Any]) -> None:
         self._clear_box(self.mode_list_box)
         self.mode_sub.set_text(f"Checking {disk['model']} ({disk['path']}, {disk['size_gb']} GiB)…")
+        self._list_focus["mode"] = ([self.btn_mode_back], 0)
         self._show_screen("mode")
-        self._set_focusables([self.btn_mode_back], 0)
 
         def worker() -> None:
             ok, info = self._backend("--target", disk["path"], "--inspect")
@@ -1203,7 +1262,23 @@ class InstallerWindow(Adw.ApplicationWindow):
         else:
             self.mode_sub.set_text(f"{disk['model']} ({disk['path']}, {disk['size_gb']} GiB). "
                                    "Choose how to install Mudos.")
-        if ok and info.get("show_alongside"):
+        unfinished = info.get("unfinished") if ok else None
+        if unfinished:
+            for title, sub, args, wanted in (
+                    ("Continue the unfinished Mudos install",
+                     f"Installs Mudos again in the {unfinished['size_gib']} GiB it already had. "
+                     "The other system is not touched.",
+                     ["--mode", "alongside", "--continue"], unfinished.get("can_continue")),
+                    ("Remove the unfinished Mudos install",
+                     "Deletes only its partitions and frees their space. The other system is not touched.",
+                     ["--remove-unfinished"], True)):
+                if not wanted:
+                    continue
+                row = self._make_row_button(title, sub, lambda a=args: self._plan_alongside(disk, a, back="mode"))
+                row.get_child().get_last_child().set_wrap(True)
+                self.mode_list_box.append(row)
+                focus.append(row)
+        elif ok and info.get("show_alongside"):
             along = info.get("alongside")
             if along and along.get("strategy") == "free":
                 sub = (f"Uses {along['size_gib']} GiB of unallocated space. Existing partitions are not touched; "
@@ -1232,6 +1307,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.mode_list_box.append(erase)
         focus.append(erase)
         focus.append(self.btn_mode_back)
+        self._list_focus["mode"] = (focus, 0)
         self._set_focusables(focus, 0)
         return False
 
@@ -1278,33 +1354,41 @@ class InstallerWindow(Adw.ApplicationWindow):
             if gib == along.get("default_gib"):
                 default_idx = i
         focus.append(self.btn_size_back)
+        self._list_focus["size"] = (focus, default_idx)
         self._show_screen("size")
-        self._set_focusables(focus, default_idx)
 
     def _plan_alongside(self, disk: dict[str, Any], args: list[str], *, back: str) -> None:
         self.install_args = args
         self._confirm_back = back
-        self.confirm_title.set_text("Install Mudos alongside the existing system?")
+        removing = "--remove-unfinished" in args
+        self.confirm_title.set_text("Remove the unfinished Mudos install?" if removing else
+                                    "Install Mudos alongside the existing system?")
         self.confirm_body.set_justify(Gtk.Justification.LEFT)
         self.confirm_body.set_text("Preparing the plan…")
-        self.btn_confirm_go.set_label("Install Mudos Alongside")
+        self.btn_confirm_go.set_label("Remove the Unfinished Install" if removing else "Install Mudos Alongside")
         self.btn_confirm_go.remove_css_class("mudos-btn-danger")
         self._set_confirm_go(False)
         self._show_screen("confirm")
+        ticket = self._screen_ticket
 
         def worker() -> None:
             ok, plan = self._backend("--target", disk["path"], *args, "--plan")
-            GLib.idle_add(self._fill_plan, ok, plan)
+            GLib.idle_add(self._fill_plan, ticket, ok, plan)
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _fill_plan(self, ok: bool, plan: Any) -> bool:
+    def _fill_plan(self, ticket: int, ok: bool, plan: Any) -> bool:
+        if ticket != self._screen_ticket:
+            # Back was pressed while it was worked out. Filled in anyway, it
+            # put "Left untouched: Windows" on the Erase confirmation.
+            return False
         if not ok:
             self.confirm_body.set_text(f"Mudos cannot be installed this way: {plan}")
             self._set_focusables([self.btn_confirm_cancel], 0)
             return False
-        lines = [f"{plan['slice_gib']} GiB of {plan['disk']} for Mudos."]
-        for title, key in (("Left untouched", "keep"), ("Shrunk (filesystem first, then its partition)", "resize"),
+        lines = [f"{plan['slice_gib']} GiB of {plan['disk']} becomes free again." if plan.get("remove") else
+                 f"{plan['slice_gib']} GiB of {plan['disk']} for Mudos."]
+        for title, key in (("Left untouched", "keep"), ("Removed", "remove"), ("Shrunk (filesystem first, then its partition)", "resize"),
                            ("Created for Mudos", "create")):
             if plan.get(key):
                 lines.append("")
@@ -1314,6 +1398,8 @@ class InstallerWindow(Adw.ApplicationWindow):
             lines.append("")
             lines.extend("ⓘ " + note for note in plan["notes"])
         self.confirm_body.set_text("\n".join(lines))
+        if plan.get("layout"):      # what is agreed to is this plan, for these partitions
+            self.install_args = [*self.install_args, "--expect-layout", plan["layout"]]
         self._set_confirm_go(True)
         self._set_focusables([self.btn_confirm_cancel, self.btn_confirm_go], 0)
         return False
@@ -1336,7 +1422,8 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.log_buf.set_text("")
         self.btn_inst_retry.set_visible(False)
         self.inst_bar.set_fraction(0.02)
-        self.inst_stage.set_text("Starting installation…")
+        removing = "--remove-unfinished" in self.install_args
+        self.inst_stage.set_text("Removing the unfinished install…" if removing else "Starting installation…")
         self.inst_detail.set_text(f"Target: {disk['path']} ({self.profile})")
         self._show_screen("installing")
 
@@ -1352,7 +1439,8 @@ class InstallerWindow(Adw.ApplicationWindow):
                 str(INSTALLER_BIN),
                 "--target", disk["path"],
                 *(["--expect-size", str(disk["size"])] if disk.get("size") else []),
-                *(["--expect-serial", disk["serial"]] if "serial" in disk else []),
+                *(["--expect-serial=" + disk["serial"]] if "serial" in disk else []),
+                *(["--expect-diskseq", disk["diskseq"]] if disk.get("diskseq") else []),
                 *self.install_args,
                 "--profile", self.profile,
                 "--yes",
@@ -1387,6 +1475,8 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.inst_stage.set_text(str(st))
         if det := ev.get("detail"):
             self.inst_detail.set_text(str(det))
+        if ev.get("notice"):
+            self.done_sub.set_text(str(ev["notice"]))
         if "progress" in ev:
             f = max(0.0, min(1.0, float(ev["progress"])))
             self.inst_bar.set_fraction(f)
@@ -1395,10 +1485,14 @@ class InstallerWindow(Adw.ApplicationWindow):
 
     def _finish_install(self, ok: bool, detail: str) -> bool:
         self.installing = False
-        if ok:
+        removing = "--remove-unfinished" in self.install_args
+        if ok and removing and self.selected_disk:
+            self._show_mode(self.selected_disk)     # its space is free: choose again
+        elif ok:
             self._show_screen("done")
         else:
-            self.inst_stage.set_text("Installation Failed")
+            self.inst_stage.set_text("The unfinished install could not be removed" if removing else
+                                     "Installation Failed")
             self.inst_detail.set_text(detail)
             self.btn_inst_retry.set_visible(True)
             self._set_focusables([self.btn_inst_retry], 0)

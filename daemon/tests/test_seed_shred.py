@@ -6,9 +6,13 @@ from __future__ import annotations
 import importlib.machinery
 import importlib.util
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import disk_guard  # noqa: E402, F401 - on for the whole process
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -104,7 +108,7 @@ class StickCopy(unittest.TestCase):
             stick, target = root / "stick", root / "target"
             stick.mkdir()
             target.mkdir()
-            (stick / "mudos-seed.json").write_text('{"build": "handheld"}')
+            (stick / "mudos-seed.json").write_text('{"accountsOneTime": true}')
             (stick / "mudos-accounts.enc").write_bytes(b"MUDOSACC1 sealed")
             present = {"stick": True}
             real_exists = Path.exists
@@ -118,10 +122,58 @@ class StickCopy(unittest.TestCase):
                 mod.stage_seed()
                 present["stick"] = False
                 self.assertTrue(mod.copy_seed_if_present())
-            self.assertEqual((target / "etc/mudos/seed.json").read_text(), '{"build": "handheld"}')
+                # Out of reach, they were left on it without a word.
+                self.assertIn("mudos-accounts.enc", mod.clear_one_time_accounts())
+                # Another stick with that label: still the ones read first.
+                present["stick"] = True
+                (stick / "mudos-seed.json").write_text("{}")
+                (stick / "mudos-accounts.enc").write_bytes(b"MUDOSACC1 other")
+                self.assertTrue(mod.copy_seed_if_present())
+            self.assertEqual((target / "etc/mudos/seed.json").read_text(), '{"accountsOneTime": true}')
             accounts = target / "etc/mudos/accounts.enc"
             self.assertEqual(accounts.read_bytes(), b"MUDOSACC1 sealed")
             self.assertEqual(accounts.stat().st_mode & 0o777, 0o600)
+
+    def test_one_time_sign_ins_leave_the_stick_only_at_the_very_end(self):
+        """An install that failed after the copy had already taken them off
+        the stick, and the copy went with the partitions."""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        mod = _load()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            stick, target = root / "stick", root / "target"
+            stick.mkdir()
+            target.mkdir()
+            (stick / "mudos-seed.json").write_text('{"accountsOneTime": true}')
+            accounts = stick / "mudos-accounts.enc"
+            accounts.write_bytes(b"MUDOSACC1 sealed")
+            real_exists = Path.exists
+            with patch.object(mod, "MOUNT_ROOT", target), \
+                 patch.object(mod.tempfile, "mkdtemp", return_value=str(stick)), \
+                 patch.object(mod.subprocess, "run", return_value=SimpleNamespace(returncode=0)), \
+                 patch.object(mod.Path, "rmdir", lambda self: None), \
+                 patch.object(mod.Path, "exists", lambda self: True if str(self).endswith("MUDOS-SEED")
+                              else real_exists(self)):
+                self.assertTrue(mod.copy_seed_if_present())
+                self.assertEqual(accounts.read_bytes(), b"MUDOSACC1 sealed")
+                accounts.write_bytes(b"another stick's")
+                self.assertIn("mudos-accounts.enc", mod.clear_one_time_accounts())      # the player is told
+                self.assertTrue(real_exists(accounts))
+                accounts.write_bytes(b"MUDOSACC1 sealed")
+                (stick / "mudos-seed.json").write_text("{}")        # a copy on a stick that keeps them
+                self.assertIn("mudos-accounts.enc", mod.clear_one_time_accounts())
+                self.assertTrue(real_exists(accounts))
+                (stick / "mudos-seed.json").write_text('{"accountsOneTime": true}')
+                self.assertEqual(mod.clear_one_time_accounts(), "")
+                self.assertFalse(real_exists(accounts))
+                # Without "one time" they stay.
+                (stick / "mudos-seed.json").write_text("{}")
+                accounts.write_bytes(b"MUDOSACC1 sealed")
+                mod._STAGED_SEED = None
+                self.assertTrue(mod.copy_seed_if_present())
+                self.assertEqual(mod.clear_one_time_accounts(), "")
+                self.assertTrue(real_exists(accounts))
 
     def test_oversized_file_is_refused(self):
         mod = _load()

@@ -3,12 +3,17 @@
 import importlib.machinery
 import importlib.util
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import disk_guard  # noqa: E402, F401 - on for the whole process
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "daemon"))
@@ -228,6 +233,95 @@ class Swap(unittest.TestCase):
         self.assertEqual((self.src / "shell/build/mudos-shell").read_text(), "old build")
         self.assertEqual(sorted(p.name for p in self.d.iterdir()), ["opt-mudos"])
 
+    def cut_at(self, name):
+        """The power goes at the update's call of tool.<name>: no clean-up runs."""
+        import io
+        pid = os.fork()
+        if pid == 0:
+            try:
+                with mock.patch.object(tool, "SRC", self.src), mock.patch.object(tool, "CONF", self.d / "none"), \
+                     mock.patch.object(tool, "SIGNERS", self.d / "none"), \
+                     mock.patch.object(tool.urllib.request, "urlopen", lambda _r, timeout=0: io.BytesIO(self.archive)), \
+                     mock.patch.object(tool, name, side_effect=lambda *_a, **_k: os._exit(9)):
+                    tool.update_mudos(self.status, self.rel)
+            finally:
+                os._exit(1)
+        self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 9)
+
+    def test_a_power_cut_while_a_failed_install_is_put_back(self):
+        self.cut_at("run")                      # the new source is in place
+        self.src.rename(self.d / "opt-mudos.failed")
+        with mock.patch.object(tool, "SRC", self.src):
+            tool.recover_source()
+        self.assertEqual((self.src / "install.sh").read_text(), "old")
+        self.assertTrue((self.src / "third_party/discord-social-sdk").is_dir())
+        self.assertEqual((self.src / "shell/build/mudos-shell").read_text(), "old build")
+
+    def test_a_half_installed_dev_release_is_offered_on_main_too(self):
+        rels = [{"tag_name": "v1", "published_at": "2026-01-01"},
+                {"tag_name": "v2-dev.1", "published_at": "2026-02-01", "prerelease": True}]
+
+        def get(url, **_k):
+            if "releases" in url:
+                return rels
+            return {"status": "behind"} if "compare" in url else {"sha": B if "dev" in url else A}
+        with mock.patch.object(tool, "_get", side_effect=get):
+            have = {"tag": "v2-dev.1", "commit": B, "unfinished": True}
+            self.assertEqual(tool.offered("main", have)["tag"], "v2-dev.1")
+            self.assertIsNone(tool.offered("main", {**have, "unfinished": False}))
+            self.assertIsNone(tool.offered("main", {**have, "tag": "v0-gone"}))
+
+    def test_the_command_of_a_killed_updater_is_waited_for(self):
+        """KillMode=process: install.sh goes on by itself, and a second update
+        started beside it."""
+        done = self.d / "done"
+        code = (f"import importlib.machinery as m, importlib.util as u, pathlib as p\n"
+                f"l = m.SourceFileLoader('t', {tool.__file__!r}); t = u.module_from_spec(u.spec_from_loader('t', l))\n"
+                f"l.exec_module(t); t.STATUS = p.Path({str(self.d / 'run/update.json')!r})\n"
+                f"t.run(t.Status(), ['bash', '-c', 'echo started; sleep 2; touch {done}'])\n")
+        updater = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+        self.assertIn("started", updater.stdout.readline())
+        updater.kill()
+        updater.wait()
+        updater.stdout.close()
+        self.assertFalse(done.exists())         # still at it, its updater gone
+        with mock.patch.object(tool, "STATUS", self.d / "run/update.json"):
+            status = tool.Status()
+            tool.wait_for_leftover(status)
+            self.assertTrue(done.exists())
+            self.assertEqual(status.data["stage"], tool.LEFTOVER)
+            again = tool.Status()
+            tool.wait_for_leftover(again)       # gone: no waiting
+            self.assertEqual(again.data["stage"], "Starting")
+
+    def test_power_cut_while_installing_is_offered_again(self):
+        """The new source is in place but install.sh did not finish: "up to
+        date" would leave the console half updated for good."""
+        self.cut_at("run")
+        with mock.patch.object(tool, "SRC", self.src):
+            have = tool.installed()
+            self.assertEqual((have["commit"], have["unfinished"]), (B, True))
+            rels = [{"tag_name": "v2", "published_at": "2026-01-01"}]
+            with mock.patch.object(tool, "_get", side_effect=lambda url, **_k: rels if "releases" in url else {"sha": B}):
+                self.assertEqual(tool.offered("main", have)["commit"], B)
+        self.update()
+        with mock.patch.object(tool, "SRC", self.src):
+            self.assertFalse(tool.installed()["unfinished"])
+        self.assertEqual((self.src / "shell/build/mudos-shell").read_text(), "old build")
+
+    def test_power_cut_while_staging_is_put_right_next_time(self):
+        self.cut_at("channel")          # after the kept folders were moved
+        self.assertFalse((self.src / "third_party").exists())
+        with mock.patch.object(tool, "SRC", self.src):
+            tool.recover_source()
+        self.assertTrue((self.src / "third_party/discord-social-sdk").is_dir())
+        self.assertEqual((self.src / "shell/build/mudos-shell").read_text(), "old build")
+        self.assertEqual([p.name for p in self.d.iterdir()], ["opt-mudos"])
+        self.src.rename(self.d / "opt-mudos.prev")      # cut between the two renames
+        with mock.patch.object(tool, "SRC", self.src):
+            tool.recover_source()
+        self.assertEqual((self.src / "install.sh").read_text(), "old")
+
     def test_staging_is_on_the_sources_file_system(self):
         seen = []
         real = tool.tempfile.mkdtemp
@@ -402,6 +496,27 @@ class Flow(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RpcError):
             await self.u.rpc_install_system()
 
+    async def test_an_updater_that_was_killed_does_not_block_the_next(self):
+        self.status.write_text(json.dumps({"state": "running", "started": 5.0, "stage": "Updating system packages"}))
+        run = mock.AsyncMock(return_value="")
+        with mock.patch.object(updates.procutil, "run", run), \
+             mock.patch.object(self.u, "_unit_active", mock.AsyncMock(return_value=True)):
+            await self.u.rpc_install_system()
+        run.assert_not_awaited()
+        self.assertEqual(self.u.rpc_status()["run"]["state"], "running")
+        with mock.patch.object(updates.procutil, "run", run), \
+             mock.patch.object(self.u, "_follow_system", mock.AsyncMock()), \
+             mock.patch.object(self.u, "_unit_active", mock.AsyncMock(return_value=False)):
+            await self.u.rpc_install_system()
+        run.assert_awaited_once()
+        self.assertEqual(self.u.rpc_status()["run"]["state"], "failed")
+        self.assertIn("Start it again", self.u.rpc_status()["run"]["error"])
+
+    async def test_a_running_oneshot_unit_counts_as_running(self):
+        for said, active in (("activating\n\ninactive\n", True), ("inactive\n\ninactive\n", False)):
+            with mock.patch.object(updates.procutil, "run", mock.AsyncMock(return_value=said)):
+                self.assertIs(await self.u._unit_active(), active)
+
     async def test_restart_prompt_until_restarted(self):
         self.status.write_text(json.dumps({"state": "done", "restart": "session", "finished": 100.0}))
         self.assertEqual(self.u.rpc_status()["restart"], "session")
@@ -468,12 +583,25 @@ class ScopedApply(unittest.TestCase):
               mock.patch.object(tool, "installed_versions", side_effect=lambda: next(versions_iter, after)),
               mock.patch.object(tool, "snapshot") as mock_snap,
               mock.patch.object(tool, "run", side_effect=fake_run),
+              mock.patch.object(tool, "SRC", self.d / "opt-mudos"),
+              mock.patch.object(tool, "PACMAN_LOCK", self.d / "db.lck"),
               mock.patch.object(tool, "verify_graphics_runtime") as mock_verify,
               mock.patch.object(tool, "update_mudos") as mock_update_mudos,
               mock.patch.object(tool.shutil, "which", return_value="/usr/bin/flatpak")):
             rc = tool.apply(scope)
         data = json.loads(self.status_path.read_text()) if self.status_path.is_file() else {}
         return rc, data, calls, mock_offered, mock_snap, mock_verify, mock_update_mudos
+
+    def test_a_package_lock_left_by_a_power_cut_is_cleared(self):
+        lock = self.d / "db.lck"
+        lock.touch()
+        status = mock.Mock()
+        with mock.patch.object(tool, "PACMAN_LOCK", lock):
+            with lock.open():                       # a pacman that is running
+                tool.clear_stale_pacman_lock(status)
+            self.assertTrue(lock.exists())
+            tool.clear_stale_pacman_lock(status)
+            self.assertFalse(lock.exists())
 
     def test_apply_mudos_skips_pacman_and_flatpak(self):
         rel = {"tag": "v2", "commit": B}
@@ -627,18 +755,18 @@ if __name__ == "__main__":
     unittest.main()
 
 
-MAIN_MOUNTINFO = "29 1 0:26 /@ / rw,noatime shared:1 - btrfs /dev/nvme0n1p2 rw,subvol=/@\n"
+MAIN_MOUNTINFO = "29 1 0:26 /@ / rw,noatime shared:1 - btrfs /dev/nvme90n1p2 rw,subvol=/@\n"
 SNAP_MOUNTINFO = ("22 29 0:21 / /proc rw shared:5 - proc proc rw\n"
-                  "29 1 0:26 /@/.snapshots/12/snapshot / ro,noatime shared:1 - btrfs /dev/nvme0n1p2 "
+                  "29 1 0:26 /@/.snapshots/12/snapshot / ro,noatime shared:1 - btrfs /dev/nvme90n1p2 "
                   "ro,subvol=/@/.snapshots/12/snapshot\n"
-                  "30 29 0:26 /@home /home rw shared:2 - btrfs /dev/nvme0n1p2 rw,subvol=/@home\n")
+                  "30 29 0:26 /@home /home rw shared:2 - btrfs /dev/nvme90n1p2 rw,subvol=/@home\n")
 
 
 class BootedSnapshot(unittest.TestCase):
     def test_tool_reads_findmnt_source_then_cmdline(self):
-        self.assertEqual(tool.booted_snapshot("/dev/nvme0n1p2[/@/.snapshots/12/snapshot]", ""), 12)
-        self.assertIsNone(tool.booted_snapshot("/dev/nvme0n1p2[/@]", "rootflags=subvol=/@ quiet"))
-        self.assertEqual(tool.booted_snapshot("/dev/nvme0n1p2", "quiet rootflags=subvol=/@/.snapshots/7/snapshot rw"), 7)
+        self.assertEqual(tool.booted_snapshot("/dev/nvme90n1p2[/@/.snapshots/12/snapshot]", ""), 12)
+        self.assertIsNone(tool.booted_snapshot("/dev/nvme90n1p2[/@]", "rootflags=subvol=/@ quiet"))
+        self.assertEqual(tool.booted_snapshot("/dev/nvme90n1p2", "quiet rootflags=subvol=/@/.snapshots/7/snapshot rw"), 7)
         self.assertIsNone(tool.booted_snapshot("", "rootflags=subvol=/@/.snapshots/x/snapshot"))
 
     def test_daemon_reads_mountinfo(self):
@@ -686,24 +814,24 @@ class HelperRestoreSnapshot(unittest.TestCase):
             }.items():
                 (bin_dir / name).write_text(f"#!/bin/bash\n{body}\n")
                 (bin_dir / name).chmod(0o755)
-            env = {"PATH": f"{bin_dir}:/usr/bin:/bin"}
+            env = {"PATH": disk_guard.safe_path(bin_dir)}
             proc = subprocess.run(["bash", str(self.HELPER), action], capture_output=True, text=True, env=env, check=False)
             calls = log.read_text().splitlines() if log.exists() else []
             answers = (bin_dir / "answers").read_text() if (bin_dir / "answers").exists() else ""
             return proc.returncode, proc.stderr, calls, answers
 
     def test_restores_the_running_snapshot_then_restarts(self):
-        code, _, calls, answers = self.run_helper("restore-snapshot:12", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]")
+        code, _, calls, answers = self.run_helper("restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]")
         self.assertEqual(code, 0)
         self.assertEqual(calls, ["restore", "systemctl reboot"])
         self.assertTrue(answers.startswith("r\n"))         # [r] restore, then no to every question
 
     def test_refuses_other_snapshots_bad_numbers_and_the_main_system(self):
-        for action, source in [("restore-snapshot:11", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]"),
-                               ("restore-snapshot:12;reboot", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]"),
-                               ("restore-snapshot:../12", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]"),
-                               ("restore-snapshot:", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]"),
-                               ("restore-snapshot:12", "/dev/nvme0n1p2[/@]")]:
+        for action, source in [("restore-snapshot:11", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]"),
+                               ("restore-snapshot:12;reboot", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]"),
+                               ("restore-snapshot:../12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]"),
+                               ("restore-snapshot:", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]"),
+                               ("restore-snapshot:12", "/dev/nvme90n1p2[/@]")]:
             with self.subTest(action=action, source=source):
                 code, _, calls, _ = self.run_helper(action, source)
                 self.assertEqual(code, 2)

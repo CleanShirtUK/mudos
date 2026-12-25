@@ -20,6 +20,8 @@ Supports unattended installation for VMs/automation:
   mudos-live-installer --target /dev/vda --yes
   mudos-live-installer --target /dev/nvme0n1 --mode alongside --yes
   mudos-live-installer --target /dev/nvme0n1 --mode alongside --shrink /dev/nvme0n1p2 --size-gib 128 --yes
+  mudos-live-installer --target /dev/nvme0n1 --mode alongside --continue --yes   # after one that stopped
+  mudos-live-installer --target /dev/nvme0n1 --remove-unfinished --yes
   mudos-live-installer --target /dev/nvme0n1 --inspect     # JSON: what the drive allows
 """
 
@@ -49,13 +51,18 @@ LOG_FILE = Path("/tmp/mudos-install.log")
 JSON_PROGRESS = False
 
 
-def swap_gib() -> int:
-    """Swap file size: the machine's memory, 4 to 16 GiB."""
+SYSTEM_GIB = 16     # what the system partition keeps for Mudos itself, beside the swap file
+
+
+def swap_gib(root_gib: int) -> int:
+    """Swap file size: the machine's memory, 4 to 16 GiB, and less on a small
+    drive. 16 GiB of it on a 48 GiB one left 4 for the system, and the
+    install stopped with the drive full, already erased."""
     try:
         kb = int(next(ln.split()[1] for ln in open("/proc/meminfo") if ln.startswith("MemTotal:")))
     except (OSError, StopIteration, ValueError):
-        return 8
-    return max(4, min(16, round(kb / 1048576)))
+        kb = 8 * 1048576
+    return max(4, min(16, round(kb / 1048576), root_gib - SYSTEM_GIB))
 
 def _log_line(line: str) -> None:
     try:
@@ -67,15 +74,25 @@ def _log_line(line: str) -> None:
         pass
 
 
-def emit(stage: str, progress: float, detail: str = "") -> None:
+def emit(stage: str, progress: float, detail: str = "", notice: str = "") -> None:
     _log_line(f"[{int(progress * 100):3d}%] {stage} {detail}".strip())
     if JSON_PROGRESS:
-        print(json.dumps({"stage": stage, "progress": round(progress, 4), "detail": detail}), flush=True)
+        print(json.dumps({"stage": stage, "progress": round(progress, 4), "detail": detail,
+                          **({"notice": notice} if notice else {})}), flush=True)
     else:
         print(f"==> [{int(progress * 100):3d}%] {stage}" + (f" ({detail})" if detail else ""), flush=True)
 
 
+# Set in main() for the drive being installed to, and checked before every
+# command that changes a disk.
+PIN: dualboot.DiskPin | None = None
+CHANGES_DISKS = ("wipefs", "sgdisk", "sfdisk", "partprobe", "mkfs.fat", "mkfs.ext4", "mkfs.btrfs", "btrfs", "mount",
+                 "e2fsck", "resize2fs", "ntfsresize", "efibootmgr")
+
+
 def run(cmd: list[str], *, check: bool = True, input_text: str | None = None) -> subprocess.CompletedProcess:
+    if PIN is not None and cmd[0] in CHANGES_DISKS:
+        PIN.check()
     header = f"==> {' '.join(cmd)}"
     print(header, flush=True)
     _log_line(header)
@@ -83,14 +100,29 @@ def run(cmd: list[str], *, check: bool = True, input_text: str | None = None) ->
         return subprocess.run(cmd, check=check, text=True, input=input_text)
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     assert proc.stdout is not None
+    tail: list[str] = []
     for line in proc.stdout:
         s = line.rstrip("\n")
+        tail = [*tail[-39:], s]
         print(s, flush=True)
         _log_line(s)
     rc = proc.wait()
     if check and rc != 0:
-        raise subprocess.CalledProcessError(rc, cmd)
+        raise subprocess.CalledProcessError(rc, cmd, output="\n".join(tail))
     return subprocess.CompletedProcess(cmd, rc)
+
+
+def pacstrap_failure(said: str) -> str:
+    """Why the system's packages did not go on, from pacman's last lines."""
+    said = said.lower()
+    if "no space left" in said or "not enough free disk space" in said:
+        return "The drive filled up while Mudos was being installed. Give it more space, then try again."
+    if "corrupted" in said or "invalid or" in said or "signature" in said:
+        return "A download arrived damaged. Try again; if it happens again, make a new Mudos USB stick."
+    if any(s in said for s in ("failed retrieving", "could not resolve", "failed to connect", "timed out",
+                               "too slow", "failed to retrieve", "download library error", "connection")):
+        return "The download stopped before it was finished. Check the internet connection, then try again."
+    return "The system could not be installed. Try again; the reason is in /tmp/mudos-install.log."
 
 
 def iso_profile() -> str:
@@ -104,7 +136,7 @@ def iso_profile() -> str:
 def list_install_disks() -> list[dict]:
     """List non-removable / internal target disks (plus virtual disks in VMs), excluding live boot media."""
     r = subprocess.run(
-        ["lsblk", "-J", "-b", "-d", "-o", "NAME,PATH,SIZE,MODEL,TRAN,RM,TYPE,HOTPLUG,SERIAL"],
+        ["lsblk", "-J", "-b", "-d", "-o", "NAME,PATH,SIZE,MODEL,TRAN,RM,TYPE,HOTPLUG,SERIAL,DISK-SEQ"],
         capture_output=True, text=True, check=True,
     )
     data = json.loads(r.stdout)
@@ -144,6 +176,7 @@ def list_install_disks() -> list[dict]:
             "size_gb": round(size / (1024**3), 1),
             "size": size,
             "serial": str(dev.get("serial") or "").strip(),
+            "diskseq": str(dev.get("disk-seq") or ""),
             "model": (dev.get("model") or "Disk").strip(),
             "tran": tran or "virt",
         })
@@ -159,6 +192,15 @@ class InstallerShell(dualboot.Shell):
             raise subprocess.CalledProcessError(rc, argv)
         return rc
 
+    def write_bytes(self, path: str, offset: int, data: bytes) -> None:
+        if PIN is not None:
+            PIN.check()
+        super().write_bytes(path, offset, data)
+
+
+# Whether this run has mounted the new system: only then is it let go of.
+MOUNTED = False
+
 
 def partition_and_format(disk: str, *, reinstalling: bool = False, boot: str = "",
                          plan: dualboot.Plan | None = None) -> tuple[str, str, str | None]:
@@ -168,7 +210,10 @@ def partition_and_format(disk: str, *, reinstalling: bool = False, boot: str = "
     and PARTLABEL, never by number. In alongside mode nothing outside the
     plan's new partitions (and the one partition it shrinks) is written.
     """
-    subprocess.run(["umount", "-R", str(MOUNT_ROOT)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    global MOUNTED
+    if os.path.ismount(MOUNT_ROOT):
+        raise ValueError(f"Something is already mounted at {MOUNT_ROOT}, so nothing on the drive was changed. "
+                         "Restart from the USB stick, then try again.")
     recovery_part: str | None
     if reinstalling:
         efi_part, root_part = recovery.check_reinstall_target(disk, boot)
@@ -184,9 +229,12 @@ def partition_and_format(disk: str, *, reinstalling: bool = False, boot: str = "
             # used that space before must not confuse blkid.
             for dev in devices.values():
                 run(["wipefs", "-a", dev])
-        run(["mkfs.fat", "-F32", "-n", "MUDOS-ESP", efi_part])
+        ids = plan.filesystems
+        run(["mkfs.fat", "-F32", "-n", "MUDOS-ESP",
+             *(["-i", ids[dualboot.ESP_LABEL].replace("-", "")] if ids else []), efi_part])
         if recovery_part:
-            run(["mkfs.ext4", "-F", "-L", recovery.RECOVERY_LABEL, recovery_part])
+            run(["mkfs.ext4", "-F", "-L", recovery.RECOVERY_LABEL,
+                 *(["-U", ids[dualboot.RECOVERY_LABEL]] if ids else []), recovery_part])
 
     if reinstalling:
         # The live system's udev may already have registered the old Btrfs
@@ -194,9 +242,11 @@ def partition_and_format(disk: str, *, reinstalling: bool = False, boot: str = "
         run(["btrfs", "device", "scan", "--forget", root_part], check=False)
         run(["wipefs", "-a", root_part])
         run(["udevadm", "settle"])
-    run(["mkfs.btrfs", "-f", "-L", "MUDOS-ROOT", root_part])
+    root_id = plan.filesystems.get(dualboot.ROOT_LABEL) if plan else None
+    run(["mkfs.btrfs", "-f", "-L", "MUDOS-ROOT", *(["-U", root_id] if root_id else []), root_part])
 
     MOUNT_ROOT.mkdir(parents=True, exist_ok=True)
+    MOUNTED = True
     run(["mount", root_part, str(MOUNT_ROOT)])
     for sub in ("@", "@home", "@log", "@cache", "@tmp", "@swap"):
         run(["btrfs", "subvolume", "create", str(MOUNT_ROOT / sub)])
@@ -212,7 +262,8 @@ def partition_and_format(disk: str, *, reinstalling: bool = False, boot: str = "
     # Swap: without any, running out of memory freezes the console outright
     # (the BC-250 lets the GPU take up to 14 GiB of its 16). Its own subvolume,
     # so snapshots of @ never hold it; mkswapfile makes it NOCOW and uncompressed.
-    run(["btrfs", "filesystem", "mkswapfile", "--size", f"{swap_gib()}g", str(MOUNT_ROOT / "swap/swapfile")])
+    size = shutil.disk_usage(MOUNT_ROOT).total // 1024**3
+    run(["btrfs", "filesystem", "mkswapfile", "--size", f"{swap_gib(size)}g", str(MOUNT_ROOT / "swap/swapfile")])
 
     boot_dir = MOUNT_ROOT / "boot"
     boot_dir.mkdir(parents=True, exist_ok=True)
@@ -265,9 +316,12 @@ def _write_private(dst: Path, data: bytes) -> None:
     with os.fdopen(fd, "wb") as out:
         os.fchmod(out.fileno(), 0o600)
         out.write(data)
+        out.flush()
+        os.fsync(out.fileno())
 
 
 _STAGED_SEED: tuple[bytes | None, bytes | None] | None = None
+_ONE_TIME: bytes | None = None      # the sign-ins copied, when the stick is to lose them
 
 
 def stage_seed() -> None:
@@ -295,61 +349,66 @@ def stage_seed() -> None:
             pass
 
 
-def _write_staged_seed() -> bool:
-    """The stick went away during the install: write what was read at its start."""
+def copy_seed_if_present() -> bool:
+    """The setup file and sign-ins read at the start of the install, whatever
+    stick is in by now; a stick that was not there yet is read now."""
+    global _ONE_TIME
+    _ONE_TIME = None
+    if _STAGED_SEED is None:
+        stage_seed()
     seed_data, accounts_data = _STAGED_SEED or (None, None)
     if seed_data is None and accounts_data is None:
         return False
     (MOUNT_ROOT / "etc/mudos").mkdir(parents=True, exist_ok=True)
     if seed_data is not None:
         _write_private(MOUNT_ROOT / "etc/mudos/seed.json", seed_data)
-        print("==> Copied mudos-seed.json, read before the USB stick was disconnected.", flush=True)
+        print("==> Copied MUDOS-SEED/mudos-seed.json for first-boot auto-setup!", flush=True)
     if accounts_data is not None:
+        # Store and social sign-ins, encrypted with the PIN Mudos Desktop
+        # showed; the console asks for it once, on first start.
         _write_private(MOUNT_ROOT / "etc/mudos/accounts.enc", accounts_data)
-        print("==> Copied mudos-accounts.enc, read before the USB stick was disconnected. "
-              "It could not be removed from the stick.", flush=True)
+        print("==> Copied MUDOS-SEED/mudos-accounts.enc (unlocked with its PIN on first start)", flush=True)
+        if _is_one_time(seed_data):
+            _ONE_TIME = accounts_data       # taken off the stick at the very end
     return True
 
 
-def copy_seed_if_present() -> bool:
+def _is_one_time(seed: bytes | None) -> bool:
+    try:
+        return json.loads((seed or b"{}").decode("utf-8")).get("accountsOneTime") is True
+    except (ValueError, AttributeError):
+        return False
+
+
+SIGN_INS_LEFT = ("Your sign-ins could not be taken off the USB stick. "
+                 "Delete mudos-accounts.enc from it, or make a new stick, before you lend it to anyone.")
+
+
+def clear_one_time_accounts() -> str:
+    """Asked for in Mudos Desktop: the stick keeps no sign-ins once used. Only
+    after the install is finished and on the disk: until then the stick holds
+    the only copy a second try could use. Returns what to tell the player."""
+    if _ONE_TIME is None:
+        return ""
     dev = Path("/dev/disk/by-label/MUDOS-SEED")
     if not dev.exists():
-        return _write_staged_seed()
+        return SIGN_INS_LEFT
     mnt = Path(tempfile.mkdtemp(prefix="mudos-seed-"))
     try:
-        r = subprocess.run(["mount", "-o", SEED_MOUNT_OPTIONS, str(dev), str(mnt)], capture_output=True)
-        if r.returncode != 0:
-            return _write_staged_seed()
+        options = SEED_MOUNT_OPTIONS.replace("ro,", "rw,", 1)
+        if subprocess.run(["mount", "-o", options, str(dev), str(mnt)], capture_output=True, check=False).returncode:
+            return SIGN_INS_LEFT
         accounts = mnt / "mudos-accounts.enc"
-        seed_data = _read_seed_file(mnt / "mudos-seed.json", MAX_SEED_BYTES)
-        accounts_data = _read_seed_file(accounts, MAX_ACCOUNTS_BYTES)
-        if seed_data is None and accounts_data is None:
-            return False
-        (MOUNT_ROOT / "etc/mudos").mkdir(parents=True, exist_ok=True)
-        one_time = False
-        if seed_data is not None:
-            _write_private(MOUNT_ROOT / "etc/mudos/seed.json", seed_data)
-            try:
-                one_time = json.loads(seed_data.decode("utf-8")).get("accountsOneTime") is True
-            except (ValueError, AttributeError):
-                one_time = False
-            print("==> Copied MUDOS-SEED/mudos-seed.json for first-boot auto-setup!", flush=True)
-        if accounts_data is not None:
-            # Store and social sign-ins, encrypted with the PIN Mudos Desktop
-            # showed; the console asks for it once, on first start.
-            _write_private(MOUNT_ROOT / "etc/mudos/accounts.enc", accounts_data)
-            print("==> Copied MUDOS-SEED/mudos-accounts.enc (unlocked with its PIN on first start)", flush=True)
-            if one_time:
-                # Asked for in Mudos Desktop: the stick keeps no sign-ins once used.
-                if subprocess.run(["mount", "-o", "remount,rw", str(mnt)], capture_output=True).returncode == 0:
-                    try:
-                        # FAT keeps an unlinked file's clusters: overwrite
-                        # them first so the bundle can't be undeleted (P1-2).
-                        _shred(accounts)
-                        print("==> Removed the accounts from the USB stick (one-time).", flush=True)
-                    except OSError:
-                        pass
-        return True
+        if _read_seed_file(accounts, MAX_ACCOUNTS_BYTES) != _ONE_TIME or \
+                not _is_one_time(_read_seed_file(mnt / "mudos-seed.json", MAX_SEED_BYTES)):
+            return SIGN_INS_LEFT        # another stick
+        # FAT keeps an unlinked file's clusters: overwrite them first so
+        # the bundle can't be undeleted (P1-2).
+        _shred(accounts)
+        print("==> Removed the accounts from the USB stick (one-time).", flush=True)
+        return ""
+    except OSError:
+        return SIGN_INS_LEFT
     finally:
         subprocess.run(["umount", str(mnt)], check=False)
         try:
@@ -513,13 +572,42 @@ def reinstall(disk: str, profile: str, source: tuple[str, str, Path]) -> None:
     emit("Reinstall complete", 1.0, "Restart to set up Mudos")
 
 
+def check_downloads(pkgs: list[str]) -> None:
+    """Fetch the package lists into a scratch folder, before the drive is
+    touched: "connected" can be a router with no internet or a login page,
+    and the erased drive was then left with nothing on it. The same for a
+    package that is missing from them, or whose own needs are."""
+    with tempfile.TemporaryDirectory(prefix="mudos-net-") as folder:
+        os.chmod(folder, 0o755)         # pacman downloads as its own user
+        got = run(["pacman", "-Sy", "--config", "/etc/pacman.conf", "--dbpath", folder, "--logfile", "/dev/null"],
+                  check=False)
+        found = got if got.returncode else subprocess.run(
+            ["pacman", "-Sp", "--noconfirm", "--config", "/etc/pacman.conf", "--dbpath", folder,
+             "--logfile", "/dev/null", "--print-format", "%n", *pkgs], capture_output=True, text=True, check=False)
+    if got.returncode != 0:
+        raise ValueError("Mudos could not reach its download servers, so nothing on the drive was changed. "
+                         "Check the internet connection, then try again.")
+    if found.returncode != 0:
+        _log_line(found.stderr.strip())
+        raise ValueError("The download servers do not have everything Mudos needs right now, so nothing on the drive "
+                         "was changed. Try again in a few hours.")
+
+
+def release_target() -> None:
+    """Let go of the drive after a failed install: still mounted, it was no
+    longer offered ("No eligible drive detected") until a restart."""
+    global MOUNTED
+    if not MOUNTED:
+        return
+    subprocess.run(["umount", "-R", str(MOUNT_ROOT)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    MOUNTED = os.path.ismount(MOUNT_ROOT)
+
+
 def undo_alongside(plan: dualboot.Plan | None) -> None:
     """A failed install alongside another system takes its new partitions
     back out, so it can simply be tried again (P1-10)."""
     if plan is None or plan.mode != "alongside" or not plan.created:
         return
-    subprocess.run(["swapoff", "-a"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    subprocess.run(["umount", "-R", str(MOUNT_ROOT)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         removed = dualboot.remove_created(plan, InstallerShell())
     except Exception as err:  # noqa: BLE001 - the install's own error is the one to show
@@ -548,6 +636,8 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
     if profile == "bc250":
         configure_repo = BUNDLED_SRC / "builds/bc250/pkgs/configure-signed-repo.sh"
         run([str(configure_repo), "/etc/pacman.conf", "/etc/pacman.d/gnupg"])
+    pkgs = read_profile_packages(profile)
+    check_downloads(pkgs)
 
     if alongside and plan.shrink:
         emit("Making room for Mudos…", 0.08, f"Shrinking {plan.shrink.partition.path}; this can take a while")
@@ -556,7 +646,6 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
              f"{disk}: {'new Mudos partitions in free space' if alongside else 'GPT + Btrfs subvolumes'}")
     efi_part, root_part, recovery_part = partition_and_format(disk, plan=plan)
 
-    pkgs = read_profile_packages(profile)
     emit("Installing CachyOS base & drivers…", 0.22, f"{len(pkgs)} packages via pacstrap")
     # Note: omit -K so pacstrap copies our initialized & populated (archlinux + cachyos)
     # live keyring into /mnt instead of creating an empty unpopulated keyring!
@@ -695,13 +784,6 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
     # Final bootloader sync
     emit("Finalizing boot entries & syncing disk…", 0.96, "limine-update")
     run(["arch-chroot", str(MOUNT_ROOT), "limine-update"], check=False)
-    if alongside:
-        emit("Adding Mudos to the firmware boot menu…", 0.98, "Other boot entries stay as they are")
-        sh = InstallerShell()
-        esp = dualboot.partition_by_uuid(disk, recovery.attr(efi_part, "PARTUUID"), sh)
-        if not (MOUNT_ROOT / "boot/EFI/limine/limine_x64.efi").is_file():
-            raise ValueError("Limine was not installed on the Mudos EFI partition.")
-        dualboot.register_boot_entry(disk, esp, sh)
     _log_line("install finished")
     try:
         saved = MOUNT_ROOT / "var/log/mudos-install.log"
@@ -710,8 +792,30 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
         saved.chmod(0o600)
     except OSError:
         pass
-    run(["sync"])
-    emit("Installation complete!", 1.0, "Remove USB stick and restart into Mudos OS")
+    if alongside:
+        sh = InstallerShell()
+        esp = dualboot.partition_by_uuid(disk, recovery.attr(efi_part, "PARTUUID"), sh)
+        if not (MOUNT_ROOT / "boot/EFI/limine/limine_x64.efi").is_file():
+            raise ValueError("Limine was not installed on the Mudos EFI partition.")
+    # On the disk before anything points at it; from here nothing undoes it.
+    run(["sync", "-f", str(MOUNT_ROOT), str(MOUNT_ROOT / "boot")])
+    plan.committed = True
+    if alongside:
+        emit("Adding Mudos to the firmware boot menu…", 0.98, "Other boot entries stay as they are")
+        try:
+            dualboot.register_boot_entry(disk, esp, sh)
+        except (OSError, ValueError, subprocess.SubprocessError) as err:
+            _log_line(f"boot entry: {err}")
+            raise ValueError("Mudos is installed, but this PC did not take it into its boot menu. "
+                             "Restart and choose this drive in the PC's boot menu, or try the install again."
+                             + (" Your sign-ins are still on the USB stick." if _ONE_TIME else "")) from err
+        try:
+            dualboot.finish(plan, sh)
+        except (OSError, ValueError, subprocess.SubprocessError) as err:
+            _log_line(f"the install marker stayed: {err}")      # Mudos works with it
+    left = clear_one_time_accounts()
+    run(["sync"], check=False)
+    emit("Installation complete!", 1.0, left or "Remove USB stick and restart into Mudos OS", notice=left)
 
 
 def validate_args(args: argparse.Namespace) -> str:
@@ -724,11 +828,21 @@ def validate_args(args: argparse.Namespace) -> str:
         return f"--size-gib must be at least {dualboot.ALONGSIDE_MIN_GIB}"
     if args.shrink and not args.shrink.startswith("/dev/"):
         return "--shrink takes a partition device such as /dev/nvme0n1p2"
-    if (args.inspect or args.plan or args.mode == "alongside") and not args.target:
+    if args.resume and (args.mode != "alongside" or args.shrink or args.size_gib is not None):
+        return "--continue needs --mode alongside, without --shrink or --size-gib"
+    if args.remove_unfinished and (args.resume or args.mode == "alongside"):
+        return "--remove-unfinished is used alone"
+    if (args.inspect or args.plan or args.remove_unfinished or args.mode == "alongside") and not args.target:
         return "this needs --target"
     if args.inspect and args.plan:
         return "use either --inspect or --plan"
     return ""
+
+
+def check_layout(info: dualboot.DiskInfo, args: argparse.Namespace) -> None:
+    if args.expect_layout and args.expect_layout != dualboot.layout_id(info):
+        raise dualboot.PlanError("the partitions on the drive changed after this was shown. "
+                                 "Nothing was changed: choose the drive again.")
 
 
 def make_plan(target: str, args: argparse.Namespace, sh: dualboot.Shell) -> dualboot.Plan | None:
@@ -738,9 +852,31 @@ def make_plan(target: str, args: argparse.Namespace, sh: dualboot.Shell) -> dual
             raise dualboot.PlanError("The on-disk installer only reinstalls Mudos in place.")
         return None
     info = dualboot.inspect(target, sh)
+    check_layout(info, args)
+    args.expect_layout = dualboot.layout_id(info)       # for --plan's answer
     if args.mode == "erase":
         return dualboot.plan_erase(info)
-    return dualboot.plan_alongside(info, sh, size_gib=args.size_gib, shrink=args.shrink)
+    return dualboot.plan_alongside(info, sh, size_gib=args.size_gib, shrink=args.shrink, resume=args.resume)
+
+
+def remove_unfinished(target: str, args: argparse.Namespace, sh: dualboot.Shell) -> int:
+    info = dualboot.inspect(target, sh)
+    check_layout(info, args)
+    found = dualboot.the_unfinished(info, sh)
+    gone = [p.describe() for p in found.owned]
+    if args.plan:
+        print(json.dumps({"disk": target, "layout": dualboot.layout_id(info), "remove": gone, "slice_gib": dualboot.gib(found.end - found.start),
+                          "keep": [p.describe() for p in info.partitions if p.partuuid not in found.guids]}))
+        return 0
+    if not args.yes:
+        print("These partitions of the unfinished Mudos install are removed:\n  " + "\n  ".join(gone))
+        if input("\nType YES to remove them: ").strip() != "YES":
+            print("Cancelled.")
+            return 0
+    emit("Removing the unfinished install…", 0.3, target)
+    dualboot.remove_unfinished(target, sh, expect=found.guids)
+    emit("Unfinished install removed", 1.0, "Its space is free again")
+    return 0
 
 
 def describe_plan(plan: dualboot.Plan) -> str:
@@ -769,10 +905,18 @@ def main(argv: list[str] | None = None) -> int:
                         help="alongside: shrink this Btrfs/ext4/NTFS partition to make room")
     parser.add_argument("--size-gib", type=int, metavar="N",
                         help=f"alongside: space for Mudos in GiB (at least {dualboot.ALONGSIDE_MIN_GIB})")
+    parser.add_argument("--continue", dest="resume", action="store_true",
+                        help="alongside: start an install that stopped partway again, in the space it had")
+    parser.add_argument("--remove-unfinished", action="store_true",
+                        help="Remove only the partitions of an install that stopped partway")
     parser.add_argument("--expect-size", type=int, default=0,
                         help="refuse unless the target has this many bytes (the drive confirmed in the UI)")
     parser.add_argument("--expect-serial", default=None,
                         help="refuse unless the target has this serial number ('' = none)")
+    parser.add_argument("--expect-diskseq", default="",
+                        help="refuse unless the kernel still has the disk confirmed in the UI at that name")
+    parser.add_argument("--expect-layout", default="",
+                        help="refuse unless the partitions are still those --plan was shown for (its \"layout\")")
     parser.add_argument("--inspect", action="store_true",
                         help="Print what the target drive allows (JSON) without making changes")
     parser.add_argument("--plan", action="store_true",
@@ -784,7 +928,6 @@ def main(argv: list[str] | None = None) -> int:
     JSON_PROGRESS = bool(args.json_progress)
 
     profile = args.profile
-    hostname = args.hostname or f"mudos-{profile}"
     try:
         disks = list_install_disks()
     except (OSError, ValueError, subprocess.SubprocessError) as err:
@@ -824,16 +967,37 @@ def main(argv: list[str] | None = None) -> int:
               "Choose the drive again.", file=sys.stderr)
         return 1
     sh = InstallerShell()
+    global PIN
+    PIN = None
+    if not (args.inspect or args.plan):
+        try:
+            PIN = dualboot.DiskPin(target, args.expect_diskseq or chosen.get("diskseq", ""))
+        except (OSError, ValueError) as err:
+            print(f"{err}", file=sys.stderr)
+            return 1
+    try:
+        return install_to(target, chosen, args, sh)
+    finally:
+        if PIN is not None:
+            PIN.close()
+            PIN = None
+
+
+def install_to(target: str, chosen: dict, args: argparse.Namespace, sh: dualboot.Shell) -> int:
+    profile = args.profile
+    hostname = args.hostname or f"mudos-{profile}"
     try:
         if args.inspect:
             print(json.dumps(dualboot.suggest(dualboot.inspect(target, sh), sh)))
             return 0
+        if args.remove_unfinished:
+            return remove_unfinished(target, args, sh)
         plan = make_plan(target, args, sh)
     except (dualboot.PlanError, OSError, ValueError, subprocess.SubprocessError) as err:
         print(f"Cannot install this way: {err}", file=sys.stderr)
         return 1
     if args.plan:
-        print(json.dumps(plan.summary() if plan else {"mode": "reinstall"}))
+        print(json.dumps({**plan.summary(), "layout": args.expect_layout} if plan else {"mode": "reinstall"}))
         return 0
     if plan is not None and plan.mode == "erase":
         plan.serial = chosen.get("serial", "")
@@ -855,6 +1019,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             install_system(target, profile, hostname, plan)
         except BaseException:
+            release_target()
             undo_alongside(plan)
             raise
     except (OSError, ValueError) as err:  # dualboot.PlanError is a ValueError
@@ -863,6 +1028,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except subprocess.CalledProcessError as err:
         msg = f"Command failed (exit {err.returncode}): {' '.join(err.cmd[:4])} — see /tmp/mudos-install.log"
+        if err.cmd[0] == "pacstrap":
+            _log_line(msg)
+            msg = pacstrap_failure(str(err.output or ""))
         print(msg, file=sys.stderr, flush=True)
         _log_line(msg)
         return 1

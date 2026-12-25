@@ -8,22 +8,22 @@ from mudosd import procutil
 
 
 class HelperTests(unittest.IsolatedAsyncioTestCase):
-    unit = r"mudos-helper@storage\x2dmount:sdb1.service"
+    unit = r"mudos-helper@storage\x2dmount:sdzzb1.service"
     argv = ("systemctl", "start", "--wait", unit)
 
     async def test_success_does_not_read_journal(self):
         with patch.object(procutil, "run", AsyncMock(side_effect=[self.unit + "\n", "done"])) as run:
-            self.assertEqual(await procutil.run_helper("storage-mount:sdb1"), "done")
+            self.assertEqual(await procutil.run_helper("storage-mount:sdzzb1"), "done")
         self.assertEqual(run.await_count, 2)
         self.assertEqual(run.await_args_list[1].args[0], list(self.argv))
 
     async def test_failure_reads_only_this_units_recent_journal(self):
         failure = procutil.CommandError(self.argv, 1, "Job failed")
-        lines = ["refusing system disk: /dev/sda"] + [f"systemd status {i}" for i in range(8)]
+        lines = ["refusing system disk: /dev/sdzza"] + [f"systemd status {i}" for i in range(8)]
         journal = "\n".join(lines)
         with patch.object(procutil, "run", AsyncMock(side_effect=[self.unit, failure, journal])) as run, \
              self.assertRaises(procutil.CommandError) as caught:
-            await procutil.run_helper("storage-mount:sdb1")
+            await procutil.run_helper("storage-mount:sdzzb1")
         self.assertEqual(caught.exception.code, 1)
         self.assertIn("refusing system disk", str(caught.exception))
         self.assertIn("Job failed", caught.exception.output)
@@ -39,5 +39,5 @@ class HelperTests(unittest.IsolatedAsyncioTestCase):
                         procutil.CommandError(["journalctl"], 1, "Permission denied")):
             with patch.object(procutil, "run", AsyncMock(side_effect=[self.unit, failure, journal])), \
                  self.assertRaises(procutil.CommandError) as caught:
-                await procutil.run_helper("storage-mount:sdb1")
+                await procutil.run_helper("storage-mount:sdzzb1")
             self.assertIs(caught.exception, failure)

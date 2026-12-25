@@ -9,9 +9,11 @@ import io
 import json
 import sys
 import tempfile
+import threading
 import unittest
 import urllib.error
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "desktop"))
@@ -99,6 +101,30 @@ class Verification(unittest.TestCase):
         with patch.object(releases, "iso_cache_dir", return_value=self.root), \
                 patch.object(releases.urllib.request, "urlopen", self._urlopen(**kw)):
             return releases.download_iso(asset, lambda *_: None)
+
+    def test_a_full_disk_is_said_before_downloading(self):
+        asset = {"name": "mudos-pc-x.iso", "tag": "v1", "size": 2 * 10 ** 9, "url": "https://x/iso",
+                 "sha256Url": "https://x/sha"}
+        opened = []
+
+        def urlopen(req, timeout=0):
+            opened.append(req.full_url)
+            return Resp(b"0" * 64)
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(releases, "iso_cache_dir", return_value=Path(folder)), \
+                patch.object(releases.urllib.request, "urlopen", urlopen), \
+                patch.object(releases.shutil, "disk_usage", return_value=SimpleNamespace(free=10 ** 9)), \
+                self.assertRaisesRegex(ValueError, "needs 2.0 GB and 1.0 GB is free"):
+            releases.download_iso(asset, lambda *_: None)
+        self.assertEqual(opened, ["https://x/sha"])
+
+    def test_a_dropped_connection_is_told_plainly(self):
+        with tempfile.TemporaryDirectory() as folder:
+            part = Path(folder) / "a"
+            part.touch()
+            with self.assertRaisesRegex(RuntimeError, "Check the internet connection"):
+                releases._download_cancellable("curl", "http://127.0.0.1:9/iso", part, 1,
+                                               lambda *_: None, threading.Event())
 
     def test_missing_or_failed_checksum_is_an_error(self):
         with self.assertRaises(ValueError):
