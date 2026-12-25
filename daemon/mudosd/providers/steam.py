@@ -246,11 +246,24 @@ class SteamProvider(Provider):
         except ProviderError as err:
             log.warning("session health check failed: %s", err)
             return cached
-        account = None
-        if isinstance(health, dict) and health.get("logged_in"):
+        if not isinstance(health, dict):
+            log.warning("session health check returned an unexpected response")
+            return cached
+        if health.get("logged_in"):
             account = {"name": str(health.get("account") or health.get("steam_id") or "Steam")}
-        self._account = (time.monotonic(), account)
-        return account
+            self._account = (time.monotonic(), account)
+            return account
+        if health.get("error"):
+            log.warning("session health check failed: %s", _redact(str(health["error"])))
+            return cached
+        # Aurelia can exit 0 with logged_in: false when offline after a dropped
+        # session (e.g. eresult=34 before Wi-Fi dropped): keep the last answer
+        # instead of caching None for ACCOUNT_TTL.
+        if self.has_credentials() and not await asyncio.to_thread(_steam_reachable):
+            log.info("Steam is out of reach; keeping last account answer")
+            return cached
+        self._account = (time.monotonic(), None)
+        return None
 
     def _forget_account(self) -> None:
         self._account = (NEVER, None)
@@ -758,7 +771,10 @@ class SteamProvider(Provider):
         return not self._client_signed_in() or _refused_in(self._connection_log())
 
     async def client(self) -> dict | None:
-        if not await self.account() or not shutil.which("steam"):
+        # Match Library.signed_in(): saved credentials stay signed in while
+        # offline/unverified, so a transient None from account() must not hide
+        # Valve's client (or flip client.signedIn to False).
+        if not shutil.which("steam") or not (self.has_credentials() or await self.account()):
             return None
         return {"name": "Steam client",
                 "why": "Some Steam games only start with Valve's own Steam client running. "

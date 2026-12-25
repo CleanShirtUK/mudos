@@ -423,6 +423,135 @@ class SignInKeepsAGoodSession(unittest.TestCase):
             self.assertEqual("logout" in asked, cleared)
 
 
+class SteamOfflineSignInTest(unittest.IsolatedAsyncioTestCase):
+    """SD-24.3: offline health checks must not flicker Steam account or client.signedIn."""
+
+    def _make_provider(self, *, cached_account=None, creds=True, rejected=None, client_signed_in=True):
+        import time
+        from types import SimpleNamespace
+        from mudosd.providers import steam
+        from mudosd.providers.base import NEVER
+
+        p = steam.SteamProvider.__new__(steam.SteamProvider)
+        p.exe = "/usr/bin/aurelia"
+        p.ctx = SimpleNamespace(
+            paths=SimpleNamespace(home=Path(tempfile.mkdtemp()), games=Path(tempfile.mkdtemp())),
+            db=SimpleNamespace(games=lambda pid: [], setting=lambda k, d=None: d, set_setting=lambda k, v: None),
+        )
+        p._account = (NEVER, None) if cached_account is None else (time.monotonic() - steam.ACCOUNT_TTL - 1, cached_account)
+        p._bootstrap_task = None
+        p.has_credentials = lambda: creds
+        p.rejected = lambda: rejected
+        p._client_signed_in = lambda: client_signed_in
+        return p
+
+    def _make_library(self, provider):
+        from types import SimpleNamespace
+        from mudosd.library import Library
+
+        lib = Library.__new__(Library)
+        store = {}
+        lib.ctx = SimpleNamespace(
+            db=SimpleNamespace(
+                games=lambda pid: [],
+                setting=lambda k, d=None: store.get(k, d),
+                set_setting=lambda k, v: store.__setitem__(k, v),
+            ),
+        )
+        lib.held = False
+        lib._settled = set()
+        lib._refreshing = {}
+        lib._provider_state = {}
+        lib.providers = {provider.id: provider}
+        return lib
+
+    async def test_offline_health_false_keeps_cached_account_and_client(self):
+        from unittest import mock
+        from mudosd.providers import steam
+
+        p = self._make_provider(cached_account={"name": "alice"})
+        lib = self._make_library(p)
+        p._json = mock.AsyncMock(return_value={"logged_in": False})
+        with mock.patch.object(steam, "_steam_reachable", return_value=False), \
+                mock.patch.object(steam.shutil, "which", return_value="/usr/bin/steam"):
+            state = await lib.provider_state(p)
+            self.assertEqual(state["account"], {"name": "alice"})
+            self.assertTrue((state["client"] or {}).get("signedIn"))
+            # Cache must not be poisoned with None for ACCOUNT_TTL.
+            self.assertEqual(p._account[1], {"name": "alice"})
+
+        # Back online: fresh check succeeds and refreshes cache.
+        p._json = mock.AsyncMock(return_value={"logged_in": True, "account": "alice"})
+        with mock.patch.object(steam, "_steam_reachable", return_value=True), \
+                mock.patch.object(steam.shutil, "which", return_value="/usr/bin/steam"):
+            state = await lib.provider_state(p)
+        self.assertEqual(state["account"], {"name": "alice"})
+        self.assertTrue((state["client"] or {}).get("signedIn"))
+
+    async def test_health_error_payload_keeps_cached_account_and_client(self):
+        from unittest import mock
+        from mudosd.providers import steam
+
+        p = self._make_provider(cached_account={"name": "alice"})
+        lib = self._make_library(p)
+        p._json = mock.AsyncMock(return_value={
+            "logged_in": False,
+            "error": "refresh token login failed: Network error: IO error: Network is unreachable (os error 101)",
+        })
+        with mock.patch.object(steam.shutil, "which", return_value="/usr/bin/steam"):
+            state = await lib.provider_state(p)
+        self.assertEqual(state["account"], {"name": "alice"})
+        self.assertTrue((state["client"] or {}).get("signedIn"))
+        self.assertEqual(p._account[1], {"name": "alice"})
+
+    async def test_cold_boot_offline_keeps_client_signed_in_and_checks_once(self):
+        from unittest import mock
+        from mudosd.providers import steam
+
+        p = self._make_provider(cached_account=None, creds=True)
+        lib = self._make_library(p)
+        p._json = mock.AsyncMock(return_value={"logged_in": False})
+        with mock.patch.object(steam, "_steam_reachable", return_value=False), \
+                mock.patch.object(steam.shutil, "which", return_value="/usr/bin/steam"):
+            state = await lib.provider_state(p)
+        self.assertTrue(bool(state["account"]))
+        self.assertTrue(state["account"].get("unverified"))
+        self.assertTrue((state["client"] or {}).get("signedIn"))
+        self.assertEqual(p._json.await_count, 1)
+
+    async def test_no_credentials_or_rejected_stays_signed_out(self):
+        from unittest import mock
+        from mudosd.providers import steam
+
+        p = self._make_provider(cached_account={"name": "alice"}, creds=False)
+        p._json = mock.AsyncMock(return_value={"logged_in": False})
+        with mock.patch.object(steam, "_steam_reachable", return_value=False), \
+                mock.patch.object(steam.shutil, "which", return_value="/usr/bin/steam"):
+            self.assertIsNone(await p.account())
+            self.assertIsNone(await p.client())
+
+        p_rej = self._make_provider(cached_account={"name": "alice"}, creds=False,
+                                    rejected={"reason": "rate-limited"})
+        p_rej._json = mock.AsyncMock(side_effect=AssertionError("must not call aurelia when rejected"))
+        with mock.patch.object(steam.shutil, "which", return_value="/usr/bin/steam"):
+            self.assertIsNone(await p_rej.account())
+            self.assertIsNone(await p_rej.client())
+
+    async def test_online_health_false_clears_cached_account_but_keeps_unverified_with_creds(self):
+        from unittest import mock
+        from mudosd.providers import steam
+
+        p = self._make_provider(cached_account={"name": "alice"}, creds=True)
+        lib = self._make_library(p)
+        p._json = mock.AsyncMock(return_value={"logged_in": False})
+        with mock.patch.object(steam, "_steam_reachable", return_value=True), \
+                mock.patch.object(steam.shutil, "which", return_value="/usr/bin/steam"):
+            state = await lib.provider_state(p)
+        self.assertIsNone(p._account[1])
+        self.assertTrue(state["account"].get("unverified"))
+        self.assertTrue((state["client"] or {}).get("signedIn"))
+
+
 if __name__ == "__main__":
     unittest.main()
 
