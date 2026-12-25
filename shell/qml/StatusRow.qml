@@ -15,17 +15,11 @@ Row {
     spacing: 24
     layoutDirection: Qt.RightToLeft
 
-    property date now: new Date()
-    Timer {   // align ticks to the minute; one wake-up a minute
-        interval: Format.toNextMinute()
-        running: true
-        repeat: true
-        onTriggered: { row.now = new Date(); interval = Format.toNextMinute() }
-    }
+    MinuteClock { id: clock }
 
     RollText {   // the time rolls over as the minute turns (Liquid)
         anchors.verticalCenter: parent.verticalCenter
-        text: Format.time(row.now)
+        text: Format.time(clock.now)
         color: Theme.text
         font.family: Theme.font
         font.pixelSize: Theme.textBody

@@ -37,11 +37,8 @@ Rectangle {
         }
         NetworkIcon { anchors.verticalCenter: parent.verticalCenter; ink: "#111"; alert: "#b45309" }
         Text {
-            id: clock
-            property date now: new Date()
-            Timer { interval: (60 - new Date().getSeconds()) * 1000; running: true; repeat: true
-                    onTriggered: { clock.now = new Date(); interval = 60000 } }
-            text: Qt.formatDate(now, "ddd") + "  " + Qt.formatTime(now, Qt.locale().timeFormat(Locale.ShortFormat))
+            MinuteClock { id: clock }
+            text: Qt.formatDate(clock.now, "ddd") + "  " + Qt.formatTime(clock.now, Qt.locale().timeFormat(Locale.ShortFormat))
             color: "#111"; font.family: Theme.font; font.pixelSize: Theme.textBody
         }
     }

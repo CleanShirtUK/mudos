@@ -15,7 +15,10 @@ SubPage {
     onRetry: refresh
     function refresh() {
         Backend.call("system.timezone", {}, (r, e) => {
-            if (page.answered(e || (r ? "" : qsTr("no answer")))) page.info = r
+            if (!page.answered(e || (r ? "" : qsTr("no answer")))) return
+            page.info = r
+            // From System: on the zone in use, B goes back to the regions.
+            if (!page.onChosen && !page.region && page.current) page.openRegion(page.current.region)
         })
     }
     Component.onCompleted: refresh()
@@ -38,6 +41,12 @@ SubPage {
         page.region = ""
         Qt.callLater(() => list.currentIndex = page.regions.indexOf(was) + (page.suggested ? 1 : 0))
         return true
+    }
+
+    function openRegion(name) {
+        page.region = name
+        const at = page.zones.filter(z => z.region === name).findIndex(z => z.id === page.info.zone)
+        Qt.callLater(() => list.currentIndex = Math.max(0, at))
     }
 
     function choose(id) {
@@ -68,8 +77,6 @@ SubPage {
                                    action: () => page.choose(page.suggested.id) }] : [])
               .concat(page.regions.map(r => ({
                   text: page.regionName(r), detail: page.current && page.current.region === r ? page.current.city : "",
-                  action: () => { page.region = r
-                                  const at = page.zones.filter(z => z.region === r).findIndex(z => z.id === page.info.zone)
-                                  Qt.callLater(() => list.currentIndex = Math.max(0, at)) } })))
+                  action: () => page.openRegion(r) })))
     }
 }

@@ -165,6 +165,36 @@ Item {
             tryCompare(stack, "depth", 1, 4000)
         }
 
+        // ---- the clock and the time zone --------------------------------------
+        function menu(page) { return find(page, i => i.items !== undefined && i.currentIndex !== undefined) }
+        readonly property var zones: [
+            { id: "Africa/Accra", region: "Africa", city: "Accra", offset: "UTC+00:00" },
+            { id: "Europe/Berlin", region: "Europe", city: "Berlin", offset: "UTC+01:00" },
+            { id: "Europe/London", region: "Europe", city: "London", offset: "UTC+00:00" }]
+        function test_time_zone_opens_on_the_one_in_use() {
+            const page = open("TimeZonePage.qml")
+            answer("system.timezone", { zones: zones, zone: "Europe/London", chosen: true, suggested: "" })
+            tryVerify(() => menu(page).items[menu(page).currentIndex].text === "London")
+            verify(page.onBack())
+            tryVerify(() => menu(page).items[menu(page).currentIndex].text === "Europe")
+            verify(!page.onBack())
+        }
+        function test_time_zone_in_setup_opens_on_the_regions() {
+            const page = open("TimeZonePage.qml", { onChosen: () => {} })
+            answer("system.timezone", { zones: zones, zone: "Europe/London", chosen: false, suggested: "" })
+            compare(page.region, "")
+        }
+        Component { id: minuteClock; MinuteClock {} }
+        function test_clock_follows_a_new_time_zone_at_once() {
+            const clock = createTemporaryObject(minuteClock, root)
+            const before = clock.now
+            wait(20)
+            Backend.notification("other", {})
+            compare(clock.now, before)
+            Backend.notification("system.timezoneChanged", { zone: "Europe/Berlin" })
+            verify(clock.now > before)
+        }
+
         // ---- controllers ------------------------------------------------------
         function test_an_older_search_refused_does_not_end_the_new_one() {
             const page = open("ControllersPage.qml")
