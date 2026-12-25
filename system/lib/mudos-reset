@@ -44,6 +44,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(os.environ.get("ROOT", "/"))
@@ -140,16 +141,126 @@ def running_snapshot() -> bool:
     return any(c[4] == "/" and re.search(r"/\.?snapshots/\d+/snapshot$", c[3]) for c in cols if len(c) > 4)
 
 
-def _real_root_mount() -> Path | None:
-    """When / is a snapshot and the same filesystem's /@ subvolume is mounted rw, return it."""
-    cols = [ln.split() for ln in MOUNTINFO.read_text().splitlines()]
-    root_dev = next((c[2] for c in cols if len(c) > 5 and c[4] == "/"), None)
-    if not root_dev:
-        return None
-    for c in cols:
-        if len(c) > 5 and c[2] == root_dev and c[3] == "/@" and c[4] != "/" and "rw" in c[5].split(","):
-            return Path(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), c[4]))
-    return None
+def _mountinfo_rows() -> list[tuple[str, str, str, list[str], str, str]]:
+    """(dev_id, subvol, mountpoint, opts, fstype, source) from MOUNTINFO."""
+    rows = []
+    for ln in MOUNTINFO.read_text().splitlines():
+        cols = ln.split()
+        try:
+            sep = cols.index("-")
+        except ValueError:
+            continue
+        if sep < 6 or len(cols) <= sep + 2:
+            continue
+        mp = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), cols[4])
+        src = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), cols[sep + 2])
+        rows.append((cols[2], cols[3], mp, cols[5].split(","), cols[sep + 1], src.split("[", 1)[0]))
+    return rows
+
+
+def _live_root_subvol(subvol: str) -> str:
+    """For '/@/.snapshots/12/snapshot' -> '@'; for '/.snapshots/12/snapshot' -> '/'."""
+    m = re.match(r"^(.*?)/\.?snapshots/\d+/snapshot$", subvol)
+    if not m:
+        return "@"
+    return m.group(1).lstrip("/") or "/"
+
+
+def _downgrade_marker(base: Path) -> bool:
+    """Replace erase-started with erase-unfinished under base. True if one existed."""
+    started, ask = base / STARTED, base / ASK
+    if not os.path.lexists(started):
+        return False
+    os.replace(started, ask)
+    folder = os.open(started.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+    os.sync()
+    return True
+
+
+def _disarm_live_root() -> bool:
+    """When booted from a snapshot, locate the live root subvolume by filesystem
+    identity and downgrade its erase-started marker. Returns True if one was
+    disarmed, False if none was present; raises OSError if live root cannot be
+    checked or disarmed."""
+    rows = _mountinfo_rows()
+    root_row = next((r for r in rows if r[2] == "/"), None)
+    if not root_row:
+        raise OSError("cannot identify snapshot root filesystem")
+    root_dev, root_subvol, _mp, _opts, fstype, source = root_row
+    live_subvol = _live_root_subvol(root_subvol)
+    want_subvol = "/" if live_subvol == "/" else f"/{live_subvol}"
+
+    for dev_id, subvol, mp, opts, _ft, _src in rows:
+        if dev_id != root_dev or mp == "/":
+            continue
+        if subvol.rstrip("/") == want_subvol.rstrip("/"):
+            base = Path(mp)
+        elif subvol == "/" and live_subvol != "/" and (Path(mp) / live_subvol).is_dir():
+            base = Path(mp) / live_subvol
+        else:
+            continue
+        if not os.path.lexists(base / STARTED):
+            return False
+        if "rw" not in opts:
+            raise OSError(f"live system root at {mp} is mounted read-only")
+        return _downgrade_marker(base)
+
+    if not REAL:
+        raise OSError("live system root is not mounted")
+    if fstype != "btrfs" or not source.startswith("/dev/"):
+        raise OSError(f"cannot locate live system root ({fstype} {source})")
+    with tempfile.TemporaryDirectory(prefix="mudos-live-root-") as tmp:
+        mounted = False
+        try:
+            r = subprocess.run(
+                ["mount", "-t", "btrfs", "-o", f"ro,noatime,subvol={live_subvol}", source, tmp],
+                check=False, capture_output=True, text=True,
+            )
+            if r.returncode != 0:
+                raise OSError(f"cannot mount live system root {source} (subvol={live_subvol}): {(r.stderr or r.stdout).strip()}")
+            mounted = True
+            base = Path(tmp)
+            if not os.path.lexists(base / STARTED):
+                return False
+            r = subprocess.run(["mount", "-o", "remount,rw", tmp], check=False, capture_output=True, text=True)
+            if r.returncode != 0:
+                raise OSError(f"cannot remount live system root read-write: {(r.stderr or r.stdout).strip()}")
+            return _downgrade_marker(base)
+        finally:
+            if mounted:
+                subprocess.run(["umount", tmp], check=False)
+
+
+def resume_on_snapshot() -> int:
+    """Disarm any erase-started marker on the live root (and snapshot copy if
+    writable) before allowing a snapshot session. Fail closed (exit 1) if the
+    live root cannot be checked or disarmed."""
+    snap_disarmed = False
+    live_err: OSError | None = None
+    live_disarmed = False
+    try:
+        live_disarmed = _disarm_live_root()
+    except OSError as err:
+        live_err = err
+    if os.path.lexists(ROOT / STARTED):
+        try:
+            snap_disarmed = _downgrade_marker(ROOT)
+        except OSError as err:
+            if err.errno != errno.EROFS:
+                log(f"an earlier version of the system is running (could not mark snapshot erase unfinished: {err})")
+                if live_err is None:
+                    live_err = err
+    if live_err is not None:
+        log(f"an earlier version of the system is running (could not disarm live root erase marker: {live_err})")
+        return 1
+    if live_disarmed or snap_disarmed:
+        log("an earlier version of the system is running: erase will ask again on the next normal start")
+        return 4
+    return 0
 
 
 def snapshots() -> list[Path]:
@@ -379,28 +490,13 @@ def main() -> int:
         # The settings part, run by the console user itself.
         reset_settings(home())
         return 0
-    if mode == "resume" and not (ROOT / STARTED).is_file():
-        return 0
     if mode in ("erase", "resume") and running_snapshot():
         if mode == "resume":
-            try:
-                os.replace(ROOT / STARTED, ROOT / ASK)
-                os.sync()
-                log("an earlier version of the system is running: erase will ask again on the next normal start")
-            except OSError as err:
-                if err.errno == errno.EROFS and REAL and (real_root := _real_root_mount()):
-                    try:
-                        if (real_root / STARTED).is_file():
-                            os.replace(real_root / STARTED, real_root / ASK)
-                            os.sync()
-                            log("an earlier version of the system is running: erase will ask again on the next normal start")
-                            return 4
-                    except OSError as err2:
-                        err = err2
-                log(f"an earlier version of the system is running (could not mark erase unfinished: {err}): nothing was changed")
-            return 4
+            return resume_on_snapshot()
         log("an earlier version of the system is running: nothing was changed")
         return 4
+    if mode == "resume" and not (ROOT / STARTED).is_file():
+        return 0
     h = home()
     if mode == "settings":
         if REAL and os.geteuid() == 0:

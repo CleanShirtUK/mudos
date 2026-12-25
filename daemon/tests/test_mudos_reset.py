@@ -307,10 +307,12 @@ class Reset(unittest.TestCase):
     def test_the_session_waits_for_an_unfinished_erase(self):
         units = SCRIPT.parents[1] / "systemd/system"
         session = (units / "mudos-session.service").read_text()
+        resume = (units / "mudos-reset-resume.service").read_text()
         self.assertRegex(session, r"(?m)^Wants=mudos-reset-resume\.service$")
         self.assertRegex(session, r"(?m)^After=.*mudos-reset-resume\.service")
-        self.assertIn("ConditionPathExists=/var/lib/mudos/erase-started\n",
-                      (units / "mudos-reset-resume.service").read_text())
+        self.assertNotIn("ConditionPathExists=/var/lib/mudos/erase-started", resume)
+        self.assertRegex(resume, r"(?m)^OnFailure=mudos-recovery\.service$")
+        self.assertRegex(resume, r"(?m)^SuccessExitStatus=4$")
 
     def test_the_helper_takes_every_mode(self):
         helper = SCRIPT.with_name("mudos-helper").read_text()
@@ -447,31 +449,67 @@ class Reset(unittest.TestCase):
 
     def test_resume_from_snapshot_downgrades_started_to_ask_without_erasing(self):
         import errno
+        import shutil
         from unittest.mock import patch
         mod, calls = self.with_earlier_versions()
-        mod.mark_started()
+        live_root = Path(self.tmp.name + "-live-root")
+        live_root.mkdir()
+        self.addCleanup(shutil.rmtree, live_root, True)
+        live_started, live_ask = live_root / mod.STARTED, live_root / mod.ASK
+        live_started.parent.mkdir(parents=True, exist_ok=True)
+        live_started.write_text("erase\n")
         started, ask = self.root / mod.STARTED, self.root / mod.ASK
-        snap_mount = ("29 1 0:26 /@/.snapshots/1/snapshot / rw - btrfs /dev/x rw\n"
-                      "30 29 0:26 /@home /home rw - btrfs /dev/x rw\n")
+        snap_with_live_rw = (
+            "29 1 0:26 /@/.snapshots/1/snapshot / ro - btrfs /dev/x ro\n"
+            f"30 29 0:26 /@ {live_root} rw - btrfs /dev/x rw\n"
+            "31 29 0:26 /@home /home rw - btrfs /dev/x rw\n"
+        )
+        # (a) Snapshot lacks erase-started, live @ has it -> live @ is downgraded without erasing.
+        self.assertFalse(started.exists())
+        before = self.snapshot()
+        self.assertEqual(self.erase(mod, mode="resume", mountinfo=snap_with_live_rw), 4)
+        self.assertEqual((live_started.exists(), live_ask.exists()), (False, True))
+        self.assertEqual((self.snapshot(), calls), (before, []))
+        # Snapshot boot with no armed marker on live @ or snapshot returns 0 immediately.
+        self.assertEqual(self.erase(mod, mode="resume", mountinfo=snap_with_live_rw), 0)
+        self.assertEqual((self.snapshot(), calls), (before, []))
+
+        # Writable snapshot that also carries its own copy disarms both live @ and snapshot.
+        live_ask.unlink()
+        live_started.write_text("erase\n")
+        mod.mark_started()
         before = self.snapshot()
         expected = {k: v for k, v in before.items() if k != mod.STARTED}
         expected[mod.ASK] = before[mod.STARTED]
-        self.assertEqual(self.erase(mod, mode="resume", mountinfo=snap_mount), 4)
+        self.assertEqual(self.erase(mod, mode="resume", mountinfo=snap_with_live_rw), 4)
+        self.assertEqual((live_started.exists(), live_ask.exists()), (False, True))
         self.assertEqual((started.exists(), ask.exists()), (False, True))
         self.assertEqual((self.snapshot(), calls), (expected, []))
-        # Next normal boot sees ASK (not STARTED) and does not silently erase.
-        self.assertEqual(self.erase(mod, mode="resume"), 0)
-        self.assertTrue(ask.exists())
-        self.assertEqual((self.snapshot(), calls), (expected, []))
 
-        # Read-only snapshot: handles EROFS gracefully without erasing.
-        ask.unlink()
-        mod.mark_started()
-        before = self.snapshot()
+        # (b) Fail closed (exit 1) when live @ is mounted read-only or unavailable, or EROFS on replace.
+        live_ask.unlink()
+        live_started.write_text("erase\n")
+        snap_with_live_ro = (
+            "29 1 0:26 /@/.snapshots/1/snapshot / ro - btrfs /dev/x ro\n"
+            f"30 29 0:26 /@ {live_root} ro - btrfs /dev/x ro\n"
+        )
+        snap_without_live = (
+            "29 1 0:26 /@/.snapshots/1/snapshot / ro - btrfs /dev/x ro\n"
+            "30 29 0:26 /@home /home rw - btrfs /dev/x rw\n"
+        )
+        self.assertEqual(self.erase(mod, mode="resume", mountinfo=snap_with_live_ro), 1)
+        self.assertTrue(live_started.exists())
+        self.assertEqual(self.erase(mod, mode="resume", mountinfo=snap_without_live), 1)
+        self.assertTrue(live_started.exists())
         with patch.object(mod.os, "replace", side_effect=OSError(errno.EROFS, "Read-only file system")):
-            self.assertEqual(self.erase(mod, mode="resume", mountinfo=snap_mount), 4)
+            self.assertEqual(self.erase(mod, mode="resume", mountinfo=snap_with_live_rw), 1)
+        self.assertTrue(live_started.exists())
+
+        # (c) Normal boot without erase-started exits 0 immediately and changes nothing.
+        ask.unlink(missing_ok=True)
+        before = self.snapshot()
+        self.assertEqual(self.erase(mod, mode="resume"), 0)
         self.assertEqual((self.snapshot(), calls), (before, []))
-        self.assertTrue(started.exists())
 
     def test_no_login_session_is_waited_for(self):
         """The start after a power cut stood still for two minutes: runuser
