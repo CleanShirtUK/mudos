@@ -12,6 +12,7 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import os
 import re
 import sys
 import tempfile
@@ -287,16 +288,34 @@ class FreeSpacePlans(unittest.TestCase):
                 dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
         sh = cachyos(free_gib=100)
         sh.parts.append(FakePart(3, 480 * GiB, 10 * GiB, "btrfs", "MUDOS-ROOT"))
-        for holds, word in (([], "did not finish"), (["@/usr/bin/mudos-shell", "@log/journal/0a1b/"], "did not finish"),
+        for holds, word in ((["@log/", "@home/"], "did not finish"),
+                            (["@/usr/bin/mudos-shell", "@log/journal/0a1b/", "@home/mudos/"], "did not finish"),
+                            ([], "may hold a Mudos with games and saves"),
                             (["@log/mudos-install.log"], "already has Mudos"),
-                            (["@log/journal/0a1b/system.journal"], "already has Mudos"),
-                            (["@home/mudos/.local/share/mudos/"], "already has Mudos")):
+                            (["@log/journal/0a1b/system.journal", "@home/"], "already has Mudos"),
+                            (["@log/", "@home/mudos/.local/share/mudos/"], "already has Mudos")):
             sh.holds["MUDOS-ROOT"] = holds
             with self.subTest(holds), self.assertRaisesRegex(dualboot.PlanError, word):
                 dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
         with patch.object(sh, "mounted", side_effect=OSError("damaged")), \
-                self.assertRaisesRegex(dualboot.PlanError, "may be a Mudos"):
+                self.assertRaisesRegex(dualboot.PlanError, "may hold a Mudos"):
             dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+        # Bad blocks: a folder that is there gives a read error.
+        real = os.listdir
+        for bad in ("@log", "0a1b", "mudos"):
+            sh.holds["MUDOS-ROOT"] = ["@log/journal/0a1b/", "@home/mudos/"]
+
+            def listdir(path, bad=bad):
+                if Path(path).name == bad:
+                    raise OSError(5, "Input/output error")
+                return real(path)
+            with self.subTest(bad), patch.object(dualboot.os, "listdir", listdir), \
+                    self.assertRaisesRegex(dualboot.PlanError, "may hold a Mudos"):
+                dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+        for fstype in ("", "crypto_LUKS"):
+            sh.parts[-1].fstype = fstype
+            with self.subTest(fstype), self.assertRaisesRegex(dualboot.PlanError, "may hold a Mudos"):
+                dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
 
     def test_blank_disk_offers_only_erase(self):
         sh = FakeDisk(500, [], table="unknown")

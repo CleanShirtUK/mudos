@@ -838,13 +838,27 @@ def has_mudos_data(unfinished: Unfinished, sh: Shell) -> bool:
 def finished_install(info: DiskInfo, sh: Shell) -> bool | None:
     """Whether the Mudos on this drive was installed to the end: the installer
     leaves its log there last of all, and one that was started has journals or
-    the player's folder. None when that can't be read."""
-    roots = [p for p in info.partitions if p.partlabel == ROOT_LABEL and p.fstype == "btrfs"]
+    the player's folder. False only if all of it could be looked at: None for
+    a damaged or encrypted one, which may hold games and saves. (Path.exists
+    and glob hide read errors; listdir does not.)"""
+    roots = [p for p in info.partitions if p.partlabel == ROOT_LABEL]
+    if not roots or any(p.fstype != "btrfs" for p in roots):
+        return None
     try:
         for root in roots:
             with sh.mounted(root.path, "ro,rescue=nologreplay,subvolid=5") as top:
-                if (top / "@log/mudos-install.log").exists() or any((top / "@log/journal").glob("*/*.journal")) or \
-                        (top / "@home" / CONSOLE_USER / ".local/share/mudos").exists():
+                logs, folder = os.listdir(top / "@log"), top / "@home"
+                if "mudos-install.log" in logs:
+                    return True
+                journal = top / "@log/journal"
+                if "journal" in logs and any(name.endswith(".journal") for machine in os.listdir(journal)
+                                             for name in os.listdir(journal / machine)):
+                    return True
+                for name in (CONSOLE_USER, ".local", "share", "mudos"):
+                    if name not in os.listdir(folder):
+                        break
+                    folder /= name
+                else:
                     return True
     except (OSError, subprocess.SubprocessError):
         return None
@@ -862,9 +876,9 @@ def alongside_blocker(info: DiskInfo, sh: Shell) -> str:
         finished = finished_install(info, sh)
         if finished is False:
             return ("An earlier Mudos install on this drive did not finish. Erase the drive to start again. "
-                    "That deletes everything on it, every other system too.")
+                    "That deletes everything on it: every other system, games and saves too.")
         return (("This drive already has Mudos on it. Start it from the PC's boot menu to use it. " if finished else
-                 "There may be a Mudos on this drive. Try to start it from the PC's boot menu first. ")
+                 "This drive may hold a Mudos with games and saves. Try to start it from the PC's boot menu first. ")
                 + "Erasing the drive deletes it, its games and saves, and every other system on the drive.")
     if any(p.mounted for p in info.partitions):
         return "A partition on this drive is in use."
