@@ -18,6 +18,7 @@ import asyncio
 import hashlib
 import http.client
 import json
+import math
 import threading
 import time
 import re
@@ -237,13 +238,23 @@ class RommProvider(Provider):
             if not isinstance(p, dict) or "id" not in p:
                 log.warning("RomM: skipped malformed platform row: %r", p)
                 continue
+            pid = p["id"]
+            slug = p.get("slug", "")
+            fs_slug = p.get("fs_slug", "")
+            if isinstance(pid, bool) or not isinstance(pid, (int, str)):
+                log.warning("RomM: skipped malformed platform row (id=%r): invalid platform id", pid)
+                continue
+            if not isinstance(slug, str) or not isinstance(fs_slug, str):
+                log.warning("RomM: skipped malformed platform row (id=%r): invalid slug", pid)
+                continue
             try:
-                slugs[p["id"]] = p.get("slug", "")
-                system = emulation.system_for(p.get("slug", ""), p.get("fs_slug", ""))
-                if system and p.get("rom_count"):
-                    systems[p["id"]] = system
+                system = emulation.system_for(slug, fs_slug)
             except (TypeError, ValueError, AttributeError) as err:
-                log.warning("RomM: skipped malformed platform row (id=%r): %s", p.get("id"), err)
+                log.warning("RomM: skipped malformed platform row (id=%r): %s", pid, err)
+                continue
+            slugs[pid] = slug
+            if system and p.get("rom_count"):
+                systems[pid] = system
         entries, index = [], []
         offset = 0
         while True:
@@ -261,9 +272,10 @@ class RommProvider(Provider):
                     missing = bool(rom.get("missing_from_fs"))
                     platform_id = rom.get("platform_id")
                     system = systems.get(platform_id)
-                    row_index = None if missing else _index_entry(rom, slugs.get(platform_id, ""))
-                    entry = None if (not system or missing) else self._entry(rom, system)
-                except (KeyError, TypeError, ValueError, AttributeError) as err:
+                    size = _parse_size(rom.get("fs_size_bytes"))
+                    row_index = None if missing else _index_entry(rom, slugs.get(platform_id, ""), size)
+                    entry = None if (not system or missing) else self._entry(rom, system, size)
+                except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as err:
                     log.warning("RomM: skipped malformed game row (id=%r): %s", rom.get("id"), err)
                     continue
                 if row_index is not None:
@@ -290,7 +302,9 @@ class RommProvider(Provider):
                 if g["installed"] and g["key"] not in listed and g["install_path"]
                 and (Path(g["install_path"]) / COMPLETE).is_file()]
 
-    def _entry(self, rom: dict, system) -> dict:
+    def _entry(self, rom: dict, system, size: int | None = None) -> dict:
+        if size is None:
+            size = _parse_size(rom.get("fs_size_bytes"))
         folder = self._folder(system.id, rom["id"])
         installed = (folder / COMPLETE).is_file()
         stem = rom.get("fs_name_no_ext") or Path(rom.get("fs_name", "")).stem
@@ -303,8 +317,8 @@ class RommProvider(Provider):
             "platform": system.id,
             "installed": installed,
             "install_path": str(folder) if installed else "",
-            "install_size": int(rom.get("fs_size_bytes") or 0) if installed else 0,
-            "download_size": int(rom.get("fs_size_bytes") or 0),
+            "install_size": size if installed else 0,
+            "download_size": size,
             "art": art,
             "extra": {"system": system.id, "rom_id": rom["id"], "fs_name": rom.get("fs_name", ""),
                       "platform_id": rom.get("platform_id"),
@@ -336,8 +350,11 @@ class RommProvider(Provider):
                 kept = json.loads(self._index_file.read_text())
             except (OSError, ValueError):
                 kept = []
-            self._index = [r for r in kept if isinstance(r, dict) and _plain(r.get("file"))] \
-                if isinstance(kept, list) else []       # one from before names were checked
+            self._index = [
+                r for r in kept
+                if isinstance(r, dict) and _plain(r.get("file"))
+                and isinstance(r.get("platform", ""), str)
+            ] if isinstance(kept, list) else []       # one from before names were checked
         return self._index
 
     async def fetch_rom(self, rom: dict, folder: Path, job, unpack: bool = True) -> list[Path]:
@@ -941,9 +958,46 @@ def _served_name(disposition: str) -> str:
     return "" if name in ("", ".", "..") or name.startswith(".") else name
 
 
-def _index_entry(rom: dict, platform: str) -> dict:
+MAX_INT64 = (1 << 63) - 1
+
+
+def _parse_size(value: Any) -> int:
+    """Normalize a ROM byte size to a nonnegative signed 64-bit integer."""
+    if value is None or value == "":
+        return 0
+    if isinstance(value, bool):
+        raise ValueError(f"invalid size: {value!r}")
+    if isinstance(value, int):
+        size = value
+    elif isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"invalid size: {value!r}")
+        size = int(value)
+    elif isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return 0
+        try:
+            size = int(text)
+        except ValueError:
+            parsed = float(text)
+            if not math.isfinite(parsed):
+                raise ValueError(f"invalid size: {value!r}")
+            size = int(parsed)
+    else:
+        raise ValueError(f"invalid size: {value!r}")
+    if not (0 <= size <= MAX_INT64):
+        raise ValueError(f"size out of range: {value!r}")
+    return size
+
+
+def _index_entry(rom: dict, platform: str, size: int | None = None) -> dict:
+    if not isinstance(platform, str):
+        raise TypeError(f"invalid platform slug: {platform!r}")
+    if size is None:
+        size = _parse_size(rom.get("fs_size_bytes"))
     return {"id": rom["id"], "name": rom.get("name") or "", "file": rom.get("fs_name") or "",
-            "platform": platform, "size": rom.get("fs_size_bytes") or 0,
+            "platform": platform, "size": size,
             "folder": not rom.get("has_simple_single_file", True),
             **{k: str(rom.get(f"{k}_hash") or "").lower() for k in ("sha1", "md5", "crc")}}
 
