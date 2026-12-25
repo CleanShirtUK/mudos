@@ -40,10 +40,11 @@ def make(tmp: Path, providers):
 
 
 class PrefetchTest(unittest.TestCase):
-    def run_queue(self, pf, proton=None, redists=(), umu="/usr/bin/umu-run"):
+    def run_queue(self, pf, proton=None, redists=(), umu="/usr/bin/umu-run", online=None):
         with mock.patch.object(prefetch.windows, "proton_dir", return_value=proton), \
                 mock.patch.object(prefetch.windows, "umu_run", return_value=umu), \
-                mock.patch.object(prefetch, "missing_redists", return_value=list(redists)):
+                mock.patch.object(prefetch, "missing_redists", return_value=list(redists)), \
+                mock.patch.object(prefetch, "wait_online", online or mock.AsyncMock(return_value=True)):
             asyncio.run(pf._queue())
         return [s[0] for s in pf.ctx.jobs.submitted]
 
@@ -56,6 +57,48 @@ class PrefetchTest(unittest.TestCase):
         got = self.run_queue(pf, proton=None, redists=["vcrun2022"])
         self.assertEqual(got, ["steam:1391110", "steam:1628350", "umu:proton", "umu:redistributables"])
         self.assertTrue(all(kind == "setup" for _, _, kind in pf.ctx.jobs.submitted))
+
+    def test_offline_queues_nothing_until_there_is_a_network(self):
+        # Set up without internet, the first Home opened with "Proton for
+        # Windows games: something went wrong" (UAT Q).
+        pf = make(Path(tempfile.mkdtemp()), {"epic": Provider()})
+        queued_while_offline = []
+
+        async def online(host, timeout):
+            if timeout == 0:
+                return False
+            queued_while_offline.append(len(pf.ctx.jobs.submitted))
+            return True
+        got = self.run_queue(pf, redists=["vcrun2022"], online=online)
+        self.assertEqual(queued_while_offline, [0])
+        self.assertEqual(got, ["umu:proton", "umu:redistributables"])
+
+    def launch(self, online=True, fetched=None, runner=None, **game):
+        pf = make(Path(tempfile.mkdtemp()), {})
+        pf.ctx.mode = "console"
+        pf.ctx.stages = []
+        pf.ctx.launcher = SimpleNamespace(set_stage=lambda *a: pf.ctx.stages.append(a[0]))
+        pf.ctx.runners = SimpleNamespace(default_runner=lambda: runner)
+        self.fetch = mock.AsyncMock(return_value=fetched)
+        with mock.patch.object(prefetch.windows, "umu_run", return_value="/usr/bin/umu-run"), \
+                mock.patch.object(prefetch.windows, "ensure_proton", self.fetch), \
+                mock.patch.object(prefetch, "wait_online", mock.AsyncMock(return_value=online)):
+            asyncio.run(pf.before_launch({"provider": "epic", "platform": "windows", **game}))
+        return pf.ctx.stages
+
+    def test_a_windows_game_without_proton_offline_says_why(self):
+        with self.assertRaisesRegex(prefetch.ProviderError, "need Proton.*Connect to the internet"):
+            self.launch(online=False)
+        self.fetch.assert_not_awaited()
+
+    def test_a_windows_game_without_proton_online_fetches_it_and_says_so(self):
+        self.assertEqual(self.launch(fetched=Path("/p")), ["Downloading Proton…"])
+        with self.assertRaisesRegex(prefetch.ProviderError, "could not be downloaded"):
+            self.launch(fetched=None)
+
+    def test_other_games_start_offline_without_it(self):
+        self.assertEqual(self.launch(online=False, platform="linux"), [])
+        self.assertEqual(self.launch(online=False, runner={"id": "Proton 9"}), [])
 
     def test_nothing_when_all_there(self):
         tmp = Path(tempfile.mkdtemp())

@@ -29,6 +29,7 @@ log = logging.getLogger("mudosd.windows")
 
 UMU_API = "https://umu.openwinecomponents.org/umu_api.php?store={store}&codename={codename}"
 _umu_ids: dict[tuple[str, str], str] = {}
+_fetching = asyncio.Lock()     # one Proton download at a time: a launch waits for Downloads' own
 
 
 def umu_run() -> str:
@@ -54,6 +55,11 @@ def proton_path(home: Path) -> str:
 
 async def ensure_proton(home: Path, games_root: Path) -> Path | None:
     """Make umu fetch GE-Proton and its runtime if it never has (first boot)."""
+    async with _fetching:
+        return await _fetch_proton(home, games_root)
+
+
+async def _fetch_proton(home: Path, games_root: Path) -> Path | None:
     if (found := proton_dir(home)) or not umu_run():
         return found
     log.info("bootstrapping GE-Proton")

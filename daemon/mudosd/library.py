@@ -1170,6 +1170,8 @@ class Library:
                 self.ctx.launcher.set_stage(f"Preparing {prov.name}…", target.get("title") or game["title"])
                 if not port and emulator_settings.system_for(target) in emulator_settings.OPTIONS:
                     await self.ctx.saves.sync_profile(game, upload=False)
+                if prefetch := getattr(self.ctx, "prefetch", None):
+                    await prefetch.before_launch(target)
                 spec = await prov.launch(target)
             except ProviderError as err:
                 raise RpcError(str(err)) from err

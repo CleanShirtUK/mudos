@@ -53,6 +53,16 @@ class FilesInUse(unittest.TestCase):
         with self.assertRaisesRegex(RpcError, "being uninstalled"):
             asyncio.run(self.lib.rpc_launch("epic:1"))
 
+    def test_a_start_without_proton_says_why(self):
+        self.game.update(installed=True, platform="windows")
+        self.lib.providers["epic"] = SimpleNamespace(id="epic", name="Epic Games", launch=mock.AsyncMock())
+        self.ctx.launcher = mock.Mock(current=None)
+        self.ctx.prefetch = SimpleNamespace(before_launch=mock.AsyncMock(
+            side_effect=ProviderError("Windows games need Proton")))
+        with self.assertRaisesRegex(RpcError, "need Proton"):
+            asyncio.run(self.lib.rpc_launch("epic:1"))
+        self.lib.providers["epic"].launch.assert_not_awaited()
+
     def test_no_uninstall_while_running(self):
         self.ctx.launcher.current = {"gameId": "epic:1", "state": "running"}
         with self.assertRaisesRegex(RpcError, "Quit it first"):
