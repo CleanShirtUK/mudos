@@ -146,6 +146,47 @@ class Catalogue(unittest.TestCase):
             self.assertEqual(json.loads((root / "romm-index.json").read_text()), index)
             self.assertIn("romm.indexChanged", notes)
 
+    def test_malformed_rows_are_skipped_without_aborting_refresh(self):
+        import asyncio
+        from types import SimpleNamespace
+        from mudosd.providers.romm import RommProvider
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            emu = EmulationProvider.__new__(EmulationProvider)
+            emu.systems = {}
+            ctx = SimpleNamespace(
+                paths=SimpleNamespace(data=root, install_root=lambda pid: root / pid,
+                                      provider_config=lambda pid: root / "cfg" / pid),
+                library=SimpleNamespace(provider=lambda pid: emu, providers={}),
+                db=SimpleNamespace(games=lambda _p: []),
+                rpc=SimpleNamespace(notify=lambda _m, _p: None))
+            romm = RommProvider(ctx)
+            romm._auth = lambda: {"url": "https://romm.test", "token": "t"}
+            good = {"id": 1, "name": "Good Game", "fs_name": "Good.zip", "platform_id": 1, "fs_size_bytes": 100}
+            bad_rows = [
+                {**good, "id": True},
+                {**good, "id": 2, "fs_size_bytes": "not-a-number"},
+                {**good, "id": 3, "metadatum": ["not-a-dict"]},
+                {**good, "id": 4, "igdb_metadata": {"genres": 123}},
+                {**good, "id": 5, "metadatum": {"developers": [None]}},
+                {**good, "id": 6, "platform_id": ["unhashable"]},
+            ]
+            answers = {
+                "/api/platforms": [
+                    None,
+                    {"slug": "missing-id"},
+                    {"id": ["bad"], "slug": "n64", "fs_slug": "n64", "rom_count": 1},
+                    {"id": 1, "slug": "n64", "fs_slug": "n64", "rom_count": 1},
+                ],
+            }
+            romm._get_json = lambda path, auth=None: answers.get(path) or {"items": [*bad_rows, good], "total": 7}
+            with self.assertLogs("mudosd.providers.romm", "WARNING") as logged:
+                entries = asyncio.run(romm.catalogue())
+            self.assertEqual([e["title"] for e in entries], ["Good Game"])
+            self.assertEqual([r["id"] for r in romm.rom_index()], [1])
+            self.assertGreaterEqual(len(logged.output), len(bad_rows) + 3)
+
 class DiscListOnlyTest(unittest.TestCase):
     """RomM's Valkyrie Profile is a folder with only its 72-byte .m3u: the
     discs it names are not on the server, so it says so instead of

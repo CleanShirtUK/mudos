@@ -234,10 +234,16 @@ class RommProvider(Provider):
         platforms = await asyncio.to_thread(self._get_json, "/api/platforms")
         systems, slugs = {}, {}
         for p in platforms:
-            slugs[p["id"]] = p.get("slug", "")
-            system = emulation.system_for(p.get("slug", ""), p.get("fs_slug", ""))
-            if system and p.get("rom_count"):
-                systems[p["id"]] = system
+            if not isinstance(p, dict) or "id" not in p:
+                log.warning("RomM: skipped malformed platform row: %r", p)
+                continue
+            try:
+                slugs[p["id"]] = p.get("slug", "")
+                system = emulation.system_for(p.get("slug", ""), p.get("fs_slug", ""))
+                if system and p.get("rom_count"):
+                    systems[p["id"]] = system
+            except (TypeError, ValueError, AttributeError) as err:
+                log.warning("RomM: skipped malformed platform row (id=%r): %s", p.get("id"), err)
         entries, index = [], []
         offset = 0
         while True:
@@ -251,12 +257,19 @@ class RommProvider(Provider):
                 if not _usable(rom):    # one odd row must not hide the rest
                     log.warning("RomM: a game was left out, its id or file name cannot be used")
                     continue
-                if not rom.get("missing_from_fs"):
-                    index.append(_index_entry(rom, slugs.get(rom.get("platform_id"), "")))
-                system = systems.get(rom.get("platform_id"))
-                if not system or rom.get("missing_from_fs"):
+                try:
+                    missing = bool(rom.get("missing_from_fs"))
+                    platform_id = rom.get("platform_id")
+                    system = systems.get(platform_id)
+                    row_index = None if missing else _index_entry(rom, slugs.get(platform_id, ""))
+                    entry = None if (not system or missing) else self._entry(rom, system)
+                except (KeyError, TypeError, ValueError, AttributeError) as err:
+                    log.warning("RomM: skipped malformed game row (id=%r): %s", rom.get("id"), err)
                     continue
-                entries.append(self._entry(rom, system))
+                if row_index is not None:
+                    index.append(row_index)
+                if entry is not None:
+                    entries.append(entry)
             offset += len(items)
             if not items or offset >= int(page.get("total") or 0):
                 break
@@ -983,7 +996,7 @@ def _clear_except(folder: Path, keep: set) -> None:
 def _usable(rom: Any) -> bool:
     """Whether a row names one ROM and a plain file: the name becomes a path
     here, so one with folders in it could be written anywhere."""
-    if not isinstance(rom, dict) or not isinstance(rom.get("id"), int):
+    if not isinstance(rom, dict) or isinstance(rom.get("id"), bool) or not isinstance(rom.get("id"), int):
         return False
     name = rom.get("fs_name")
     return name is None and bool(rom.get("missing_from_fs")) or _plain(name)
