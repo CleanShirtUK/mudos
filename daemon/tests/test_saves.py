@@ -163,6 +163,32 @@ class RetroSavePathTest(unittest.TestCase):
             (where / "Apotris.srm").write_bytes(b"s")
             self.assertEqual(saves._retro_files(game)[1], {"autosave": where / "Apotris.srm"})
 
+    def test_save_matched_case_insensitively(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saves, game, where = self._setup(tmp)
+            where.mkdir(parents=True)
+            (where / "apotris.SRM").write_bytes(b"s")
+            (where / "Apotris2.srm").write_bytes(b"other")
+            self.assertEqual(saves._retro_files(game)[1], {"autosave": where / "apotris.SRM"})
+
+    def test_core_sorted_save_matched_case_insensitively(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saves, game, where = self._setup(tmp)
+            (where / "mGBA").mkdir(parents=True)
+            (where / "mGBA/APOTRIS.srm").write_bytes(b"score")
+            _stem, found = saves._retro_files(game)
+            self.assertEqual(found, {"autosave": where / "APOTRIS.srm"})
+            self.assertEqual((where / "APOTRIS.srm").read_bytes(), b"score")
+
+    def test_conflicting_case_variant_saves_still_raise(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saves, game, where = self._setup(tmp)
+            where.mkdir(parents=True)
+            (where / "Apotris.srm").write_bytes(b"one")
+            (where / "apotris.srm").write_bytes(b"two")
+            with self.assertRaisesRegex(ProviderError, "two different saves"):
+                saves._retro_files(game)
+
     def test_retroarch_config_turns_core_sorting_off(self):
         import inspect
         from mudosd.providers import emulation
