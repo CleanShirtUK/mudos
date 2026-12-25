@@ -263,6 +263,55 @@ class RetroSavePathTest(unittest.TestCase):
                 saves._retro_files(game)
             self.assertEqual(sorted(p.name for p in where.iterdir()), ["Apotris.srm", "apotris.srm"])
 
+    def test_core_migration_preserves_older_divergent_case_variant(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            saves, game, where = self._setup(tmp)
+            (where / "mGBA").mkdir(parents=True)
+            old = where / "APOTRIS.srm"
+            new = where / "mGBA/Apotris.srm"
+            old.write_bytes(b"older-top-level")
+            new.write_bytes(b"newer-core-folder")
+            os.utime(old, (1000, 1000))
+            os.utime(new, (2000, 2000))
+            with self.assertRaisesRegex(ProviderError, "two different saves"):
+                saves._retro_files(game)
+            self.assertEqual(old.read_bytes(), b"older-top-level")
+            self.assertEqual(new.read_bytes(), b"newer-core-folder")
+
+    def test_core_migration_never_unlinks_samefile_alias(self):
+        import os
+        from unittest.mock import patch
+        from mudosd.saves import _normalize_case_variants
+
+        with tempfile.TemporaryDirectory() as tmp:
+            saves, game, where = self._setup(tmp)
+            (where / "mGBA").mkdir(parents=True)
+            old = where / "APOTRIS.srm"
+            new = where / "mGBA/Apotris.srm"
+            old.write_bytes(b"same")
+            new.write_bytes(b"same")
+            os.utime(old, (1000, 1000))
+            os.utime(new, (2000, 2000))
+            # Simulate case-insensitive FS where APOTRIS.srm and Apotris.srm share identity.
+            with patch("mudosd.saves._same_file", return_value=True):
+                _stem, found = saves._retro_files(game)
+            self.assertTrue(old.exists())
+            self.assertTrue((where / "Apotris.srm").exists())
+            self.assertEqual(found["autosave"].read_bytes(), b"same")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            where = Path(tmp)
+            canon = where / "Apotris.srm"
+            alias = where / "APOTRIS.srm"
+            canon.write_bytes(b"same")
+            alias.write_bytes(b"same")
+            with patch("mudosd.saves._same_file", return_value=True):
+                chosen = _normalize_case_variants([canon, alias], canon)
+            self.assertEqual(chosen, canon)
+            self.assertTrue(canon.exists())
+            self.assertTrue(alias.exists())
+
     def test_retroarch_config_turns_core_sorting_off(self):
         import inspect
         from mudosd.providers import emulation
