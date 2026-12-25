@@ -60,6 +60,21 @@ async def ensure_proton(home: Path, games_root: Path) -> Path | None:
         return await _fetch_proton(home, games_root)
 
 
+async def _kill_and_wait(proc: asyncio.subprocess.Process, wait_task: asyncio.Task[int]) -> bool:
+    """Kill ``proc`` if still running and wait for ``wait_task`` across repeated cancellations."""
+    if proc.returncode is None:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+    cancelled = False
+    while not wait_task.done():
+        try:
+            await asyncio.shield(wait_task)
+        except asyncio.CancelledError:
+            cancelled = True
+    wait_task.result()
+    return cancelled
+
+
 async def _fetch_proton(home: Path, games_root: Path) -> Path | None:
     if (found := proton_dir(home)) or not umu_run():
         return found
@@ -70,16 +85,14 @@ async def _fetch_proton(home: Path, games_root: Path) -> Path | None:
         env={**os.environ, "WINEPREFIX": str(prefix), "GAMEID": "umu-default",
              "PROTONPATH": PROTON, "PROTON_VERB": "run"},
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    wait_task = asyncio.create_task(proc.wait())
     try:
-        await asyncio.wait_for(proc.wait(), 1800)
+        await asyncio.wait_for(asyncio.shield(wait_task), 1800)
     except TimeoutError:
-        proc.kill()
-        await proc.wait()
+        if await _kill_and_wait(proc, wait_task):
+            raise asyncio.CancelledError from None
     except BaseException:
-        if proc.returncode is None:
-            proc.kill()
-            with contextlib.suppress(BaseException):
-                await proc.wait()
+        await _kill_and_wait(proc, wait_task)
         raise
     return proton_dir(home)
 

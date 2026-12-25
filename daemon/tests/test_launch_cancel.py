@@ -229,6 +229,113 @@ class LaunchCancelTests(unittest.TestCase):
 
         asyncio.run(scenario())
 
+    def test_repeated_cancel_ensure_proton_keeps_lock_until_child_exits(self):
+        from mudosd.providers import windows
+
+        events = []
+
+        class StubProc:
+            def __init__(self):
+                self.returncode = None
+                self.killed = asyncio.Event()
+                self.allow_exit = asyncio.Event()
+
+            async def wait(self):
+                await self.allow_exit.wait()
+                self.returncode = -9
+                events.append("waited")
+                return -9
+
+            def kill(self):
+                events.append("killed")
+                self.killed.set()
+
+        async def scenario():
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                proc = StubProc()
+
+                async def fake_exec(*argv, **kw):
+                    events.append("started")
+                    return proc
+
+                with mock.patch.object(windows, "proton_dir", return_value=None), \
+                        mock.patch.object(windows, "umu_run", return_value="/usr/bin/umu-run"), \
+                        mock.patch.object(windows.asyncio, "create_subprocess_exec", fake_exec):
+                    task = asyncio.create_task(windows.ensure_proton(root, root / "Games"))
+                    await asyncio.sleep(0.02)
+                    self.assertTrue(windows._fetching.locked())
+
+                    # First cancel triggers kill; child exit is still pending.
+                    task.cancel()
+                    await asyncio.wait_for(proc.killed.wait(), 1)
+                    await asyncio.sleep(0.02)
+                    self.assertTrue(windows._fetching.locked())
+                    self.assertFalse(task.done())
+
+                    # Second and third cancels during cleanup must NOT release the lock early.
+                    task.cancel()
+                    await asyncio.sleep(0.02)
+                    self.assertTrue(windows._fetching.locked())
+                    self.assertFalse(task.done())
+
+                    task.cancel()
+                    await asyncio.sleep(0.02)
+                    self.assertTrue(windows._fetching.locked())
+                    self.assertFalse(task.done())
+
+                    # Once the child exits, cancellation propagates and the lock releases.
+                    proc.allow_exit.set()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                    self.assertFalse(windows._fetching.locked())
+                    self.assertEqual(events, ["started", "killed", "waited"])
+
+        asyncio.run(scenario())
+
+    def test_cancel_ensure_proton_handles_process_lookup_error(self):
+        from mudosd.providers import windows
+
+        events = []
+
+        class ExitedProc:
+            def __init__(self):
+                self.returncode = None
+                self.allow_exit = asyncio.Event()
+
+            async def wait(self):
+                await self.allow_exit.wait()
+                self.returncode = 0
+                events.append("waited")
+                return 0
+
+            def kill(self):
+                events.append("kill_race")
+                self.allow_exit.set()
+                raise ProcessLookupError("No such process")
+
+        async def scenario():
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                proc = ExitedProc()
+
+                async def fake_exec(*argv, **kw):
+                    events.append("started")
+                    return proc
+
+                with mock.patch.object(windows, "proton_dir", return_value=None), \
+                        mock.patch.object(windows, "umu_run", return_value="/usr/bin/umu-run"), \
+                        mock.patch.object(windows.asyncio, "create_subprocess_exec", fake_exec):
+                    task = asyncio.create_task(windows.ensure_proton(root, root / "Games"))
+                    await asyncio.sleep(0.02)
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                    self.assertFalse(windows._fetching.locked())
+                    self.assertEqual(events, ["started", "kill_race", "waited"])
+
+        asyncio.run(scenario())
+
 
 if __name__ == "__main__":
     unittest.main()
