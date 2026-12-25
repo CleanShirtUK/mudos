@@ -1235,6 +1235,8 @@ class RecoveryUnits(unittest.TestCase):
         fallback_script = (ROOT / "system/lib/mudos-recovery-fallback").read_text()
         self.assertIn("bootctl set-timeout-oneshot 30", fallback_script)
         self.assertNotIn("getty@tty2", fallback_script)
+        # Also when the on-disk installer comes first.
+        self.assertLess(fallback_script.index("set-timeout-oneshot 30"), fallback_script.index("mudos-recovery boot"))
 
         installer = (ROOT / "install.sh").read_text()
         self.assertIn("timeout: 1", installer)

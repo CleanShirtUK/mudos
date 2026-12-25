@@ -617,6 +617,10 @@ class InstallerWindow(Adw.ApplicationWindow):
         panel.append(icon)
         panel.append(title)
         panel.append(sub)
+        if ON_DISK_RECOVERY:     # also where a console ends whose screen can't start
+            panel.append(Gtk.Label(label="If Mudos could not start, an earlier version may still work: restart without "
+                                         "reinstalling, press a key on a keyboard while the screen is black, "
+                                         "and open Snapshots.", wrap=True, justify=Gtk.Justification.CENTER))
 
         # Pre-seeded USB detection badge
         seed_parts = []
