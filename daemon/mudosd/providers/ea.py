@@ -96,6 +96,8 @@ _EA_PING_URL = "https://accounts.ea.com/connect/tokeninfo"    # what Maxima's ch
 _EA_PING_TIMEOUT = 4.0
 _UNREACHABLE = "Can't reach EA. Check the internet connection, then try again. You are still signed in."
 _SIGN_IN_AGAIN = "EA sign-in expired. Sign in to EA app again in System › Accounts."
+_COMPUTER_LIMIT_RE = re.compile(r"[Tt]oo many computers have")
+_COMPUTER_LIMIT_MSG = "EA has paused access to this game. Try again later."
 _BACK_DELAYS = (5.0, 10.0, 20.0, 40.0, 60.0)    # between looks for EA while it is out of reach
 _TOKEN_REFRESH_MIN_INTERVAL = 60.0
 _CLAIM_POLL_DELAYS = (0.0, 1.5, 2.5, 4.0)
@@ -1048,7 +1050,10 @@ class EaProvider(Provider):
         return _UNREACHABLE
 
     async def _explain_launch(self, lines: list[str]) -> str:
-        return await self._why_no_login() if _login_wanted("\n".join(lines)) else ""
+        text = "\n".join(lines)
+        if _COMPUTER_LIMIT_RE.search(text):
+            return _COMPUTER_LIMIT_MSG
+        return await self._why_no_login() if _login_wanted(text) else ""
 
     def _look_for_ea(self) -> None:
         """Read the library again once EA answers (one watch at a time)."""
@@ -1970,7 +1975,7 @@ class EaProvider(Provider):
             env=env,
             cwd=str(install_dir) if install_dir and install_dir.is_dir() else None,
             failure_reasons=(
-                (r"[Tt]oo many computers have", "EA has paused access to this game. Try again later."),
+                (_COMPUTER_LIMIT_RE.pattern, _COMPUTER_LIMIT_MSG),
                 (r"is not installed", "EA could not find this game's installation. Try repairing or reinstalling it."),
                 (r"no offer was found", "EA does not show this game on your account. Check your Xbox link and EA Play subscription."),
                 (r"bootstrap was not found", "EA launcher shim (maxima-bootstrap) is missing."),

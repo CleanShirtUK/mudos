@@ -10,8 +10,9 @@ SubPage {
     property var info: null          // achievements.forGame
     property string show: "all"      // all, unlocked, locked
     readonly property var game: Backend.games.get(gameId)
-    title: qsTr("Achievements")
-    subtitle: game && game.title ? game.title : ""
+    readonly property bool hasSubFrame: Theme.layout === "liquid" || Theme.layout === "blades"
+    title: !hasSubFrame && game && game.title ? qsTr("Achievements, %1").arg(game.title) : qsTr("Achievements")
+    subtitle: hasSubFrame && game && game.title ? game.title : ""
 
     function load(refresh) {
         Backend.call("achievements.forGame", { gameId: gameId, refresh: !!refresh }, (r, err) => {

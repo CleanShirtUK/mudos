@@ -270,7 +270,19 @@ def _parse_pe(path: Path) -> _PeLayout:
         if dw_length < 8 or pos + dw_length > cert_size:
             raise _ParseError("malformed WIN_CERTIFICATE entry")
         if revision == _WIN_CERT_REVISION_2_0 and cert_type == _WIN_CERT_TYPE_PKCS_SIGNED_DATA:
-            blobs.append(cert_table[pos + 8:pos + dw_length])
+            raw_cert = cert_table[pos + 8:pos + dw_length]
+            top = _read_der_node(raw_cert, 0)
+            if top.tag != 0x30:
+                raise _ParseError("invalid PKCS#7 ContentInfo")
+            trailing = raw_cert[top.end:]
+            if trailing:
+                # Per PE spec, dwLength may include the zero bytes needed to
+                # pad the WIN_CERTIFICATE entry to an 8-byte boundary.
+                expected_padded = (8 + top.end + 7) & ~7
+                if len(trailing) > 7 or any(trailing) or dw_length > expected_padded:
+                    raise _ParseError("invalid PKCS#7 ContentInfo")
+                raw_cert = raw_cert[:top.end]
+            blobs.append(raw_cert)
         step = (dw_length + 7) & ~7
         if step <= 0:
             raise _ParseError("invalid WIN_CERTIFICATE alignment")
@@ -527,6 +539,18 @@ def _check_leaf_cert_constraints(cert: x509.Certificate) -> str | None:
     return None
 
 
+def _intermediate_allows_codesign(cert: x509.Certificate) -> bool:
+    """Return True if an intermediate cert does not forbid code signing via EKU."""
+    try:
+        eku = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+    except x509.ExtensionNotFound:
+        return True
+    return (
+        ExtendedKeyUsageOID.CODE_SIGNING in eku
+        or ExtendedKeyUsageOID.ANY_EXTENDED_KEY_USAGE in eku
+    )
+
+
 def _verify_cert_chain(
     leaf: x509.Certificate,
     all_certs: Sequence[x509.Certificate],
@@ -541,13 +565,14 @@ def _verify_cert_chain(
         td = Path(temp)
         leaf_pem = td / "leaf.pem"
         leaf_pem.write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
-        cmd = [openssl, "verify", "-purpose", "any"]
+        cmd = [openssl, "verify", "-purpose", "codesign"]
         if ca_file is not None:
             cmd += ["-no-CAfile", "-no-CApath", "-CAfile", str(ca_file)]
         intermediates = [
             c.public_bytes(serialization.Encoding.PEM)
             for c in all_certs
             if c.fingerprint(hashes.SHA256()) != leaf.fingerprint(hashes.SHA256())
+            and _intermediate_allows_codesign(c)
         ]
         if intermediates:
             untrusted = td / "chain.pem"
@@ -569,7 +594,7 @@ def _verify_pkcs7_blob(
     expected_publishers: Sequence[str],
     *,
     ca_file: Path | None,
-    skip_chain: bool,
+    used_ossl: bool,
     digest_cache: dict[str, bytes],
     depth: int = 0,
 ) -> SignatureResult:
@@ -688,25 +713,25 @@ def _verify_pkcs7_blob(
                 last_reason = "signer certificate not found in PKCS#7 bundle"
                 continue
 
-            if signed_attrs_node is not None:
-                attrs = _parse_attributes(blob, signed_attrs_node)
-                ct_vals = attrs.get(_OID_CONTENT_TYPE, ())
-                md_vals = attrs.get(_OID_MESSAGE_DIGEST, ())
-                if len(ct_vals) != 1 or _decode_oid(blob, ct_vals[0]) != _OID_SPC_INDIRECT_DATA:
-                    last_reason = "signed contentType does not match Authenticode"
-                    continue
-                if len(md_vals) != 1 or md_vals[0].tag != 0x04:
-                    last_reason = "missing signed messageDigest attribute"
-                    continue
-                claimed_md = md_vals[0].value(blob)
-                computed_md = hashlib.new(signer_digest, hashed_content).digest()
-                if not hmac.compare_digest(claimed_md, computed_md):
-                    last_reason = "signed messageDigest does not match SpcIndirectDataContent"
-                    continue
-                # DER rule: implicit [0] tag becomes SET (0x31) when verifying.
-                verify_payload = b"\x31" + blob[signed_attrs_node.start + 1:signed_attrs_node.end]
-            else:
-                verify_payload = hashed_content
+            if signed_attrs_node is None:
+                last_reason = "missing required signed attributes"
+                continue
+            attrs = _parse_attributes(blob, signed_attrs_node)
+            ct_vals = attrs.get(_OID_CONTENT_TYPE, ())
+            md_vals = attrs.get(_OID_MESSAGE_DIGEST, ())
+            if len(ct_vals) != 1 or _decode_oid(blob, ct_vals[0]) != _OID_SPC_INDIRECT_DATA:
+                last_reason = "signed contentType does not match Authenticode"
+                continue
+            if len(md_vals) != 1 or md_vals[0].tag != 0x04:
+                last_reason = "missing signed messageDigest attribute"
+                continue
+            claimed_md = md_vals[0].value(blob)
+            computed_md = hashlib.new(signer_digest, hashed_content).digest()
+            if not hmac.compare_digest(claimed_md, computed_md):
+                last_reason = "signed messageDigest does not match SpcIndirectDataContent"
+                continue
+            # DER rule: implicit [0] tag becomes SET (0x31) when verifying.
+            verify_payload = b"\x31" + blob[signed_attrs_node.start + 1:signed_attrs_node.end]
 
             if not _verify_cryptographic_sig(leaf, sig_alg_oid, signer_digest, verify_payload, signature):
                 last_reason = "invalid cryptographic signature"
@@ -723,11 +748,10 @@ def _verify_pkcs7_blob(
                 last_reason = f"unexpected publisher '{found}'"
                 continue
 
-            if not skip_chain:
-                chain_err = _verify_cert_chain(leaf, certs, ca_file=ca_file)
-                if chain_err:
-                    last_reason = f"untrusted signer certificate ({chain_err})"
-                    continue
+            chain_err = _verify_cert_chain(leaf, certs, ca_file=ca_file)
+            if chain_err:
+                last_reason = f"untrusted signer certificate ({chain_err})"
+                continue
 
             if pe_digest_alg not in digest_cache:
                 digest_cache[pe_digest_alg] = compute_authenticode_digest(path, pe_digest_alg, layout)
@@ -740,7 +764,7 @@ def _verify_pkcs7_blob(
                 reason="ok",
                 publisher=matched_publisher,
                 digest_algorithm=pe_digest_alg,
-                method="osslsigncode" if skip_chain else "python-authenticode",
+                method="osslsigncode+python-authenticode" if used_ossl else "python-authenticode",
             )
         except (_ParseError, ValueError) as err:
             last_reason = str(err)
@@ -752,7 +776,7 @@ def _verify_pkcs7_blob(
             layout,
             expected_publishers,
             ca_file=ca_file,
-            skip_chain=skip_chain,
+            used_ossl=used_ossl,
             digest_cache=digest_cache,
             depth=depth + 1,
         )
@@ -800,7 +824,7 @@ def verify_pe_signature(
             layout,
             expected_publishers,
             ca_file=ca_file,
-            skip_chain=use_ossl,
+            used_ossl=use_ossl,
             digest_cache=digest_cache,
         )
         if result.ok:

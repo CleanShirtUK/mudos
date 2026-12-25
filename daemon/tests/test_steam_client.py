@@ -551,6 +551,39 @@ class SteamOfflineSignInTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(state["account"].get("unverified"))
         self.assertTrue((state["client"] or {}).get("signedIn"))
 
+    async def test_rejected_during_health_check_returns_none_not_stale_cache(self):
+        from unittest import mock
+        from mudosd.providers.base import ProviderError
+
+        p = self._make_provider(cached_account={"name": "alice"}, creds=True)
+        rej = None
+        p.rejected = lambda: rej
+
+        async def refuse(*_args, **_kwargs):
+            nonlocal rej
+            rej = {"reason": "the sign-in is no longer accepted"}
+            p._forget_account()
+            raise ProviderError("InvalidPassword")
+
+        p._json = mock.AsyncMock(side_effect=refuse)
+        self.assertIsNone(await p.account())
+
+    async def test_logout_during_reachability_probe_returns_none(self):
+        from unittest import mock
+        from mudosd.providers import steam
+
+        for start_account in ({"name": "alice"}, None):
+            with self.subTest(start_account=start_account):
+                p = self._make_provider(cached_account=start_account, creds=True)
+                p._json = mock.AsyncMock(return_value={"logged_in": False})
+
+                def probe_with_logout():
+                    p._forget_account()
+                    return False
+
+                with mock.patch.object(steam, "_steam_reachable", side_effect=probe_with_logout):
+                    self.assertIsNone(await p.account())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -85,6 +85,7 @@ class SteamProvider(Provider):
         super().__init__(ctx)
         self.exe = shutil.which("aurelia") or ""
         self._account: tuple[float, dict | None] = (NEVER, None)
+        self._account_gen: int = 0
         self._login: asyncio.subprocess.Process | None = None
         self._login_task: asyncio.Task | None = None
         self._configured = False
@@ -239,34 +240,42 @@ class SteamProvider(Provider):
         if self.rejected():
             return None
         stamp, cached = self._account
+        gen = getattr(self, "_account_gen", 0)
         if time.monotonic() - stamp < ACCOUNT_TTL:
             return cached
         try:
             health = await self._json("login", "--health", timeout=30)
         except ProviderError as err:
             log.warning("session health check failed: %s", err)
-            return cached
+            return None if self.rejected() or getattr(self, "_account_gen", 0) != gen else self._account[1]
+        if self.rejected() or getattr(self, "_account_gen", 0) != gen or self._account != (stamp, cached):
+            return None if self.rejected() or getattr(self, "_account_gen", 0) != gen else self._account[1]
         if not isinstance(health, dict):
             log.warning("session health check returned an unexpected response")
-            return cached
+            return self._account[1]
         if health.get("logged_in"):
             account = {"name": str(health.get("account") or health.get("steam_id") or "Steam")}
             self._account = (time.monotonic(), account)
             return account
         if health.get("error"):
             log.warning("session health check failed: %s", _redact(str(health["error"])))
-            return cached
+            return self._account[1]
         # Aurelia can exit 0 with logged_in: false when offline after a dropped
         # session (e.g. eresult=34 before Wi-Fi dropped): keep the last answer
         # instead of caching None for ACCOUNT_TTL.
-        if self.has_credentials() and not await asyncio.to_thread(_steam_reachable):
-            log.info("Steam is out of reach; keeping last account answer")
-            return cached
+        if self.has_credentials():
+            reachable = await asyncio.to_thread(_steam_reachable)
+            if self.rejected() or getattr(self, "_account_gen", 0) != gen or self._account != (stamp, cached):
+                return None if self.rejected() or getattr(self, "_account_gen", 0) != gen else self._account[1]
+            if not reachable:
+                log.info("Steam is out of reach; keeping last account answer")
+                return self._account[1]
         self._account = (time.monotonic(), None)
         return None
 
     def _forget_account(self) -> None:
         self._account = (NEVER, None)
+        self._account_gen = getattr(self, "_account_gen", 0) + 1
 
     # ---- Steam said no -------------------------------------------------------
     # Kept on disk, so a restart or reboot does not try again either. Only the

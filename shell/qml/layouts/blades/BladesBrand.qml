@@ -6,7 +6,9 @@ import Mudos
 Row {
     spacing: 18
     Row {
-        readonly property var active: Backend.jobs.filter(j => j.state === "running" || j.state === "queued")
+        readonly property var active: Backend.jobs.filter(j =>
+            (j.state === "running" || j.state === "queued")
+            && (j.kind === "install" || j.kind === "update" || j.kind === "download" || j.kind === "runner" || j.kind === "mod"))
         visible: active.length > 0
         anchors.verticalCenter: parent.verticalCenter
         spacing: 8

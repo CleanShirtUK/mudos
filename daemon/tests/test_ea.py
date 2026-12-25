@@ -652,6 +652,10 @@ class EaProviderTests(unittest.IsolatedAsyncioTestCase):
                 ["Too many computers have accessed this account's version of Titanfall 2 recently."],
             )
             self.assertEqual(msg, "EA has paused access to this game. Try again later.")
+            slow_msg = await spec.explain_failure(
+                ["Too many computers have accessed this account's version of Titanfall 2 recently."]
+            )
+            self.assertEqual(slow_msg, "EA has paused access to this game. Try again later.")
 
     def test_wine_command_is_the_wrapper_when_installed(self) -> None:
         with tempfile.TemporaryDirectory() as td, patch("mudosd.providers.ea.umu_run", return_value="/usr/bin/umu-run"):

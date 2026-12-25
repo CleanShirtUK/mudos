@@ -471,6 +471,175 @@ class AuthenticodeTests(unittest.TestCase):
         self.assertFalse(res.ok)
         self.assertIn("unexpected publisher", res.reason)
 
+    def test_dw_length_alignment_padding_accepted_and_bad_padding_rejected(self):
+        raw = _build_unsigned_pe()
+        pe_d = _pe_hash_for_signing(bytes(raw), "sha256")
+        pkcs7 = None
+        for cn in (None, "A", "AB", "ABC", "ABCD"):
+            cert, key = _make_signer(self.ca_cert, self.ca_key, cn=cn)
+            cand = _build_pkcs7_authenticode(pe_d, "sha256", cert, key)
+            if (8 + len(cand)) % 8 != 0:
+                pkcs7 = cand
+                break
+        self.assertIsNotNone(pkcs7)
+        dw_unpadded = 8 + len(pkcs7)
+        padded_len = (dw_unpadded + 7) & ~7
+        pad_bytes = padded_len - dw_unpadded
+        self.assertGreater(pad_bytes, 0)
+
+        def _attach_custom(dw_len: int, trail: bytes) -> Path:
+            buf = bytearray(raw)
+            pe_offset = struct.unpack_from("<I", buf, 60)[0]
+            cert_dir_off = pe_offset + 24 + 96 + 4 * 8
+            cert_offset = len(buf)
+            entry = struct.pack("<IHH", dw_len, 0x0200, 0x0002) + pkcs7 + trail
+            struct.pack_into("<II", buf, cert_dir_off, cert_offset, len(entry))
+            buf.extend(entry)
+            out = self.dir / f"pad_{dw_len}_{len(trail)}_{trail.hex()}.exe"
+            out.write_bytes(bytes(buf))
+            return out
+
+        good = _attach_custom(padded_len, b"\x00" * pad_bytes)
+        res_ok = authenticode.verify_pe_signature(
+            good,
+            expected_publishers=authenticode.EXPECTED_PUBLISHERS["battlenet"],
+            ca_file=self.ca_file,
+        )
+        self.assertTrue(res_ok.ok, res_ok.reason)
+
+        bad_nonzero = _attach_custom(padded_len, b"\x00" * (pad_bytes - 1) + b"\x01")
+        self.assertFalse(
+            authenticode.verify_pe_signature(
+                bad_nonzero,
+                expected_publishers=authenticode.EXPECTED_PUBLISHERS["battlenet"],
+                ca_file=self.ca_file,
+            ).ok
+        )
+
+        bad_overpad = _attach_custom(padded_len + 8, b"\x00" * (pad_bytes + 8))
+        self.assertFalse(
+            authenticode.verify_pe_signature(
+                bad_overpad,
+                expected_publishers=authenticode.EXPECTED_PUBLISHERS["battlenet"],
+                ca_file=self.ca_file,
+            ).ok
+        )
+
+    def test_osslsigncode_mixed_trust_dual_signature_rejected(self):
+        untrusted_ca, untrusted_ca_key = _make_ca()
+        untrusted_bnet, untrusted_bnet_key = _make_signer(
+            untrusted_ca, untrusted_ca_key, org="Blizzard Entertainment, Inc."
+        )
+        trusted_other, trusted_other_key = _make_signer(
+            self.ca_cert, self.ca_key, org="Other Publisher"
+        )
+        raw = _build_unsigned_pe()
+        pe_d = _pe_hash_for_signing(bytes(raw), "sha256")
+        nested = _build_pkcs7_authenticode(pe_d, "sha256", untrusted_bnet, untrusted_bnet_key)
+        outer = _build_pkcs7_authenticode(
+            pe_d, "sha256", trusted_other, trusted_other_key, nested_blob=nested
+        )
+        exe = self.dir / "mixed_dual.exe"
+        exe.write_bytes(_attach_signature(raw, outer))
+
+        real_run = subprocess.run
+
+        def fake_run(cmd, *args, **kwargs):
+            if cmd and Path(cmd[0]).name == "osslsigncode":
+                return subprocess.CompletedProcess(cmd, 0, "Succeeded", "")
+            return real_run(cmd, *args, **kwargs)
+
+        with patch.object(authenticode.shutil, "which", side_effect=lambda n: f"/usr/bin/{n}"), patch.object(
+            authenticode.subprocess,
+            "run",
+            side_effect=fake_run,
+        ):
+            res = authenticode.verify_pe_signature(
+                exe,
+                expected_publishers=authenticode.EXPECTED_PUBLISHERS["battlenet"],
+                ca_file=self.ca_file,
+            )
+        self.assertFalse(res.ok)
+        self.assertIn("untrusted", res.reason)
+
+    def test_purpose_restricted_intermediate_ca_rejected(self):
+        inter_cert, inter_key = _make_signer(
+            self.ca_cert,
+            self.ca_key,
+            org="Restricted Intermediate",
+            is_ca=True,
+            ekus=[ExtendedKeyUsageOID.SERVER_AUTH],
+        )
+        leaf_cert, leaf_key = _make_signer(
+            inter_cert, inter_key, org="Blizzard Entertainment, Inc."
+        )
+        raw = _build_unsigned_pe()
+        pe_d = _pe_hash_for_signing(bytes(raw), "sha256")
+        pkcs7 = _build_pkcs7_authenticode(
+            pe_d, "sha256", leaf_cert, leaf_key, extra_certs=(inter_cert,)
+        )
+        exe = self.dir / "bad_inter_eku.exe"
+        exe.write_bytes(_attach_signature(raw, pkcs7))
+
+        res = authenticode.verify_pe_signature(
+            exe,
+            expected_publishers=authenticode.EXPECTED_PUBLISHERS["battlenet"],
+            ca_file=self.ca_file,
+        )
+        self.assertFalse(res.ok)
+        self.assertIn("untrusted", res.reason)
+
+    def test_missing_signed_attrs_rejected_and_falls_back_to_valid_nested(self):
+        raw = _build_unsigned_pe()
+        pe_d = _pe_hash_for_signing(bytes(raw), "sha256")
+
+        def _build_no_signed_attrs(nested_blob: bytes | None = None) -> bytes:
+            spc_data = _der_tlv(0x30, _der_oid("1.3.6.1.4.1.311.2.1.15") + _der_tlv(0x30, b""))
+            alg = _alg_id(_DIGEST_OID["sha256"])
+            digest_info = _der_tlv(0x30, alg + _der_tlv(0x04, pe_d))
+            spc_body = spc_data + digest_info
+            spc_seq = _der_tlv(0x30, spc_body)
+            sig = self.leaf_key.sign(spc_body, padding.PKCS1v15(), hashes.SHA256())
+            issuer_serial = _der_tlv(
+                0x30, self.leaf_cert.issuer.public_bytes() + _der_int(self.leaf_cert.serial_number)
+            )
+            si_parts = (
+                _der_int(1) + issuer_serial + alg + _alg_id("1.2.840.113549.1.1.1") + _der_tlv(0x04, sig)
+            )
+            if nested_blob is not None:
+                nested_attr = _der_tlv(0x30, _der_oid("1.3.6.1.4.1.311.2.4.1") + _der_tlv(0x31, nested_blob))
+                si_parts += _der_tlv(0xA1, nested_attr)
+            econtent = _der_tlv(0x30, _der_oid("1.3.6.1.4.1.311.2.1.4") + _der_tlv(0xA0, spc_seq))
+            signed_data = _der_tlv(
+                0x30,
+                _der_int(1)
+                + _der_tlv(0x31, alg)
+                + econtent
+                + _der_tlv(0xA0, self.leaf_cert.public_bytes(serialization.Encoding.DER))
+                + _der_tlv(0x31, _der_tlv(0x30, si_parts)),
+            )
+            return _der_tlv(0x30, _der_oid("1.2.840.113549.1.7.2") + _der_tlv(0xA0, signed_data))
+
+        solo = self.dir / "no_attrs.exe"
+        solo.write_bytes(_attach_signature(raw, _build_no_signed_attrs()))
+        res_solo = authenticode.verify_pe_signature(
+            solo,
+            expected_publishers=authenticode.EXPECTED_PUBLISHERS["battlenet"],
+            ca_file=self.ca_file,
+        )
+        self.assertFalse(res_solo.ok)
+        self.assertIn("signed attributes", res_solo.reason)
+
+        valid_nested = _build_pkcs7_authenticode(pe_d, "sha256", self.leaf_cert, self.leaf_key)
+        with_nested = self.dir / "no_attrs_nested.exe"
+        with_nested.write_bytes(_attach_signature(raw, _build_no_signed_attrs(nested_blob=valid_nested)))
+        res_nested = authenticode.verify_pe_signature(
+            with_nested,
+            expected_publishers=authenticode.EXPECTED_PUBLISHERS["battlenet"],
+            ca_file=self.ca_file,
+        )
+        self.assertTrue(res_nested.ok, res_nested.reason)
+
 
 class ManagedInstallerSignatureTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):

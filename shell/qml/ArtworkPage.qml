@@ -14,8 +14,9 @@ SubPage {
     property var options: []
     property bool fetching: false   // its own wait (not SubPage.loading: the tabs stay)
     property string error: ""
-    title: qsTr("Artwork")
-    subtitle: game.title || ""
+    readonly property bool hasSubFrame: Theme.layout === "liquid" || Theme.layout === "blades"
+    title: !hasSubFrame && game && game.title ? qsTr("Artwork, %1").arg(game.title) : qsTr("Artwork")
+    subtitle: hasSubFrame && game && game.title ? game.title : ""
     hints: [{ button: "lt", text: "" }, { button: "rt", text: qsTr("Cover, background or logo") },
             { button: "a", text: qsTr("Use") }, { button: "y", text: qsTr("Original picture") }, { button: "b", text: qsTr("Back") }]
 
