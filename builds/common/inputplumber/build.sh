@@ -28,7 +28,7 @@ src=$cache/$tag
 if [[ ! -d $src/.git ]]; then
     rm -rf "$src"
     mkdir -p "$cache"
-    git clone -q --depth 1 --branch "$tag" https://github.com/ShadowBlip/InputPlumber.git "$src"
+    git -c advice.detachedHead=false clone -q --depth 1 --branch "$tag" https://github.com/ShadowBlip/InputPlumber.git "$src"
 fi
 # Start from the release itself every time (keeping cargo's target/).
 git -C "$src" reset -q --hard

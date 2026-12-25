@@ -200,8 +200,8 @@ fi
 
 # --- shell ------------------------------------------------------------------
 # An image carries the shell and RetroArch compiled for it (build-iso.sh):
-# used when this is the source they were built from and the console has the
-# package versions they were built against; compiled here otherwise.
+# used when this is the source they were built from and they run with the
+# console's libraries; compiled here otherwise.
 PREBUILT=0
 if [[ $BUILD == 1 && -d $SRC/prebuilt && -f $SRC/.mudos-release ]] &&
    cmp -s "$SRC/prebuilt/source" "$SRC/.mudos-release" &&

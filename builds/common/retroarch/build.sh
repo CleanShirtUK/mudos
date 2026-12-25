@@ -10,7 +10,9 @@ checksum=245ef18c8fa8fbd9fbb5eb25cf43e17c6aace2f95c1ed99873cbd794012bb232
 archive="$cache/RetroArch-$version.tar.gz"
 codec=$(pkg-config --modversion libavcodec 2>/dev/null || true)
 revision=$(cat "$source_dir/build.sh" "$source_dir/"*.patch | sha256sum | cut -d' ' -f1)
-stamp="$version $revision $codec"
+# FFmpeg's major version is its libraries' soname: a newer minor one runs the
+# same build, and must not recompile it.
+stamp="$version $revision ${codec%%.*}"
 if [[ -x "$destination" && -f "$destination.build" && $(cat "$destination.build") == "$stamp" ]] &&
    "$destination" --version >/dev/null 2>&1; then
     exit 0
