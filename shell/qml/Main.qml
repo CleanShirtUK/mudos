@@ -46,8 +46,8 @@ Window {
         if (!id) return
         const sleep = method === "system.sleep"
         toast(said, "info", "", sleep ? "sleep" : "power-off", sleep ? 1500 : 8000)
-        // Its sound ends before the console does.
-        powerSoon.interval = Sounds.lead(sleep ? "sleep" : "power-off", 750)
+        // Its sound is under way before the console goes, when there is one.
+        powerSoon.interval = Sounds.lead(sleep ? "sleep" : "power-off", 300)
         powerSoon.go = () => Busy.call("power", id, method, {}, null, { limit: Infinity })
         powerSoon.restart()
     }
@@ -111,7 +111,7 @@ Window {
         const idx = list.findIndex(p => p.id === home.activeGamepadProfileId)
         const next = list[(idx + 1) % list.length]
         home.applyGamepadProfile(next)
-        home.toast("Gamepad mode: " + next.name, "info")
+        home.toast(qsTr("Controller type: %1").arg(next.name), "info")
     }
     property bool guideOpen: false
     onGuideOpenChanged: Sounds.play(guideOpen ? "guide-open" : "guide-close")
@@ -224,7 +224,7 @@ Window {
     // page's ConfirmDialog). Pause, which keeps what arrived, is offered beside it.
     DownloadActions { id: downloadActions; run: Busy.run }
     function cancelDownload(dialog, job) { downloadActions.cancel(dialog, job) }
-    function pauseDownload(job) { downloadActions.pause(job) }
+    function pauseDownload(dialog, job) { downloadActions.pause(dialog, job) }
     // Nobody signed in to any store: there is nothing to install yet, so an
     // empty screen points at the sign-in instead of at Ready to install.
     readonly property bool signedOut: Ui.nobodySignedIn(Backend.providers)
@@ -1059,7 +1059,7 @@ Window {
             if (running.pointer)
                 toast(qsTr("Left stick moves the pointer, A clicks, Guide + X opens keyboard."))
             else if (prof.mode === "kbm")
-                toast(qsTr("Gamepad mode: %1").arg(prof.name), "info")
+                toast(qsTr("Controller type: %1").arg(prof.name), "info")
         } else {
             startCover = false
             closeGuide(true)
@@ -1418,10 +1418,10 @@ Window {
         built = true
         console.info("boot: first frame")   // the splash, continuing Plymouth's
         Qt.callLater(buildHome)
+        Qt.callLater(Sounds.begin)
     }
 
     Component.onCompleted: {
-        if (!Sounds.enabled) console.info("sounds: off")   // makes Sounds now: its files are ready before the boot sound
         Gamescope.registerHome(home)
         Gamepad.target = home
         Qt.callLater(Gamepad.focusTarget)   // once the window is actually shown

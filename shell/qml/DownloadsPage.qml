@@ -92,7 +92,7 @@ SubPage {
             Sounds.step(list, event, true)
             const job = rows[currentIndex]
             if (Buttons.is(event, Buttons.a) && job && page.pausable(job)) {
-                page.shell.pauseDownload(job); event.accepted = true
+                page.shell.pauseDownload(confirm, job); event.accepted = true
             } else if (event.key === Buttons.x && job && page.live(job)) {
                 // A download is asked about; anything else just stops.
                 page.shell.cancelDownload(confirm, job)

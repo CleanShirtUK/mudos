@@ -32,6 +32,19 @@ for _ in range(2): rig.press("south", gap=.4)
 time.sleep(1); got = [n for n, _ in calls("library.install", "jobs.pause", "jobs.cancel")]; print("install:", got)
 assert got == ["library.install"], got
 
+# A download that starts over after a pause (GOG's): asked first, on both pages, and "Keep" is chosen.
+for page, props in (("DownloadsPage.qml", {}), ("GameDetailPage.qml", dict(gameId="gog:8"))):
+    d.r.JOBS[:] = [dict(id=7, gameId="gog:8", title="Rook & Lantern", kind="install", state="running", stage="Downloading", progress=.4, rate=3e7, resumable=False)]
+    at(page, **props)
+    rig.press("south", gap=1); assert not calls("jobs.pause"), f"{page}: paused without asking"
+    rig.shot("ask-" + page[:4]); rig.press("south", gap=.8); assert not calls("jobs.pause", "jobs.cancel"), f"{page}: A twice lost the download"
+    rig.press("south", gap=.8); rig.press("down", gap=.4); rig.press("south", gap=.8); print("starts over:", calls("jobs.pause")); assert calls("jobs.pause") == [("jobs.pause", dict(jobId=7))]
+
+# Its native version is downloading: the game's page shows that download.
+d.over["ports.forGame"] = lambda p: [dict(slug="x", project="X", gameId="ports:x", how="", installed=False)]
+d.r.JOBS[:] = [dict(id=8, gameId="ports:x", title="X", kind="install", state="running", stage="Downloading", progress=.4, rate=3e7)]
+at("GameDetailPage.qml", gameId="steam:3"); rig.shot("port-running")
+
 # First start: one failed answer must not skip setting up.
 d.r.JOBS.clear(); rig.extra = {}; asked = []
 def onboarding(p): asked.append(1); return {"error": "not ready"} if len(asked) == 1 else dict(done=False, libraryBuilt=False)

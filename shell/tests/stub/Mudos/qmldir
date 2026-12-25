@@ -3,3 +3,4 @@ singleton Backend 1.0 ../Backend.qml
 singleton Themes 1.0 ../Themes.qml
 singleton Motion 1.0 ../Motion.qml
 singleton Gamescope 1.0 ../Gamescope.qml
+singleton SoundPlayer 1.0 ../SoundPlayer.qml

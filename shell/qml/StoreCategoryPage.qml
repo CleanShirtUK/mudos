@@ -163,6 +163,7 @@ SubPage {
                 }
             }
             Keys.onPressed: (event) => {
+                Sounds.step(grid, event)
                 if (Buttons.is(event, Buttons.a)) { page.open(page.shown[currentIndex]); event.accepted = true }
             }
         }

@@ -12,10 +12,13 @@ TestCase {
             .map(n => "sounds/" + n + ".wav")
         Motion.reduced = false; Gamescope.gameInFront = false
         Sounds.playedAt = ({}); Sounds.turn = null
+        SoundPlayer.connected = true
+        Sounds.begin()
         Themes.changed()
     }
-    function files(id) { return (Sounds.effects[id] || []).map(e => e.source.toString().replace("file:///", "").replace("sounds/", "")).join(" ") }
-    function plays(id) { return (Sounds.effects[id] || []).reduce((n, e) => n + e.plays, 0) }
+    function files(id) { return (Sounds.effects[id] || []).map(e => e.toString().replace("file:///", "").replace("sounds/", "")).join(" ") }
+    function plays(id) { return (Sounds.effects[id] || []).reduce((n, e) => n + (SoundPlayer.played[e.toString()] || 0), 0) }
+    function playing(id) { return Sounds.effects[id].some(e => SoundPlayer.playing.includes(e.toString())) }
 
     function test_the_base_has_the_defaults() {
         compare(files("move"), "base/move-1.wav base/move-2.wav base/move-3.wav")
@@ -43,8 +46,8 @@ TestCase {
         let before = null
         for (let i = 0; i < 30; i++) {
             Sounds.playedAt = ({}); wait(1); Sounds.play("move")
-            verify(Sounds.last !== before)
-            before = Sounds.last
+            verify(Sounds.last.toString() !== before)
+            before = Sounds.last.toString()
         }
     }
     function test_over_a_game() {
@@ -62,15 +65,16 @@ TestCase {
     function test_off_loads_nothing() {
         Sounds.enabled = false
         compare(Object.keys(Sounds.effects).length, 0)
+        compare(SoundPlayer.files.length, 0)
         Sounds.play("launch")
         Sounds.enabled = true
-        verify(Sounds.effects["launch"].length > 0)
+        verify(SoundPlayer.ready(Sounds.effects["launch"][0]))
     }
     // One press, one sound: the bigger of the two, whichever came first.
     function test_one_press_one_sound() {
         Sounds.play("confirm"); Sounds.play("guide-open")
-        verify(!Sounds.effects["confirm"][0].playing)
-        verify(Sounds.effects["guide-open"][0].playing)
+        verify(!playing("confirm"))
+        verify(playing("guide-open"))
         wait(1)
         Sounds.play("launch"); Sounds.play("confirm"); Sounds.play("guide-open")
         compare([plays("launch"), plays("confirm"), plays("guide-open")], [1, 1, 1])
@@ -93,19 +97,20 @@ TestCase {
     function test_power_waits_only_for_a_sound() {
         compare(Sounds.lead("power-off", 750), 0)      // no file
         compare(Sounds.lead("launch", 750), 750)
-        Sounds.effects["launch"][0].status = 3         // did not load
+        SoundPlayer.connected = false                  // no sound server
         compare(Sounds.lead("launch", 750), 0)
-        Themes.changed()
+        SoundPlayer.connected = true
         Sounds.level = 0
         compare(Sounds.lead("launch", 750), 0)
         Sounds.level = 0.6
     }
     function test_the_wait_goes_round_until_stopped() {
         Sounds.play("boot-wait")
-        const e = Sounds.effects["boot-wait"][0]
-        verify(e.playing && e.loops > 1)
+        verify(playing("boot-wait"))
+        compare(SoundPlayer.looping.length, 1)
         Sounds.stop("boot-wait")
-        verify(!e.playing)
-        compare(Sounds.effects["confirm"][0].loops, 1)
+        verify(!playing("boot-wait"))
+        wait(1); Sounds.play("confirm")
+        compare(SoundPlayer.looping.length, 1)
     }
 }

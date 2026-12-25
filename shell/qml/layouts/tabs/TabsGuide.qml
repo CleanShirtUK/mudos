@@ -82,7 +82,7 @@ FocusScope {
                         ? { text: root.shell.frameGenText(root.frameGen),
                             subtitle: root.shell.frameGenHint(root.frameGen), action: () => root.nextMultiplier() }
                         : null,
-                    { text: "Gamepad mode: " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"),
+                    { text: qsTr("Controller type") + ": " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"),
                       subtitle: "A cycles controller profiles",
                       action: () => root.shell.cycleGamepadMode() },
                     { text: "Quit game", danger: true, action: () => root.shell.quitGame() },
