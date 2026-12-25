@@ -43,8 +43,66 @@ state="${XDG_STATE_HOME:-$HOME/.local/state}/mudos"
 mkdir -p "$state"
 boot_id=$(cat /proc/sys/kernel/random/boot_id)
 MUDOS_RECOVERY=""
-selected=$(tail -c +5 /sys/firmware/efi/efivars/LoaderEntrySelected-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f 2>/dev/null \
+efivars="${MUDOS_EFIVARS_DIR:-/sys/firmware/efi/efivars}"
+trial_file="${MUDOS_UPDATE_TRIAL:-/var/lib/mudos/update-trial}"
+trial_fallback_file="${trial_file}-fallback"
+selected=$(tail -c +5 "$efivars/LoaderEntrySelected-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f" 2>/dev/null \
            | tr -d '\000') || selected=""
+# Resolve default_entry in limine.conf (when readable) to a loader id so
+# recovery only triggers when the booted entry matches both the intended
+# fallback and the loader's current default.
+limine_default_matches() {
+    want_id=$1
+    conf=""
+    for c in ${MUDOS_LIMINE_CONF:-/boot/limine.conf /boot/limine/limine.conf /boot/EFI/limine/limine.conf}; do
+        [ -r "$c" ] && { conf=$c; break; }
+    done
+    [ -n "$conf" ] || return 0
+    raw=$(sed -nE 's/^default_entry:[[:space:]]*\+?(.*[^[:space:]])[[:space:]]*$/\1/p' "$conf" | head -1)
+    [ -n "$raw" ] || return 1
+    resolved=$(RAW="$raw" awk '
+        /^[ \t]*\/+[^\/]/ {
+            line = $0; sub(/^[ \t]*/, "", line); sub(/[ \t\r]+$/, "", line)
+            match(line, /^\/+/); d = RLENGTH; name = substr(line, d + 1)
+            is_open = sub(/^\+/, "", name)
+            if (n > 0 && d > depth[n]) is_dir[n] = 1
+            n++
+            depth[n] = d; open[d] = is_open
+            if (is_open) is_dir[n] = 1
+            path[d] = (d > 1 ? path[d - 1] "/" : "") name
+            shown[n] = 1
+            for (i = 1; i < d; i++) shown[n] = shown[n] && open[i]
+            full[n] = path[d]; proto[n] = ""
+            next
+        }
+        n > 0 && /^[ \t]*protocol:[ \t]*/ {
+            p = $0; sub(/^[ \t]*protocol:[ \t]*/, "", p); sub(/[ \t\r]+$/, "", p)
+            if (proto[n] == "") proto[n] = tolower(p)
+        }
+        END {
+            raw = ENVIRON["RAW"]
+            if (raw ~ /^[0-9]+$/) {
+                idx = 0
+                for (i = 1; i <= n; i++) {
+                    if (shown[i]) {
+                        idx++
+                        if (idx == raw + 0 && !is_dir[i] && proto[i] == "linux" && full[i] !~ /\/Snapshots\//) {
+                            print full[i]; exit 0
+                        }
+                    }
+                }
+                exit 1
+            }
+            for (i = 1; i <= n; i++) {
+                if (full[i] == raw && !is_dir[i] && proto[i] == "linux" && full[i] !~ /\/Snapshots\//) {
+                    print full[i]; exit 0
+                }
+            }
+            exit 1
+        }' "$conf") || return 1
+    def_id=$(printf '%s\n' "$resolved" | tr '/' '.' | LC_ALL=C tr -c 'A-Za-z0-9+_.\n-' '-')
+    [ "$def_id" = "$want_id" ]
+}
 if [ -e /var/lib/mudos/erase-unfinished ]; then
     # "Erase everything" was cut off, and finishing it at this start failed
     # (mudos-reset): never a home that is half gone as if it were whole.
@@ -52,10 +110,12 @@ if [ -e /var/lib/mudos/erase-unfinished ]; then
 elif [ -e "$state/recovery-next" ]; then
     MUDOS_RECOVERY=requested
     rm -f "$state/recovery-next"
-elif [ -e /var/lib/mudos/update-trial ] && [ -n "$selected" ] \
-     && [ "$selected" != "$(cat /var/lib/mudos/update-trial)" ]; then
+elif [ -r "$trial_file" ] && [ -r "$trial_fallback_file" ] && [ -n "$selected" ] \
+     && [ "$selected" != "$(cat "$trial_file")" ] \
+     && [ "$selected" = "$(cat "$trial_fallback_file")" ] \
+     && limine_default_matches "$selected"; then
     MUDOS_RECOVERY=update
-elif [ "$(od -An -tu1 -j5 -N1 /sys/firmware/efi/efivars/MudosCoreUnlock-d17920d8-2d4e-4722-8b62-dba098fc304d 2>/dev/null \
+elif [ "$(od -An -tu1 -j5 -N1 "$efivars/MudosCoreUnlock-d17920d8-2d4e-4722-8b62-dba098fc304d" 2>/dev/null \
           | tr -d ' ')" = 2 ]; then
     # BC-250: the last start with the spare CPU cores on never finished, so
     # mudos-coreunlock.efi left them off this time (state byte 2, coreunlock.c).

@@ -1409,7 +1409,9 @@ class HelperRestoreSnapshot(unittest.TestCase):
                 self.assertNotIn("systemctl reboot", calls)
 
     def test_restore_handles_invalid_saved_default_and_rewrite_failure(self):
-        for saved in ("99", "Arch Linux/missing-kernel"):
+        for saved in ("99", "1", "4", "5", "Arch Linux", "Arch Linux/Snapshots",
+                      "Arch Linux/Snapshots/1 \u2502 2026-12-25 05:21:50/linux-cachyos",
+                      "Arch Linux/missing-kernel"):
             with self.subTest(saved=saved):
                 conf = LIMINE_PC.replace("default_entry: 2", f"default_entry: 2\n#mudos-normal-entry: {saved}")
                 code, err, calls, after = self.run_helper(
@@ -1419,13 +1421,57 @@ class HelperRestoreSnapshot(unittest.TestCase):
                 self.assertNotIn("#mudos-normal-entry:", after)
                 self.assertEqual(calls[-1], "systemctl reboot")
 
+        # Both saved comment and default_entry pointing at folders must fail with exit 5.
+        both_folders = LIMINE_PC.replace("default_entry: 2", "default_entry: 4\n#mudos-normal-entry: 1")
+        code, err, calls, after = self.run_helper(
+            "restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]", limine_text=both_folders)
+        self.assertEqual(code, 5)
+        self.assertIn("could not repair limine.conf", err)
+        self.assertEqual(after, both_folders)
+        self.assertNotIn("systemctl reboot", calls)
+
+        # Missing or duplicate default_entry must fail cleanly and keep #mudos-normal-entry intact.
+        for bad_conf in (
+            LIMINE_PC.replace("default_entry: 2", "#mudos-normal-entry: Arch Linux/linux-cachyos"),
+            LIMINE_PC.replace("default_entry: 2", "default_entry: 2\ndefault_entry: 3\n#mudos-normal-entry: Arch Linux/linux-cachyos"),
+        ):
+            with self.subTest(bad_conf=bad_conf.splitlines()[:5]):
+                code, err, calls, after = self.run_helper(
+                    "restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]", limine_text=bad_conf)
+                self.assertEqual(code, 5)
+                self.assertIn("could not repair limine.conf", err)
+                self.assertEqual(after, bad_conf)
+                self.assertNotIn("systemctl reboot", calls)
+
         valid_saved = LIMINE_PC.replace("default_entry: 2", "default_entry: Arch Linux/linux-cachyos-lts\n#mudos-normal-entry: 2")
-        code, err, calls, _ = self.run_helper(
+        code, err, calls, after = self.run_helper(
             "restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]",
             limine_text=valid_saved, limine_readonly=True)
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 5)
         self.assertIn("could not repair limine.conf", err)
+        self.assertEqual(after, valid_saved)
         self.assertNotIn("systemctl reboot", calls)
+
+    def test_repair_boot_config_retries_only_limine_without_rerunning_restore(self):
+        valid_saved = LIMINE_PC.replace(
+            "default_entry: 2",
+            "default_entry: Arch Linux/linux-cachyos-lts\n#mudos-normal-entry: Arch Linux/linux-cachyos",
+        )
+        code, err, calls, after = self.run_helper(
+            "repair-boot-config", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]",
+            limine_text=valid_saved, limine_readonly=True)
+        self.assertEqual(code, 5)
+        self.assertIn("could not repair limine.conf", err)
+        self.assertEqual(calls, [])
+        self.assertEqual(after, valid_saved)
+
+        code, err, calls, after = self.run_helper(
+            "repair-boot-config", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]",
+            limine_text=valid_saved)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(calls, ["systemctl reboot"])
+        self.assertIn("default_entry: Arch Linux/linux-cachyos\n", after)
+        self.assertNotIn("#mudos-normal-entry:", after)
 
     def test_refuses_other_snapshots_bad_numbers_and_the_main_system(self):
         for action, source in [("restore-snapshot:11", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]"),
@@ -1450,15 +1496,25 @@ class HelperKernelTrial(unittest.TestCase):
         self.d = Path(tempfile.mkdtemp())
         self.conf = self.d / "limine.conf"
         text = HelperRestoreSnapshot.HELPER.read_text()
-        for old, new in (("/sys/firmware/efi/efivars", str(self.d)), ("/var/lib/mudos/update-trial", str(self.d / "trial")),
+        for old, new in (("/sys/firmware/efi/efivars", str(self.d)),
+                         ("/var/lib/mudos/update-trial", str(self.d / "trial")),
+                         ("/var/lib/mudos/rejected-kernel", str(self.d / "rejected-kernel")),
                          ("/etc/default/limine", str(self.d / "default-limine"))):
             self.assertIn(old, text)
             text = text.replace(old, new)
         (self.d / "helper").write_text(text)
+        self.versions = {"linux-cachyos": "6.13.4-1", "linux-cachyos-lts": "6.12.14-1", "linux-cachyos-bc250": "6.13.4-bc1"}
+        self.write_pacman()
         for name, body in {"bootctl": f'echo "$*" >> "{self.d}/calls"', "sync": "",
                            "mv": 'exec /usr/bin/mv "$@"', "rm": 'exec /usr/bin/rm "$@"'}.items():   # its own folder only
             (self.d / name).write_text(f"#!/bin/bash\n{body}\n")
             (self.d / name).chmod(0o755)
+
+    def write_pacman(self):
+        cases = "\n".join(f'  "{k}") echo "{k} {v}"; exit 0 ;;' for k, v in self.versions.items())
+        script = f'#!/bin/bash\n[[ $1 == -Q ]] || exit 1\ncase "$2" in\n{cases}\nesac\nexit 1\n'
+        (self.d / "pacman").write_text(script)
+        (self.d / "pacman").chmod(0o755)
 
     def var(self, name, *values):
         (self.d / f"{name}-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f").write_bytes(b"\6\0\0\0" + "".join(v + "\0" for v in values).encode("utf-16le"))
@@ -1474,7 +1530,7 @@ class HelperKernelTrial(unittest.TestCase):
 
     def test_the_other_kernel_starts_if_the_new_one_does_not(self):
         for conf, ids, main, fallback, normal in (
-                (LIMINE_PC, self.PC, "Arch-Linux.linux-cachyos", "Arch Linux/linux-cachyos-lts", "2"),
+                (LIMINE_PC, self.PC, "Arch-Linux.linux-cachyos", "Arch Linux/linux-cachyos-lts", "Arch Linux/linux-cachyos"),
                 (LIMINE_BC250, self.BC250, "CachyOS.linux-cachyos-bc250", "CachyOS/linux-cachyos", "CachyOS/linux-cachyos-bc250")):
             with self.subTest(main=main):
                 self.setUp()
@@ -1483,6 +1539,7 @@ class HelperKernelTrial(unittest.TestCase):
                 for _ in range(2):                        # a second update before the restart
                     self.assertEqual(self.helper("arm-trial"), "")
                     self.assertEqual((self.d / "trial").read_text(), main + "\n")
+                    self.assertEqual((self.d / "trial-fallback").read_text(), fallback.replace(" ", "-").replace("/", ".") + "\n")
                     self.assertIn(f"set-oneshot {main}", (self.d / "calls").read_text())
                     # Limine ignores its variable where default_entry is set (CONFIG.md).
                     self.assertEqual(self.default(), [f"default_entry: {fallback}", f"#mudos-normal-entry: {normal}"])
@@ -1491,8 +1548,25 @@ class HelperKernelTrial(unittest.TestCase):
                 self.assertTrue((self.d / "trial").exists())
                 self.var("LoaderEntrySelected", main)
                 self.helper("trial-ok")
-                self.assertEqual(self.conf.read_text(), conf)
+                self.assertEqual(self.default(), [f"default_entry: {normal}"])
                 self.assertFalse((self.d / "trial").exists())
+                self.assertFalse((self.d / "trial-fallback").exists())
+
+    def test_saved_path_survives_menu_reordering_during_trial(self):
+        self.setUp()
+        self.conf.write_text(LIMINE_PC)
+        self.var("LoaderEntries", *self.PC)
+        self.helper("arm-trial")
+        # Insert a folder above linux-cachyos so numeric index 2 would point to a different entry.
+        reordered = self.conf.read_text().replace(
+            "  //linux-cachyos\n",
+            "  //ExtraOS\n  ///extra\n  protocol: linux\n\n  //linux-cachyos\n",
+            1,
+        )
+        self.conf.write_text(reordered)
+        self.var("LoaderEntrySelected", "Arch-Linux.linux-cachyos")
+        self.helper("trial-ok")
+        self.assertEqual(self.default(), ["default_entry: Arch Linux/linux-cachyos"])
 
     def test_the_same_in_the_language_of_an_installed_console(self):
         """Its services run in en_US.UTF-8, where "d" sorts before "#": the
@@ -1508,29 +1582,97 @@ class HelperKernelTrial(unittest.TestCase):
         self.conf.write_text(LIMINE_PC)
         self.var("LoaderEntries", *self.PC)
         self.helper("arm-trial")
+        self.assertEqual((self.d / "trial-fallback").read_text(), "Arch-Linux.linux-cachyos-lts\n")
         # On the trial kernel itself, trial-fallback-ok does nothing.
         self.var("LoaderEntrySelected", "Arch-Linux.linux-cachyos")
         self.helper("trial-fallback-ok")
         self.assertTrue((self.d / "trial").exists())
-        self.assertEqual(self.default(), ["default_entry: Arch Linux/linux-cachyos-lts", "#mudos-normal-entry: 2"])
-        # On a snapshot, trial-fallback-ok does nothing.
+        self.assertEqual(self.default(), ["default_entry: Arch Linux/linux-cachyos-lts", "#mudos-normal-entry: Arch Linux/linux-cachyos"])
+        # On a third working kernel, trial-fallback-ok does nothing.
+        self.var("LoaderEntrySelected", "Arch-Linux.linux-cachyos-zen")
+        self.helper("trial-fallback-ok")
+        self.assertTrue((self.d / "trial").exists())
+        # On the fallback kernel when default_entry no longer matches it, trial-fallback-ok does nothing.
+        saved_conf = self.conf.read_text()
+        self.conf.write_text(saved_conf.replace("default_entry: Arch Linux/linux-cachyos-lts", "default_entry: Arch Linux/linux-cachyos"))
         self.var("LoaderEntrySelected", "Arch-Linux.linux-cachyos-lts")
+        self.helper("trial-fallback-ok")
+        self.assertTrue((self.d / "trial").exists())
+        self.conf.write_text(saved_conf)
+        # Missing trial-fallback marker, trial-fallback-ok does nothing.
+        saved_fb = (self.d / "trial-fallback").read_text()
+        (self.d / "trial-fallback").unlink()
+        self.helper("trial-fallback-ok")
+        self.assertTrue((self.d / "trial").exists())
+        (self.d / "trial-fallback").write_text(saved_fb)
+        # On a snapshot, trial-fallback-ok does nothing.
         snap_findmnt = self.d / "findmnt"
         snap_findmnt.write_text('#!/bin/bash\necho "/dev/mudostest0[/@/.snapshots/1/snapshot]"\n')
         snap_findmnt.chmod(0o755)
         self.helper("trial-fallback-ok")
         self.assertTrue((self.d / "trial").exists())
         snap_findmnt.unlink()
-        # On the fallback kernel, trial-fallback-ok clears the trial and saved comment, keeping fallback default.
+        # On the intended fallback matching current default, trial-fallback-ok records the failed trial and clears state.
         self.helper("trial-fallback-ok")
         self.assertFalse((self.d / "trial").exists())
+        self.assertFalse((self.d / "trial-fallback").exists())
         self.assertEqual(self.default(), ["default_entry: Arch Linux/linux-cachyos-lts"])
+        self.assertEqual((self.d / "rejected-kernel").read_text(), "Arch-Linux.linux-cachyos\t6.13.4-1\n")
+
+    def test_rejected_kernel_excluded_until_upgraded_or_booted_ok(self):
+        self.setUp()
+        self.conf.write_text(LIMINE_PC)
+        self.var("LoaderEntries", *self.PC)
+        self.helper("arm-trial")
+        # Even if linux-cachyos is upgraded before fallback acceptance, the rejected version is the failed build.
+        self.versions["linux-cachyos"] = "6.13.5-1"
+        self.write_pacman()
+        self.var("LoaderEntrySelected", "Arch-Linux.linux-cachyos-lts")
+        self.helper("trial-fallback-ok")
+        self.assertEqual((self.d / "rejected-kernel").read_text(), "Arch-Linux.linux-cachyos\t6.13.4-1\n")
+
+        # Put the rejected build back: an LTS-only update must NOT arm the rejected build as fallback.
+        self.versions["linux-cachyos"] = "6.13.4-1"
+        self.versions["linux-cachyos-lts"] = "6.12.15-1"
+        self.write_pacman()
+        (self.d / "calls").unlink(missing_ok=True)
+        before_conf = self.conf.read_text()
+        err = self.helper("arm-trial")
+        self.assertIn("no fallback kernel", err)
+        self.assertFalse((self.d / "trial").exists())
+        self.assertFalse((self.d / "calls").exists())
+        self.assertEqual(self.conf.read_text(), before_conf)
+
+        # Once linux-cachyos boots cleanly (even without an active trial), it is cleared from rejected-kernel.
+        self.var("LoaderEntrySelected", "Arch-Linux.linux-cachyos")
+        self.helper("trial-ok")
+        self.assertFalse((self.d / "rejected-kernel").exists())
+        self.assertEqual(self.helper("arm-trial"), "")
+        self.assertEqual((self.d / "trial").read_text(), "Arch-Linux.linux-cachyos-lts\n")
+        self.assertEqual((self.d / "trial-fallback").read_text(), "Arch-Linux.linux-cachyos\n")
+
+        # A version change also unblocks a previously rejected build.
+        self.var("LoaderEntrySelected", "Arch-Linux.linux-cachyos")
+        self.helper("trial-fallback-ok")
+        self.assertEqual((self.d / "rejected-kernel").read_text(), "Arch-Linux.linux-cachyos-lts\t6.12.15-1\n")
+        self.versions["linux-cachyos-lts"] = "6.12.16-1"
+        self.write_pacman()
+        self.assertEqual(self.helper("arm-trial"), "")
+        self.assertEqual((self.d / "trial-fallback").read_text(), "Arch-Linux.linux-cachyos-lts\n")
 
     def test_no_trial_leaves_everything_as_it_is(self):
         one = LIMINE_PC.replace("  //linux-cachyos-lts\n", "")
-        for conf, ids, enrolled in ((one, self.PC[:1], ""), (one, self.PC, ""), (LIMINE_PC.replace("default_entry: 2", "default_entry: 9"), self.PC, ""),
+        empty_folder = LIMINE_PC.replace("default_entry: 2", "default_entry: 4").replace(
+            "     //Snapshots\n     ///1 \u2502 2026-12-25 05:21:50\n     ////linux-cachyos\n     ////linux-cachyos-lts\n",
+            "     //Snapshots\n",
+        )
+        for conf, ids, enrolled in ((one, self.PC[:1], ""), (one, self.PC, ""),
+                                    (LIMINE_PC.replace("default_entry: 2", "default_entry: 9"), self.PC, ""),
+                                    (LIMINE_PC.replace("default_entry: 2", "default_entry: 1"), self.PC, ""),
+                                    (LIMINE_PC.replace("default_entry: 2", "default_entry: 4"), self.PC, ""),
+                                    (empty_folder, self.PC, ""),
                                     (LIMINE_PC, self.PC, "ENABLE_ENROLL_LIMINE_CONFIG=yes\n")):
-            with self.subTest(ids=len(ids), enrolled=enrolled):
+            with self.subTest(ids=len(ids), enrolled=enrolled, first_default=[l for l in conf.splitlines() if l.startswith("default_entry:")]):
                 self.setUp()
                 self.conf.write_text(conf)
                 (self.d / "default-limine").write_text(enrolled)
@@ -1538,6 +1680,49 @@ class HelperKernelTrial(unittest.TestCase):
                 self.helper("arm-trial")
                 self.assertEqual(self.conf.read_text(), conf)
                 self.assertFalse((self.d / "trial").exists())
+
+    def test_session_recovery_requires_intended_fallback_and_matching_default(self):
+        session = (ROOT / "system/lib/mudos-session").read_text()
+        self.assertIn("trial_fallback_file", session)
+
+        def run_session_check(selected, fallback_text, limine_text):
+            d = Path(tempfile.mkdtemp())
+            state = d / "state"
+            (state / "mudos").mkdir(parents=True)
+            trial = d / "update-trial"
+            trial.write_text("Arch-Linux.linux-cachyos\n")
+            if fallback_text is not None:
+                (d / "update-trial-fallback").write_text(fallback_text)
+            conf = d / "limine.conf"
+            conf.write_text(limine_text)
+            (d / "LoaderEntrySelected-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f").write_bytes(
+                b"\6\0\0\0" + (selected + "\0").encode("utf-16le"))
+            # Run only the recovery-detection block by overriding systemctl and stopping after export MUDOS_RECOVERY.
+            snippet = session.split("export MUDOS_RECOVERY", 1)[0] + 'printf "%s" "$MUDOS_RECOVERY"\n'
+            env = {
+                "PATH": disk_guard.safe_path(d),
+                "HOME": str(d),
+                "XDG_STATE_HOME": str(state),
+                "XDG_DATA_HOME": str(d / "data"),
+                "MUDOS_EFIVARS_DIR": str(d),
+                "MUDOS_UPDATE_TRIAL": str(trial),
+                "MUDOS_LIMINE_CONF": str(conf),
+            }
+            for name, body in {"systemctl": "exit 0"}.items():
+                (d / name).write_text(f"#!/bin/sh\n{body}\n")
+                (d / name).chmod(0o755)
+            out = subprocess.run(["sh", "-c", snippet], capture_output=True, text=True, env=env, check=True, timeout=15)
+            return out.stdout
+
+        fallback_conf = LIMINE_PC.replace("default_entry: 2", "default_entry: Arch Linux/linux-cachyos-lts")
+        # Matching fallback and default triggers update recovery.
+        self.assertEqual(run_session_check("Arch-Linux.linux-cachyos-lts", "Arch-Linux.linux-cachyos-lts\n", fallback_conf), "update")
+        # Third kernel must NOT trigger update recovery.
+        self.assertEqual(run_session_check("Arch-Linux.linux-cachyos-zen", "Arch-Linux.linux-cachyos-lts\n", fallback_conf), "")
+        # Mismatched limine default_entry must NOT trigger update recovery.
+        self.assertEqual(run_session_check("Arch-Linux.linux-cachyos-lts", "Arch-Linux.linux-cachyos-lts\n", LIMINE_PC), "")
+        # Missing fallback marker must NOT trigger update recovery.
+        self.assertEqual(run_session_check("Arch-Linux.linux-cachyos-lts", None, fallback_conf), "")
 
 
 class SnapshotFlow(unittest.IsolatedAsyncioTestCase):

@@ -28,6 +28,9 @@ class Boot : public QObject {
     // /@/.snapshots/N/snapshot, read-only), else -1. Updates wait then; the
     // snapshot can be made the main system, or the console go back to it.
     Q_PROPERTY(int bootedSnapshot READ bootedSnapshot CONSTANT)
+    // True after restoreSnapshot succeeded (exit 5) while post-restore Limine
+    // repair failed: retries must run repairBootConfig(), never restore again.
+    Q_PROPERTY(bool bootRepairNeeded READ bootRepairNeeded NOTIFY bootRepairNeededChanged)
 
 public:
     explicit Boot(bool standalone, QObject *parent = nullptr);
@@ -39,6 +42,7 @@ public:
     bool online() const { return m_online; }
     QString address() const;
     int bootedSnapshot() const { return m_bootedSnapshot; }
+    bool bootRepairNeeded() const { return m_bootRepairNeeded; }
 
     // What the loader can start: [{ id, title, detail, current }], newest first.
     Q_INVOKABLE QVariantList entries() const;
@@ -65,10 +69,14 @@ public:
     // Make the snapshot running now the main system for good, then restart
     // (mudos-helper restore-snapshot:N checks N against / again).
     Q_INVOKABLE void restoreSnapshot(int id);
+    // Retry only the post-restore Limine default-entry repair (without
+    // rerunning limine-snapper-restore).
+    Q_INVOKABLE void repairBootConfig();
 
 signals:
     void onlineChanged();
-    void resetFailed(const QString &mode, int code);   // "settings", "erase", "reinstall" or "keep" (restoreSnapshot)
+    void bootRepairNeededChanged();
+    void resetFailed(const QString &mode, int code);   // "settings", "erase", "reinstall" or "keep" (restoreSnapshot/repairBootConfig)
 
 private:
     void helper(const QString &action);
@@ -79,5 +87,6 @@ private:
     QString m_reason;
     bool m_standalone = false;
     bool m_online = false;
+    bool m_bootRepairNeeded = false;
     int m_bootedSnapshot = -1;
 };

@@ -12,6 +12,9 @@
 #                 it boots the new kernel once; if it never finishes, the start
 #                 after uses the standard kernel and the console shows recovery
 #   trial-ok      the trial start finished: back to the normal default
+#   trial-fallback-ok  the intended fallback kernel finished: keep it as default
+#                 and record the failed trial build so it is not picked again
+#   repair-boot-config  retry only the post-restore Limine default-entry repair
 #   update-channel:<main|dev>  the release channel System › Updates follows
 #   restore-snapshot:<N>  started from Snapper snapshot N (Limine's Snapshots
 #                 entries): make it the main system for good, then restart.
@@ -26,6 +29,9 @@ set -euo pipefail
 
 GUID=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 TRIAL=/var/lib/mudos/update-trial
+TRIAL_FALLBACK="${TRIAL}-fallback"
+TRIAL_VERSION="${TRIAL}-version"
+REJECTED=/var/lib/mudos/rejected-kernel
 action=${1:-}
 
 # The loader's entries, as it reported them at this boot.
@@ -40,79 +46,186 @@ limine_conf() {
     done
     return 1
 }
-# Its entries in order, one a line: whether the menu shows it ("+" is a folder
-# that is open), then its path ("Arch Linux/linux-cachyos").
-limine_paths() {
-    awk '/^[ \t]*\/+[^\/]/ {
+# Its entries in order, tab-separated:
+#   <shown:0|1>  <bootable:0|1>  <protocol|none>  <path>
+# A folder (opens with "+", has child entries, or has no protocol:) has bootable=0.
+limine_entries() {
+    awk '
+    /^[ \t]*\/+[^\/]/ {
         line = $0; sub(/^[ \t]*/, "", line); sub(/[ \t\r]+$/, "", line)
-        match(line, /^\/+/); depth = RLENGTH; name = substr(line, depth + 1)
-        open[depth] = sub(/^\+/, "", name); path[depth] = (depth > 1 ? path[depth - 1] "/" : "") name
-        shown = 1
-        for (i = 1; i < depth; i++) shown = shown && open[i]
-        print shown, path[depth]
+        match(line, /^\/+/); d = RLENGTH; name = substr(line, d + 1)
+        is_open = sub(/^\+/, "", name)
+        if (n > 0 && d > depth[n]) is_dir[n] = 1
+        n++
+        depth[n] = d
+        open[d] = is_open
+        if (is_open) is_dir[n] = 1
+        path[d] = (d > 1 ? path[d - 1] "/" : "") name
+        shown[n] = 1
+        for (i = 1; i < d; i++) shown[n] = shown[n] && open[i]
+        full[n] = path[d]
+        proto[n] = ""
+        next
+    }
+    n > 0 && /^[ \t]*protocol:[ \t]*/ {
+        p = $0; sub(/^[ \t]*protocol:[ \t]*/, "", p); sub(/[ \t\r]+$/, "", p)
+        if (proto[n] == "") proto[n] = tolower(p)
+    }
+    END {
+        for (i = 1; i <= n; i++) {
+            bootable = (!is_dir[i] && proto[i] != "") ? 1 : 0
+            print shown[i] "\t" bootable "\t" (proto[i] == "" ? "none" : proto[i]) "\t" full[i]
+        }
     }' "$1"
 }
 # The loader id of such a path: "Arch-Linux.linux-cachyos".
 loader_id() { tr '/' '.' | LC_ALL=C tr -c 'A-Za-z0-9+_.\n-' '-'; }
+# The entry Limine selected at this boot ("" if unavailable).
+selected_entry() {
+    local var="/sys/firmware/efi/efivars/LoaderEntrySelected-$GUID"
+    [[ -r $var ]] || return 0
+    tail -c +5 "$var" 2>/dev/null | iconv -f utf-16le -t utf-8 | tr -d '\0' || true
+}
+# Resolve a default_entry value (1-based shown index or entry path) to the
+# path of a bootable, non-snapshot Linux kernel entry in limine.conf.
+resolve_default_entry() {
+    local conf=$1 val=${2#+} shown bootable proto path idx=0
+    val=${val%"${val##*[![:space:]]}"}
+    [[ -n $val ]] || return 1
+    if [[ $val =~ ^[0-9]+$ ]]; then
+        (( val >= 1 )) || return 1
+        while IFS=$'\t' read -r shown bootable proto path; do
+            [[ $shown == 1 ]] || continue
+            idx=$((idx + 1))
+            if (( idx == val )); then
+                [[ $bootable == 1 && $proto == linux && $path != */Snapshots/* ]] || return 1
+                printf '%s\n' "$path"
+                return 0
+            fi
+        done < <(limine_entries "$conf")
+        return 1
+    fi
+    while IFS=$'\t' read -r shown bootable proto path; do
+        if [[ $path == "$val" ]]; then
+            [[ $bootable == 1 && $proto == linux && $path != */Snapshots/* ]] || return 1
+            printf '%s\n' "$path"
+            return 0
+        fi
+    done < <(limine_entries "$conf")
+    return 1
+}
 # The normal start, as a loader id: default_entry, which is a path or counts the
 # entries shown (a new install has "2"). During a trial it is kept in a comment.
 NORMAL='#mudos-normal-entry:'
 main_entry() {
-    local conf want
+    local conf want path
     conf=$(limine_conf) || return 0
     # The comment first, by name: which of the two sorts first depends on the language.
     want=$(sed -nE "s/^$NORMAL[[:space:]]*\+?(.*[^[:space:]])[[:space:]]*$/\1/p" "$conf" | head -1)
     [[ -n $want ]] || want=$(sed -nE 's/^default_entry:[[:space:]]*\+?(.*[^[:space:]])[[:space:]]*$/\1/p' "$conf" | head -1)
-    if [[ $want =~ ^[0-9]+$ ]]; then want=$(limine_paths "$conf" | sed -n 's/^1 //p' | sed -n "${want}p"); fi
-    printf '%s\n' "$want" | loader_id
+    path=$(resolve_default_entry "$conf" "$want") || return 0
+    printf '%s\n' "$path" | loader_id
+}
+# The entry Limine will actually start next (default_entry:, ignoring any
+# saved #mudos-normal-entry: comment), as a loader id.
+current_default_entry() {
+    local conf want path
+    conf=$(limine_conf) || return 0
+    want=$(sed -nE 's/^default_entry:[[:space:]]*(.*)$/\1/p' "$conf" | head -1)
+    path=$(resolve_default_entry "$conf" "$want") || return 0
+    printf '%s\n' "$path" | loader_id
 }
 # Remove only the saved normal-entry comment, keeping default_entry as it is.
 clear_normal_comment() {
     local conf
     conf=$(limine_conf) || return 1
-    MARK=$NORMAL awk 'index($0, ENVIRON["MARK"]) == 1 { next } { print }' "$conf" > "$conf.new" || return 1
+    MARK=$NORMAL awk 'index($0, ENVIRON["MARK"]) == 1 { next } { print }' "$conf" > "$conf.new" || { rm -f "$conf.new"; return 1; }
     sync
-    mv -f "$conf.new" "$conf" || return 1
+    mv -f "$conf.new" "$conf" || { rm -f "$conf.new"; return 1; }
     sync
 }
-# Whether a default_entry value (a 1-based shown index or an entry path) matches
-# an entry present in limine.conf.
-valid_default_value() {
-    local conf=$1 val=${2#+} line
-    val=${val%"${val##*[![:space:]]}"}
-    [[ -n $val ]] || return 1
-    if [[ $val =~ ^[0-9]+$ ]]; then
-        (( val >= 1 )) || return 1
-        [[ -n $(limine_paths "$conf" | sed -n 's/^1 //p' | sed -n "${val}p") ]]
-        return
+# Installed package/version fingerprint for a loader entry ("Arch-Linux.linux-cachyos").
+kernel_version() {
+    local pkg=${1#*.} ver="" moddir
+    if command -v pacman >/dev/null 2>&1; then
+        ver=$(pacman -Q "$pkg" 2>/dev/null | awk '{print $2}') || ver=""
     fi
-    while IFS= read -r line; do
-        [[ ${line#* } != "$val" ]] || return 0
-    done < <(limine_paths "$conf")
+    if [[ -z $ver ]]; then
+        for moddir in /usr/lib/modules/*; do
+            [[ -r $moddir/pkgbase && $(<"$moddir/pkgbase") == "$pkg" ]] || continue
+            ver=${moddir##*/}
+            break
+        done
+    fi
+    printf '%s\n' "${ver:-unknown}"
+}
+# Persist a failed trial kernel's id and version so arm-trial skips it as a fallback.
+record_rejected_kernel() {
+    local id=$1 ver=$2 tmp
+    [[ -n $id ]] || return 0
+    [[ -n $ver ]] || ver=$(kernel_version "$id")
+    mkdir -p "$(dirname "$REJECTED")"
+    tmp="${REJECTED}.new"
+    if [[ -f $REJECTED ]]; then
+        ID=$id awk -F'\t' '$1 != ENVIRON["ID"] { print }' "$REJECTED" > "$tmp" || { rm -f "$tmp"; return 1; }
+    else
+        : > "$tmp" || return 1
+    fi
+    printf '%s\t%s\n' "$id" "$ver" >> "$tmp" || { rm -f "$tmp"; return 1; }
+    sync
+    mv -f "$tmp" "$REJECTED" || { rm -f "$tmp"; return 1; }
+    sync
+}
+# Whether id's currently installed version matches a recorded rejected build.
+is_rejected_kernel() {
+    local id=$1 cur_ver rec_id rec_ver
+    [[ -f $REJECTED ]] || return 1
+    cur_ver=$(kernel_version "$id")
+    while IFS=$'\t' read -r rec_id rec_ver; do
+        [[ -n $rec_id && $rec_id == "$id" ]] || continue
+        [[ $rec_ver == "$cur_ver" ]] && return 0
+    done < "$REJECTED"
     return 1
+}
+# Forget a rejected build once that kernel boots cleanly.
+clear_rejected_kernel() {
+    local id=$1 tmp
+    [[ -f $REJECTED && -n $id ]] || return 0
+    ID=$id awk -F'\t' '$1 == ENVIRON["ID"] { found=1 } END { exit !found }' "$REJECTED" || return 0
+    tmp="${REJECTED}.new"
+    ID=$id awk -F'\t' '$1 != ENVIRON["ID"] { print }' "$REJECTED" > "$tmp" || { rm -f "$tmp"; return 1; }
+    sync
+    if [[ -s $tmp ]]; then
+        mv -f "$tmp" "$REJECTED" || { rm -f "$tmp"; return 1; }
+    else
+        rm -f "$tmp" "$REJECTED" || return 1
+    fi
+    sync
 }
 # Limine starts this entry from now on (a loader id), or with "" the normal one
 # again. Written in limine.conf: with a default_entry there, Limine ignores
 # "bootctl set-default". A name it doesn't know would stop the console from
-# starting by itself, so only a path that is in the file is ever written.
+# starting by itself, so only a bootable kernel path that is in the file is ever written.
 start_by_default() {
-    local conf path="" line normal cur
+    local conf path="" shown bootable proto entry_path normal cur
     conf=$(limine_conf) || return 1
     normal=$(sed -nE "s/^$NORMAL[[:space:]]*(.*)$/\1/p" "$conf" | head -1)
     if [[ -n $1 ]]; then
-        while IFS= read -r line; do
-            [[ $(loader_id <<< "${line#* }") != "$1" ]] || { path=${line#* }; break; }
-        done < <(limine_paths "$conf")
+        while IFS=$'\t' read -r shown bootable proto entry_path; do
+            [[ $bootable == 1 && $proto == linux && $entry_path != */Snapshots/* ]] || continue
+            [[ $(loader_id <<< "$entry_path") != "$1" ]] || { path=$entry_path; break; }
+        done < <(limine_entries "$conf")
         [[ -n $path && $path != *[\\#]* ]] || return 1
         [[ -n $normal ]] || normal=$(sed -nE 's/^default_entry:[[:space:]]*(.*)$/\1/p' "$conf" | head -1)
-        [[ -n $normal ]] || return 1
+        normal=$(resolve_default_entry "$conf" "$normal") || return 1
+        [[ $normal != *[\\#]* ]] || return 1
     elif [[ -z $normal ]]; then
         return 0
-    elif valid_default_value "$conf" "$normal"; then
-        path=$normal
+    elif path=$(resolve_default_entry "$conf" "$normal"); then
+        :
     else
         cur=$(sed -nE 's/^default_entry:[[:space:]]*(.*)$/\1/p' "$conf" | head -1)
-        if [[ -n $cur ]] && valid_default_value "$conf" "$cur"; then
+        if resolve_default_entry "$conf" "$cur" >/dev/null; then
             clear_normal_comment
             return $?
         fi
@@ -121,12 +234,18 @@ start_by_default() {
     MARK=$NORMAL VALUE=$path KEEP=${1:+$normal} awk '
         index($0, ENVIRON["MARK"]) == 1 { next }
         /^default_entry:/ {
-            if (!done++) { print "default_entry: " ENVIRON["VALUE"]; if (ENVIRON["KEEP"] != "") print ENVIRON["MARK"] " " ENVIRON["KEEP"] }
+            if (!done++) {
+                print "default_entry: " ENVIRON["VALUE"]
+                if (ENVIRON["KEEP"] != "") print ENVIRON["MARK"] " " ENVIRON["KEEP"]
+            }
             next
         }
-        { print }' "$conf" > "$conf.new" || return 1
+        { print }
+        END {
+            if (done != 1) exit 1
+        }' "$conf" > "$conf.new" || { rm -f "$conf.new"; return 1; }
     sync                                # without this file the console does not start
-    mv -f "$conf.new" "$conf" || return 1
+    mv -f "$conf.new" "$conf" || { rm -f "$conf.new"; return 1; }
     sync
 }
 
@@ -421,34 +540,51 @@ arm-trial)
     entries | grep -qxF -- "$main" || main=""
     os=${main%%.*}                      # what the system calls itself: CachyOS, Arch-Linux
     for candidate in "$os.linux-cachyos" "$os.linux-cachyos-lts"; do
-        [[ $candidate != "$main" ]] && entries | grep -qxF -- "$candidate" && { fallback=$candidate; break; }
+        [[ $candidate != "$main" ]] && entries | grep -qxF -- "$candidate" || continue
+        is_rejected_kernel "$candidate" && continue
+        fallback=$candidate
+        break
     done
     [[ -n $main && -n $fallback ]] || { echo "no fallback kernel to arm a trial with" >&2; exit 0; }
     # An enrolled limine.conf may not be changed.
     ! grep -qs '^ENABLE_ENROLL_LIMINE_CONFIG=yes' /etc/default/limine || exit 0
     mkdir -p "$(dirname "$TRIAL")"
-    echo "$main" > "$TRIAL"
-    bootctl set-oneshot "$main"         # try the new kernel first...
+    printf '%s\n' "$main" > "$TRIAL"
+    printf '%s\n' "$fallback" > "$TRIAL_FALLBACK"
+    kernel_version "$main" > "$TRIAL_VERSION"
+    if ! bootctl set-oneshot "$main"; then     # try the new kernel first...
+        rm -f "$TRIAL" "$TRIAL_FALLBACK" "$TRIAL_VERSION"
+        exit 1
+    fi
     if ! start_by_default "$fallback"; then     # ...and if its start fails, this one
-        rm -f "$TRIAL"
+        rm -f "$TRIAL" "$TRIAL_FALLBACK" "$TRIAL_VERSION"
         echo "no trial: limine.conf has no such entry" >&2
     fi
     ;;
 trial-ok)
-    [[ -e $TRIAL ]] || exit 0
+    selected=$(selected_entry)
+    [[ -n $selected ]] || exit 0
     # Only a start of the new kernel itself proves it.
-    selected=$(tail -c +5 "/sys/firmware/efi/efivars/LoaderEntrySelected-$GUID" 2>/dev/null | iconv -f utf-16le -t utf-8 | tr -d '\0')
-    [[ $selected == "$(cat "$TRIAL")" ]] || exit 0
-    start_by_default ""
-    rm -f "$TRIAL"
+    if [[ -e $TRIAL && $selected == "$(cat "$TRIAL")" ]]; then
+        start_by_default ""
+        rm -f "$TRIAL" "$TRIAL_FALLBACK" "$TRIAL_VERSION"
+    fi
+    clear_rejected_kernel "$selected"
     ;;
 trial-fallback-ok)
-    [[ -e $TRIAL ]] || exit 0
+    [[ -e $TRIAL && -e $TRIAL_FALLBACK ]] || exit 0
     [[ -z $(booted_snapshot) ]] || exit 0
-    selected=$(tail -c +5 "/sys/firmware/efi/efivars/LoaderEntrySelected-$GUID" 2>/dev/null | iconv -f utf-16le -t utf-8 | tr -d '\0')
-    [[ -n $selected && $selected != "$(cat "$TRIAL")" ]] || exit 0
+    selected=$(selected_entry)
+    trial_id=$(cat "$TRIAL")
+    fallback_id=$(cat "$TRIAL_FALLBACK")
+    default_id=$(current_default_entry)
+    [[ -n $selected && -n $trial_id && -n $fallback_id ]] || exit 0
+    [[ $selected != "$trial_id" && $selected == "$fallback_id" && $default_id == "$selected" ]] || exit 0
+    trial_ver=""
+    [[ -f $TRIAL_VERSION ]] && trial_ver=$(cat "$TRIAL_VERSION")
+    record_rejected_kernel "$trial_id" "$trial_ver" || exit 1
     clear_normal_comment || exit 1
-    rm -f "$TRIAL"
+    rm -f "$TRIAL" "$TRIAL_FALLBACK" "$TRIAL_VERSION"
     ;;
 # ---- ASRock BC-250 allow-listed hardware tuning actions ----------------------
 bc250-cu-apply:*)
@@ -798,7 +934,16 @@ restore-snapshot:*)
     # the normal start for good (the file that says so is not in this one).
     if limine_conf >/dev/null 2>&1 && ! start_by_default ""; then
         echo "restored snapshot $id, but could not repair limine.conf default entry" >&2
-        exit 1
+        exit 5
+    fi
+    systemctl reboot
+    ;;
+repair-boot-config)
+    # Retry only the post-restore Limine default-entry repair (without
+    # rerunning limine-snapper-restore against an already replaced system).
+    if limine_conf >/dev/null 2>&1 && ! start_by_default ""; then
+        echo "could not repair limine.conf default entry" >&2
+        exit 5
     fi
     systemctl reboot
     ;;

@@ -132,32 +132,127 @@ private slots:
         QVERIFY(asked().contains("restore\\x2dsnapshot:12.service"));
     }
 
-    // Continuing from the fallback kernel after a failed trial accepts the
-    // fallback instead of leaving update-trial set to loop back to Recovery.
+    void writeSelected(const QString &efiDir, const QString &id) {
+        QVERIFY(QDir().mkpath(efiDir));
+        QFile f(efiDir + "/LoaderEntrySelected-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f");
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QByteArray data(4, '\0');
+        data[0] = 6;
+        const QString withNull = id + QChar(0);
+        data.append(reinterpret_cast<const char *>(withNull.utf16()), withNull.size() * 2);
+        f.write(data);
+        f.close();
+    }
+
+    // Continuing from the fallback kernel after a failed trial accepts only the
+    // intended fallback; a third kernel must not confirm the trial. A previously
+    // rejected build that boots cleanly invokes trial-ok to clear its record.
     void finishedAcceptsFallbackOrTrial() {
         const QString trial = dir.path() + "/update-trial";
+        const QString fallback = trial + "-fallback";
+        const QString rejected = dir.path() + "/rejected-kernel";
+        const QString efiDir = dir.path() + "/efi";
         QFile f(trial);
-        QVERIFY(f.open(QIODevice::WriteOnly));
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
         f.write("Arch-Linux.linux-cachyos\n");
         f.close();
+        QFile fb(fallback);
+        QVERIFY(fb.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        fb.write("Arch-Linux.linux-cachyos-lts\n");
+        fb.close();
+        QFile::remove(rejected);
+
         qputenv("MUDOS_UPDATE_TRIAL", trial.toUtf8());
+        qputenv("MUDOS_REJECTED_KERNEL", rejected.toUtf8());
+        qputenv("MUDOS_EFIVARS_DIR", efiDir.toUtf8());
         qputenv("XDG_STATE_HOME", (dir.path() + "/state").toUtf8());
         qunsetenv("MUDOS_PREVIEW_SNAPSHOT");
 
+        // Intended fallback selected during update recovery -> trial-fallback-ok.
         systemctl(0);
+        writeSelected(efiDir, "Arch-Linux.linux-cachyos-lts");
         qputenv("MUDOS_RECOVERY", "update");
         Boot fallbackBoot(false);
         fallbackBoot.finished();
         QTRY_VERIFY(asked().contains("trial\\x2dfallback\\x2dok.service"));
 
+        // Third working kernel during update recovery -> helper must NOT be called.
         systemctl(0);
+        writeSelected(efiDir, "Arch-Linux.linux-cachyos-zen");
+        Boot thirdBoot(false);
+        thirdBoot.finished();
+        QTest::qWait(200);
+        QVERIFY(!asked().contains("trial\\x2dfallback\\x2dok.service"));
+        QVERIFY(!asked().contains("trial\\x2dok.service"));
+
+        // Missing fallback marker -> helper must NOT accept fallback.
+        QFile::remove(fallback);
+        systemctl(0);
+        writeSelected(efiDir, "Arch-Linux.linux-cachyos-lts");
+        Boot missingFbBoot(false);
+        missingFbBoot.finished();
+        QTest::qWait(200);
+        QVERIFY(!asked().contains("trial\\x2dfallback\\x2dok.service"));
+
+        // Trial kernel selected -> trial-ok.
+        systemctl(0);
+        writeSelected(efiDir, "Arch-Linux.linux-cachyos");
         qunsetenv("MUDOS_RECOVERY");
         Boot trialBoot(false);
         trialBoot.finished();
         QTRY_VERIFY(asked().contains("trial\\x2dok.service"));
 
+        // Previously rejected kernel booting cleanly with no active trial -> trial-ok.
+        QFile::remove(trial);
+        QFile rej(rejected);
+        QVERIFY(rej.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        rej.write("Arch-Linux.linux-cachyos\t6.13.4-1\n");
+        rej.close();
+        systemctl(0);
+        writeSelected(efiDir, "Arch-Linux.linux-cachyos");
+        Boot clearedBoot(false);
+        clearedBoot.finished();
+        QTRY_VERIFY(asked().contains("trial\\x2dok.service"));
+
+        QFile::remove(rejected);
         qunsetenv("MUDOS_UPDATE_TRIAL");
+        qunsetenv("MUDOS_REJECTED_KERNEL");
+        qunsetenv("MUDOS_EFIVARS_DIR");
         qunsetenv("XDG_STATE_HOME");
+    }
+
+    // Post-restore boot-config failure (exit 5) blocks rerunning full restore
+    // and exposes a repair-only retry action.
+    void bootRepairOnlyRetriesConfig() {
+        qputenv("MUDOS_READONLY", "1");
+        qputenv("MUDOS_PREVIEW_SNAPSHOT", "12");
+        Boot boot(true);
+        qunsetenv("MUDOS_READONLY");
+        QVERIFY(!boot.bootRepairNeeded());
+
+        systemctl(5);
+        QSignalSpy failed(&boot, &Boot::resetFailed);
+        QSignalSpy repair(&boot, &Boot::bootRepairNeededChanged);
+        boot.restoreSnapshot(12);
+        QVERIFY(failed.wait(5000));
+        QCOMPARE(failed.first(), (QList<QVariant>{"keep", 5}));
+        QVERIFY(boot.bootRepairNeeded());
+        QCOMPARE(repair.size(), 1);
+        QVERIFY(asked().contains("restore\\x2dsnapshot:12.service"));
+
+        // Retrying restoreSnapshot must NOT re-invoke restore-snapshot:12.
+        systemctl(0);
+        failed.clear();
+        boot.restoreSnapshot(12);
+        QCOMPARE(failed.size(), 1);
+        QCOMPARE(failed.first(), (QList<QVariant>{"keep", 5}));
+        QVERIFY(!asked().contains("restore\\x2dsnapshot:12.service"));
+
+        // Retrying boot-config repair runs only repair-boot-config.
+        boot.repairBootConfig();
+        QTRY_VERIFY(asked().contains("repair\\x2dboot\\x2dconfig.service"));
+        QVERIFY(!asked().contains("restore\\x2dsnapshot:12.service"));
+        qunsetenv("MUDOS_PREVIEW_SNAPSHOT");
     }
 };
 

@@ -23,10 +23,30 @@ Boot *s_instance = nullptr;
 const QString kLoaderGuid = QStringLiteral("4a67b082-0a4c-41cf-b6c7-440b29bb8c4f");
 
 QString efiString(const QString &name) {
-    QFile f(QStringLiteral("/sys/firmware/efi/efivars/%1-%2").arg(name, kLoaderGuid));
+    const QString dir = qEnvironmentVariable("MUDOS_EFIVARS_DIR", QStringLiteral("/sys/firmware/efi/efivars"));
+    QFile f(QStringLiteral("%1/%2-%3").arg(dir, name, kLoaderGuid));
     if (!f.open(QIODevice::ReadOnly)) return {};
     const QByteArray raw = f.readAll().mid(4);   // 4 bytes of attributes, then UTF-16LE
     return QString::fromUtf16(reinterpret_cast<const char16_t *>(raw.constData()), raw.size() / 2);
+}
+
+QString readTrimmed(const QString &path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    return QString::fromUtf8(f.readAll()).trimmed();
+}
+
+bool rejectedContains(const QString &path, const QString &id) {
+    if (id.isEmpty()) return false;
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    const QList<QByteArray> lines = f.readAll().split('\n');
+    for (const QByteArray &line : lines) {
+        if (line.isEmpty()) continue;
+        const QString entry = QString::fromUtf8(line.split('\t').value(0)).trimmed();
+        if (entry == id) return true;
+    }
+    return false;
 }
 
 // Where the session keeps its boot marker (see mudos-session).
@@ -207,12 +227,25 @@ void Boot::finished() {
     if (readOnly("boot finished")) return;   // the real console's start is not ours to settle
     QFile::remove(stateDir() + "/boot-pending");
     // The first good start after a kernel update: keep the new kernel,
-    // or accept the working fallback so Recovery doesn't loop on reboot.
+    // accept the intended fallback (matching both fallback marker and booted
+    // entry), or clear a previously rejected build that just booted cleanly.
     const QString trial = qEnvironmentVariable("MUDOS_UPDATE_TRIAL", QStringLiteral("/var/lib/mudos/update-trial"));
-    if (QFile::exists(trial))
-        helper(m_reason == QLatin1String("update") && m_bootedSnapshot < 0
-                   ? QStringLiteral("trial-fallback-ok")
-                   : QStringLiteral("trial-ok"));
+    const QString rejected = qEnvironmentVariable("MUDOS_REJECTED_KERNEL", QStringLiteral("/var/lib/mudos/rejected-kernel"));
+    const bool hasTrial = QFile::exists(trial);
+    const bool hasRejected = QFile::exists(rejected);
+    if (!hasTrial && !hasRejected) return;
+    const QString selected = efiString(QStringLiteral("LoaderEntrySelected")).section(QChar(0), 0, 0);
+    if (selected.isEmpty()) return;
+    const QString trialId = hasTrial ? readTrimmed(trial) : QString();
+    if ((hasTrial && selected == trialId) || (hasRejected && rejectedContains(rejected, selected))) {
+        helper(QStringLiteral("trial-ok"));
+        return;
+    }
+    if (hasTrial && m_reason == QLatin1String("update") && m_bootedSnapshot < 0) {
+        const QString fallbackId = readTrimmed(trial + QStringLiteral("-fallback"));
+        if (!fallbackId.isEmpty() && selected == fallbackId && selected != trialId)
+            helper(QStringLiteral("trial-fallback-ok"));
+    }
 }
 
 void Boot::startEntry(const QString &id) {
@@ -224,15 +257,22 @@ void Boot::startEntry(const QString &id) {
 
 void Boot::restoreSnapshot(int id) {
     if (id < 0 || id != m_bootedSnapshot) return;
+    if (m_bootRepairNeeded) {
+        emit resetFailed(QStringLiteral("keep"), 5);
+        return;
+    }
     ask(QStringLiteral("restore-snapshot:%1").arg(id), QStringLiteral("keep"));
+}
+
+void Boot::repairBootConfig() {
+    ask(QStringLiteral("repair-boot-config"), QStringLiteral("keep"));
 }
 
 void Boot::restartToRecovery() {
     if (readOnly("restart to recovery")) return;
     QDir().mkpath(stateDir());
     QFile f(stateDir() + "/recovery-next");
-    f.open(QIODevice::WriteOnly);
-    f.close();
+    if (f.open(QIODevice::WriteOnly)) f.close();
     restart();
 }
 
@@ -302,7 +342,12 @@ void Boot::ask(const QString &action, const QString &mode) {
         QProcess show;
         show.start("systemctl", {"show", "-p", "ExecMainStatus", "--value", unit});
         show.waitForFinished(3000);
-        emit resetFailed(mode, show.readAllStandardOutput().trimmed().toInt());
+        const int status = show.readAllStandardOutput().trimmed().toInt();
+        if (mode == QLatin1String("keep") && status == 5 && !m_bootRepairNeeded) {
+            m_bootRepairNeeded = true;
+            emit bootRepairNeededChanged();
+        }
+        emit resetFailed(mode, status);
     });
     start->start("systemctl", {"start", unit});
 }
