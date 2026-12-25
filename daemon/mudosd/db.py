@@ -312,7 +312,7 @@ class Database:
             raw = self._revoked_path.read_text(encoding="utf-8")
         except FileNotFoundError:
             return {}
-        except OSError as err:
+        except (OSError, UnicodeDecodeError) as err:
             if strict:
                 raise OSError(f"could not read device revocations: {err}") from err
             log.error("could not read device revocations (%s): failing closed", err)

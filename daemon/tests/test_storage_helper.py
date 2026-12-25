@@ -28,7 +28,7 @@ class StorageHelperTests(unittest.TestCase):
         self.log = self.root / "commands"
         self.env = dict(os.environ, PATH=disk_guard.safe_path(self.root),
                         LOG=str(self.log), DEV=str(self.dev), BASE=str(self.base),
-                        ROOT_DISK="sdzza", LABEL="", MOUNTS="", EXISTING="")
+                        ROOT_DISK="sdzza", LABEL="", MOUNTS="", EXISTING="", UUID="1a2b-3c4d")
         # Only substitute filesystem fixtures and the block-device test. Root
         # ownership is checked via the fake stat; no privileged command runs.
         self.script = self.root / "helper"
@@ -87,6 +87,8 @@ esac
         if action.startswith("storage-format:"):        # as the daemon asks: <disk>:<label>:<size>:<number>
             dev, _, label = action.removeprefix("storage-format:").partition(":")
             action = f"storage-format:{dev}:{label or 'MUDOS_GAMES'}:{env.pop('SIZE', '1048576')}:{env.pop('SEQ', '7')}"
+        elif action == "storage-mount:sdzzb1":
+            action = "storage-mount:sdzzb1:1a2b-3c4d"
         return subprocess.run(["bash", str(self.script), action],
                               env=dict(self.env, **env), capture_output=True, text=True, check=False)
 
@@ -99,7 +101,7 @@ esac
     def test_invalid_devices(self):
         self.refused("storage-mount:../../sdzza1", "invalid partition")
         self.refused("storage-format:sdzzb1", "invalid block device")
-        self.refused("storage-mount:sdzzc1", "partition not found")
+        self.refused("storage-mount:sdzzc1:1a2b-3c4d", "partition not found")
 
     def test_system_disk_and_recovery(self):
         for action in ("storage-mount:sdzzb1", "storage-format:sdzzb"):
@@ -328,12 +330,17 @@ esac""")
             ("storage-mount:sdzzb1:DEADBEEF-0102-0304-0506-0708090A0B0C",
              {"PARTUUID": "deadbeef-0102-0304-0506-0708090a0b0c"}),
             ("storage-mount:sdzzb1:diskseq-7-1048576", {"DISKSEQ": "7", "PART_SIZE": "1048576"}),
-            ("storage-mount:sdzzb1", {"UUID": "1a2b-3c4d"}),
         ):
             result = self.call(action, **env)
             self.assertEqual(result.returncode, 0, f"{action}: {result.stderr}")
             self.assertIn("mount -o nosuid,nodev,noatime,exec", self.log.read_text())
             self.log.unlink()
+
+        # Bare mount without an identity token is refused.
+        bare = subprocess.run(["bash", str(self.script), "storage-mount:sdzzb1"],
+                              env=dict(self.env, UUID="1a2b-3c4d"), capture_output=True, text=True, check=False)
+        self.assertNotEqual(bare.returncode, 0, bare.stderr)
+        self.assertIn("missing device identity", bare.stderr)
 
         # Swapped/mismatched identity, missing identity, or shared reader SERIAL is refused.
         for action, env in (
@@ -342,7 +349,7 @@ esac""")
             ("storage-mount:sdzzb1:diskseq-8-1048576", {"DISKSEQ": "7", "PART_SIZE": "1048576"}),
             ("storage-mount:sdzzb1:diskseq-7-2097152", {"DISKSEQ": "7", "PART_SIZE": "1048576"}),
             ("storage-mount:sdzzb1:diskseq-7-1048576", {"DISKSEQ": "7"}),
-            ("storage-mount:sdzzb1:1a2b-3c4d", {}),
+            ("storage-mount:sdzzb1:1a2b-3c4d", {"UUID": ""}),
         ):
             self.refused(action, "not the drive you chose", **env)
 

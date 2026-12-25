@@ -942,6 +942,33 @@ class RomM(Case):
         self.assertAlmostEqual(timeouts[1], 0.4, places=2)
         self.assertFalse(tmp.exists())
 
+    def test_romm_download_rejects_eof_past_deadline(self):
+        from mudosd import saves as saves_mod
+
+        clock = [100.0]
+
+        class SlowEofResp:
+            headers = {}
+
+            def read1(self, n=-1):
+                clock[0] += 150.0
+                return b""
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+        tmp = self.dir / "live/slot1.srm.part"
+        tmp.parent.mkdir(parents=True, exist_ok=True)
+        with mock.patch.object(saves_mod, "_http", saves_mod._DEFAULT_HTTP), \
+             mock.patch("urllib.request.urlopen", return_value=SlowEofResp()), \
+             mock.patch("mudosd.saves.time.monotonic", side_effect=lambda: clock[0]):
+            with self.assertRaisesRegex(ProviderError, "took too long"):
+                self.saves._romm_download_to(7, tmp, threading.Event(), timeout=15.0, max_seconds=120.0)
+        self.assertFalse(tmp.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -999,16 +999,14 @@ storage_format:*|storage-format:*)
     ;;
 storage_mount:*|storage-mount:*)
     spec=${action#*:}
-    if [[ "$spec" == *:* ]]; then
-        part=${spec%%:*}
-        expect=${spec#*:}
-        [[ -n "$expect" && "$expect" =~ ^[A-Za-z0-9._-]+$ ]] ||
-            storage_error "invalid device identity: $expect"
-    else
-        part=$spec
-        expect=""
-    fi
+    part=${spec%%:*}
     [[ "$part" =~ ^(mmcblk[0-9]+p[0-9]+|sd[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+)$ ]] || { echo "invalid partition: $part" >&2; exit 2; }
+    if [[ "$spec" != *:* ]]; then
+        storage_error "missing device identity: $spec"
+    fi
+    expect=${spec#*:}
+    [[ -n "$expect" && "$expect" =~ ^[A-Za-z0-9._-]+$ ]] ||
+        storage_error "invalid device identity: $expect"
     partpath="/dev/$part"
     [[ -b "$partpath" ]] || { echo "partition not found: $partpath" >&2; exit 2; }
     exec 9>/run/lock/mudos-storage.lock

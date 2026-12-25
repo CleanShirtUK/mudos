@@ -148,7 +148,7 @@ class DatabaseBackupAndAsideTests(unittest.TestCase):
 
     def test_unreadable_or_corrupt_revocations_fail_closed_on_recovery(self):
         import hashlib
-        for bad_kind in ("corrupt_json", "bad_schema", "unreadable"):
+        for bad_kind in ("corrupt_json", "bad_schema", "invalid_utf8", "unreadable"):
             with self.subTest(bad_kind=bad_kind), tempfile.TemporaryDirectory() as td:
                 path = Path(td) / "library.db"
                 db = Database(path)
@@ -162,6 +162,8 @@ class DatabaseBackupAndAsideTests(unittest.TestCase):
                     rev_path.write_text("{not valid json", encoding="utf-8")
                 elif bad_kind == "bad_schema":
                     rev_path.write_text('["wrong", "type"]', encoding="utf-8")
+                elif bad_kind == "invalid_utf8":
+                    rev_path.write_bytes(b"\xff\xfe\x00bad")
                 else:
                     rev_path.write_text("{}", encoding="utf-8")
                 path.write_bytes(b"corrupt" * 100)

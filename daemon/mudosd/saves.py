@@ -1162,10 +1162,14 @@ class CloudSaves:
                         chunk = reader(_ROMM_DOWNLOAD_CHUNK)
                         if stop is not None and stop.is_set():
                             raise ProviderError("The last sync did not finish.")
+                        if time.monotonic() >= deadline:
+                            raise ProviderError("The RomM download took too long.")
                         if not chunk:
                             break
                         out.write(chunk)
                         received += len(chunk)
+                if time.monotonic() >= deadline:
+                    raise ProviderError("The RomM download took too long.")
                 if expected_length is not None and received != expected_length:
                     raise ProviderError("The download from RomM was incomplete.")
             except urllib.error.HTTPError as err:
