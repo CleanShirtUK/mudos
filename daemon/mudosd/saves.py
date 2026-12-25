@@ -758,7 +758,7 @@ class CloudSaves:
             same = "is up to date" in "".join(said)
             cloud = re.search(r"Cloud save date: (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)", "".join(said))
             there = bool(cloud) and (not holds or abs(_when(cloud[1] + "+00:00") - agreed.get("cloud", 0)) >= 60)
-            if same and not agreed:
+            if same and not agreed.get("holds"):
                 here = False
             if here and there:
                 raise SyncConflict("Saves changed both on this console and in Epic's cloud.")
@@ -778,7 +778,7 @@ class CloudSaves:
         self._set_state(game["id"], epicAgreed={
             "holds": await asyncio.to_thread(_fingerprint, [path]),
             # The date legendary gives the cloud's copy, both ways.
-            "cloud": max((f.stat().st_mtime for f in files), default=0)})
+            "cloud": max((f.stat().st_mtime for f in files), default=0)} if files else {})
         return len(files)
 
     # ---- GOG ---------------------------------------------------------------------------------------
@@ -895,11 +895,33 @@ class CloudSaves:
             return out
 
         prefix = self._home_prefix(game)
-        await asyncio.to_thread(self._put_agreed_back, name)
         look = [("backup", "--preview", *prefix, name)]
         if not force:
             look.append(("cloud", "upload", "--preview", name))
-        answers = [check(out) for out in await home.checks(*look)]
+        kept = await asyncio.to_thread(lambda: self._agreed_copy(name).is_dir())
+        answers = None
+        if kept and not force and await asyncio.to_thread(self._home_backup, name):
+            # A sync killed right before _drop_agreed leaves the backup, live
+            # saves, and server identical; restoring the old copy would invent
+            # a conflict between them.
+            raw = await home.checks(*look)
+            offline = next((out for out in raw if "cloudSyncFailed" in (out.get("errors") or {})), None)
+            if offline is not None:
+                check(offline)
+            try:
+                checked = [check(out) for out in raw]
+            except ProviderError:
+                checked = None
+            if checked is not None:
+                live = checked[0].get("games", {}).get(name, {})
+                if live.get("change") == "Same" and not checked[1].get("cloud"):
+                    await asyncio.to_thread(self._drop_agreed, name)
+                    kept = False
+                    answers = checked
+        if kept:
+            await asyncio.to_thread(self._put_agreed_back, name)
+        if answers is None:
+            answers = [check(out) for out in await home.checks(*look)]
         live = answers[0].get("games", {}).get(name, {})
         files = [Path(f) for f in live.get("files") or {}]
         self._in_game(game, files)
