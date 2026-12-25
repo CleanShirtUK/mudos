@@ -33,14 +33,102 @@ entries() {
     tail -c +5 "/sys/firmware/efi/efivars/LoaderEntries-$GUID" 2>/dev/null \
         | iconv -f utf-16le -t utf-8 | tr '\0' '\n'
 }
-# The normal start: limine.conf's default_entry, as a loader id ("A/B" -> "A.B").
-main_entry() {
+limine_conf() {
     local conf
-    for conf in /boot/limine.conf /boot/limine/limine.conf /boot/EFI/limine/limine.conf; do
-        [[ -f $conf ]] || continue
-        sed -nE 's|^default_entry:[[:space:]]*\+?(.*[^[:space:]])[[:space:]]*$|\1|p' "$conf" | head -1 | tr '/' '.'
-        return
+    for conf in ${MUDOS_LIMINE_CONF:-/boot/limine.conf /boot/limine/limine.conf /boot/EFI/limine/limine.conf}; do
+        [[ ! -f $conf ]] || { echo "$conf"; return; }
     done
+    return 1
+}
+# Its entries in order, one a line: whether the menu shows it ("+" is a folder
+# that is open), then its path ("Arch Linux/linux-cachyos").
+limine_paths() {
+    awk '/^[ \t]*\/+[^\/]/ {
+        line = $0; sub(/^[ \t]*/, "", line); sub(/[ \t\r]+$/, "", line)
+        match(line, /^\/+/); depth = RLENGTH; name = substr(line, depth + 1)
+        open[depth] = sub(/^\+/, "", name); path[depth] = (depth > 1 ? path[depth - 1] "/" : "") name
+        shown = 1
+        for (i = 1; i < depth; i++) shown = shown && open[i]
+        print shown, path[depth]
+    }' "$1"
+}
+# The loader id of such a path: "Arch-Linux.linux-cachyos".
+loader_id() { tr '/' '.' | LC_ALL=C tr -c 'A-Za-z0-9+_.\n-' '-'; }
+# The normal start, as a loader id: default_entry, which is a path or counts the
+# entries shown (a new install has "2"). During a trial it is kept in a comment.
+NORMAL='#mudos-normal-entry:'
+main_entry() {
+    local conf want
+    conf=$(limine_conf) || return 0
+    want=$(sed -nE "s/^($NORMAL|default_entry:)[[:space:]]*\+?(.*[^[:space:]])[[:space:]]*$/\1 \2/p" "$conf" | sort | head -1)
+    want=${want#*: }                    # "#" sorts before "d"
+    if [[ $want =~ ^[0-9]+$ ]]; then want=$(limine_paths "$conf" | sed -n 's/^1 //p' | sed -n "${want}p"); fi
+    printf '%s\n' "$want" | loader_id
+}
+# Limine starts this entry from now on (a loader id), or with "" the normal one
+# again. Written in limine.conf: with a default_entry there, Limine ignores
+# "bootctl set-default". A name it doesn't know would stop the console from
+# starting by itself, so only a path that is in the file is ever written.
+start_by_default() {
+    local conf path="" line normal
+    conf=$(limine_conf) || return 1
+    normal=$(sed -nE "s/^$NORMAL[[:space:]]*(.*)$/\1/p" "$conf" | head -1)
+    if [[ -n $1 ]]; then
+        while IFS= read -r line; do
+            [[ $(loader_id <<< "${line#* }") != "$1" ]] || { path=${line#* }; break; }
+        done < <(limine_paths "$conf")
+        [[ -n $path && $path != *[\\#]* ]] || return 1
+        [[ -n $normal ]] || normal=$(sed -nE 's/^default_entry:[[:space:]]*(.*)$/\1/p' "$conf" | head -1)
+        [[ -n $normal ]] || return 1
+    elif [[ -z $normal ]]; then
+        return 0
+    else
+        path=$normal
+    fi
+    MARK=$NORMAL VALUE=$path KEEP=${1:+$normal} awk '
+        index($0, ENVIRON["MARK"]) == 1 { next }
+        /^default_entry:/ {
+            if (!done++) { print "default_entry: " ENVIRON["VALUE"]; if (ENVIRON["KEEP"] != "") print ENVIRON["MARK"] " " ENVIRON["KEEP"] }
+            next
+        }
+        { print }' "$conf" > "$conf.new" || return 1
+    sync                                # without this file the console does not start
+    mv -f "$conf.new" "$conf" || return 1
+    sync
+}
+
+# Make snapshot $1 the main system. limine-snapper-restore (1.33) asks each
+# question of its own reader, which takes all of stdin that is there: answers
+# piped in at once are gone by the second question, and it then asks for ever.
+# So: one answer, once, when it is asked for. It also ends with 0 when nothing
+# was restored; only its own last question says that it was.
+restore_snapshot() {
+    local out="" char pid answer said restored=1
+    local -A done=()
+    coproc RESTORE { LC_ALL=C TERM=dumb exec timeout -k 10 1200 limine-snapper-restore 2>&1; }
+    pid=$RESTORE_PID
+    exec {from}<&"${RESTORE[0]}" {to}>&"${RESTORE[1]}"
+    while LC_ALL=C IFS= read -r -d '' -n 1 -t 600 char <&"$from"; do
+        printf '%s' "$char"
+        out+=$char
+        case $out in
+            *"[r/l/c]: ") said=method answer=r ;;
+            *"Description for backup subvolume"*": ") said=name answer="Before going back" ;;
+            *"[s/r/c]: ") said=action answer=c ;;                # something does not fit: not anyway
+            *"Cleanup "*"[y/N]: ") said=cleanup answer=n ;;
+            *"Close the terminal"*"[y/N]: ") said=close answer=y ;;
+            *"Restore complete. "*": ") said=end answer=n restored=0 ;;   # the restart is ours
+            *) continue ;;
+        esac
+        out=""
+        [[ -z ${done[$said]:-} ]] || continue                    # it only shows the question again
+        done[$said]=1
+        printf '%s\n' "$answer" >&"$to" || break
+    done
+    exec {to}>&- {from}<&-
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    return "$restored"
 }
 
 # The Snapper snapshot / was started from (/@/.snapshots/<N>/snapshot), or "".
@@ -286,21 +374,28 @@ console)
 arm-trial)
     main=$(main_entry)
     fallback=""
-    for candidate in CachyOS.linux-cachyos CachyOS.linux-cachyos-lts; do
-        [[ $candidate != "$main" ]] && entries | grep -qxF "$candidate" && { fallback=$candidate; break; }
+    entries | grep -qxF -- "$main" || main=""
+    os=${main%%.*}                      # what the system calls itself: CachyOS, Arch-Linux
+    for candidate in "$os.linux-cachyos" "$os.linux-cachyos-lts"; do
+        [[ $candidate != "$main" ]] && entries | grep -qxF -- "$candidate" && { fallback=$candidate; break; }
     done
     [[ -n $main && -n $fallback ]] || { echo "no fallback kernel to arm a trial with" >&2; exit 0; }
+    # An enrolled limine.conf may not be changed.
+    ! grep -qs '^ENABLE_ENROLL_LIMINE_CONFIG=yes' /etc/default/limine || exit 0
     mkdir -p "$(dirname "$TRIAL")"
     echo "$main" > "$TRIAL"
-    bootctl set-default "$fallback"     # if the new kernel's start fails...
-    bootctl set-oneshot "$main"         # ...but try it first
+    bootctl set-oneshot "$main"         # try the new kernel first...
+    if ! start_by_default "$fallback"; then     # ...and if its start fails, this one
+        rm -f "$TRIAL"
+        echo "no trial: limine.conf has no such entry" >&2
+    fi
     ;;
 trial-ok)
     [[ -e $TRIAL ]] || exit 0
     # Only a start of the new kernel itself proves it.
     selected=$(tail -c +5 "/sys/firmware/efi/efivars/LoaderEntrySelected-$GUID" 2>/dev/null | iconv -f utf-16le -t utf-8 | tr -d '\0')
     [[ $selected == "$(cat "$TRIAL")" ]] || exit 0
-    bootctl set-default ""              # limine.conf's default_entry again
+    start_by_default ""
     rm -f "$TRIAL"
     ;;
 # ---- ASRock BC-250 allow-listed hardware tuning actions ----------------------
@@ -643,17 +738,13 @@ restore-snapshot:*)
     [[ $booted == "$id" ]] || { echo "running from snapshot $booted, not $id" >&2; exit 2; }
     command -v limine-snapper-restore >/dev/null \
         || { echo "limine-snapper-restore is not installed" >&2; exit 2; }
-    # As root it runs `limine-snapper-sync --restore` (RESTORE_METHOD from
-    # /etc/limine-snapper-sync.conf, "replace" on Mudos), which asks first:
-    # "Restore snapshot N? [r] restore | [l] list | [c] cancel", then y/N
-    # questions (clean up, close the terminal), then its own "Reboot now?
-    # [Y/n]". Answer restore, and no to everything after, so the restart is
-    # ours and only follows a restore that succeeded. Anything it asks that
-    # these answers do not fit ends it (EOF) or the timeout does: no restart.
-    if ! printf 'r\nn\nn\nn\nn\n' | timeout 1200 limine-snapper-restore; then
+    if ! restore_snapshot; then
         echo "the restore of snapshot $id did not finish" >&2
         exit 1
     fi
+    # A kernel trial of the system that was replaced: its fallback would stay
+    # the normal start for good (the file that says so is not in this one).
+    start_by_default "" || true
     systemctl reboot
     ;;
 update-channel:main|update-channel:dev)
