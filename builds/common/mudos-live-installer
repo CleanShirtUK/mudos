@@ -138,6 +138,8 @@ def run(cmd: list[str], *, check: bool = True, input_text: str | None = None,
 
 def download_stopped(said: str) -> bool:
     said = said.lower()
+    if "curl: (" in said and "curl: (23)" not in said:      # 23: could not write it
+        return True
     return any(s in said for s in ("failed retrieving", "could not resolve", "failed to connect", "timed out",
                                    "too slow", "failed to retrieve", "download library error", "connection was",
                                    "connection re", "connection died", "cannot resume"))

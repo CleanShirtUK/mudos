@@ -1033,6 +1033,12 @@ class InstallerCli(unittest.TestCase):
         for damaged in (b"{", b"[]", b'{"wifi": "Home"}'):
             self.assertEqual(words(damaged, None), [])
 
+    def test_a_cut_download_from_github_counts_as_stopped(self):
+        for said, again in (("curl: (18) end of response with 999000 bytes missing", True),
+                            ("curl: (28) Operation too slow.", True), ("curl: (35) TLS connect error", True),
+                            ("curl: (23) Failure writing output to destination", False), ("gcc: error", False)):
+            self.assertEqual(self.mod.download_stopped(said), again, said)
+
     def test_no_internet_is_found_before_the_drive_is_touched(self):
         mod = self.mod
         with patch.object(mod.recovery, "recovery_source", return_value=None), \

@@ -146,9 +146,29 @@ class ImageKeepsTheModesTest(unittest.TestCase):
 class InstallUsesThemOnlyForTheirSourceTest(unittest.TestCase):
     def test_install_compares_the_source_and_the_packages(self):
         text = (ROOT / "install.sh").read_text()
-        self.assertIn('cmp -s "$SRC/prebuilt/source" "$SRC/.mudos-release"', text)
+        self.assertIn('cmp -s "$SRC/prebuilt/source" "$release"', text)
         self.assertIn('prebuilt.sh" check "$SRC/prebuilt/deps"', text)
         self.assertIn('if [[ $BUILD == 1 && $PREBUILT == 0 ]]; then', text)
+
+    def test_a_second_try_of_the_install_still_uses_them(self):
+        """Late in the install, .mudos-release says {} until the end."""
+        text = (ROOT / "install.sh").read_text()
+        block = text[text.index("PREBUILT=0\n"):text.index("    PREBUILT=1\n")] + "    PREBUILT=1\nfi\necho $PREBUILT\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            (src / "prebuilt").mkdir()
+            (src / "builds/common").mkdir(parents=True)
+            (src / "builds/common/prebuilt.sh").write_text("exit 0\n")
+            (src / "prebuilt/source").write_text('{"commit": "a"}')
+
+            def used(**files):
+                for name, said in files.items():
+                    (src / (".mudos-release" + name.removeprefix("now").replace("_", "."))).write_text(said)
+                return subprocess.run(["bash", "-euc", f'SRC={src}; RECORD=$SRC/.mudos-release; BUILD=1\n{block}'],
+                                      capture_output=True, text=True).stdout.strip()
+            self.assertEqual(used(now='{"commit": "a"}'), "1")
+            self.assertEqual(used(now="{}", _new='{"commit": "a"}'), "1")
+            self.assertEqual(used(now='{"commit": "a"}', _new='{"commit": "b"}'), "0")
 
     def retroarch(self, stamp: str) -> tuple[int, str]:
         """build.sh with that stamp and FFmpeg 63.5.100; 0 is "nothing to compile"."""
@@ -171,6 +191,14 @@ class InstallUsesThemOnlyForTheirSourceTest(unittest.TestCase):
         self.assertEqual(self.retroarch(stamp), (0, stamp))
         for other in (old + "62.4.100", old.replace("21b1", "0000") + "63.4.100", ""):
             self.assertNotEqual(self.retroarch(other)[0], 0, other)
+
+    def test_no_download_can_stand_still_for_ever(self):
+        for name in ("install.sh", "builds/common/retroarch/build.sh"):
+            for line in (ROOT / name).read_text().splitlines():
+                if "curl " in line and "--retry" in line:
+                    self.assertIn("--retry-all-errors", line)
+                    self.assertIn("--speed-time", line)
+        self.assertNotIn("curl -fsSL --retry 3 -o", (ROOT / "install.sh").read_text())
 
     def test_retroarch_links_no_jack(self):
         self.assertIn("--disable-jack", (ROOT / "builds/common/retroarch/build.sh").read_text())

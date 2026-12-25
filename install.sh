@@ -203,8 +203,10 @@ fi
 # used when this is the source they were built from and they run with the
 # console's libraries; compiled here otherwise.
 PREBUILT=0
-if [[ $BUILD == 1 && -d $SRC/prebuilt && -f $SRC/.mudos-release ]] &&
-   cmp -s "$SRC/prebuilt/source" "$SRC/.mudos-release" &&
+release=$RECORD
+[[ ! -f $RECORD.new ]] || release=$RECORD.new       # a second try of this install
+if [[ $BUILD == 1 && -d $SRC/prebuilt && -f $release ]] &&
+   cmp -s "$SRC/prebuilt/source" "$release" &&
    bash "$SRC/builds/common/prebuilt.sh" check "$SRC/prebuilt/deps"; then
     PREBUILT=1
     log "using the shell and RetroArch compiled for this image"
@@ -286,12 +288,15 @@ fi
 # Pinned upstream releases, verified against the SHA-256 GitHub publishes for
 # each asset. Re-downloaded only when the pin changes.
 TOOLS_DIR=$PREFIX/lib/mudos/bin
+# A download cut in the middle is tried again, and one that stands still for
+# half a minute ends (it waited for ever), so that it can be.
+fetch() { curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1000 --speed-time 30 -o "$@"; }
 fetch_tool() {  # name url sha256
     local name=$1 url=$2 sum=$3 dest=$TOOLS_DIR/$1
     if [[ -x $dest ]] && echo "$sum  $dest" | sha256sum -c --status; then return; fi
     log "fetching $name"
     local tmp; tmp=$(mktemp)
-    curl -fsSL --retry 3 -o "$tmp" "$url"
+    fetch "$tmp" "$url"
     if ! echo "$sum  $tmp" | sha256sum -c --status; then
         rm -f "$tmp"; echo "error: $name checksum mismatch; not installed" >&2; return 1
     fi
@@ -352,7 +357,7 @@ LUDUSAVI=$TOOLS_DIR/ludusavi
 if ! { [[ -x $LUDUSAVI ]] && "$LUDUSAVI" --version 2>/dev/null | grep -q "0.31.0"; }; then
     log "fetching ludusavi"
     tmp=$(mktemp -d)
-    curl -fsSL --retry 3 -o "$tmp/l.tgz" https://github.com/mtkennerly/ludusavi/releases/download/v0.31.0/ludusavi-v0.31.0-linux.tar.gz
+    fetch "$tmp/l.tgz" https://github.com/mtkennerly/ludusavi/releases/download/v0.31.0/ludusavi-v0.31.0-linux.tar.gz
     if echo "7322ff45d41eae7ae064a80d8c9ecccc5b8fb6fc090a603a66369cd4b054068d  $tmp/l.tgz" | sha256sum -c --status; then
         tar -xzf "$tmp/l.tgz" -C "$tmp" ludusavi && install -Dm755 "$tmp/ludusavi" "$LUDUSAVI.new"
         sync "$LUDUSAVI.new"; mv -f "$LUDUSAVI.new" "$LUDUSAVI"
@@ -373,7 +378,7 @@ if [[ ! -f $GALAXY || ! -f $GALAXY_STAMP || $(<"$GALAXY_STAMP") != "$GALAXY_PIN"
         log "fetching comet's Galaxy service ($GALAXY_VERSION)"
         tmp=$(mktemp -d)
         trap 'rm -rf -- "$tmp"' EXIT
-        curl -fsSL --retry 3 -o "$tmp/d.zip" "https://github.com/imLinguin/comet/releases/download/$GALAXY_VERSION/dummy-service.zip"
+        fetch "$tmp/d.zip" "https://github.com/imLinguin/comet/releases/download/$GALAXY_VERSION/dummy-service.zip"
         if ! echo "$GALAXY_SHA256  $tmp/d.zip" | sha256sum -c --status; then
             echo "error: comet's Galaxy service checksum mismatch; not installed" >&2
             exit 1
@@ -398,7 +403,7 @@ if [[ ! -x $XODUS_CLI || ! -x $XODUS_SVC || ! -f $XODUS_STAMP || $(<"$XODUS_STAM
         tmp=$(mktemp -d)
         trap 'rm -rf -- "$tmp"' EXIT
         archive="xodus-nexus-backend-$XODUS_VERSION-linux-x86_64"
-        curl -fsSL --retry 3 -o "$tmp/x.txz" "https://github.com/domsvoboda/nexus-backend/releases/download/backend-v$XODUS_VERSION/$archive.tar.xz"
+        fetch "$tmp/x.txz" "https://github.com/domsvoboda/nexus-backend/releases/download/backend-v$XODUS_VERSION/$archive.tar.xz"
         if ! echo "$XODUS_SHA512  $tmp/x.txz" | sha512sum -c --status; then
             echo "error: xodus nexus-backend checksum mismatch; not installed" >&2
             exit 1

@@ -35,7 +35,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$cache"
 if ! printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check --status; then
-    curl --user-agent mudos -fsSL --retry 3 -o "$work/source.tar.gz" \
+    curl --user-agent mudos -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1000 --speed-time 30 -o "$work/source.tar.gz" \
         "https://codeload.github.com/libretro/RetroArch/tar.gz/refs/tags/v$version"
     printf '%s  %s\n' "$checksum" "$work/source.tar.gz" | sha256sum --check
     install -m644 "$work/source.tar.gz" "$archive"
