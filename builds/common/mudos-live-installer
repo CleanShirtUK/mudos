@@ -112,6 +112,36 @@ def run(cmd: list[str], *, check: bool = True, input_text: str | None = None) ->
     return subprocess.CompletedProcess(cmd, rc)
 
 
+def download_stopped(said: str) -> bool:
+    said = said.lower()
+    return any(s in said for s in ("failed retrieving", "could not resolve", "failed to connect", "timed out",
+                                   "too slow", "failed to retrieve", "download library error", "connection was",
+                                   "connection re", "connection died", "cannot resume"))
+
+
+RETRY_AFTER = (5, 15, 30, 60)       # seconds before each new try
+
+
+def run_downloading(cmd: list[str], cache: Path, waits: tuple[int, ...] = RETRY_AFTER) -> None:
+    """Run a command that downloads packages, again when a download stopped: one
+    that stood still for ten seconds threw the whole install away, the drive
+    already erased. What arrived stays in the cache and pacman goes on from there."""
+    for wait in (*waits, None):
+        try:
+            run(cmd)
+            return
+        except subprocess.CalledProcessError as err:
+            said = str(err.output or "")
+            if wait is None or not (download_stopped(said) or "corrupted" in said.lower()):
+                raise
+            if "resume" in said.lower():        # this server can't go on with half a file
+                for part in cache.glob("*.part"):
+                    part.unlink(missing_ok=True)
+        print(f"==> A download stopped. Trying again in {wait} seconds…", flush=True)
+        _log_line(f"a download stopped; trying again in {wait} s")
+        time.sleep(wait)
+
+
 def pacstrap_failure(said: str) -> str:
     """Why the system's packages did not go on, from pacman's last lines."""
     said = said.lower()
@@ -119,8 +149,7 @@ def pacstrap_failure(said: str) -> str:
         return "The drive filled up while Mudos was being installed. Give it more space, then try again."
     if "corrupted" in said or "invalid or" in said or "signature" in said:
         return "A download arrived damaged. Try again; if it happens again, make a new Mudos USB stick."
-    if any(s in said for s in ("failed retrieving", "could not resolve", "failed to connect", "timed out",
-                               "too slow", "failed to retrieve", "download library error", "connection")):
+    if download_stopped(said):
         return "The download stopped before it was finished. Check the internet connection, then try again."
     return "The system could not be installed. Try again; the reason is in /tmp/mudos-install.log."
 
@@ -663,7 +692,8 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
     emit("Installing CachyOS base & drivers…", 0.22, f"{len(pkgs)} packages via pacstrap")
     # Note: omit -K so pacstrap copies our initialized & populated (archlinux + cachyos)
     # live keyring into /mnt instead of creating an empty unpopulated keyring!
-    run(["pacstrap", "-C", "/etc/pacman.conf", str(MOUNT_ROOT), *pkgs])
+    cache = MOUNT_ROOT / "var/cache/pacman/pkg"
+    run_downloading(["pacstrap", "-C", "/etc/pacman.conf", str(MOUNT_ROOT), *pkgs], cache)
 
     # Preserve CachyOS repos & active mirrors inside the installed target so install.sh can install
     # CachyOS packages (umu-launcher, lsfg-vk, etc.) cleanly inside arch-chroot.
@@ -741,8 +771,8 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
         # Nothing else runs during an install: RetroArch's build may use every
         # core (on a console update it keeps to two, beside a game).
         jobs = str(os.cpu_count() or 2)
-        run(["arch-chroot", str(MOUNT_ROOT), "env", f"MUDOS_RETROARCH_JOBS={jobs}",
-             "bash", "/opt/mudos/install.sh", "--profile", profile])
+        run_downloading(["arch-chroot", str(MOUNT_ROOT), "env", f"MUDOS_RETROARCH_JOBS={jobs}",
+                         "bash", "/opt/mudos/install.sh", "--profile", profile], cache, RETRY_AFTER[:2])
 
     # Get the clean installation onto the recovery volume before importing
     # any of the player's Wi-Fi, account, seed or developer SSH credentials.
@@ -1035,7 +1065,7 @@ def install_to(target: str, chosen: dict, args: argparse.Namespace, sh: dualboot
         return 1
     except subprocess.CalledProcessError as err:
         msg = f"Command failed (exit {err.returncode}): {' '.join(err.cmd[:4])} — see /tmp/mudos-install.log"
-        if err.cmd[0] == "pacstrap":
+        if err.cmd[0] in ("pacstrap", "arch-chroot"):
             _log_line(msg)
             msg = pacstrap_failure(str(err.output or ""))
         print(msg, file=sys.stderr, flush=True)

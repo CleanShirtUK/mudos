@@ -957,6 +957,33 @@ class InstallerCli(unittest.TestCase):
                 raise self.mod.subprocess.CalledProcessError(1, ["pacstrap", "/mnt"], output=said)
             self.assertIn(told, self.run_failing(stop)[2])
 
+    def test_a_stopped_download_is_tried_again_and_keeps_what_arrived(self):
+        mod = self.mod
+        slow = "error: failed retrieving file 'mesa.pkg' : Operation too slow. Less than 1 bytes/sec"
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            (cache / "linux.pkg").write_text("whole")
+            half = cache / "mesa.pkg.part"
+            half.write_text("half")
+            said, kept = [slow, "error: mesa.pkg : HTTP server does not seem to support byte ranges. Cannot resume."], []
+
+            def run(cmd):
+                kept.append(half.exists())
+                if said:
+                    raise mod.subprocess.CalledProcessError(1, cmd, output=said.pop(0))
+            with patch.object(mod, "run", run), patch.object(mod.time, "sleep") as slept, \
+                    patch.object(mod, "_log_line"), contextlib.redirect_stdout(io.StringIO()):
+                mod.run_downloading(["pacstrap"], cache)
+                self.assertEqual(kept, [True, True, False])
+                self.assertEqual([c.args[0] for c in slept.call_args_list], [5, 15])
+                self.assertTrue((cache / "linux.pkg").exists())
+                # Not for ever, and not for anything else.
+                for text, tries in ((slow, 5), ("error: disk full", 1)):
+                    said[:], kept[:] = [text] * 9, []
+                    with self.assertRaises(mod.subprocess.CalledProcessError):
+                        mod.run_downloading(["pacstrap"], cache)
+                    self.assertEqual(len(kept), tries)
+
     def test_no_internet_is_found_before_the_drive_is_touched(self):
         mod = self.mod
         with patch.object(mod.recovery, "recovery_source", return_value=None), \
