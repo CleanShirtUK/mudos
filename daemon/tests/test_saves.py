@@ -312,6 +312,38 @@ class RetroSavePathTest(unittest.TestCase):
             self.assertTrue(canon.exists())
             self.assertTrue(alias.exists())
 
+    def test_core_migration_skips_unlink_when_samefile_errors(self):
+        import os
+        from unittest.mock import patch
+        from mudosd.saves import _normalize_case_variants
+
+        with tempfile.TemporaryDirectory() as tmp:
+            saves, game, where = self._setup(tmp)
+            (where / "mGBA").mkdir(parents=True)
+            old = where / "APOTRIS.srm"
+            new = where / "mGBA/Apotris.srm"
+            old.write_bytes(b"same")
+            new.write_bytes(b"same")
+            os.utime(old, (1000, 1000))
+            os.utime(new, (2000, 2000))
+            with patch("mudosd.saves.os.path.samefile", side_effect=OSError(5, "I/O error")):
+                _stem, found = saves._retro_files(game)
+            self.assertTrue(old.exists())
+            self.assertTrue((where / "Apotris.srm").exists())
+            self.assertEqual(found["autosave"].read_bytes(), b"same")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            where = Path(tmp)
+            canon = where / "Apotris.srm"
+            alias = where / "APOTRIS.srm"
+            canon.write_bytes(b"same")
+            alias.write_bytes(b"same")
+            with patch("mudosd.saves.os.path.samefile", side_effect=OSError(5, "I/O error")):
+                chosen = _normalize_case_variants([canon, alias], canon)
+            self.assertEqual(chosen, canon)
+            self.assertTrue(canon.exists())
+            self.assertTrue(alias.exists())
+
     def test_retroarch_config_turns_core_sorting_off(self):
         import inspect
         from mudosd.providers import emulation
