@@ -4,8 +4,9 @@ Install Mudos on a Steam Deck from a USB stick made by Mudos Desktop, erasing
 the internal drive, then test the handheld experience end to end. See
 [README.md](README.md) for prerequisites, logs, the bug template and sign-off.
 
-**Build under test:** `v2026.12.22-dev.8` (`8918058` or newer). Use a fresh
-`mudos-handheld-*.iso` from `8918058` or newer.
+**Build under test:** `v2026.12.25-dev.12` (`9cc8425e` or newer). Build Desktop
+and a fresh `mudos-handheld-*.iso` from the same commit; record the actual tag,
+commit and image.
 
 **Hardware:** Steam Deck LCD or OLED (note which), charger, USB-C hub or
 adapter with the USB stick (and Ethernet if available), one external
@@ -369,19 +370,24 @@ DirectX prefetch repeatedly fails with working network.
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### SD-24 — The stores without a network, and the clock
-**Preconditions:** A build at `dc8ab4ab` or newer; SD-20 done, with EA, GOG, Epic and
+**Preconditions:** Retest SD-24.3 on `9cc8425e` (earlier notes below are from
+`3fc3be32`). SD-20 done, with EA, GOG, Epic and
 both of Steam's sign-ins done and one EA game installed. Know how to turn the network off: **System › Console › Network & Wi-Fi**, or
 the router's plug (the second also covers "connected, but no internet").
 1. Over SSH, run `timedatectl`. Expect *System clock synchronized: yes* and
    *NTP service: active*, without having turned anything on.
-2. Turn Wi-Fi off and restart the console. Time it from the logo to Home and
-   compare with a normal start. Wait two minutes on Home: Valve's Steam client
-   used to be called signed out after 90 seconds.
+2. Disconnect while signed in and check Steam in **System › Accounts and saves
+   › Accounts** (the cached name stays visible). Turn Wi-Fi off and restart the
+   console. Time it from the logo to Home and compare with a normal start. Wait
+   two minutes on Home: **For games that check with Steam** stays **Ready** even
+   if the account is unverified (Valve's Steam client used to be called signed
+   out after 90 seconds).
 3. Look at **System › Accounts and saves › Accounts** and at the EA games in the Library. Press
    **Play** on the EA game.
 4. Turn Wi-Fi on. Wait two minutes without touching anything, then press
    **Play** again: the launch screen shows a status line and, under it, that EA
-   games are slow to start. Quit from the Guide. Then start a Steam game.
+   games are slow to start. Quit from the Guide. Then launch a protected Steam
+   game without signing in again.
 5. Unplug the router's internet side (or turn Wi-Fi off) while on Home. Press
    **Play** on the EA game, then plug it back in.
 6. Press **Play** and turn Wi-Fi off 2 to 3 seconds later. Turn it back on.
@@ -394,7 +400,9 @@ the router's plug (the second also covers "connected, but no internet").
    **System › Accounts and saves › Accounts**, then turn Wi-Fi on and install it again.
 
 **Pass:** The start without a network reaches Home about 10 seconds after the logo
-appears in the shell, not 30. No notice about Steam. EA's login
+appears in the shell, not 30. Offline, the cached Steam account name stays
+visible, and after a cold offline boot and two-minute wait **For games that
+check with Steam** stays **Ready** even if the account is unverified. EA's login
 page never opens by itself. EA stays signed in, its games stay in the Library,
 and Play says *Can't reach EA…*, at once with Wi-Fi off and within about
 10 seconds with the router offline. Nothing says *expired* or *signed out*. Once the
@@ -417,7 +425,8 @@ offline Battle.net install blamed the Xbox link (reworded in `34691f10`, to be
 seen on the Deck), and it left the Battle.net runtime signed out (B38, fixed in `8f786cff`;
 to be seen with a new image). Still open:
 router offline (step 5), Wi-Fi dropped mid-launch (step 6), the online EA
-install (step 7), step 8, step 9, and EA's token renewal.
+install (step 7), step 8, step 9, EA's token renewal, and the SD-24.3 offline
+Steam retest on `9cc8425e`.
 
 ### SD-21 — Emulators and native ports
 **Preconditions:** Owned ROMs, a supported port and network access available.
@@ -446,15 +455,27 @@ mapping; save files persist.
 
 ### SD-23 — Guide, Controls, themes (smoke)
 **Preconditions:** Home reached and a game installed.
-1. Switch **System › Appearance and display › Appearance** between **Liquid** and **Blades**.
-2. Guide: Quick settings, Performance overlay, Frame generation, Controls,
+1. Switch **System › Appearance and display › Appearance** between **Liquid**
+   and **Blades**. In **Blades**, open a game from Library and check that the
+   Library blade and colour persist. During a download or setup, check the
+   header for a percentage or `…` and a count of extra jobs (a move or
+   uninstall alone shows no indicator). Check that toasts sit at bottom centre
+   and **Language and region** fits at 1280×800.
+2. In **Liquid** and **Blades**, open **Achievements** and **More… › Change
+   artwork** for a game. Check that the headings read **Achievements** and
+   **Artwork**, with the game title underneath (on a title-only layout, expect
+   **Achievements, [game]** and **Artwork, [game]**).
+3. Guide: Quick settings, Performance overlay, Frame generation, Controls,
    Quit game.
-3. If you own Lossless Scaling, choose **Install Lossless Scaling** under
+4. If you own Lossless Scaling, choose **Install Lossless Scaling** under
    **System › Appearance and display › Frame generation**. Check that Steam installs the `lsfg-vk` branch. Restart with automatic game updates
    enabled. Check **System › Files and downloads › Downloads** and service logs. When a beta update is available,
    verify it updates through Valve's client.
 
-**Pass:** Theme applies; overlays readable at 1280×800. Steam beta branch
+**Pass:** Theme applies; Blades keeps the parent blade/colour, shows the header
+job indicator only for queued or running jobs, and places toasts at bottom
+centre; **Achievements** and **Artwork** headings match the layout; **Language
+and region** and overlays are readable at 1280×800. Steam beta branch
 updates are handled by Valve's client; Aurelia skips them during automatic
 updates.
 **Fail:** Clipped or unreadable overlays; repeated Aurelia CDN 401 errors
