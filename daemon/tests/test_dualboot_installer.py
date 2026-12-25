@@ -730,7 +730,9 @@ class UnfinishedInstall(unittest.TestCase):
                 sh = self.installed()
                 since(sh)
                 self.refused(sh)
-                self.assertIn("may hold a Mudos" if since is no_file_system_we_know else "own partition tool",
+                expect_mudos = since is no_file_system_we_know or since.__name__.startswith(
+                    ("photos/", "@/", "@home/"))
+                self.assertIn("may hold a Mudos" if expect_mudos else "own partition tool",
                               self.look(sh)["reason"])
 
     def test_another_system_that_boots_from_the_leftover_efi_partition(self):
@@ -1294,3 +1296,139 @@ class RetargetBootEntriesTest(unittest.TestCase):
     def test_no_limine_conf_is_fine(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(self.mod.retarget_boot_entries(Path(tmp), "x"), 0)
+
+
+class RootAndSkelSafetyTest(unittest.TestCase):
+    """Regression tests for dev11 review #1 and #3."""
+
+    def _installed_with_marker(self):
+        sh = cachyos(free_gib=100)
+        plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+        dualboot.apply(plan, sh)
+        for p in sh.parts[2:]:
+            if p.partlabel in dualboot.FS_TYPES:
+                p.fstype, p.uuid = dualboot.FS_TYPES[p.partlabel], plan.filesystems[p.partlabel]
+        sh.holds = {k: list(v) for k, v in UnfinishedInstall.WRITTEN.items()}
+        sh.text = {"@/etc/machine-id": "ab" * 16 + "\n", "@/usr/share/limine/BOOTX64.EFI": "limine",
+                   "EFI/BOOT/BOOTX64.EFI": "limine"}
+        sh.holds["MUDOS-ROOT"] += ["@/etc/machine-id", "@/usr/share/limine/BOOTX64.EFI"]
+        return sh
+
+    def _look(self, sh):
+        return dualboot.suggest(dualboot.inspect(DISK, sh), sh)
+
+    def _refused(self, sh):
+        self.assertIsNone(self._look(sh)["unfinished"])
+        parts = [(p.number, p.start, p.size, p.partuuid, p.partlabel) for p in sh.parts]
+        with self.assertRaises(dualboot.PlanError):
+            dualboot.remove_unfinished(DISK, sh)
+        with self.assertRaises(dualboot.PlanError):
+            dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh, resume=True)
+        self.assertEqual([(p.number, p.start, p.size, p.partuuid, p.partlabel) for p in sh.parts], parts)
+
+    def test_root_unexpected_dotfiles_and_ssh_keys_block_removal(self):
+        for entry in ("@/root/.ssh/id_ed25519", "@/root/.ssh/config", "@/root/.bashrc", "@/root/.gnupg/"):
+            with self.subTest(entry=entry):
+                sh = self._installed_with_marker()
+                sh.holds["MUDOS-ROOT"].append(entry)
+                self._refused(sh)
+                out = self._look(sh)
+                self.assertIn("may hold a Mudos with games and saves", out["reason"])
+                self.assertNotIn("own partition tool", out["reason"])
+
+    def test_root_and_home_symlinks_and_modified_skel_files_block_removal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            top = Path(tmp)
+            skel = top / "@/etc/skel"
+            home = top / "@home/mudos"
+            root_ssh = top / "@/root/.ssh"
+            skel.mkdir(parents=True)
+            home.mkdir(parents=True)
+            root_ssh.mkdir(parents=True)
+            (skel / ".bashrc").write_text("export FOO=1\n")
+            (home / ".bashrc").write_text("export FOO=1\n")
+            (root_ssh / "authorized_keys").write_text("ssh-ed25519 AAAA\n")
+            self.assertEqual(dualboot._other_on_root(top), "")
+
+            # Modified player .bashrc matching skel name only.
+            (home / ".bashrc").write_text("export FOO=2\n")
+            self.assertEqual(dualboot._other_on_root(top), "home/.bashrc")
+
+            # Symlink replacing .bashrc (even pointing to skel file).
+            (home / ".bashrc").unlink()
+            (home / ".bashrc").symlink_to(skel / ".bashrc")
+            self.assertEqual(dualboot._other_on_root(top), "home/.bashrc")
+
+            # Restore matching .bashrc; verify unexpected home authorized_keys sibling.
+            (home / ".bashrc").unlink()
+            (home / ".bashrc").write_text("export FOO=1\n")
+            (home / ".ssh").mkdir(parents=True)
+            (home / ".ssh/authorized_keys2").write_text("ssh-ed25519 BBBB\n")
+            self.assertEqual(dualboot._other_on_root(top), "home/.ssh/authorized_keys2")
+            (home / ".ssh/authorized_keys2").unlink()
+
+            # Symlink replacing @/root/.ssh/authorized_keys.
+            (root_ssh / "authorized_keys").unlink()
+            (root_ssh / "authorized_keys").symlink_to(skel / ".bashrc")
+            self.assertEqual(dualboot._other_on_root(top), "root/.ssh/authorized_keys")
+
+            # Symlink replacing @/root/.ssh directory itself.
+            (root_ssh / "authorized_keys").unlink()
+            root_ssh.rmdir()
+            root_ssh.symlink_to(skel)
+            self.assertEqual(dualboot._other_on_root(top), "root/.ssh")
+
+    def test_unreadable_root_or_skel_file_is_treated_as_used(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            top = Path(tmp)
+            skel = top / "@/etc/skel"
+            home = top / "@home/mudos"
+            root_ssh = top / "@/root/.ssh"
+            skel.mkdir(parents=True)
+            home.mkdir(parents=True)
+            root_ssh.mkdir(parents=True)
+            (skel / ".bashrc").write_text("export FOO=1\n")
+            (home / ".bashrc").write_text("export FOO=1\n")
+            (root_ssh / "authorized_keys").write_text("ssh-ed25519 AAAA\n")
+
+            real_open = os.open
+
+            def fail_open(path, flags, *args):
+                if Path(path).name == ".bashrc" and Path(path).parent == home:
+                    raise OSError(5, "Input/output error")
+                return real_open(path, flags, *args)
+
+            with patch.object(dualboot.os, "open", side_effect=fail_open):
+                with self.assertRaises(OSError):
+                    dualboot._other_on_root(top)
+
+            def fail_auth(path, flags, *args):
+                if Path(path).name == "authorized_keys" and Path(path).parent == root_ssh:
+                    raise OSError(5, "Input/output error")
+                return real_open(path, flags, *args)
+
+            with patch.object(dualboot.os, "open", side_effect=fail_auth):
+                with self.assertRaises(OSError):
+                    dualboot._other_on_root(top)
+
+    def test_marked_player_files_with_empty_logs_warn_and_preserve_reason(self):
+        sh = self._installed_with_marker()
+        sh.holds["MUDOS-ROOT"] = [f for f in sh.holds["MUDOS-ROOT"] if not f.startswith("@log/")]
+        sh.holds["MUDOS-ROOT"] += ["@log/", "@home/mudos/Games/save.dat"]
+        out = self._look(sh)
+        self.assertIsNone(out["unfinished"])
+        self.assertIn("may hold a Mudos with games and saves", out["reason"])
+        self.assertIn("home/Games/save.dat", out["reason"])
+        self.assertNotIn("own partition tool", out["reason"])
+        self._refused(sh)
+
+    def test_modified_bashrc_under_marker_is_refused_with_games_warning(self):
+        sh = self._installed_with_marker()
+        sh.text["@/etc/skel/.bashrc"] = "# default\n"
+        sh.text["@home/mudos/.bashrc"] = "# player edit\n"
+        out = self._look(sh)
+        self.assertIsNone(out["unfinished"])
+        self.assertIn("may hold a Mudos with games and saves", out["reason"])
+        self.assertIn("home/.bashrc", out["reason"])
+        self.assertNotIn("own partition tool", out["reason"])
+        self._refused(sh)
