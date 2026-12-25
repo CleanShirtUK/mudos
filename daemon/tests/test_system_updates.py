@@ -233,11 +233,39 @@ class Swap(unittest.TestCase):
         self.assertEqual((self.src / "install.sh").read_text(), "old")
 
     def test_failed_install_restores(self):
-        with self.assertRaises(RuntimeError):
+        (self.src / ".mudos-release").write_text(json.dumps({"tag": "v1", "commit": A}))
+        with self.assertRaisesRegex(RuntimeError, "previous version was restored"):
             self.update(install_ok=False)
         self.assertEqual((self.src / "install.sh").read_text(), "old")
+        self.assertEqual(json.loads((self.src / ".mudos-release").read_text())["commit"], A)
+        self.assertFalse((self.src / ".mudos-installing").exists())
+        self.assertFalse(self.src.with_name(self.src.name + ".prev").exists())
+        self.assertFalse(self.src.with_name(self.src.name + ".failed").exists())
         self.assertTrue((self.src / "third_party/discord-social-sdk").is_dir())
         self.assertTrue((self.src / "shell/build/mudos-shell").is_file())
+
+    def test_failed_install_after_files_committed_is_honest_and_restores_source(self):
+        import io
+        (self.src / ".mudos-release").write_text(json.dumps({"tag": "v1", "commit": A}))
+
+        def run(status, argv, **kw):
+            (self.src / tool.FILES_COMMITTED).touch()
+            raise tool.CommandFailed("bash failed (exit 1)")
+
+        with mock.patch.object(tool, "SRC", self.src), \
+             mock.patch.object(tool.urllib.request, "urlopen", lambda _r, timeout=0: io.BytesIO(self.archive)), \
+             mock.patch.object(tool, "run", run), \
+             mock.patch.object(tool, "SIGNERS", self.d / "none"), \
+             mock.patch.object(tool, "CONF", self.d / "none"), \
+             self.assertRaisesRegex(RuntimeError, "after replacing system files.*pre-update snapshot"):
+            tool.update_mudos(self.status, self.rel)
+        self.assertEqual((self.src / "install.sh").read_text(), "old")
+        self.assertEqual(json.loads((self.src / ".mudos-release").read_text())["commit"], A)
+        self.assertFalse((self.src / tool.FILES_COMMITTED).exists())
+        self.assertFalse(self.src.with_name(self.src.name + ".prev").exists())
+        self.assertFalse(self.src.with_name(self.src.name + ".failed").exists())
+        self.assertTrue((self.src / "third_party/discord-social-sdk").is_dir())
+        self.assertEqual((self.src / "shell/build/mudos-shell").read_text(), "old build")
 
     def test_failure_while_staging_keeps_the_kept_folders(self):
         """P2-13: an error after the kept folders were moved puts them back,

@@ -57,6 +57,7 @@ RELEASE_FILE = ".mudos-release"
 # one; install.sh renames it at the end.
 UNFINISHED = ".mudos-installing"
 NEXT_FILE = ".mudos-release.new"
+FILES_COMMITTED = ".mudos-files-committed"
 PACMAN_LOCK = Path("/var/lib/pacman/db.lck")
 # Marks what is under way (PENDING) and repairs it after a cut, at the next
 # start or here. How the last update ended is kept in RESULT over a restart.
@@ -597,9 +598,10 @@ def update_mudos(status: Status, rel: dict) -> None:
         pass
     try:
         run(status, ["bash", str(SRC / "install.sh"), "--profile", profile])
-    except Exception:
+    except Exception as err:
         # Put the source that matches the installed console back: the next
         # check offers the release again. (The snapshot holds the rest.)
+        files_committed = (SRC / FILES_COMMITTED).exists()
         prev = SRC.with_name(SRC.name + ".prev")
         if prev.is_dir():
             failed = SRC.with_name(SRC.name + ".failed")
@@ -610,6 +612,18 @@ def update_mudos(status: Status, rel: dict) -> None:
                 if (failed / keep).exists() and not (SRC / keep).exists():
                     (SRC / keep).parent.mkdir(parents=True, exist_ok=True)
                     os.rename(failed / keep, SRC / keep)
+            shutil.rmtree(failed, ignore_errors=True)
+            os.sync()
+            if files_committed:
+                raise RuntimeError(
+                    "The update failed after replacing system files. The previous source "
+                    "was restored so you can retry the update, or roll back to the "
+                    "pre-update snapshot from Recovery."
+                ) from err
+            raise RuntimeError(
+                "The update did not finish, so the previous version was restored. "
+                "Start it again."
+            ) from err
         raise
     # install.sh did both at its end.
     if (SRC / NEXT_FILE).exists():

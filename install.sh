@@ -483,7 +483,7 @@ fi
 if [[ ! -f /etc/mudos/update.conf ]]; then
     chan=main
     if [[ -f $SRC/.mudos-release ]] && grep -q '"channel": *"dev"' "$SRC/.mudos-release"; then chan=dev; fi
-    printf '# System › Updates: main = full releases, dev = pre-releases too\nCHANNEL=%s\n' "$chan" > /etc/mudos/update.conf
+    printf '# System › Updates: main = full releases, dev = pre-releases too\nCHANNEL=%s\n' "$chan" | stage -Dm644 /dev/stdin /etc/mudos/update.conf
 fi
 # Snapshots to go back to (System › Updates takes one first; the recovery menu
 # starts them through Limine's entries): Snapper on a btrfs root, last 5 kept.
@@ -509,8 +509,11 @@ stage -Dm644 -t /etc/modprobe.d "$SRC"/system/modprobe.d/*.conf
 stage -Dm644 -t /etc/vulkan/implicit_layer.d "$SRC"/system/vulkan/implicit_layer.d/*.json
 
 log "putting the new files in place"
+rm -f "$SRC/.mudos-files-committed"
 finish seal
 finish
+touch "$SRC/.mudos-files-committed"
+sync "$SRC/.mudos-files-committed"
 # Gone: raw HID for every app (the input engine owns the pads now).
 rm -f /etc/udev/rules.d/70-mudos-controllers.rules
 # Refresh the managed SSH policy for consoles that already have Remote access
@@ -671,7 +674,7 @@ fi
 # Whole: from here this is the release that is installed.
 sync
 if [[ -f $RECORD.new ]]; then mv -f "$RECORD.new" "$RECORD"; fi
-rm -f "$SRC/.mudos-installing"
+rm -f "$SRC/.mudos-installing" "$SRC/.mudos-files-committed"
 sync
 log "done: console user $CONSOLE_USER, home $home"
 echo "Start it now with: systemctl restart mudos-session.service"
