@@ -27,7 +27,7 @@ QtObject {
     }
     function providerName(id) {
         return ({ steam: "Steam", epic: "Epic Games", gog: "GOG", xodus: "Xbox / Game Pass",
-                  flatpak: "Flatpak", ports: "PC Ports", emulation: "This console", romm: "RomM",
+                  flatpak: "Flathub", ports: "PC Ports", emulation: "This console", romm: "RomM",
                   kyty_ps5: "PS5 (Native)", battlenet: qsTr("Battle.net"), ea: qsTr("EA app"),
                   ubisoft: qsTr("Ubisoft Connect"), discord: "Discord", fluxer: "Fluxer",
                   local: qsTr("Your games") })[id] || id

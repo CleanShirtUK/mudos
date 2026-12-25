@@ -1,6 +1,6 @@
 """Games from Flathub, described by recipes (``recipes/flatpak/*.toml``):
 installed per-user with ``flatpak install --user``, started with
-``flatpak run``. Listed beside the other PC stores, as "Flatpak"."""
+``flatpak run``. Listed beside the other PC stores, as "Flathub"."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ FLATHUB_ICON = "https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/{}.pn
 
 class FlatpakProvider(Provider):
     id = "flatpak"
-    name = "Flatpak"
+    name = "Flathub"
     kind = "store"
 
     def __init__(self, ctx) -> None:

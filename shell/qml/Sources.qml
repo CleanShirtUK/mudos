@@ -5,7 +5,7 @@ import Mudos
 // Where games come from, as lists every layout shows its own way (chips,
 // folders, shelves, pages). Read inside a binding: they follow the library.
 //
-// The order everywhere: the PC stores first (Steam, Epic, GOG, Flatpak: the
+// The order everywhere: the PC stores first (Steam, Epic, GOG, Flathub: the
 // order the daemon lists them), then the emulated systems, newest first by
 // when the system was first launched (Switch before PS2), whether the games
 // come from RomM or are on the console already.
