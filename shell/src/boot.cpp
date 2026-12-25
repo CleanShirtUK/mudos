@@ -206,8 +206,13 @@ void Boot::helper(const QString &action) {
 void Boot::finished() {
     if (readOnly("boot finished")) return;   // the real console's start is not ours to settle
     QFile::remove(stateDir() + "/boot-pending");
-    // The first good start after a kernel update: keep the new kernel.
-    if (QFile::exists("/var/lib/mudos/update-trial")) helper("trial-ok");
+    // The first good start after a kernel update: keep the new kernel,
+    // or accept the working fallback so Recovery doesn't loop on reboot.
+    const QString trial = qEnvironmentVariable("MUDOS_UPDATE_TRIAL", QStringLiteral("/var/lib/mudos/update-trial"));
+    if (QFile::exists(trial))
+        helper(m_reason == QLatin1String("update") && m_bootedSnapshot < 0
+                   ? QStringLiteral("trial-fallback-ok")
+                   : QStringLiteral("trial-ok"));
 }
 
 void Boot::startEntry(const QString &id) {

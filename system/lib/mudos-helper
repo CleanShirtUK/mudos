@@ -66,12 +66,37 @@ main_entry() {
     if [[ $want =~ ^[0-9]+$ ]]; then want=$(limine_paths "$conf" | sed -n 's/^1 //p' | sed -n "${want}p"); fi
     printf '%s\n' "$want" | loader_id
 }
+# Remove only the saved normal-entry comment, keeping default_entry as it is.
+clear_normal_comment() {
+    local conf
+    conf=$(limine_conf) || return 1
+    MARK=$NORMAL awk 'index($0, ENVIRON["MARK"]) == 1 { next } { print }' "$conf" > "$conf.new" || return 1
+    sync
+    mv -f "$conf.new" "$conf" || return 1
+    sync
+}
+# Whether a default_entry value (a 1-based shown index or an entry path) matches
+# an entry present in limine.conf.
+valid_default_value() {
+    local conf=$1 val=${2#+} line
+    val=${val%"${val##*[![:space:]]}"}
+    [[ -n $val ]] || return 1
+    if [[ $val =~ ^[0-9]+$ ]]; then
+        (( val >= 1 )) || return 1
+        [[ -n $(limine_paths "$conf" | sed -n 's/^1 //p' | sed -n "${val}p") ]]
+        return
+    fi
+    while IFS= read -r line; do
+        [[ ${line#* } != "$val" ]] || return 0
+    done < <(limine_paths "$conf")
+    return 1
+}
 # Limine starts this entry from now on (a loader id), or with "" the normal one
 # again. Written in limine.conf: with a default_entry there, Limine ignores
 # "bootctl set-default". A name it doesn't know would stop the console from
 # starting by itself, so only a path that is in the file is ever written.
 start_by_default() {
-    local conf path="" line normal
+    local conf path="" line normal cur
     conf=$(limine_conf) || return 1
     normal=$(sed -nE "s/^$NORMAL[[:space:]]*(.*)$/\1/p" "$conf" | head -1)
     if [[ -n $1 ]]; then
@@ -83,8 +108,15 @@ start_by_default() {
         [[ -n $normal ]] || return 1
     elif [[ -z $normal ]]; then
         return 0
-    else
+    elif valid_default_value "$conf" "$normal"; then
         path=$normal
+    else
+        cur=$(sed -nE 's/^default_entry:[[:space:]]*(.*)$/\1/p' "$conf" | head -1)
+        if [[ -n $cur ]] && valid_default_value "$conf" "$cur"; then
+            clear_normal_comment
+            return $?
+        fi
+        return 1
     fi
     MARK=$NORMAL VALUE=$path KEEP=${1:+$normal} awk '
         index($0, ENVIRON["MARK"]) == 1 { next }
@@ -104,12 +136,18 @@ start_by_default() {
 # So: one answer, once, when it is asked for. It also ends with 0 when nothing
 # was restored; only its own last question says that it was.
 restore_snapshot() {
-    local out="" char pid answer said restored=1
+    local out="" char pid answer said restored=1 timed_out=0 rc status
     local -A done=()
     coproc RESTORE { LC_ALL=C TERM=dumb exec timeout -k 10 1200 limine-snapper-restore 2>&1; }
     pid=$RESTORE_PID
     exec {from}<&"${RESTORE[0]}" {to}>&"${RESTORE[1]}"
-    while LC_ALL=C IFS= read -r -d '' -n 1 -t 600 char <&"$from"; do
+    while :; do
+        rc=0
+        LC_ALL=C IFS= read -r -d '' -n 1 -t 600 char <&"$from" || rc=$?
+        if (( rc != 0 )); then
+            (( rc > 128 )) && timed_out=1
+            break
+        fi
         printf '%s' "$char"
         out+=$char
         case $out in
@@ -127,9 +165,14 @@ restore_snapshot() {
         printf '%s\n' "$answer" >&"$to" || break
     done
     exec {to}>&- {from}<&-
+    if (( restored == 0 && timed_out == 0 )); then
+        status=0
+        wait "$pid" || status=$?
+        return "$status"
+    fi
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
-    return "$restored"
+    return 1
 }
 
 # The Snapper snapshot / was started from (/@/.snapshots/<N>/snapshot), or "".
@@ -397,6 +440,14 @@ trial-ok)
     selected=$(tail -c +5 "/sys/firmware/efi/efivars/LoaderEntrySelected-$GUID" 2>/dev/null | iconv -f utf-16le -t utf-8 | tr -d '\0')
     [[ $selected == "$(cat "$TRIAL")" ]] || exit 0
     start_by_default ""
+    rm -f "$TRIAL"
+    ;;
+trial-fallback-ok)
+    [[ -e $TRIAL ]] || exit 0
+    [[ -z $(booted_snapshot) ]] || exit 0
+    selected=$(tail -c +5 "/sys/firmware/efi/efivars/LoaderEntrySelected-$GUID" 2>/dev/null | iconv -f utf-16le -t utf-8 | tr -d '\0')
+    [[ -n $selected && $selected != "$(cat "$TRIAL")" ]] || exit 0
+    clear_normal_comment || exit 1
     rm -f "$TRIAL"
     ;;
 # ---- ASRock BC-250 allow-listed hardware tuning actions ----------------------
@@ -745,7 +796,10 @@ restore-snapshot:*)
     fi
     # A kernel trial of the system that was replaced: its fallback would stay
     # the normal start for good (the file that says so is not in this one).
-    start_by_default "" || true
+    if limine_conf >/dev/null 2>&1 && ! start_by_default ""; then
+        echo "restored snapshot $id, but could not repair limine.conf default entry" >&2
+        exit 1
+    fi
     systemctl reboot
     ;;
 update-channel:main|update-channel:dev)

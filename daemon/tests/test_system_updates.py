@@ -1329,6 +1329,8 @@ print("Success: mv \u2019/run/lss/@\u2019"); sys.stdout.flush()
 ask("Cleanup 3 unused files? [y/N]: ")
 if ask("\nRestore complete. Reboot now? [Y/n]: ") != "n":
     open(LOG, "a").write("its own reboot\n")
+if "@CASE@" == "exit7":
+    sys.exit(7)
 """
 # What a new install (PC, handheld) and the BC-250 have in limine.conf.
 LIMINE_PC = """timeout: 1
@@ -1362,38 +1364,68 @@ class HelperRestoreSnapshot(unittest.TestCase):
     """mudos-helper restore-snapshot:<N>: digits only, and only the snapshot running now."""
     HELPER = ROOT / "system/lib/mudos-helper"
 
-    def run_helper(self, action, source, case=""):
+    def run_helper(self, action, source, case="", limine_text=LIMINE_PC, limine_readonly=False):
         with tempfile.TemporaryDirectory() as td:
             bin_dir = Path(td)
             log = bin_dir / "calls"
             log.touch()
-            (bin_dir / "limine.conf").write_text(LIMINE_PC)
+            conf_dir = bin_dir / "boot"
+            conf_dir.mkdir()
+            conf = conf_dir / "limine.conf"
+            conf.write_text(limine_text)
+            if limine_readonly:
+                conf_dir.chmod(0o555)
             for name, body in {
                 "findmnt": f'#!/bin/bash\necho "{source}"\n',
                 "limine-snapper-restore": RESTORE_TOOL.replace("@LOG@", str(log)).replace("@CASE@", case),
                 "systemctl": f'#!/bin/bash\necho "systemctl $*" >> "{log}"\n',
                 "timeout": '#!/bin/bash\nshift 3; exec "$@"\n',
                 "sync": "#!/bin/bash\n",
+                "mv": '#!/bin/bash\nexec /usr/bin/mv "$@"\n',
             }.items():
                 (bin_dir / name).write_text(body)
                 (bin_dir / name).chmod(0o755)
-            env = {"PATH": disk_guard.safe_path(bin_dir), "MUDOS_LIMINE_CONF": str(bin_dir / "limine.conf")}
-            proc = subprocess.run(["bash", str(self.HELPER), action], capture_output=True, text=True, env=env, check=False, timeout=60)
-            return proc.returncode, proc.stderr, log.read_text().splitlines()
+            env = {"PATH": disk_guard.safe_path(bin_dir), "MUDOS_LIMINE_CONF": str(conf)}
+            try:
+                proc = subprocess.run(["bash", str(self.HELPER), action], capture_output=True, text=True, env=env, check=False, timeout=60)
+                return proc.returncode, proc.stderr, log.read_text().splitlines(), conf.read_text()
+            finally:
+                if limine_readonly:
+                    conf_dir.chmod(0o755)
 
     def test_restores_the_running_snapshot_then_restarts(self):
         """Each question is answered when it is asked, and the restart is the helper's own."""
-        code, err, calls = self.run_helper("restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]")
+        code, err, calls, _ = self.run_helper("restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]")
         self.assertEqual(code, 0, err)
         self.assertEqual(calls, ["Restore=r", "Description=Before going back", "Cleanup=n", "Restore=n", "systemctl reboot"])
 
     def test_never_restarts_after_a_restore_that_did_not_succeed(self):
-        for case, last in (("fails", "Close=y"), ("misfit", "Select=c")):
+        for case, last in (("fails", "Close=y"), ("misfit", "Select=c"), ("exit7", "Restore=n")):
             with self.subTest(case=case):
-                code, err, calls = self.run_helper("restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]", case)
+                code, err, calls, _ = self.run_helper("restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]", case)
                 self.assertEqual(code, 1)
                 self.assertIn("did not finish", err)
                 self.assertEqual(calls[-1], last)
+                self.assertNotIn("systemctl reboot", calls)
+
+    def test_restore_handles_invalid_saved_default_and_rewrite_failure(self):
+        for saved in ("99", "Arch Linux/missing-kernel"):
+            with self.subTest(saved=saved):
+                conf = LIMINE_PC.replace("default_entry: 2", f"default_entry: 2\n#mudos-normal-entry: {saved}")
+                code, err, calls, after = self.run_helper(
+                    "restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]", limine_text=conf)
+                self.assertEqual(code, 0, err)
+                self.assertIn("default_entry: 2", after)
+                self.assertNotIn("#mudos-normal-entry:", after)
+                self.assertEqual(calls[-1], "systemctl reboot")
+
+        valid_saved = LIMINE_PC.replace("default_entry: 2", "default_entry: Arch Linux/linux-cachyos-lts\n#mudos-normal-entry: 2")
+        code, err, calls, _ = self.run_helper(
+            "restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]",
+            limine_text=valid_saved, limine_readonly=True)
+        self.assertEqual(code, 1)
+        self.assertIn("could not repair limine.conf", err)
+        self.assertNotIn("systemctl reboot", calls)
 
     def test_refuses_other_snapshots_bad_numbers_and_the_main_system(self):
         for action, source in [("restore-snapshot:11", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]"),
@@ -1402,7 +1434,7 @@ class HelperRestoreSnapshot(unittest.TestCase):
                                ("restore-snapshot:", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]"),
                                ("restore-snapshot:12", "/dev/nvme90n1p2[/@]")]:
             with self.subTest(action=action, source=source):
-                code, _, calls = self.run_helper(action, source)
+                code, _, calls, _ = self.run_helper(action, source)
                 self.assertEqual(code, 2)
                 self.assertEqual(calls, [])
 
@@ -1470,6 +1502,29 @@ class HelperKernelTrial(unittest.TestCase):
         if not self.lang:
             self.skipTest("en_US.UTF-8 is not installed here")
         self.test_the_other_kernel_starts_if_the_new_one_does_not()
+
+    def test_trial_fallback_ok_keeps_fallback_and_clears_trial(self):
+        self.setUp()
+        self.conf.write_text(LIMINE_PC)
+        self.var("LoaderEntries", *self.PC)
+        self.helper("arm-trial")
+        # On the trial kernel itself, trial-fallback-ok does nothing.
+        self.var("LoaderEntrySelected", "Arch-Linux.linux-cachyos")
+        self.helper("trial-fallback-ok")
+        self.assertTrue((self.d / "trial").exists())
+        self.assertEqual(self.default(), ["default_entry: Arch Linux/linux-cachyos-lts", "#mudos-normal-entry: 2"])
+        # On a snapshot, trial-fallback-ok does nothing.
+        self.var("LoaderEntrySelected", "Arch-Linux.linux-cachyos-lts")
+        snap_findmnt = self.d / "findmnt"
+        snap_findmnt.write_text('#!/bin/bash\necho "/dev/mudostest0[/@/.snapshots/1/snapshot]"\n')
+        snap_findmnt.chmod(0o755)
+        self.helper("trial-fallback-ok")
+        self.assertTrue((self.d / "trial").exists())
+        snap_findmnt.unlink()
+        # On the fallback kernel, trial-fallback-ok clears the trial and saved comment, keeping fallback default.
+        self.helper("trial-fallback-ok")
+        self.assertFalse((self.d / "trial").exists())
+        self.assertEqual(self.default(), ["default_entry: Arch Linux/linux-cachyos-lts"])
 
     def test_no_trial_leaves_everything_as_it_is(self):
         one = LIMINE_PC.replace("  //linux-cachyos-lts\n", "")

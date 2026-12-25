@@ -131,6 +131,34 @@ private slots:
         QCOMPARE(failed.first(), (QList<QVariant>{"keep", 1}));
         QVERIFY(asked().contains("restore\\x2dsnapshot:12.service"));
     }
+
+    // Continuing from the fallback kernel after a failed trial accepts the
+    // fallback instead of leaving update-trial set to loop back to Recovery.
+    void finishedAcceptsFallbackOrTrial() {
+        const QString trial = dir.path() + "/update-trial";
+        QFile f(trial);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("Arch-Linux.linux-cachyos\n");
+        f.close();
+        qputenv("MUDOS_UPDATE_TRIAL", trial.toUtf8());
+        qputenv("XDG_STATE_HOME", (dir.path() + "/state").toUtf8());
+        qunsetenv("MUDOS_PREVIEW_SNAPSHOT");
+
+        systemctl(0);
+        qputenv("MUDOS_RECOVERY", "update");
+        Boot fallbackBoot(false);
+        fallbackBoot.finished();
+        QTRY_VERIFY(asked().contains("trial\\x2dfallback\\x2dok.service"));
+
+        systemctl(0);
+        qunsetenv("MUDOS_RECOVERY");
+        Boot trialBoot(false);
+        trialBoot.finished();
+        QTRY_VERIFY(asked().contains("trial\\x2dok.service"));
+
+        qunsetenv("MUDOS_UPDATE_TRIAL");
+        qunsetenv("XDG_STATE_HOME");
+    }
 };
 
 QTEST_GUILESS_MAIN(TestBoot)
