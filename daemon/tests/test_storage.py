@@ -222,9 +222,9 @@ class StorageTests(unittest.TestCase):
             games = {"name": "sdzzz1", "fstype": "ext4", "size": 64 << 30, "uuid": "u"}
             for there, changes in (([disk(serial="B2", seq="8")], {}), ([disk(size=2 << 40)], {}),
                                    ([disk(seq="8")], {}),       # another card in the same reader
-                                   ([disk(serial=None)], {}), ([disk(name="sdc")], {}), ([], {}),
+                                   ([disk(serial=None)], {}), ([disk(name="sdzzy")], {}), ([], {}),
                                    ([disk(children=[games])], {}),
-                                   ([disk()], {"id": ""}), ([disk()], {"total": 0}), ([disk()], {"device": "sdc"}),
+                                   ([disk()], {"id": ""}), ([disk()], {"total": 0}), ([disk()], {"device": "sdzzy"}),
                                    ([disk()], {"id": "disk:sdzzz"}), ([disk(seq="")], {"before": disk(seq="")})):
                 with self.subTest(there=there, changes=changes), self.assertRaises(RpcError):
                     ask(there, **changes)
