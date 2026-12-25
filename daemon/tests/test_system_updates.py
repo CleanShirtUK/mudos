@@ -1067,6 +1067,12 @@ class Finish(unittest.TestCase):
                     before = " ".join([*lines[max(0, i - 3):i], line.split("mv ")[0]])
                     self.assertRegex(before, r"\bsync\b", f"{name}: {line}")
 
+    def test_the_repair_itself_is_on_the_disk_before_it_replaces_the_old_one(self):
+        lines = [line.strip() for line in (ROOT / "install.sh").read_text().splitlines()]
+        for name in ("$STATE/finish", "$finish_unit.mudos-new"):
+            i = next(i for i, line in enumerate(lines) if line.startswith(f'mv -f "{name}"'))
+            self.assertEqual(lines[i - 1], f'sync "{name}"')
+
     def test_the_old_version_is_on_record_before_anything_else(self):
         """dev.5 puts the new release's record in place itself."""
         text = (ROOT / "install.sh").read_text()

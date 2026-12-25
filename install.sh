@@ -133,9 +133,11 @@ if ! bash "$SRC/system/lib/mudos-update-finish"; then
     rm -f "$STATE/files"
 fi
 install -m755 "$SRC/system/lib/mudos-update-finish" "$STATE/finish"
+sync "$STATE/finish"
 mv -f "$STATE/finish" "$PREFIX/lib/mudos/mudos-update-finish"
 finish_unit=/etc/systemd/system/mudos-update-finish.service
 install -Dm644 "$SRC/system/systemd/system/mudos-update-finish.service" "$finish_unit.mudos-new"
+sync "$finish_unit.mudos-new"
 mv -f "$finish_unit.mudos-new" "$finish_unit"
 install -d /etc/systemd/system/graphical.target.wants
 ln -sfn "$finish_unit" /etc/systemd/system/graphical.target.wants/mudos-update-finish.service
