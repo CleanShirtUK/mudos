@@ -68,10 +68,10 @@ All manual methods skip the Desktop pre-seeding steps. Connect to Wi-Fi and sign
 
     Use the USB stick prepared with **Standard PC Build**. Restart the target PC with the USB inserted and select it in your firmware's boot-device menu.
 
-    **Erase and install** works with the common installation steps below. Choose the internal drive you intend to dedicate to Mudos.
+    On **Installation Mode**, choose **Install alongside existing OS** when enabled and review the partition plan before selecting **Install Mudos Alongside**. If you want to dedicate the entire drive to Mudos, choose **Erase disk and install Mudos**.
 
-    !!! info "Dual-boot — coming soon"
-        Installation alongside CachyOS or another existing OS is in development. This section will be updated with the new installation choices and verified walkthrough once dual-boot is available. If you need to keep your current OS, use Mudos Desktop in the meantime.
+    !!! info "When alongside installation is unavailable"
+        The installer explains why **Install alongside existing OS** is disabled when a drive layout cannot be resized safely. Back up your drive before choosing either mode, or use Mudos Desktop if you want a launcher on your existing Linux OS.
 
 === "Steam Deck"
 
@@ -86,11 +86,12 @@ All manual methods skip the Desktop pre-seeding steps. Connect to Wi-Fi and sign
 1. Choose **Begin Installation**.
 2. Connect to the network if prompted. For Wi-Fi, choose a network and enter its password. Select **Continue to Drive Selection**.
 3. On **Choose Installation Drive**, highlight your target internal disk and check its model and size.
-4. Read the erase confirmation. Proceed with **Erase Drive & Install Mudos OS** only when you are ready to wipe that drive.
-5. Wait for **Mudos OS Is Installed!**. Choose **Restart Now**, remove the installer USB and let the internal drive boot.
+4. On **Installation Mode**, choose **Install alongside existing OS** (when enabled) or **Erase disk and install Mudos**.
+5. For alongside installs, review the partition plan and confirm with **Install Mudos Alongside**. For full-disk installs, read the erase confirmation carefully before continuing — everything on the selected drive will be deleted.
+6. Wait for **Mudos OS Is Installed!**. Choose **Restart Now**, remove the installer USB and let the internal drive boot.
 
-!!! warning "Whole-drive installation"
-    All data on the selected target is erased. The installer builds an offline recovery partition on a fresh drive. Keep backups of your games and settings separately.
+!!! warning "Back up before installing"
+    **Erase disk and install Mudos** deletes everything on the selected target drive. Even when using **Install alongside existing OS**, back up important data before modifying partitions. On a fresh whole-drive install, the installer also creates an offline recovery partition.
 
 !!! info "Screenshot pending physical UAT"
     Installer drive selection and erase confirmation, captured on a spare drive.

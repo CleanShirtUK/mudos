@@ -52,7 +52,7 @@ Use **LB / RB** to move between the main sections.
 | Input | Action |
 | --- | --- |
 | **Guide** (the controller's centre/home button) | Quick settings at Home, Guide menu in a game. |
-| **Hold Guide** | Power menu with restart, power off and sleep where supported. |
+| **Hold Guide** | Power menu with **Restart**, **Turn off** and **Sleep** where supported. |
 | **Hold Guide + move right stick** | Move a pointer in a game. Press **A** to click. Release Guide to return to regular controls. |
 | **Guide + X** | Toggle the on-screen keyboard. |
 

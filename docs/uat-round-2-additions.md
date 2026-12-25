@@ -6,7 +6,7 @@ new platform formats and recovery test order.
 
 ## Home, Guide and System
 
-- [ ] In setup or System › Language and region, choose a regional format
+- [ ] In setup or System › Console › Language and region, choose a regional format
   and verify the date, clock, decimal separator and temperature unit in
   Blades and Liquid. Restart the shell, check the choice stayed saved,
   then return to the system default.
@@ -56,7 +56,7 @@ new platform formats and recovery test order.
   Launch with each format, then enable both and reorder them. The last enabled
   pack selects the format for launch. Disable both and check the original
   graphics return.
-- [ ] Install the published Dev update through [System › Updates](dev-notes.md#publishing-a-dev-console-update).
+- [ ] Install the published Dev update through [System › Console › Updates](dev-notes.md#publishing-a-dev-console-update).
   After the restart, sign in to Steam and open **Mods** from an installed Steam
   game that has a Workshop. Check that results show **Steam Workshop**, then
   search for an item by name. Install it, check it appears in the game, then

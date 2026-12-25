@@ -38,41 +38,44 @@
 
 ## Managed game launchers
 
-Open each launcher in System › Accounts or Mudos Desktop › Settings › Game
-Launchers. Finish setup and sign in in the publisher window. Use an owned
-or otherwise available title and keep the default install directory for this
-first check. Keep account details out of the test notes. Official downloads:
+Open each launcher in System › Accounts and saves › Accounts or Mudos Desktop › Settings › Game
+Launchers. Battle.net downloads and verifies its installer via
+`ManagedLauncher.download_installer()` (validating both cached and freshly
+downloaded files before execution); EA and Ubisoft Connect use separate
+providers (Maxima and Optima). Use an owned or otherwise available title and
+keep the default install directory for this first check. Keep account details
+out of the test notes. Official downloads:
 [Battle.net](https://download.battle.net/en-us/desktop),
 [EA app](https://www.ea.com/ea-app), and
 [Ubisoft Connect](https://www.ubisoft.com/en-us/ubisoft-connect).
 
 - [ ] Battle.net (Mudos-owned Phase 1). Sign into Battle.net from System ›
-  Accounts (uses Mudos's web view on `account.battle.net/connections`, reads
+  Accounts and saves › Accounts (uses Mudos's web view on `account.battle.net/connections`, reads
   your BattleTag and checks Xbox Game Pass link status automatically). If Xbox
   shows `Not linked`, select `Link Xbox to Battle.net`, connect Xbox Network,
   and verify Mudos detects the link and returns automatically. Complete the
   one-time `Finish Battle.net sign-in` runtime prompt (verified via Wine's
   `UnifiedAuth` registry token). Then pick a Game Pass Battle.net title (such
-  as Crash Bandicoot 4 or Diablo) in Available and click Install: verify
+  as Crash Bandicoot 4 or Diablo) in Ready to install and click Install: verify
   Mudos queues and downloads it silently in Downloads with live progress and
   speed (no visible Battle.net install UI), installs into Mudos's chosen drive,
   shows one deduplicated entry in Library, launches directly into the game with
   Play (keeping Battle.net hidden and closing it automatically when you exit
   the game), and uninstalls cleanly from Mudos.
-- [ ] EA app (Mudos-owned Phase 3). Sign into EA app from System › Accounts
+- [ ] EA app (Mudos-owned Phase 3). Sign into EA app from System › Accounts and saves › Accounts
   (uses Mudos's web view for EA's PKCE OAuth flow via `maxima-cli`, persists
   credentials in `~/.local/share/maxima/auth.toml`, and checks Xbox linking via
   EA Identity personas with Connections-page fallback). No separate EA app
   runtime sign-in is required. If Xbox shows `Not linked`, select
   `Link Xbox to EA app`, connect Xbox on `myaccount.ea.com/cp-ui/connectaccounts/index`,
   and verify Mudos detects the link and returns automatically. Pick an EA Play
-  Game Pass title (without EA Javelin Anticheat) in Available and click Install:
+  Game Pass title (without EA Javelin Anticheat) in Ready to install and click Install:
   verify Mudos downloads it headlessly in Downloads via `maxima-cli install --json`,
   registers it in Maxima's prefix, shows one deduplicated entry in Library,
   launches directly via `maxima-cli launch <slug>` + `mudos-maxima-bootstrap`,
   and uninstalls cleanly from Mudos.
 - [ ] Ubisoft Connect (Mudos-owned Phase 2). Sign into Ubisoft Connect from
-  System › Accounts (uses Mudos's web view on `connect.ubisoft.com`, reads
+  System › Accounts and saves › Accounts (uses Mudos's web view on `connect.ubisoft.com`, reads
   `PRODloginData` automatically, stores the session via `optima-cli`, and
   checks both Xbox linking via `platformType == "xbl"` and PC Game Pass
   activation via Ubisoft's read-only `msgamepass/api/user/ownership` endpoint).
@@ -80,7 +83,7 @@ first check. Keep account details out of the test notes. Official downloads:
   activation on `gamepass.ubisoft.com`, and verify Mudos detects activation and
   returns automatically. Complete the one-time `Finish Ubisoft Connect sign-in`
   runtime prompt (`optima-cli connect setup` + `connect signin`, verified via
-  `ConnectSecureStorage.dat`). Pick a Game Pass Ubisoft title in Available and
+  `ConnectSecureStorage.dat`). Pick a Game Pass Ubisoft title in Ready to install and
   click Install: verify Mudos downloads it headlessly in Downloads via
   `optima-cli` with live byte progress and speed, installs into Mudos's chosen
   drive, shows one deduplicated entry in Library, launches directly through
@@ -104,17 +107,19 @@ first check. Keep account details out of the test notes. Official downloads:
   Ubisoft Connect. Check a native application opening an HTTP(S) URL reaches
   the same browser. Keep account URLs and tokens out of UAT notes.
 - [ ] With Xbox / Game Pass signed in, find one title for each of EA app,
-  Ubisoft Connect and Battle.net in Available. Click Install directly from the
-  title page (without going to System › Accounts first). Verify the one-time
+  Ubisoft Connect and Battle.net in Ready to install. Click Install directly from the
+  title page (without going to System › Accounts and saves › Accounts first). Verify the one-time
   setup sheet explains Xbox account linking and offers both direct install and
-  "Link Xbox account first" (returning straight into setup/install on B). Check
-  Ubisoft Connect (`/S`) and EA app (`/passive`) install unattended, and that
-  Battle.net (`battlenet://<code/>`) and Ubisoft Connect (`uplay://install/<id>`)
-  deep-link straight to the selected title. After installing a game and closing
-  the launcher, verify the installed library shows one deduplicated entry (even
-  when the Game Pass title ends in `PC` / `(PC)`) with Game Pass and publisher
-  attribution, then Play it. Uninstall in the publisher window and check the
-  Game Pass title returns to Available on the next close.
+  "Link Xbox account first" (returning straight into setup/install on B). Test
+  Battle.net setup with a valid installer, an invalid cached installer and an
+  unsigned replacement; expect the invalid cache to be discarded and the
+  unsigned download to fail publisher verification before execution. Test EA
+  through Maxima and Ubisoft Connect through Optima separately. After installing
+  a game and closing the launcher, verify the installed library shows one
+  deduplicated entry (even when the Game Pass title ends in `PC` / `(PC)`) with
+  Game Pass and publisher attribution, then Play it. Uninstall in the publisher
+  window and check the Game Pass title returns to Ready to install on the next
+  close.
 
 ## Game dumps to prepare
 
