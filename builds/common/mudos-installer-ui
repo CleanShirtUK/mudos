@@ -357,8 +357,8 @@ def size_words(size: int) -> str:
 
 def name_drives(disks: list[dict[str, Any]]) -> None:
     """Give each drive the name a person knows it by, make and size ("name"),
-    and a line about it ("about"). Two alike get their serial numbers too, or
-    the system's own name when those don't tell them apart."""
+    and a line about it ("about"). Those alike each say their serial number too,
+    or that they have none, and the system's own name if that is the same."""
     for d in disks:
         d["name"] = f"{d.get('model') or 'Drive'}, {size_words(int(d.get('size') or 0) or int(d['size_gb'] * 1024**3))}"
         d["about"] = CONNECTIONS.get(str(d.get("tran") or ""), "Drive")
@@ -367,8 +367,9 @@ def name_drives(disks: list[dict[str, Any]]) -> None:
     for more in ("serial", "path"):
         names = [d["name"] for d in disks]
         for d, name in zip(disks, names):
-            if names.count(name) > 1 and d.get(more):
-                d["name"] = f"{name}, {'serial number ' if more == 'serial' else ''}{d[more]}"
+            if names.count(name) > 1:
+                number = f"serial number {d['serial']}" if d.get("serial") else "no serial number"
+                d["name"] = f"{name}, {number if more == 'serial' else d['path']}"
                 d["about"] = d["about"].split(",")[0]       # said once
 
 

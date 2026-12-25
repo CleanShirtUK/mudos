@@ -81,8 +81,12 @@ class PlainWords(unittest.TestCase):
         ui.name_drives(disks)
         self.assertEqual([d["name"] for d in disks],
                          ["Samsung SSD 990, 1 TB, serial number A1", "Samsung SSD 990, 1 TB, serial number B2",
-                          "WD Blue, 500 GB", "Disk, 1 TB, /dev/mudostest3", "Disk, 1 TB, /dev/mudostest4"])
+                          "WD Blue, 500 GB", "Disk, 1 TB, no serial number, /dev/mudostest3",
+                          "Disk, 1 TB, no serial number, /dev/mudostest4"])
         self.assertEqual(disks[2]["about"], "SATA drive, serial number C3")
+        ui.name_drives(two := [disks[0], {**disks[1], "serial": ""}])
+        self.assertEqual([d["name"] for d in two],
+                         ["Samsung SSD 990, 1 TB, serial number A1", "Samsung SSD 990, 1 TB, no serial number"])
 
     def test_the_last_screen_names_only_what_was_copied(self):
         for copied, words in (([], ""), (["Wi-Fi"], "your Wi-Fi."), (["settings", "sign-ins"], "your settings and sign-ins."),
