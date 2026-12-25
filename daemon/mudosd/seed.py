@@ -13,6 +13,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import tempfile
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -96,7 +98,8 @@ def build_seed_payload(
             **({"consoleKey": dict(homesaves_key)} if homesaves_key and homesaves_key.get("key") else {}),
         },
         "wifi": {
-            "ssid": wifi_ssid if wifi_ssid.strip() else "",      # exactly: a name can end in a space
+            # As it is: a network's name may start or end with a space.
+            "ssid": wifi_ssid if wifi_ssid.strip() else "",
             "psk": wifi_psk,
         },
         # The seeding machine's zone (B23): a seeded console skips the step.
@@ -161,10 +164,17 @@ class SeedService:
     @staticmethod
     def _write_secret_json(path: Path, payload: dict[str, Any]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        tmp.chmod(0o600)
-        tmp.replace(path)
+        # Private from its first moment, and on the disk before it counts.
+        fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                json.dump(payload, stream, indent=2)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            os.unlink(tmp)
+            raise
 
     async def rpc_apply_file(self, path: str) -> dict[str, Any]:
         """Apply a `mudos-seed.json` file to this Mudos installation (used on OS first boot).
@@ -181,6 +191,7 @@ class SeedService:
     async def _apply_seed(self, seed: dict[str, Any]) -> dict[str, Any]:
         cfg = self.ctx.paths.config
         applied: list[str] = []
+        failed: list[str] = []          # sections to be kept for another try
 
         # 1. Metadata API keys (IGDB / SteamGridDB) — write directly offline, then trigger refresh
         meta = seed.get("metadata") or {}
@@ -219,6 +230,7 @@ class SeedService:
                     applied.append("romm")
                 except Exception as err:  # noqa: BLE001
                     log.warning("seed: romm sign-in skipped: %s", err)
+                    failed.append("romm")
 
         # 3. RetroAchievements — write directly offline (preserving emulator token when supplied)
         ra = seed.get("retroachievements") or {}
@@ -268,6 +280,7 @@ class SeedService:
                         applied.append("homesaves-key")
                     except OSError as err:
                         log.warning("seed: home saves key skipped: %s", err)
+                        failed.append("homesaves")
 
         # 4. Defaults (PerfOverlay, FrameGen)
         defaults = seed.get("defaults") or {}
@@ -295,7 +308,7 @@ class SeedService:
             except Exception as err:  # noqa: BLE001
                 log.warning("seed: time zone skipped: %s", err)
 
-        return {"ok": True, "applied": applied, "build": seed.get("build", "pc")}
+        return {"ok": True, "applied": applied, "failed": failed, "build": seed.get("build", "pc")}
 
     # ---- the PIN-encrypted accounts bundle (mudos-accounts.enc) ----------------
     def _bundle_paths(self) -> list[Path]:
@@ -348,14 +361,27 @@ class SeedService:
             failures = int(state.get("failures") or 0) + 1
             delay = 0 if failures < UNLOCK_FREE_TRIES else min(
                 UNLOCK_MAX_DELAY, UNLOCK_BASE_DELAY * 2 ** (failures - UNLOCK_FREE_TRIES))
-            self._write_secret_json(self._unlock_state_path(), {"failures": failures, "until": time.time() + delay})
+            self._write_secret_json(self._unlock_state_path(), {**state, "failures": failures, "until": time.time() + delay})
             log.warning("seed: wrong accounts PIN (%d)", failures)
             return {"ok": False, "reason": "pin", "failures": failures, "retryIn": delay,
                     "message": "That PIN does not match the one Mudos Desktop showed."}
         except (OSError, ValueError, KeyError) as err:
             log.error("seed: accounts bundle unreadable (%s)", type(err).__name__)
             return {"ok": False, "reason": "bad", "message": "The accounts on the USB stick could not be read."}
+        # What an earlier try stored: the player may have signed in anew since.
+        done = [str(a) for a in state.get("done") or []]
+        accounts = payload.get("accounts") if isinstance(payload.get("accounts"), dict) else {}
+        payload = {**payload, "accounts": {a: e for a, e in accounts.items() if a not in done}}
+        if "settings" in done:
+            payload.pop("settings", None)
         result = await self._apply_accounts(payload)
+        await asyncio.to_thread(os.sync)        # on the disk before the only other copy goes
+        if again := [a for a, why in result["failed"].items() if why == "store"]:
+            done += [a for a in (*accounts, "settings") if a not in again and a not in done]
+            self._write_secret_json(self._unlock_state_path(), {"done": done})
+            names = ", ".join(seed_accounts.NAMES.get(a, a) for a in again)
+            return {"ok": False, "reason": "store", **result,
+                    "message": f"Not everything could be stored yet: {names}. Enter the PIN again to try once more."}
         # Applied: the bundle and its attempt count go at once.
         self._forget_bundle()
         return {"ok": True, **result}
@@ -396,14 +422,17 @@ class SeedService:
                     applied.append(aid)
             except Exception as err:  # noqa: BLE001 - one account never stops the others
                 log.warning("seed: %s account not applied (%s)", aid, type(err).__name__)
-                failed[aid] = type(err).__name__
+                # Damaged data never gets better; a full disk or a locked keyring does.
+                failed[aid] = "store" if isinstance(err, OSError) else type(err).__name__
         if isinstance(payload.get("settings"), dict) and payload["settings"]:
             try:
                 res = await self._apply_seed(payload["settings"])
                 applied += [f"settings:{a}" for a in res.get("applied", [])]
+                if res.get("failed"):
+                    failed["settings"] = "store"
             except Exception as err:  # noqa: BLE001
                 log.warning("seed: seeded settings not applied (%s)", type(err).__name__)
-                failed["settings"] = type(err).__name__
+                failed["settings"] = "store" if isinstance(err, OSError) else type(err).__name__
         self.apply_pending_runtimes()
         library = getattr(self.ctx, "library", None)
         if library is not None and hasattr(library, "refresh"):

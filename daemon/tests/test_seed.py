@@ -5,6 +5,7 @@ the PIN once, writes each where its provider reads it and deletes the bundle."""
 import asyncio
 import base64
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -291,6 +292,47 @@ class UnlockTest(unittest.TestCase):
         self.assertIn("epic", self.ctx.refreshed)
         # No prefixes yet: both runtimes wait for them.
         self.assertEqual(sorted(r["runtimesPending"]), sorted(sa.RUNTIMES))
+
+    def test_what_could_not_be_stored_is_kept_for_another_try(self):
+        with mock.patch.object(sa, "keyring_store", return_value=False):       # locked
+            r = self.run_(self.ctx.seed.rpc_unlock_accounts("424242"))
+        self.assertFalse(r["ok"])
+        self.assertIn(sa.NAMES["xodus"], r["message"])
+        self.assertTrue(self.bundle.exists())
+        epic = self.home / ".config/mudos/providers/epic/user.json"
+        epic.write_text("signed in anew")
+        self.assertEqual(self.run_(self.ctx.seed.rpc_unlock_accounts("000000"))["reason"], "pin")
+        r = self.run_(self.ctx.seed.rpc_unlock_accounts("424242"))
+        self.assertTrue(r["ok"], r)
+        self.assertEqual((r["applied"], epic.read_text()), (["xodus"], "signed in anew"))
+        self.assertEqual(set(self.stored), set(sa.XODUS_KEYRING_ITEMS))
+        self.assertFalse(self.bundle.exists())
+
+    def test_the_bundle_goes_only_once_its_accounts_are_on_the_disk(self):
+        there = []
+        with mock.patch.object(seed.os, "sync", side_effect=lambda: there.append(self.bundle.exists())):
+            self.run_(self.ctx.seed.rpc_unlock_accounts("424242"))
+        self.assertEqual(there, [True])
+
+    def test_a_secret_is_private_from_its_first_moment(self):
+        path, modes = self.home / "x/keys.json", []
+        dump = json.dump
+
+        def looked(data, stream, **kw):
+            modes.append([p.stat().st_mode & 0o777 for p in path.parent.iterdir()])
+            dump(data, stream, **kw)
+        old = os.umask(0)
+        try:
+            with mock.patch.object(seed.json, "dump", looked):
+                self.ctx.seed._write_secret_json(path, {"k": "v"})
+        finally:
+            os.umask(old)
+        self.assertEqual((modes, path.stat().st_mode & 0o777), ([[0o600]], 0o600))
+        self.assertEqual([p.name for p in path.parent.iterdir()], ["keys.json"])
+
+    def test_a_network_name_keeps_its_spaces(self):
+        self.assertEqual(seed.build_seed_payload(wifi_ssid=" Our Wi-Fi ")["wifi"]["ssid"], " Our Wi-Fi ")
+        self.assertEqual(seed.build_seed_payload(wifi_ssid="  ")["wifi"]["ssid"], "")
 
     def test_social_networks_reload_their_sessions(self):
         reloaded = []

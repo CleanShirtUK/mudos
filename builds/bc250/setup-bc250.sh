@@ -111,10 +111,14 @@ install -Dm644 "$HERE/bc250-trial-check.service" /etc/systemd/system/bc250-trial
 # processor overclock (bc250_smu_oc, vendored: MIT, bc250-collective).
 install -Dm755 "$HERE/bc250-cu-apply" /usr/lib/mudos/bc250-cu-apply
 install -Dm644 "$HERE/bc250-cu-apply.service" /etc/systemd/system/bc250-cu-apply.service
+# Whole beside the old one first: a power cut must not leave it empty.
+rm -rf /usr/lib/bc250-smu-oc.new
+install -d /usr/lib/bc250-smu-oc.new
+cp -r "$HERE/vendor/bc250_smu_oc/." /usr/lib/bc250-smu-oc.new/
+find /usr/lib/bc250-smu-oc.new -type f -exec chmod 644 {} +
+sync
 rm -rf /usr/lib/bc250-smu-oc
-install -d /usr/lib/bc250-smu-oc
-cp -r "$HERE/vendor/bc250_smu_oc/." /usr/lib/bc250-smu-oc/
-find /usr/lib/bc250-smu-oc -type f -exec chmod 644 {} +
+mv /usr/lib/bc250-smu-oc.new /usr/lib/bc250-smu-oc
 install -Dm644 "$HERE/bc250-smu-oc.service" /etc/systemd/system/bc250-smu-oc.service
 # The two spare CPU cores (BC-250 Hardware › Processor cores): the EFI program
 # that turns them on before the bootloader, and its Linux side. Nothing is put
@@ -125,8 +129,11 @@ install -Dm644 "$HERE/bc250-cores-confirm.service" /etc/systemd/system/bc250-cor
 install -Dm644 "$HERE/bc250-cores-confirm.timer" /etc/systemd/system/bc250-cores-confirm.timer
 install -Dm644 "$HERE/99-mudos-bc250-cores.hook" /etc/pacman.d/hooks/99-mudos-bc250-cores.hook
 # An entry already in place (an earlier install) gets the new program.
-if [[ -f /boot/EFI/mudos/coreunlock.efi ]]; then
-    install -m644 /usr/lib/mudos/mudos-coreunlock.efi /boot/EFI/mudos/coreunlock.efi
+efi=/boot/EFI/mudos/coreunlock.efi
+if [[ -f $efi ]] && ! cmp -s /usr/lib/mudos/mudos-coreunlock.efi "$efi"; then
+    install -m644 /usr/lib/mudos/mudos-coreunlock.efi "$efi.new"
+    sync
+    mv -f "$efi.new" "$efi"
 fi
 rm -rf /etc/systemd/system/bc250-smu-oc.service.d
 # The community toolkit's copies (an older hand set-up) give way to these.

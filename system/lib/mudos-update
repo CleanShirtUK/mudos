@@ -42,6 +42,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -51,12 +52,17 @@ SRC = Path(os.environ.get("MUDOS_UPDATE_SRC", "/opt/mudos"))
 CONF = Path(os.environ.get("MUDOS_UPDATE_CONF", "/etc/mudos/update.conf"))
 STATUS = Path(os.environ.get("MUDOS_UPDATE_STATUS", "/run/mudos/update.json"))
 RELEASE_FILE = ".mudos-release"
-# In SRC while its install.sh has not finished: a power cut there used to
-# leave a half-installed Mudos that said it was up to date.
+# In SRC while its install.sh has not finished. Until then RELEASE_FILE names
+# the release before, which is what the console still runs, and NEXT_FILE this
+# one; install.sh renames it at the end.
 UNFINISHED = ".mudos-installing"
-STEP = "update-step"       # beside STATUS: the session of the command under way
-LEFTOVER = "Finishing what an earlier update was doing"
+NEXT_FILE = ".mudos-release.new"
 PACMAN_LOCK = Path("/var/lib/pacman/db.lck")
+# Marks what is under way (PENDING) and repairs it after a cut, at the next
+# start or here. How the last update ended is kept in RESULT over a restart.
+FINISH = Path("/usr/lib/mudos/mudos-update-finish")
+PENDING = Path("/usr/lib/mudos/.update/pending")
+RESULT = Path(os.environ.get("MUDOS_UPDATE_RESULT", "/var/lib/mudos/update-result.json"))
 # Kept from the old source tree: what a release does not carry (Discord's SDK
 # the ISO bundles) and the shell's build folder (a rebuild only of what changed).
 KEEP = ("third_party", "shell/build")
@@ -84,14 +90,25 @@ def channel() -> str:
     return "main"
 
 
-def installed() -> dict:
+def _record(name: str) -> dict:
     try:
-        data = json.loads((SRC / RELEASE_FILE).read_text())
+        # Cut off between the two renames that put a new source in place.
+        src = SRC if SRC.exists() else SRC.with_name(SRC.name + ".prev")
+        data = json.loads((src / name).read_text())
         if isinstance(data, dict) and re.fullmatch(r"[0-9a-f]{40}", str(data.get("commit", ""))):
-            return {**data, "unfinished": (SRC / UNFINISHED).exists()}
+            return data
     except (OSError, ValueError):
         pass
     return {}
+
+
+def installed() -> dict:
+    """The release the console runs. "unfinished": the tag of one whose
+    install.sh was cut off after it, or ""."""
+    have = _record(RELEASE_FILE)
+    unfinished = (SRC / UNFINISHED).exists()
+    tag = str((_record(NEXT_FILE) or have).get("tag") or "") if unfinished else ""
+    return {**have, "unfinished": tag} if have or tag else {}
 
 
 def _get(url: str, timeout: float = 20) -> object:
@@ -128,12 +145,25 @@ def release_order(rel: dict) -> tuple[str, tuple[int, ...]]:
 
 def offered(chan: str, have: dict) -> dict | None:
     """The newest release on the channel, if it is newer than what is installed:
-    {tag, commit, name, url, published, notes}."""
+    {tag, commit, name, url, published, notes}. Failing that, one that was cut
+    off half way, whatever the channel is now: it has to be finished."""
     releases = _get(f"{API}/releases?per_page=100")
-    candidates = (r for r in releases if isinstance(r, dict) and matches(r, chan)) if isinstance(releases, list) else ()
-    rel = max(candidates, key=release_order, default=None)
-    if not rel:
-        return None
+    releases = [r for r in releases if isinstance(r, dict)] if isinstance(releases, list) else []
+    rel = max((r for r in releases if matches(r, chan)), key=release_order, default=None)
+    # Released before what is installed: main's newest, on a console that was on
+    # dev. Their histories may differ, so comparing the commits is not enough.
+    mine = next((r for r in releases if r.get("tag_name") == have.get("tag")), None)
+    if rel and mine and release_order(rel) < release_order(mine):
+        rel = None
+    if rel and (offer := _offer(rel, have)):
+        return offer
+    if (tag := have.get("unfinished")) and have.get("commit"):
+        rel = next((r for r in releases if r.get("tag_name") == tag and not r.get("draft")), None)
+        return _offer(rel, have, ("ahead",)) if rel else None
+    return None
+
+
+def _offer(rel: dict, have: dict, newer: tuple[str, ...] = ("ahead", "diverged")) -> dict | None:
     tag = str(rel["tag_name"])
     commit = str(_get(f"{API}/commits/{urllib.request.quote(tag, safe='')}")["sha"])
     if have.get("commit") == commit and not have.get("unfinished"):
@@ -142,18 +172,8 @@ def offered(chan: str, have: dict) -> dict | None:
         # Never go back: a console on dev that is ahead of main's newest
         # release keeps what it has until main catches up.
         status = _get(f"{API}/compare/{have['commit']}...{commit}").get("status")
-        if status not in ("ahead", "diverged"):
-            if not have.get("unfinished"):
-                return None
-            # Half installed, and the channel's newest is older (switched from
-            # dev to main): the same release again, to finish it.
-            rel = next((r for r in releases if isinstance(r, dict) and r.get("tag_name") == have.get("tag")), None)
-            if rel is None:
-                return None
-            tag = str(rel["tag_name"])
-            commit = str(_get(f"{API}/commits/{urllib.request.quote(tag, safe='')}")["sha"])
-            if commit != have["commit"]:
-                return None
+        if status not in newer:
+            return None
     return {"tag": tag, "commit": commit, "name": str(rel.get("name") or tag), "url": str(rel.get("html_url") or ""),
             "published": str(rel.get("published_at") or ""), "notes": str(rel.get("body") or "")[:4000],
             "prerelease": bool(rel.get("prerelease")),
@@ -172,6 +192,12 @@ def _download(url: str, out: Path, limit: int, timeout: float = 120) -> None:
             f.write(chunk)
 
 
+def signers() -> Path | None:
+    """The release key. None only on a console from before releases were signed:
+    if its file went missing, the source it was installed from still has it."""
+    return next((p for p in (SIGNERS, SRC / "system/release-signers") if p.is_file()), None)
+
+
 def signed_source(rel: dict, work: Path) -> tuple[str, str]:
     """(url, sha256) of the release's source tarball, from its manifest once
     the pinned key's signature on it checks out. Raises if it does not."""
@@ -182,7 +208,7 @@ def signed_source(rel: dict, work: Path) -> tuple[str, str]:
     _download(assets[MANIFEST], manifest, 1 << 20, timeout=30)
     _download(assets[SIGNATURE], sig, 1 << 16, timeout=30)
     with manifest.open("rb") as data:
-        check = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(SIGNERS), "-I", SIGN_NAMESPACE,
+        check = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(signers()), "-I", SIGN_NAMESPACE,
                                 "-n", SIGN_NAMESPACE, "-s", str(sig)], stdin=data,
                                capture_output=True, text=True, timeout=30, check=False)
     if check.returncode != 0:
@@ -270,6 +296,9 @@ def check() -> dict:
         result["packages"] = pending_packages()
     except Exception as err:
         errors.append(f"Could not check packages: {err}")
+    if not result["packages"] and PENDING.exists() and not PENDING.read_text().startswith("files"):
+        # Cut off, and the console could not repair it by itself: still on offer.
+        result["packages"] = [{"name": "unfinished update", "old": "", "new": ""}]
     result["error"] = "\n".join(errors)
     result["restart"] = restart_for([p["name"] for p in result["packages"]], bool(result["release"]))
     return result
@@ -284,12 +313,31 @@ class Status:
     def set(self, **fields) -> None:
         self.data.update(fields)
         self._write()
+        if "scope" in fields or "finished" in fields:      # as it starts and as it ends
+            self._keep()
+
+    def _keep(self) -> None:
+        """RESULT outlives a restart; "running" there means it was cut off."""
+        try:
+            RESULT.parent.mkdir(parents=True, exist_ok=True)
+            tmp = RESULT.with_name(RESULT.name + ".tmp")
+            with tmp.open("w") as f:
+                json.dump({k: self.data[k] for k in ("state", "scope", "error", "finished", "release", "packages")}, f)
+                os.fchmod(f.fileno(), 0o644)
+                f.flush()
+                os.fsync(f.fileno())
+            tmp.replace(RESULT)
+        except OSError as err:
+            print(f"the outcome could not be kept: {err}", file=sys.stderr)
 
     def line(self, text: str) -> None:
         text = text.rstrip()
         if text:
             self.data["log"] = (self.data["log"] + [text[-300:]])[-40:]
-            self._write()
+            try:
+                self._write()
+            except OSError:
+                pass                    # a line less to see; never a reason to leave a pacman alone
 
     def _write(self) -> None:
         STATUS.parent.mkdir(parents=True, exist_ok=True)
@@ -300,47 +348,41 @@ class Status:
         tmp.replace(STATUS)
 
 
-def session_alive(sid: int, proc: Path = Path("/proc")) -> bool:
-    """Whether any process of that session is left (zombies aside)."""
-    for stat in proc.glob("[0-9]*/stat"):
-        try:
-            state, _ppid, _pgrp, session = stat.read_text().rpartition(")")[2].split()[:4]
-        except (OSError, ValueError):
-            continue
-        if int(session) == sid and state not in "ZX":
-            return True
-    return False
+# The open lock files: what an update starts keeps them, so while a pacman or
+# an install.sh outlives an updater that was killed, no second one starts.
+HELD: list = []
 
 
-def wait_for_leftover(status: Status, patience: float = 3600) -> None:
-    """An updater that was killed leaves its pacman or install.sh running
-    (KillMode=process: never cut short). A second beside it would write the
-    same files, so it is waited for first."""
-    try:
-        sid = int((STATUS.parent / STEP).read_text())
-    except (OSError, ValueError):
-        return
-    end = time.monotonic() + patience
-    while session_alive(sid):
-        if status.data["stage"] != LEFTOVER:
-            status.set(stage=LEFTOVER)
-        if time.monotonic() > end:
-            raise RuntimeError("An earlier update is still working. Restart the console, then try again.")
-        time.sleep(1)
+class CommandFailed(RuntimeError):
+    pass
 
 
 def run(status: Status, argv: list[str], **kw) -> None:
     status.line("$ " + " ".join(argv))
-    # A session of its own, noted: what wait_for_leftover looks for.
     proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            errors="replace", bufsize=1, start_new_session=True, **kw)
-    (STATUS.parent / STEP).write_text(str(proc.pid))
+                            errors="replace", bufsize=1, pass_fds=[f.fileno() for f in HELD], **kw)
     assert proc.stdout is not None
     for line in proc.stdout:
         status.line(line)
         print(line, end="", flush=True)        # the journal keeps all of it
     if proc.wait() != 0:
-        raise RuntimeError(f"{argv[0]} failed (exit {proc.returncode})")
+        raise CommandFailed(f"{argv[0]} failed (exit {proc.returncode})")
+
+
+def run_pacman(status: Status, *args: str, kind: tuple[str, ...] = ("packages",)) -> None:
+    """pacman, with a mark that has it repaired if the power goes meanwhile."""
+    run(status, ["bash", str(FINISH), "during", *kind, "--", "pacman", *args])
+
+
+def plain(err: Exception) -> str:
+    """What the player reads; the log keeps the rest."""
+    if isinstance(err, CommandFailed):
+        return "The update did not finish. Start it again."
+    if isinstance(err, OSError) and err.errno == errno.ENOSPC:
+        return "There is not enough free space for the update."
+    if isinstance(err, (urllib.error.URLError, TimeoutError, ConnectionError)):
+        return "The update could not be downloaded. Check the internet connection and try again."
+    return str(err)
 
 
 def snapshot(status: Status) -> None:
@@ -444,7 +486,8 @@ def verify_graphics_runtime(status: Status, before: dict[str, str], after: dict[
     old_pkgs, uncached = cached_packages_for(upgraded, cache_dir=cache_dir)
     if upgraded and old_pkgs and not uncached:
         status.set(stage="Reverting broken package update")
-        run(status, ["pacman", "-U", "--noconfirm", *(str(p) for p in old_pkgs)])
+        paths = [str(p) for p in old_pkgs]
+        run_pacman(status, "-U", "--noconfirm", *paths, kind=("cached", *paths))
         raise RuntimeError(
             f"System update broke graphics libraries ({summary}); reverted "
             f"{len(old_pkgs)} package(s) to their previous versions. Try updating "
@@ -473,39 +516,19 @@ def _relocate(src: Path, dst: Path) -> bool:
 
 
 def recover_source() -> None:
-    """After an update that was cut off (power, a kill): the source and the
-    kept folders go back in place, and its staging folder goes."""
-    prev = SRC.with_name(SRC.name + ".prev")
+    """After an update or a roll-back that was cut off (power, a kill): the
+    source and the kept folders go back in place, and its staging folder goes."""
+    prev, failed = SRC.with_name(SRC.name + ".prev"), SRC.with_name(SRC.name + ".failed")
     if not SRC.exists() and prev.is_dir():
         prev.rename(SRC)
-    failed = SRC.with_name(SRC.name + ".failed")     # cut off while a failed install.sh was put back
+    works = list(SRC.parent.glob(f".{SRC.name}-update-*"))
     for keep in KEEP:
-        if SRC.is_dir() and (failed / keep).exists() and not (SRC / keep).exists():
-            (SRC / keep).parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(failed / keep), str(SRC / keep))
-    for work in SRC.parent.glob(f".{SRC.name}-update-*"):
-        for keep in KEEP:
-            for staged in work.glob(f"x/*/{keep}"):
-                if SRC.is_dir() and not (SRC / keep).exists():
-                    (SRC / keep).parent.mkdir(parents=True, exist_ok=True)
-                    os.rename(staged, SRC / keep)
+        for left in (failed / keep, prev / keep, *(p for work in works for p in work.glob(f"x/*/{keep}"))):
+            if left.is_dir() and SRC.is_dir() and not (SRC / keep).exists():
+                (SRC / keep).parent.mkdir(parents=True, exist_ok=True)
+                os.rename(left, SRC / keep)
+    for work in works:
         shutil.rmtree(work, ignore_errors=True)
-
-
-def clear_stale_pacman_lock(status: Status, proc: Path = Path("/proc")) -> None:
-    """A power cut during a package update leaves pacman's lock behind, and
-    every later update failed with "unable to lock database". pacman holds the
-    file open while it runs: one that nothing has open is left over."""
-    if not PACMAN_LOCK.exists():
-        return
-    for fd in proc.glob("[0-9]*/fd/*"):
-        try:
-            if os.readlink(fd) == str(PACMAN_LOCK):
-                return
-        except OSError:
-            continue
-    PACMAN_LOCK.unlink(missing_ok=True)
-    status.line("Removed the package lock an interrupted update left behind.")
 
 
 def update_mudos(status: Status, rel: dict) -> None:
@@ -519,7 +542,7 @@ def update_mudos(status: Status, rel: dict) -> None:
     swapped = False
     try:
         archive = work / "src.tar.gz"
-        if SIGNERS.is_file():
+        if signers():
             url, digest = signed_source(rel, work)
             _download(url, archive, 1 << 30)
             if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
@@ -544,9 +567,11 @@ def update_mudos(status: Status, rel: dict) -> None:
         for keep in KEEP:
             if (SRC / keep).exists() and _relocate(SRC / keep, new / keep):
                 moved.append((SRC / keep, new / keep))
-        (new / RELEASE_FILE).write_text(json.dumps({"tag": rel["tag"], "commit": rel["commit"],
-                                                    "channel": channel(), "installed": time.time()}))
+        (new / NEXT_FILE).write_text(json.dumps({"tag": rel["tag"], "commit": rel["commit"],
+                                                 "channel": channel(), "installed": time.time()}))
+        (new / RELEASE_FILE).write_text(json.dumps(_record(RELEASE_FILE)))
         (new / UNFINISHED).touch()
+        os.sync()
         shutil.rmtree(prev, ignore_errors=True)
         if SRC.exists():
             SRC.rename(prev)
@@ -583,8 +608,12 @@ def update_mudos(status: Status, rel: dict) -> None:
             prev.rename(SRC)
             for keep in KEEP:
                 if (failed / keep).exists() and not (SRC / keep).exists():
-                    shutil.move(str(failed / keep), str(SRC / keep))
+                    (SRC / keep).parent.mkdir(parents=True, exist_ok=True)
+                    os.rename(failed / keep, SRC / keep)
         raise
+    # install.sh did both at its end.
+    if (SRC / NEXT_FILE).exists():
+        (SRC / NEXT_FILE).replace(SRC / RELEASE_FILE)
     (SRC / UNFINISHED).unlink(missing_ok=True)
 
 
@@ -595,13 +624,48 @@ def apply(scope: str = "all") -> int:
     if os.geteuid() != 0:
         print("mudos-update apply must run as root", file=sys.stderr)
         return 1
-    STATUS.parent.mkdir(parents=True, exist_ok=True)
-    lock = open(STATUS.parent / "update.lock", "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    if not take_locks():
         print("an update is already running", file=sys.stderr)
         return 1
+    try:
+        return _apply(scope)
+    finally:
+        release_locks()
+
+
+def take_locks() -> bool:
+    """update.lock for this whole run. install.lock is install.sh's: held now,
+    one is still at work whose updater (an older release's, which kept its lock
+    to itself) was killed."""
+    STATUS.parent.mkdir(parents=True, exist_ok=True)
+    for name in ("update.lock", "install.lock"):
+        lock = open(STATUS.parent / name, "a")
+        for wait in (0.2, 0.5, 1, 0):       # mudosd looks at them for a moment
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(wait)
+        else:
+            lock.close()
+            release_locks()
+            return False
+        if name == "install.lock":
+            lock.close()                    # for install.sh to take
+        else:
+            HELD.append(lock)
+    return True
+
+
+def release_locks() -> None:
+    while HELD:
+        lock = HELD.pop()
+        # Not only closed: something started on the way may still have it open.
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        lock.close()
+
+
+def _apply(scope: str) -> int:
     status = Status()
     if (booted := booted_snapshot()) is not None:
         # Never snapper (or pacman) inside a read-only snapshot: say why instead.
@@ -612,10 +676,19 @@ def apply(scope: str = "all") -> int:
     status.set(scope=scope, stage="Checking what is new")
     rel: dict | None = None
     before = installed_versions()
+    unchecked: Exception | None = None
     try:
-        wait_for_leftover(status)
         recover_source()
-        clear_stale_pacman_lock(status)
+        if PENDING.exists() or PACMAN_LOCK.exists():
+            status.set(stage="Repairing the last update")
+            try:
+                run(status, ["bash", str(FINISH)])
+            except CommandFailed as err:
+                if scope == "mudos" and PENDING.exists() and PENDING.read_text().startswith("files"):
+                    pass                # install.sh replaces them all
+                else:
+                    raise RuntimeError("The last update was cut off and could not be repaired. Check the "
+                                       "internet connection and try again.") from err
         if scope == "mudos":
             rel = offered(channel(), installed())
             if rel is None:
@@ -626,13 +699,13 @@ def apply(scope: str = "all") -> int:
             try:
                 rel = offered(channel(), installed())
             except Exception as err:
-                rel = None
+                unchecked = err
                 status.line(f"Mudos release not checked: {err}")
         status.set(stage="Taking a snapshot to go back to", progress=0.05, release=rel)
         snapshot(status)
         if scope in ("system", "all"):
             status.set(stage="Updating system packages", progress=0.15)
-            run(status, ["pacman", "-Syu", "--noconfirm"])
+            run_pacman(status, "-Syu", "--noconfirm")
             status.set(stage="Checking graphics libraries", progress=0.55)
             verify_graphics_runtime(status, before, installed_versions())
         if scope in ("mudos", "all") and rel:
@@ -641,10 +714,13 @@ def apply(scope: str = "all") -> int:
         if scope in ("system", "all") and shutil.which("flatpak"):
             status.set(stage="Updating system apps", progress=0.9)
             run(status, ["flatpak", "update", "--system", "-y", "--noninteractive"])
+        if unchecked:
+            raise RuntimeError("The system packages were updated, but Mudos could not check for its own update. "
+                               "Try again later.") from unchecked
     except Exception as err:
         after = installed_versions()
         changed = [n for n, v in after.items() if before.get(n) != v]
-        status.set(state="failed", error=str(err), finished=time.time(), packages=len(changed),
+        status.set(state="failed", error=plain(err), finished=time.time(), packages=len(changed),
                    restart=restart_for(changed, False))
         print(f"update failed: {err}", file=sys.stderr)
         return 1

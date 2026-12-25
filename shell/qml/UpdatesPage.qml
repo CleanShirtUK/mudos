@@ -116,7 +116,7 @@ SubPage {
             { label: qsTr("Last checked"), value: page.status.checking ? qsTr("Checking…") : page.when(page.status.checked) },
         ]).concat(page.status.gamesWaiting ? [{ label: qsTr("Games"), value: qsTr("Update after you quit") }] : []),
         note: page.inSnapshot ? "" : page.running && page.run.log && page.run.log.length ? page.run.log[page.run.log.length - 1]
-              : page.status.error || (page.release && page.release.notes ? page.release.notes.split("\n")[0] : "") })
+              : page.status.error || page.status.lastResult || (page.release && page.release.notes ? page.release.notes.split("\n")[0] : "") })
 
     MenuList {
         id: menu

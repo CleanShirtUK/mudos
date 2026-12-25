@@ -26,6 +26,7 @@ to the main system (a plain restart: the default entry boots /@).
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import itertools
 import json
 import logging
@@ -46,6 +47,10 @@ FIRST_CHECK = 180.0
 EVERY = 6 * 3600.0
 RETRY_WHILE_PLAYING = 600.0
 STATUS = Path("/run/mudos/update.json")
+# How the last update ended, kept over a restart: by the updater, or by
+# mudos-update-finish, which puts one right that was cut off.
+RESULT = Path("/var/lib/mudos/update-result.json")
+RESULT_SHOWN = 3 * 86400.0
 UNIT = "mudos-update.service"
 UNIT_MUDOS = "mudos-update@mudos.service"
 UNIT_SYSTEM = "mudos-update@system.service"
@@ -79,9 +84,11 @@ def snapshot_refusal(number: int) -> str:
 
 
 class Updates:
-    def __init__(self, ctx: "Context", status_file: Path = STATUS, mountinfo: Path = MOUNTINFO) -> None:
+    def __init__(self, ctx: "Context", status_file: Path = STATUS, mountinfo: Path = MOUNTINFO,
+                 result_file: Path = RESULT) -> None:
         self.ctx = ctx
         self.status_file = status_file
+        self.result_file = result_file
         # What / is for this whole boot: a snapshot only by starting from one.
         self.snapshot = booted_snapshot(mountinfo)
         self._restoring = False
@@ -93,16 +100,18 @@ class Updates:
         self._checking: asyncio.Task | None = None
         self._loop: asyncio.Task | None = None
         self._follow: asyncio.Task | None = None
+        self._telling: asyncio.Task | None = None
         self._games_pending = False           # found while a game ran: install after
         self._cut_off: Any = None             # "started" of a run whose updater is gone
 
     def start(self) -> None:
         self._loop = asyncio.get_running_loop().create_task(self._run())
+        self._telling = asyncio.get_running_loop().create_task(self._tell())
         if self._run_state().get("state") == "running":
             self._follow = asyncio.get_running_loop().create_task(self._follow_system())
 
     async def close(self) -> None:
-        for task in (self._loop, self._follow, self._checking):
+        for task in (self._loop, self._follow, self._checking, self._telling):
             if task:
                 task.cancel()
 
@@ -240,6 +249,41 @@ class Updates:
             asyncio.get_running_loop().create_task(proton())
 
     # ---- the system: when the player asks ----------------------------------------
+    def _last_result(self) -> dict:
+        """How the last update ended, when the console has started again since."""
+        if self.status_file.exists():
+            return {}
+        try:
+            result = json.loads(self.result_file.read_text())
+            if result.get("state") == "running":
+                return {**result, "state": "failed", "finished": self.result_file.stat().st_mtime,
+                        "error": "The last update was cut off. Start it again."}
+            return result
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def _result_text(self) -> str:
+        last = self._last_result()
+        if time.time() - float(last.get("finished") or 0) > RESULT_SHOWN:
+            return ""
+        if last.get("state") == "failed":
+            return str(last.get("error") or "")
+        if last.get("state") == "done" and (last.get("release") or last.get("packages")):
+            return "The last update was installed."
+        return ""
+
+    async def _tell(self) -> None:
+        """An update that went wrong before this start: said once, on the
+        screen, not only in System › Updates."""
+        last, text = self._last_result(), self._result_text()
+        if last.get("state") != "failed" or not text or self.ctx.db.setting("updatesTold", 0) == last["finished"]:
+            return
+        while not self.ctx.rpc.has_clients():
+            await asyncio.sleep(1)
+        await asyncio.sleep(10)               # the shell is still starting
+        self.ctx.rpc.notify("notice", {"title": "Update", "text": text})
+        self.ctx.db.set_setting("updatesTold", last["finished"])
+
     def _run_state(self) -> dict:
         try:
             state = json.loads(self.status_file.read_text())
@@ -248,6 +292,10 @@ class Updates:
         if state.get("state") == "running" and self._cut_off is not None and state.get("started") == self._cut_off:
             return {**state, "state": "failed", "error": "The update stopped before it finished. Start it again."}
         return state
+
+    def running(self) -> bool:
+        """An update is being installed: no game should start now."""
+        return self._run_state().get("state") == "running" and self._locked()
 
     async def _still_running(self) -> bool:
         """Whether the update that says "running" is: one that was killed
@@ -267,6 +315,9 @@ class Updates:
             return self.rpc_status()
         if self._playing():
             raise RpcError("Quit the game first: updates run while nothing is playing.", code=409)
+        # The console service starts again at the end of an update.
+        if any(j.state == "running" for j in getattr(self.ctx.jobs, "jobs", ())):
+            raise RpcError("Something is still downloading or installing. Wait for it, or pause it in Downloads.", code=409)
         try:
             await procutil.run(["systemctl", "start", "--no-block", unit], timeout=30)
         except procutil.CommandError as err:
@@ -301,7 +352,22 @@ class Updates:
         if state.get("state") == "done":
             await self.check()
 
+    def _locked(self) -> bool:
+        """Whether something of an update is still at work: what the updater
+        started keeps its lock, also when the updater itself was killed."""
+        for name in ("update.lock", "install.lock"):
+            try:
+                with open(self.status_file.parent / name) as lock:
+                    fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            except OSError:
+                continue
+        return False
+
     async def _unit_active(self) -> bool:
+        if self._locked():
+            return True
         # A oneshot unit is "activating" for as long as it runs, which
         # is-active calls not active.
         try:
@@ -388,6 +454,7 @@ class Updates:
             "error": system.get("error", ""),
             "run": {k: run.get(k) for k in ("state", "scope", "stage", "progress", "error", "log", "finished")} if run else {},
             "restart": restart,
+            "lastResult": str(run.get("error") or "") if run.get("state") == "failed" else self._result_text(),
             "checking": bool(self._checking and not self._checking.done()),
             "checked": self._checked,
             "playing": self._playing(),

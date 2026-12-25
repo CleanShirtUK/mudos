@@ -72,6 +72,89 @@ esac
 log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 log "installing Mudos console profile: $PROFILE"
 
+# --- a power cut or a kill at any point ---------------------------------------
+# The console must start, or put itself right at the next start. Until every
+# new file is ready beside the old one (stage), nothing it starts from changes;
+# then mudos-update-finish swaps them all, and does it again at the next start
+# if it was cut off. The updater that runs this may be an older release's, which
+# goes by .mudos-release alone, so that names the old release until the end.
+STATE=$PREFIX/lib/mudos/.update
+RECORD=$SRC/.mudos-release
+
+# One install at a time. What this starts holds the lock with it: after a kill
+# it is free once the last of them (a pacman) has ended.
+install -d -m755 /run/mudos
+exec 9>/run/mudos/install.lock
+flock -n 9 || { echo "another update is still being installed" >&2; exit 1; }
+
+put_record() { cat > "$RECORD.tmp"; mv -f "$RECORD.tmp" "$RECORD"; }
+if [[ -f $RECORD && -x $PREFIX/lib/mudos/mudos-update ]]; then
+    [[ -f $RECORD.new ]] || { cp "$RECORD" "$RECORD.tmp"; mv -f "$RECORD.tmp" "$RECORD.new"; }
+    if [[ -f $SRC.prev/.mudos-release ]]; then put_record < "$SRC.prev/.mudos-release"; else put_record <<< '{}'; fi
+    touch "$SRC/.mudos-installing"
+    sync        # dev.5 and before name the new release first: until here they'd say "up to date"
+fi
+
+trap 'flock -u 9' EXIT        # not held on by something this left running
+finish() { bash "$PREFIX/lib/mudos/mudos-update-finish" "$@"; }
+
+stage() {     # install, but beside the old file: swapped in by mudos-update-finish
+    local opts=() dir="" src dest
+    while [[ $1 == -* ]]; do
+        case $1 in
+            -t) dir=$2; shift 2 ;;
+            -o|-g) opts+=("$1" "$2"); shift 2 ;;
+            *) opts+=("$1"); shift ;;
+        esac
+    done
+    if [[ -n $dir ]]; then
+        for src in "$@"; do
+            dest=$dir/$(basename "$src")
+            printf '%s\n' "$dest" >> "$STATE/files"
+            install "${opts[@]}" "$src" "$dest.mudos-new"
+        done
+    else
+        printf '%s\n' "$2" >> "$STATE/files"
+        install "${opts[@]}" "$1" "$2.mudos-new"
+    fi
+}
+stage_dir() { # stage for a whole folder: nothing of the old one stays
+    printf '%s\n' "$2" >> "$STATE/files"
+    rm -rf "$2.mudos-new"
+    install -d "$(dirname "$2")"
+    cp -r "$1" "$2.mudos-new"
+}
+
+install -d "$PREFIX/lib/mudos" "$STATE"
+# An earlier update that was cut off. Files it could not put right are all
+# replaced below; packages have to be whole first.
+if ! bash "$SRC/system/lib/mudos-update-finish"; then
+    grep -qs '^files' "$STATE/pending" || exit 1
+    rm -f "$STATE/files"
+fi
+install -m755 "$SRC/system/lib/mudos-update-finish" "$STATE/finish"
+sync "$STATE/finish"
+mv -f "$STATE/finish" "$PREFIX/lib/mudos/mudos-update-finish"
+finish_unit=/etc/systemd/system/mudos-update-finish.service
+install -Dm644 "$SRC/system/systemd/system/mudos-update-finish.service" "$finish_unit.mudos-new"
+sync "$finish_unit.mudos-new"
+mv -f "$finish_unit.mudos-new" "$finish_unit"
+install -d /etc/systemd/system/graphical.target.wants
+ln -sfn "$finish_unit" /etc/systemd/system/graphical.target.wants/mudos-update-finish.service
+sync
+
+# What an interrupted update or roll-back left the kept folders in.
+if [[ -f $RECORD ]]; then
+    for keep in third_party shell/build; do
+        for from in "$SRC.failed/$keep" "$SRC.prev/$keep" "$(dirname "$SRC")/.$(basename "$SRC")"-update-*/x/*/"$keep"; do
+            [[ -d $from && ! -e $SRC/$keep ]] || continue
+            install -d "$(dirname "$SRC/$keep")"
+            mv "$from" "$SRC/$keep"
+        done
+    done
+    rm -rf "$(dirname "$SRC")/.$(basename "$SRC")"-update-*/
+fi
+
 if [[ "$PROFILE" == bc250 ]] && grep -qx '\[mudos-bc250\]' /etc/pacman.conf; then
     "$SRC/builds/bc250/pkgs/configure-signed-repo.sh" /etc/pacman.conf /etc/pacman.d/gnupg
 fi
@@ -112,7 +195,7 @@ if ((${#missing[@]})) && [[ $DEPS_OK == 0 ]]; then
     echo "warning: not installing missing packages: ${missing[*]}" >&2
 elif ((${#missing[@]})); then
     log "installing ${missing[*]} (with a full system upgrade)"
-    pacman -Syu --needed --noconfirm "${missing[@]}"
+    finish during packages "${missing[@]}" -- pacman -Syu --needed --noconfirm "${missing[@]}"
 fi
 
 # --- shell ------------------------------------------------------------------
@@ -150,44 +233,43 @@ inputplumber_have=$(pacman -Q inputplumber 2>/dev/null | cut -d' ' -f2 || true)
 if [[ -n $inputplumber_have && -x $SRC/prebuilt/inputplumber &&
       "$(cat "$SRC/prebuilt/inputplumber.version" 2>/dev/null)" == "$inputplumber_have" ]]; then
     log "using the InputPlumber compiled for this image"
-    install -Dm755 "$SRC/prebuilt/inputplumber" "$PREFIX/lib/mudos/bin/inputplumber"
-    install -Dm644 "$SRC/prebuilt/inputplumber.version" "$PREFIX/lib/mudos/bin/inputplumber.version"
+    stage -Dm755 "$SRC/prebuilt/inputplumber" "$PREFIX/lib/mudos/bin/inputplumber"
+    stage -Dm644 "$SRC/prebuilt/inputplumber.version" "$PREFIX/lib/mudos/bin/inputplumber.version"
 elif [[ -n $inputplumber_have && $BUILD == 1 ]]; then
     log "building InputPlumber $inputplumber_have with Mudos's patches"
     ip_user=${SUDO_USER:-root}
     ip_out=$(sudo -u "$ip_user" mktemp -d)
     if sudo -u "$ip_user" env MUDOS_INPUTPLUMBER_VERSION="$inputplumber_have" \
             bash "$SRC/builds/common/inputplumber/build.sh" "$ip_out"; then
-        install -Dm755 "$ip_out/inputplumber" "$PREFIX/lib/mudos/bin/inputplumber"
-        install -Dm644 "$ip_out/inputplumber.version" "$PREFIX/lib/mudos/bin/inputplumber.version"
+        stage -Dm755 "$ip_out/inputplumber" "$PREFIX/lib/mudos/bin/inputplumber"
+        stage -Dm644 "$ip_out/inputplumber.version" "$PREFIX/lib/mudos/bin/inputplumber.version"
     else
         log "patched InputPlumber unavailable: the package's own runs"
     fi
     rm -rf "$ip_out"
 fi
-install -Dm755 "$SRC/builds/common/inputplumber/mudos-inputplumber" "$PREFIX/lib/mudos/bin/mudos-inputplumber"
-install -Dm644 "$SRC/system/systemd/system/inputplumber-mudos.conf" /etc/systemd/system/inputplumber.service.d/mudos.conf
+stage -Dm755 "$SRC/builds/common/inputplumber/mudos-inputplumber" "$PREFIX/lib/mudos/bin/mudos-inputplumber"
+stage -Dm644 "$SRC/system/systemd/system/inputplumber-mudos.conf" /etc/systemd/system/inputplumber.service.d/mudos.conf
 
 # --- input engine -------------------------------------------------------------
 # mudos-inputd (inputd/, docs/input-engine.md): the image's copy, else compiled.
 if [[ $PREBUILT == 1 && -x $SRC/prebuilt/mudos-inputd ]]; then
-    install -Dm755 "$SRC/prebuilt/mudos-inputd" "$PREFIX/lib/mudos/bin/mudos-inputd"
+    stage -Dm755 "$SRC/prebuilt/mudos-inputd" "$PREFIX/lib/mudos/bin/mudos-inputd"
 elif [[ $BUILD == 1 ]]; then
     log "building the input engine"
     inputd_user=${SUDO_USER:-root}
     inputd_out=$(sudo -u "$inputd_user" mktemp -d)
     if sudo -u "$inputd_user" cargo build --quiet --release --locked \
             --manifest-path "$SRC/inputd/Cargo.toml" --target-dir "$inputd_out"; then
-        install -Dm755 "$inputd_out/release/mudos-inputd" "$PREFIX/lib/mudos/bin/mudos-inputd"
+        stage -Dm755 "$inputd_out/release/mudos-inputd" "$PREFIX/lib/mudos/bin/mudos-inputd"
     else
         log "input engine unavailable: the shell reads the controllers itself"
     fi
     rm -rf "$inputd_out"
 fi
-install -Dm644 "$SRC/system/sysusers.d/mudos-input.conf" "$PREFIX/lib/sysusers.d/mudos-input.conf"
-systemd-sysusers "$PREFIX/lib/sysusers.d/mudos-input.conf" >/dev/null 2>&1 || true
-install -Dm644 "$SRC/docs/input-engine.md" "$PREFIX/share/doc/mudos/input-engine.md"
-install -Dm755 "$SRC/shell/build/mudos-shell" "$PREFIX/bin/mudos-shell"
+stage -Dm644 "$SRC/system/sysusers.d/mudos-input.conf" "$PREFIX/lib/sysusers.d/mudos-input.conf"
+stage -Dm644 "$SRC/docs/input-engine.md" "$PREFIX/share/doc/mudos/input-engine.md"
+stage -Dm755 "$SRC/shell/build/mudos-shell" "$PREFIX/bin/mudos-shell"
 if [[ $BUILD == 1 ]] &&
    ! bash "$SRC/builds/common/retroarch/build.sh" "$PREFIX/lib/mudos/bin/retroarch-mudos"; then
     log "RetroArch live settings build unavailable. The system build is available for games."
@@ -196,8 +278,8 @@ fi
 # player never installs anything (see shell/discord/CMakeLists.txt). Built
 # only where the SDK was found; without it Discord is simply not offered.
 if [[ -x $SRC/shell/build/discord/mudos-discord ]] && sdk=$(bash "$SRC/shell/discord/find-sdk") && [[ -n $sdk ]]; then
-    install -Dm755 "$SRC/shell/build/discord/mudos-discord" "$PREFIX/bin/mudos-discord"
-    install -Dm755 "$sdk/lib/libdiscord_partner_sdk.so" "$PREFIX/lib/mudos/libdiscord_partner_sdk.so"
+    stage -Dm755 "$SRC/shell/build/discord/mudos-discord" "$PREFIX/bin/mudos-discord"
+    stage -Dm755 "$sdk/lib/libdiscord_partner_sdk.so" "$PREFIX/lib/mudos/libdiscord_partner_sdk.so"
 fi
 
 # --- store tools --------------------------------------------------------------
@@ -213,7 +295,7 @@ fetch_tool() {  # name url sha256
     if ! echo "$sum  $tmp" | sha256sum -c --status; then
         rm -f "$tmp"; echo "error: $name checksum mismatch; not installed" >&2; return 1
     fi
-    install -Dm755 "$tmp" "$dest"; rm -f "$tmp"
+    install -Dm755 "$tmp" "$dest.new"; sync "$dest.new"; mv -f "$dest.new" "$dest"; rm -f "$tmp"
 }
 if [[ $TOOLS == 1 ]]; then
 # Aurelia: lightweight CLI/daemon Steam runtime for console mode (no Big Picture).
@@ -226,14 +308,14 @@ if ! pacman -Qo "$PREFIX/bin/aurelia" >/dev/null 2>&1; then
     if [[ $(cat "$TOOLS_DIR/aurelia.version" 2>/dev/null) == "$aurelia_stamp" && -x $TOOLS_DIR/aurelia ]]; then
         :   # already Mudos's build of this release
     elif [[ $PREBUILT == 1 && $(cat "$SRC/prebuilt/aurelia.version" 2>/dev/null) == "$aurelia_stamp" ]]; then
-        install -Dm755 "$SRC/prebuilt/aurelia" "$TOOLS_DIR/aurelia"
-        install -Dm644 "$SRC/prebuilt/aurelia.version" "$TOOLS_DIR/aurelia.version"
+        stage -Dm755 "$SRC/prebuilt/aurelia" "$TOOLS_DIR/aurelia"
+        stage -Dm644 "$SRC/prebuilt/aurelia.version" "$TOOLS_DIR/aurelia.version"
     elif [[ $BUILD == 1 ]] && command -v cargo >/dev/null &&
          aurelia_out=$(sudo -u "${SUDO_USER:-root}" mktemp -d) &&
          log "building Aurelia with Mudos's patches" &&
          sudo -u "${SUDO_USER:-root}" bash "$SRC/builds/common/aurelia/build.sh" "$aurelia_out"; then
-        install -Dm755 "$aurelia_out/aurelia" "$TOOLS_DIR/aurelia"
-        install -Dm644 "$aurelia_out/aurelia.version" "$TOOLS_DIR/aurelia.version"
+        stage -Dm755 "$aurelia_out/aurelia" "$TOOLS_DIR/aurelia"
+        stage -Dm644 "$aurelia_out/aurelia.version" "$TOOLS_DIR/aurelia.version"
         rm -rf "$aurelia_out"
     else
         rm -f "$TOOLS_DIR/aurelia.version"
@@ -262,8 +344,8 @@ fetch_tool optima-cli \
 fetch_tool maxima-cli \
     https://github.com/Starkka15/Maxima/releases/download/v0.14.4/maxima-cli-linux-x86_64 \
     46a467cd0ad4d01eb401ec7c6e6ef159865f396c9e631b1388233ed8090e2aaf
-install -Dm755 "$SRC/system/lib/mudos-maxima-bootstrap" "$TOOLS_DIR/maxima-bootstrap"
-install -Dm755 "$SRC/system/lib/mudos-maxima-umu-run" "$TOOLS_DIR/maxima-umu-run"
+stage -Dm755 "$SRC/system/lib/mudos-maxima-bootstrap" "$TOOLS_DIR/maxima-bootstrap"
+stage -Dm755 "$SRC/system/lib/mudos-maxima-umu-run" "$TOOLS_DIR/maxima-umu-run"
 # Ludusavi: where PC games keep their saves (PCGamingWiki's manifest), for
 # backups to the player's home server of saves no store's cloud keeps.
 LUDUSAVI=$TOOLS_DIR/ludusavi
@@ -272,7 +354,8 @@ if ! { [[ -x $LUDUSAVI ]] && "$LUDUSAVI" --version 2>/dev/null | grep -q "0.31.0
     tmp=$(mktemp -d)
     curl -fsSL --retry 3 -o "$tmp/l.tgz" https://github.com/mtkennerly/ludusavi/releases/download/v0.31.0/ludusavi-v0.31.0-linux.tar.gz
     if echo "7322ff45d41eae7ae064a80d8c9ecccc5b8fb6fc090a603a66369cd4b054068d  $tmp/l.tgz" | sha256sum -c --status; then
-        tar -xzf "$tmp/l.tgz" -C "$tmp" ludusavi && install -Dm755 "$tmp/ludusavi" "$LUDUSAVI"
+        tar -xzf "$tmp/l.tgz" -C "$tmp" ludusavi && install -Dm755 "$tmp/ludusavi" "$LUDUSAVI.new"
+        sync "$LUDUSAVI.new"; mv -f "$LUDUSAVI.new" "$LUDUSAVI"
     else
         echo "error: ludusavi checksum mismatch; not installed" >&2
     fi
@@ -297,7 +380,8 @@ if [[ ! -f $GALAXY || ! -f $GALAXY_STAMP || $(<"$GALAXY_STAMP") != "$GALAXY_PIN"
         fi
         bsdtar -xf "$tmp/d.zip" -C "$tmp" GalaxyCommunication.exe
         rm -f -- "$GALAXY_STAMP"
-        install -Dm644 "$tmp/GalaxyCommunication.exe" "$GALAXY"
+        install -Dm644 "$tmp/GalaxyCommunication.exe" "$GALAXY.new"
+        sync "$GALAXY.new"; mv -f "$GALAXY.new" "$GALAXY"
         printf '%s\n' "$GALAXY_PIN" > "$GALAXY_STAMP"
     )
 fi
@@ -322,8 +406,11 @@ if [[ ! -x $XODUS_CLI || ! -x $XODUS_SVC || ! -f $XODUS_STAMP || $(<"$XODUS_STAM
         tar -xf "$tmp/x.txz" -C "$tmp"
         [[ -f "$tmp/$archive/xodus-cli" && -f "$tmp/$archive/xodus-service" ]]
         rm -f -- "$XODUS_STAMP"
-        install -Dm755 "$tmp/$archive/xodus-cli" "$XODUS_CLI"
-        install -Dm755 "$tmp/$archive/xodus-service" "$XODUS_SVC"
+        install -Dm755 "$tmp/$archive/xodus-cli" "$XODUS_CLI.new"
+        install -Dm755 "$tmp/$archive/xodus-service" "$XODUS_SVC.new"
+        sync "$XODUS_CLI.new" "$XODUS_SVC.new"
+        mv -f "$XODUS_CLI.new" "$XODUS_CLI"
+        mv -f "$XODUS_SVC.new" "$XODUS_SVC"
         printf '%s\n' "$XODUS_PIN" > "$XODUS_STAMP"
     )
 fi
@@ -331,57 +418,52 @@ fi
 
 # --- daemon, recipes, session ------------------------------------------------
 log "installing the console service"
-rm -rf "$PREFIX/lib/mudos/daemon"
 install -d "$PREFIX/lib/mudos/daemon"
-cp -r "$SRC/daemon/mudosd" "$PREFIX/lib/mudos/daemon/"
-find "$PREFIX/lib/mudos/daemon" -name __pycache__ -prune -exec rm -rf {} +
-install -Dm755 "$SRC/daemon/mudosctl" "$PREFIX/bin/mudosctl"
+stage_dir "$SRC/daemon/mudosd" "$PREFIX/lib/mudos/daemon/mudosd"
+find "$PREFIX/lib/mudos/daemon/mudosd.mudos-new" -name __pycache__ -prune -exec rm -rf {} +
+stage -Dm755 "$SRC/daemon/mudosctl" "$PREFIX/bin/mudosctl"
 # Recipes: systems, ports, port-setup, flatpak, kyty and community-clients
 # (ReSkate, Northstar: community_clients.py), all read by mudosd.
-rm -rf "$PREFIX/share/mudos/recipes"
-install -d "$PREFIX/share/mudos"
-cp -r "$SRC/recipes" "$PREFIX/share/mudos/recipes"
-install -Dm755 "$SRC/system/lib/mudos-session" "$PREFIX/lib/mudos/mudos-session"
-install -Dm755 "$SRC/system/lib/mudos-open-url" "$PREFIX/lib/mudos/mudos-open-url"
-install -Dm755 "$SRC/system/lib/mudos-game-wrapper" "$PREFIX/lib/mudos/mudos-game-wrapper"
-install -Dm755 "$SRC/system/lib/mudos-with-comet" "$PREFIX/lib/mudos/mudos-with-comet"
-install -Dm755 "$SRC/system/lib/mudos-virtual-display" "$PREFIX/lib/mudos/mudos-virtual-display"
-install -Dm755 "$SRC/system/lib/mudos-helper" "$PREFIX/lib/mudos/mudos-helper"
-install -Dm755 "$SRC/system/lib/mudos-firewall" "$PREFIX/lib/mudos/mudos-firewall"
-# Refresh the managed SSH policy for consoles that already have Remote access on.
-if systemctl is-active --quiet sshd.service; then
-    "$PREFIX/lib/mudos/mudos-helper" remote-on
-fi
-install -D -o root -g root -m755 "$SRC/system/lib/mudos-polkit-caller" "$PREFIX/lib/mudos/mudos-polkit-caller"
-install -Dm755 "$SRC/system/lib/mudos-update" "$PREFIX/lib/mudos/mudos-update"
+stage_dir "$SRC/recipes" "$PREFIX/share/mudos/recipes"
+stage -Dm755 "$SRC/system/lib/mudos-session" "$PREFIX/lib/mudos/mudos-session"
+stage -Dm755 "$SRC/system/lib/mudos-open-url" "$PREFIX/lib/mudos/mudos-open-url"
+stage -Dm755 "$SRC/system/lib/mudos-game-wrapper" "$PREFIX/lib/mudos/mudos-game-wrapper"
+stage -Dm755 "$SRC/system/lib/mudos-with-comet" "$PREFIX/lib/mudos/mudos-with-comet"
+stage -Dm755 "$SRC/system/lib/mudos-virtual-display" "$PREFIX/lib/mudos/mudos-virtual-display"
+stage -Dm755 "$SRC/system/lib/mudos-helper" "$PREFIX/lib/mudos/mudos-helper"
+stage -Dm755 "$SRC/system/lib/mudos-firewall" "$PREFIX/lib/mudos/mudos-firewall"
+stage -D -o root -g root -m755 "$SRC/system/lib/mudos-polkit-caller" "$PREFIX/lib/mudos/mudos-polkit-caller"
+stage -Dm755 "$SRC/system/lib/mudos-update" "$PREFIX/lib/mudos/mudos-update"
 # The release key the updater trusts (P1-3): only releases it signed install.
 if [[ -f $SRC/system/release-signers ]]; then
-    install -Dm644 "$SRC/system/release-signers" "$PREFIX/lib/mudos/release-signers"
+    stage -Dm644 "$SRC/system/release-signers" "$PREFIX/lib/mudos/release-signers"
 fi
-install -Dm755 "$SRC/system/lib/mudos-reset" "$PREFIX/lib/mudos/mudos-reset"
-install -Dm755 "$SRC/system/lib/mudos-recovery" "$PREFIX/lib/mudos/mudos-recovery"
-install -Dm755 "$SRC/system/lib/mudos-recovery-session" "$PREFIX/lib/mudos/mudos-recovery-session"
-install -Dm755 "$SRC/system/lib/mudos-recovery-fallback" "$PREFIX/lib/mudos/mudos-recovery-fallback"
-install -Dm644 "$SRC/builds/common/mudos_recovery_media.py" "$PREFIX/lib/mudos/mudos_recovery_media.py"
+stage -Dm755 "$SRC/system/lib/mudos-reset" "$PREFIX/lib/mudos/mudos-reset"
+stage -Dm755 "$SRC/system/lib/mudos-recovery" "$PREFIX/lib/mudos/mudos-recovery"
+stage -Dm755 "$SRC/system/lib/mudos-recovery-session" "$PREFIX/lib/mudos/mudos-recovery-session"
+stage -Dm755 "$SRC/system/lib/mudos-recovery-fallback" "$PREFIX/lib/mudos/mudos-recovery-fallback"
+stage -Dm644 "$SRC/builds/common/mudos_recovery_media.py" "$PREFIX/lib/mudos/mudos_recovery_media.py"
 # What answers a PC port's own file dialogs (see system/pick/mudos-pick.c).
-install -Dm755 -t "$PREFIX/lib/mudos/pick/bin" "$SRC/system/pick/zenity" "$SRC/system/pick/kdialog"
-gcc -shared -fPIC -O2 -o "$PREFIX/lib/mudos/pick/libmudos-pick.so" "$SRC/system/pick/mudos-pick.c" -ldl
-install -Dm644 -t /etc/pacman.d/hooks "$SRC"/system/pacman/hooks/*.hook
+stage -Dm755 -t "$PREFIX/lib/mudos/pick/bin" "$SRC/system/pick/zenity" "$SRC/system/pick/kdialog"
+pick=$(mktemp)
+gcc -shared -fPIC -O2 -o "$pick" "$SRC/system/pick/mudos-pick.c" -ldl
+stage -Dm755 "$pick" "$PREFIX/lib/mudos/pick/libmudos-pick.so"; rm -f "$pick"
+stage -Dm644 -t /etc/pacman.d/hooks "$SRC"/system/pacman/hooks/*.hook
 # Web fonts for sign-in pages (Segoe UI and friends drawn in Inter).
-install -Dm644 -t /etc/fonts/conf.d "$SRC"/system/fontconfig/*.conf
+stage -Dm644 -t /etc/fonts/conf.d "$SRC"/system/fontconfig/*.conf
 install -d -m755 /var/lib/mudos
 if [[ -f "$SRC/docs/architecture.md" ]]; then
     install -Dm644 "$SRC/docs/architecture.md" "$PREFIX/share/doc/mudos/architecture.md"
 fi
 
 log "installing system integration"
-install -Dm644 -t /etc/systemd/system "$SRC"/system/systemd/system/*.service
-install -Dm644 -t "$PREFIX/lib/systemd/user" "$SRC"/system/systemd/user/*.service
+stage -Dm644 -t /etc/systemd/system "$SRC"/system/systemd/system/*.service
+stage -Dm644 -t "$PREFIX/lib/systemd/user" "$SRC"/system/systemd/user/*.service
 # First-boot MUDOS-SEED applier and active hardware profile config
-install -Dm755 "$SRC/builds/common/mudos-seed-apply" "$PREFIX/lib/mudos/mudos-seed-apply"
-install -Dm644 "$SRC/builds/common/mudos-seed-apply.service" /etc/systemd/system/mudos-seed-apply.service
+stage -Dm755 "$SRC/builds/common/mudos-seed-apply" "$PREFIX/lib/mudos/mudos-seed-apply"
+stage -Dm644 "$SRC/builds/common/mudos-seed-apply.service" /etc/systemd/system/mudos-seed-apply.service
 install -d -m755 /etc/mudos
-printf 'MUDOS_PROFILE=%s\n' "$PROFILE" > /etc/mudos/profile
+printf 'MUDOS_PROFILE=%s\n' "$PROFILE" | stage -Dm644 /dev/stdin /etc/mudos/profile
 # A time zone, UTC unless one is set: installs before the installer set one
 # have no /etc/localtime, and FEZ's Mono (TimeZoneNotFoundException) and
 # others then fail to start. Never replaces a zone the player chose.
@@ -407,18 +489,27 @@ if command -v snapper >/dev/null && [[ $(findmnt -n -o FSTYPE /) == btrfs ]]; th
 fi
 # Keep pacman's cache bounded (last 2 versions kept for mudos-update rollback).
 if command -v paccache >/dev/null; then
-    install -Dm644 "$SRC/system/systemd/system/paccache-mudos.conf" /etc/systemd/system/paccache.service.d/mudos.conf
+    stage -Dm644 "$SRC/system/systemd/system/paccache-mudos.conf" /etc/systemd/system/paccache.service.d/mudos.conf
     systemctl enable paccache.timer >/dev/null 2>&1 || true
 fi
-install -Dm644 "$SRC/system/pam.d/mudos-session" /etc/pam.d/mudos-session
-install -Dm644 -t /etc/polkit-1/rules.d "$SRC"/system/polkit-1/rules.d/*.rules
-install -Dm644 -t /etc/udev/rules.d "$SRC"/system/udev/rules.d/*.rules
-# Gone: raw HID for every app (the input engine owns the pads now).
-rm -f /etc/udev/rules.d/70-mudos-controllers.rules
-install -Dm644 -t /etc/modprobe.d "$SRC"/system/modprobe.d/*.conf
+stage -Dm644 "$SRC/system/pam.d/mudos-session" /etc/pam.d/mudos-session
+stage -Dm644 -t /etc/polkit-1/rules.d "$SRC"/system/polkit-1/rules.d/*.rules
+stage -Dm644 -t /etc/udev/rules.d "$SRC"/system/udev/rules.d/*.rules
+stage -Dm644 -t /etc/modprobe.d "$SRC"/system/modprobe.d/*.conf
 # lsfg-vk's own manifest names its library without a path, which the Steam
 # Linux Runtime cannot resolve; this one (same layer name, found first) can.
-install -Dm644 -t /etc/vulkan/implicit_layer.d "$SRC"/system/vulkan/implicit_layer.d/*.json
+stage -Dm644 -t /etc/vulkan/implicit_layer.d "$SRC"/system/vulkan/implicit_layer.d/*.json
+
+log "putting the new files in place"
+finish seal
+finish
+# Gone: raw HID for every app (the input engine owns the pads now).
+rm -f /etc/udev/rules.d/70-mudos-controllers.rules
+# Refresh the managed SSH policy for consoles that already have Remote access
+# on. (In an image's chroot, systemctl says yes to every is-active.)
+if [[ -d /run/systemd/system ]] && systemctl is-active --quiet sshd.service; then
+    "$PREFIX/lib/mudos/mudos-helper" remote-on
+fi
 
 # --- console user ------------------------------------------------------------
 if ! id "$CONSOLE_USER" >/dev/null 2>&1; then
@@ -434,7 +525,7 @@ fi
 usermod -aG systemd-journal "$CONSOLE_USER"
 home=$(getent passwd "$CONSOLE_USER" | cut -d: -f6)
 runuser -u "$CONSOLE_USER" -- flatpak remote-add --user --if-not-exists flathub \
-    https://dl.flathub.org/repo/flathub.flatpakrepo
+    https://dl.flathub.org/repo/flathub.flatpakrepo || log "Flathub could not be added; the next update tries again"
 
 # --- boot into the console -----------------------------------------------------
 # No visible boot loader: Limine starts its default entry quietly with a 1s
@@ -449,18 +540,23 @@ for conf in /boot/limine.conf /boot/limine/limine.conf /boot/EFI/limine/limine.c
     [[ -f "$conf" ]] || continue
     log "making $conf start its default entry quietly (1s interruptible timeout)"
     cp -n "$conf" "$conf.pre-mudos-boot" 2>/dev/null || true
-    sed -i -E 's|^(default_entry:[[:space:]]*)\+|\1|; s|^timeout:.*$|timeout: 1|; s|^quiet:.*$|quiet: yes|' "$conf"
-    grep -q '^timeout:' "$conf" || sed -i '1i timeout: 1' "$conf"
-    grep -q '^quiet:' "$conf" || sed -i '/^timeout:/a quiet: yes' "$conf"
+    # Written whole beside it, and only when it changes: without this file the
+    # console does not start, and the boot partition is FAT.
+    sed -E 's|^(default_entry:[[:space:]]*)\+|\1|; s|^timeout:.*$|timeout: 1|; s|^quiet:.*$|quiet: yes|' "$conf" > "$conf.new"
+    grep -q '^timeout:' "$conf.new" || sed -i '1i timeout: 1' "$conf.new"
+    grep -q '^quiet:' "$conf.new" || sed -i '/^timeout:/a quiet: yes' "$conf.new"
+    if cmp -s "$conf.new" "$conf"; then rm -f "$conf.new"; else sync; mv -f "$conf.new" "$conf"; sync; fi
 done
 
 # The boot splash (Plymouth, in the initramfs): the same frame the shell's
 # BootSplash starts with. The initramfs is rebuilt only when it changed.
 theme=/usr/share/plymouth/themes/mudos
-if ! cmp -s "$SRC/shell/assets/boot-logo.png" "$theme/logo.png" \
+if [[ -e $theme/.rebuild ]] || ! cmp -s "$SRC/shell/assets/boot-logo.png" "$theme/logo.png" \
    || ! cmp -s "$SRC/system/plymouth/mudos/mudos.script" "$theme/mudos.script" \
    || ! cmp -s "$SRC/system/plymouth/mudos/mudos.plymouth" "$theme/mudos.plymouth"; then
     log "installing the boot splash"
+    install -d "$theme"
+    touch "$theme/.rebuild"      # until the initramfs has it: a cut here starts over
     install -Dm644 -t "$theme" "$SRC"/system/plymouth/mudos/mudos.plymouth "$SRC"/system/plymouth/mudos/mudos.script
     install -Dm644 "$SRC/shell/assets/boot-logo.png" "$theme/logo.png"
     rm -f "$theme/mudos-wordmark.png"
@@ -469,6 +565,8 @@ if ! cmp -s "$SRC/shell/assets/boot-logo.png" "$theme/logo.png" \
     # limine.conf: only its own tool may rebuild them.
     if command -v limine-mkinitcpio >/dev/null; then limine-mkinitcpio >/dev/null
     else mkinitcpio -P >/dev/null; fi
+    sync
+    rm -f "$theme/.rebuild"
 fi
 # With config enrollment on, Limine refuses an edited config until re-enrolled.
 if grep -qs '^ENABLE_ENROLL_LIMINE_CONFIG=yes' /etc/default/limine && command -v limine-enroll-config >/dev/null; then
@@ -501,7 +599,7 @@ fi
 PROFILE_SCRIPT="$SRC/builds/$PROFILE/setup-$PROFILE.sh"
 if [[ -f "$PROFILE_SCRIPT" ]]; then
     log "applying $PROFILE hardware profile ($PROFILE_SCRIPT)"
-    bash "$PROFILE_SCRIPT"
+    finish during packages -- bash "$PROFILE_SCRIPT"     # it may install some of its own
 fi
 # The companion page (files from a phone) listens on 8090: reachable from the
 # home network only, never the internet.
@@ -559,8 +657,13 @@ if [[ -f /usr/lib/libvulkan_radeon.so ]] \
     done
     if (( ${#old_di[@]} > 0 )); then
         log "repairing libdisplay-info.so.3 mismatch for vulkan-radeon"
-        pacman -U --noconfirm "${old_di[@]}" || true
+        finish during cached "${old_di[@]}" -- pacman -U --noconfirm "${old_di[@]}" || true
     fi
 fi
+# Whole: from here this is the release that is installed.
+sync
+if [[ -f $RECORD.new ]]; then mv -f "$RECORD.new" "$RECORD"; fi
+rm -f "$SRC/.mudos-installing"
+sync
 log "done: console user $CONSOLE_USER, home $home"
 echo "Start it now with: systemctl restart mudos-session.service"

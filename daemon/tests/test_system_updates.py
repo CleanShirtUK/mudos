@@ -4,9 +4,12 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -112,6 +115,18 @@ class Choosing(unittest.TestCase):
             self.assertIsNone(tool.offered("main", {"commit": A}))     # dev ahead of main: no downgrade
         with mock.patch.object(tool, "_get", self.fake_get(rels, status="diverged")):
             self.assertEqual(tool.offered("main", {"commit": A})["commit"], B)
+
+    def test_main_never_takes_a_dev_console_back(self):
+        """main's newest came out before the installed dev build; merges on
+        main make the two histories differ."""
+        rels = releases({"tag_name": "v3-dev.1", "prerelease": True, "published_at": "2026-02-01"},
+                        {"tag_name": "v2", "published_at": "2026-01-01"})
+
+        def get(url, timeout=20):
+            return rels if "/releases" in url else {"sha": B} if "/commits/" in url else {"status": "diverged"}
+        with mock.patch.object(tool, "_get", get):
+            self.assertIsNone(tool.offered("main", {"tag": "v3-dev.1", "commit": A}))
+            self.assertEqual(tool.offered("main", {"tag": "v1", "commit": A})["tag"], "v2")
 
     def test_package_repo_release_is_not_a_release(self):
         rels = releases({"tag_name": "bc250-repo"}, {"tag_name": "v1"})
@@ -266,33 +281,10 @@ class Swap(unittest.TestCase):
                 return rels
             return {"status": "behind"} if "compare" in url else {"sha": B if "dev" in url else A}
         with mock.patch.object(tool, "_get", side_effect=get):
-            have = {"tag": "v2-dev.1", "commit": B, "unfinished": True}
+            have = {"tag": "v2-dev.1", "commit": B, "unfinished": "v2-dev.1"}
             self.assertEqual(tool.offered("main", have)["tag"], "v2-dev.1")
-            self.assertIsNone(tool.offered("main", {**have, "unfinished": False}))
-            self.assertIsNone(tool.offered("main", {**have, "tag": "v0-gone"}))
-
-    def test_the_command_of_a_killed_updater_is_waited_for(self):
-        """KillMode=process: install.sh goes on by itself, and a second update
-        started beside it."""
-        done = self.d / "done"
-        code = (f"import importlib.machinery as m, importlib.util as u, pathlib as p\n"
-                f"l = m.SourceFileLoader('t', {tool.__file__!r}); t = u.module_from_spec(u.spec_from_loader('t', l))\n"
-                f"l.exec_module(t); t.STATUS = p.Path({str(self.d / 'run/update.json')!r})\n"
-                f"t.run(t.Status(), ['bash', '-c', 'echo started; sleep 2; touch {done}'])\n")
-        updater = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
-        self.assertIn("started", updater.stdout.readline())
-        updater.kill()
-        updater.wait()
-        updater.stdout.close()
-        self.assertFalse(done.exists())         # still at it, its updater gone
-        with mock.patch.object(tool, "STATUS", self.d / "run/update.json"):
-            status = tool.Status()
-            tool.wait_for_leftover(status)
-            self.assertTrue(done.exists())
-            self.assertEqual(status.data["stage"], tool.LEFTOVER)
-            again = tool.Status()
-            tool.wait_for_leftover(again)       # gone: no waiting
-            self.assertEqual(again.data["stage"], "Starting")
+            self.assertIsNone(tool.offered("main", {**have, "unfinished": ""}))
+            self.assertIsNone(tool.offered("main", {**have, "tag": "v0-gone", "unfinished": "v0-gone"}))
 
     def test_power_cut_while_installing_is_offered_again(self):
         """The new source is in place but install.sh did not finish: "up to
@@ -300,14 +292,80 @@ class Swap(unittest.TestCase):
         self.cut_at("run")
         with mock.patch.object(tool, "SRC", self.src):
             have = tool.installed()
-            self.assertEqual((have["commit"], have["unfinished"]), (B, True))
+            self.assertEqual(have, {"unfinished": "v2"})     # what ran before is not known here
             rels = [{"tag_name": "v2", "published_at": "2026-01-01"}]
             with mock.patch.object(tool, "_get", side_effect=lambda url, **_k: rels if "releases" in url else {"sha": B}):
                 self.assertEqual(tool.offered("main", have)["commit"], B)
         self.update()
         with mock.patch.object(tool, "SRC", self.src):
-            self.assertFalse(tool.installed()["unfinished"])
+            self.assertEqual((tool.installed()["commit"], tool.installed()["unfinished"]), (B, ""))
         self.assertEqual((self.src / "shell/build/mudos-shell").read_text(), "old build")
+
+    def test_a_half_installed_release_says_what_still_runs(self):
+        """Offered again after a cut, also when the channel changed meanwhile."""
+        (self.src / ".mudos-release").write_text(json.dumps({"tag": "v1", "commit": A}))
+        self.cut_at("run")
+        with mock.patch.object(tool, "SRC", self.src):
+            have = tool.installed()
+        self.assertEqual((have["tag"], have["commit"], have["unfinished"]), ("v1", A, "v2"))
+        rels = releases({"tag_name": "v2", "prerelease": True, "published_at": "2026-02-01"},
+                        {"tag_name": "v0", "published_at": "2026-01-01"})
+
+        def get(url, timeout=20):
+            if "/releases" in url:
+                return rels
+            if "/commits/" in url:
+                return {"sha": B if url.endswith("v2") else "c" * 40}
+            return {"status": "ahead" if url.endswith(B) else "behind"}
+        with mock.patch.object(tool, "_get", get):
+            self.assertEqual(tool.offered("dev", have)["tag"], "v2")
+            self.assertEqual(tool.offered("main", have)["tag"], "v2")
+            self.assertIsNone(tool.offered("main", {**have, "unfinished": ""}))
+            for status in ("behind", "diverged", "identical"):    # never back to an older one
+                with mock.patch.object(tool, "_get", lambda url, **k: {"status": status} if "/compare/" in url and url.endswith(B) else get(url)):
+                    self.assertIsNone(tool.offered("main", have))
+            rels.pop(0)                                      # taken down since
+            self.assertIsNone(tool.offered("main", have))
+
+    def test_a_roll_back_cut_off_anywhere_keeps_the_kept_folders(self):
+        import io
+        import shutil
+        for cut in range(1, 9):
+            with self.subTest(cut=cut):
+                shutil.rmtree(self.d)
+                self.setUp()
+                pid = os.fork()
+                if pid == 0:
+                    try:
+                        left = [cut]
+
+                        def counted(real):
+                            def call(*a, **k):
+                                left[0] -= 1
+                                if left[0] == 0:
+                                    os._exit(9)
+                                return real(*a, **k)
+                            return call
+
+                        def failing(*_a, **_k):              # from here the roll-back runs
+                            os.rename, Path.rename = counted(os.rename), counted(Path.rename)
+                            tool.shutil.rmtree = counted(tool.shutil.rmtree)
+                            raise RuntimeError("install.sh failed")
+                        with mock.patch.object(tool, "SRC", self.src), mock.patch.object(tool, "CONF", self.d / "none"), \
+                             mock.patch.object(tool, "SIGNERS", self.d / "none"), mock.patch.object(tool, "run", failing), \
+                             mock.patch.object(tool.urllib.request, "urlopen", lambda _r, timeout=0: io.BytesIO(self.archive)):
+                            tool.update_mudos(self.status, self.rel)
+                    except RuntimeError:
+                        os._exit(0)                          # the roll-back was over before the cut
+                    finally:
+                        os._exit(1)
+                self.assertIn(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), (0, 9))
+                with mock.patch.object(tool, "SRC", self.src):
+                    tool.recover_source()
+                with self.assertRaises(RuntimeError):
+                    Swap.update(self, install_ok=False)      # which clears .failed
+                self.assertTrue((self.src / "third_party/discord-social-sdk").is_dir())
+                self.assertEqual((self.src / "shell/build/mudos-shell").read_text(), "old build")
 
     def test_power_cut_while_staging_is_put_right_next_time(self):
         self.cut_at("channel")          # after the kept folders were moved
@@ -401,6 +459,17 @@ class SignedSwap(Swap):
         del self.rel["assets"]["mudos-release.json.sig"]
         self.assertIn("not signed", self.refused())
 
+    def test_unsigned_is_refused_also_when_the_key_file_went_missing(self):
+        """The source this console was installed from still has the key."""
+        (self.src / "system").mkdir()
+        self.signers.rename(self.src / "system/release-signers")
+        self.update()
+        self.setUp()
+        (self.src / "system").mkdir()
+        self.signers.rename(self.src / "system/release-signers")
+        self.rel["assets"] = {}
+        self.assertIn("not signed", self.refused())
+
     def test_another_key_is_refused(self):
         self.signer = self.other
         self.assertIn("signature", self.refused())
@@ -462,10 +531,11 @@ class Flow(unittest.IsolatedAsyncioTestCase):
                                   refresh=lambda *_: None)
         self.ctx = SimpleNamespace(db=db, library=library, launcher=SimpleNamespace(current=None),
                                    paths=SimpleNamespace(libexec=home), jobs=SimpleNamespace(submit=mock.Mock()),
-                                   rpc=SimpleNamespace(notify=lambda m, p: self.notes.append(m)))
+                                   rpc=SimpleNamespace(notify=lambda m, p: self.notes.append(m), has_clients=lambda: True))
         self.status = home / "update.json"
         # Not this machine's /: the flow on the main system.
-        self.u = updates.Updates(self.ctx, status_file=self.status, mountinfo=home / "no-mountinfo")
+        self.u = updates.Updates(self.ctx, status_file=self.status, mountinfo=home / "no-mountinfo",
+                                 result_file=home / "result.json")
 
     async def check(self):
         with mock.patch.object(updates.Updates, "_check_apps", mock.AsyncMock(return_value=0)), \
@@ -495,6 +565,38 @@ class Flow(unittest.IsolatedAsyncioTestCase):
         self.ctx.launcher.current = {"gameId": "steam:9"}
         with self.assertRaises(RpcError):
             await self.u.rpc_install_system()
+
+    async def test_no_update_while_a_game_installs(self):
+        job = SimpleNamespace(state="running")
+        self.ctx.jobs.jobs = [job]
+        with mock.patch.object(updates.procutil, "run", mock.AsyncMock(return_value="")) as run:
+            with self.assertRaisesRegex(RpcError, "pause it in Downloads"):
+                await self.u.rpc_install_mudos()
+            run.assert_not_awaited()
+            job.state = "paused"
+            with mock.patch.object(self.u, "_follow_system", mock.AsyncMock()):
+                await self.u.rpc_install_mudos()
+            run.assert_awaited_once()
+
+    async def test_how_an_update_ended_is_shown_after_the_restart(self):
+        now = time.time()
+        for result, text in (({"state": "running", "finished": 0}, "The last update was cut off. Start it again."),
+                             ({"state": "failed", "error": "The old one is back.", "finished": now}, "The old one is back."),
+                             ({"state": "done", "error": "", "finished": now, "release": {"tag": "v2"}}, "The last update was installed."),
+                             ({"state": "done", "error": "", "finished": now}, ""),
+                             ({"state": "failed", "error": "Old.", "finished": now - 9 * 86400}, "")):
+            self.u.result_file.write_text(json.dumps(result))
+            self.assertEqual(self.u.rpc_status()["lastResult"], text)
+        # Until the console starts again, what the updater itself says counts.
+        self.status.write_text(json.dumps({"state": "failed", "error": "No space."}))
+        self.assertEqual(self.u.rpc_status()["lastResult"], "No space.")
+
+    async def test_an_update_that_went_wrong_is_said_once_at_the_start(self):
+        self.u.result_file.write_text(json.dumps({"state": "failed", "error": "It was cut off.", "finished": time.time()}))
+        with mock.patch.object(updates.asyncio, "sleep", mock.AsyncMock()):
+            await self.u._tell()
+            await self.u._tell()
+        self.assertEqual(self.notes, ["notice"])
 
     async def test_an_updater_that_was_killed_does_not_block_the_next(self):
         self.status.write_text(json.dumps({"state": "running", "started": 5.0, "stage": "Updating system packages"}))
@@ -565,6 +667,7 @@ class ScopedApply(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp())
         self.status_path = self.d / "update.json"
+        self.fails = ""
 
     def _run_apply(self, scope, *, rel=None, before=None, after=None):
         before = before or {"mesa": "1-1"}
@@ -574,11 +677,14 @@ class ScopedApply(unittest.TestCase):
 
         def fake_run(status, argv, **kw):
             calls.append(argv)
+            if self.fails and argv[-1] == self.fails:
+                raise tool.CommandFailed(f"{argv[0]} failed (exit 1)")
 
         with (mock.patch.object(tool, "STATUS", self.status_path),
+              mock.patch.object(tool, "RESULT", self.d / "result.json"),
+              mock.patch.object(tool, "PENDING", self.d / "pending"),
               mock.patch.object(tool.os, "geteuid", return_value=0),
-              mock.patch.object(tool.fcntl, "flock"),
-              mock.patch.object(tool, "offered", return_value=rel) as mock_offered,
+              mock.patch.object(tool, "offered", side_effect=[rel]) as mock_offered,
               mock.patch.object(tool, "installed", return_value={"commit": A}),
               mock.patch.object(tool, "installed_versions", side_effect=lambda: next(versions_iter, after)),
               mock.patch.object(tool, "snapshot") as mock_snap,
@@ -592,16 +698,43 @@ class ScopedApply(unittest.TestCase):
         data = json.loads(self.status_path.read_text()) if self.status_path.is_file() else {}
         return rc, data, calls, mock_offered, mock_snap, mock_verify, mock_update_mudos
 
-    def test_a_package_lock_left_by_a_power_cut_is_cleared(self):
-        lock = self.d / "db.lck"
-        lock.touch()
-        status = mock.Mock()
-        with mock.patch.object(tool, "PACMAN_LOCK", lock):
-            with lock.open():                       # a pacman that is running
-                tool.clear_stale_pacman_lock(status)
-            self.assertTrue(lock.exists())
-            tool.clear_stale_pacman_lock(status)
-            self.assertFalse(lock.exists())
+    def test_what_outlives_a_killed_updater_keeps_the_next_one_out(self):
+        pid = os.fork()
+        if pid == 0:
+            with mock.patch.object(tool, "STATUS", self.status_path):
+                tool.take_locks()
+                tool.run(tool.Status(), ["sh", "-c", f"echo $$ > {self.d}/pid.tmp; mv {self.d}/pid.tmp {self.d}/pid; exec sleep 60"])
+            os._exit(0)
+        while not (self.d / "pid").exists():
+            time.sleep(0.02)
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        u = SimpleNamespace(status_file=self.status_path)
+        with mock.patch.object(tool, "STATUS", self.status_path), mock.patch.object(tool.time, "sleep"):
+            self.assertFalse(tool.take_locks())
+            self.assertTrue(updates.Updates._locked(u))
+            real = updates.Updates(SimpleNamespace(), status_file=self.status_path)
+            self.status_path.write_text('{"state": "running"}')
+            self.assertTrue(real.running())
+            self.status_path.write_text('{"state": "done"}')
+            self.assertFalse(real.running())
+            os.kill(int((self.d / "pid").read_text()), signal.SIGKILL)
+            for _ in range(200):
+                if not updates.Updates._locked(u):
+                    break
+                os.sched_yield()
+            self.assertTrue(tool.take_locks())
+            self.assertTrue(updates.Updates._locked(u))
+            tool.release_locks()
+        self.assertFalse(updates.Updates._locked(u))
+
+    def test_an_install_whose_older_updater_was_killed_keeps_the_next_one_out(self):
+        import fcntl
+        with (self.d / "install.lock").open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            with mock.patch.object(tool, "STATUS", self.status_path), mock.patch.object(tool.time, "sleep"):
+                self.assertFalse(tool.take_locks())
+                self.assertEqual(tool.HELD, [])
 
     def test_apply_mudos_skips_pacman_and_flatpak(self):
         rel = {"tag": "v2", "commit": B}
@@ -630,9 +763,39 @@ class ScopedApply(unittest.TestCase):
         mock_verify.assert_called_once()
         mock_update_mudos.assert_not_called()
         self.assertEqual(calls, [
-            ["pacman", "-Syu", "--noconfirm"],
+            ["bash", str(tool.FINISH), "during", "packages", "--", "pacman", "-Syu", "--noconfirm"],
             ["flatpak", "update", "--system", "-y", "--noninteractive"],
         ])
+
+    def test_an_earlier_update_is_repaired_first(self):
+        (self.d / "pending").write_text("packages\n")
+        calls = self._run_apply("system")[2]
+        self.assertEqual(calls[0], ["bash", str(tool.FINISH)])
+        self.fails = str(tool.FINISH)
+        rc, data, calls, *_ = self._run_apply("system")
+        self.assertEqual((rc, len(calls)), (1, 1))             # nothing on top of half an update
+        self.assertIn("could not be repaired", data["error"])
+        (self.d / "pending").write_text("files\n")            # a Mudos update replaces those itself
+        rc, _data, _calls, *_, updated = self._run_apply("mudos", rel={"tag": "v2", "commit": B})
+        self.assertEqual(rc, 0)
+        updated.assert_called_once()
+
+    def test_not_up_to_date_when_mudos_could_not_be_checked(self):
+        rc, data, *_ = self._run_apply("all", rel=OSError("offline"))
+        self.assertEqual((rc, data["state"]), (1, "failed"))
+        self.assertIn("could not check for its own update", data["error"])
+
+    def test_the_outcome_is_kept_for_after_a_restart(self):
+        with mock.patch.object(tool, "RESULT", self.d / "result.json"), mock.patch.object(tool, "STATUS", self.status_path):
+            tool.Status().set(scope="mudos", stage="x")
+        self.assertEqual(json.loads((self.d / "result.json").read_text())["state"], "running")
+        self._run_apply("mudos", rel={"tag": "v2", "commit": B})
+        kept = json.loads((self.d / "result.json").read_text())
+        self.assertEqual((kept["state"], kept["release"]["tag"]), ("done", "v2"))
+        self.assertEqual((self.d / "result.json").stat().st_mode & 0o777, 0o644)
+        self.fails = "--noconfirm"
+        self._run_apply("system")
+        self.assertEqual(json.loads((self.d / "result.json").read_text())["error"], "The update did not finish. Start it again.")
 
     def test_apply_invalid_scope_returns_two(self):
         self.assertEqual(tool.apply("invalid"), 2)
@@ -644,6 +807,291 @@ class ScopedApply(unittest.TestCase):
         self.assertNotIn("mudos-update@", rules.replace('"mudos-update@mudos.service"', "").replace('"mudos-update@system.service"', ""))
         unit = (ROOT / "system/systemd/system/mudos-update@.service").read_text()
         self.assertIn("ExecStart=/usr/lib/mudos/mudos-update apply %i", unit)
+
+
+class Finish(unittest.TestCase):
+    """mudos-update-finish: after a cut anywhere the console has all of the new
+    version or all of the old one, and STATE/pending stays until it has."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.state, self.bin, self.lock = self.d / "state", self.d / "bin", self.d / "db.lck"
+        self.pending, self.local = self.state / "pending", self.d / "local"
+        for folder in (self.state, self.bin, self.local):
+            folder.mkdir()
+        self.calls = self.d / "calls"
+        for name in ("pacman", "unshare", "systemctl", "systemd-sysusers", "udevadm", "limine-mkinitcpio"):
+            self.fake(name, "")
+
+    def fake(self, name, body, folder=None):
+        f = (folder or self.bin) / name
+        f.write_text(f'#!/bin/bash\necho "{name} $*" >> {self.calls}\n{body}\n')
+        f.chmod(0o755)
+
+    def finish(self, *args, path=None):
+        env = {"PATH": f"{path or self.bin}:/usr/bin", "MUDOS_UPDATE_STATE": str(self.state),
+               "MUDOS_PACMAN_LOCK": str(self.lock), "MUDOS_UPDATE_RESULT": str(self.d / "var/result.json"),
+               "MUDOS_UPDATE_SRC": str(self.d / "opt"), "MUDOS_UPDATE_RUN": str(self.d / "run"),
+               "MUDOS_INPUT_USER": str(self.d / "mudos-input.conf")}
+        return subprocess.run(["bash", str(ROOT / "system/lib/mudos-update-finish"), *args], env=env,
+                              start_new_session=True, capture_output=True, text=True, check=False)
+
+    def said(self):
+        try:
+            return json.loads((self.d / "var/result.json").read_text())["error"]
+        except OSError:
+            return ""
+
+    # ---- files ----
+    def staged(self, seal=True):
+        (self.d / "a").write_text("old a")
+        (self.d / "a").chmod(0o755)
+        (self.d / "dir").mkdir()
+        (self.d / "dir/gone").write_text("old")
+        for name in ("a", "b"):                       # b is new in this version
+            (self.d / f"{name}.mudos-new").write_text(f"new {name}")
+        (self.d / "dir.mudos-new").mkdir()
+        (self.d / "dir.mudos-new/here").write_text("new")
+        (self.state / "files").write_text("".join(f"{self.d}/{n}\n" for n in ("a", "dir", "b")))
+        if seal:
+            self.assertEqual(self.finish("seal").returncode, 0)
+
+    def version(self):
+        got = {n: (self.d / n).read_text() for n in ("a", "b", "dir/gone", "dir/here") if (self.d / n).exists()}
+        left = [p.name for p in self.d.iterdir() if ".mudos-" in p.name]
+        self.assertEqual(left, [])
+        return {"a,b,dir/here": "new", "a,dir/gone": "old"}.get(",".join(got)) if len({v[:3] for v in got.values()}) == 1 else got
+
+    def cut_at(self, n):
+        """A PATH whose n-th command of any kind kills the script first."""
+        folder = self.d / "cutting"
+        folder.mkdir()
+        for name in ("mv", "ln", "rm", "sync", "sha256sum", "cp", "mkdir"):
+            self.fake(name, f"echo x >> {self.d}/n; [[ $(wc -l < {self.d}/n) != {n} ]] || kill -9 0\n"
+                            f'exec /usr/bin/{name} "$@"', folder)
+        return f"{folder}:{self.bin}"
+
+    def test_a_cut_at_any_step_is_finished_at_the_next_start(self):
+        for cut in range(1, 100):
+            with self.subTest(cut=cut):
+                self.setUp()
+                self.staged()
+                r = self.finish(path=self.cut_at(cut))
+                self.assertEqual(self.finish("boot").returncode, 0)
+                self.assertEqual(self.version(), "new")
+                self.assertFalse(self.pending.exists())
+                if r.returncode == 0 and len((self.d / "n").read_text().splitlines()) < cut:
+                    break
+        self.assertGreater(cut, 20)
+
+    def test_new_files_that_are_not_right_bring_all_the_old_ones_back(self):
+        for damage in ("b.mudos-new", "dir.mudos-new/here", "a.mudos-new"):
+            for cut in range(1, 100):
+                with self.subTest(damage=damage, cut=cut):
+                    self.setUp()
+                    self.staged()
+                    (self.d / damage).write_text("")          # it never reached the disk
+                    self.finish("boot", path=self.cut_at(cut))
+                    done = len((self.d / "n").read_text().splitlines()) < cut
+                    self.assertEqual(self.finish("boot").returncode, 0)
+                    self.assertEqual(self.version(), "old")
+                    self.assertFalse(self.pending.exists())
+                    self.assertIn("the version before it is back", self.said())
+                    if done:
+                        break
+            self.assertGreater(cut, 5)
+
+    def test_a_rename_that_fails_brings_the_old_ones_back(self):
+        for name in ("a", "dir", "b"):
+            with self.subTest(name=name):
+                self.setUp()
+                self.staged()
+                self.fake("mv", f'[[ "$*" != *"/{name}.mudos-new "* ]] || exit 1\nexec /usr/bin/mv "$@"')
+                self.assertEqual(self.finish().returncode, 1)      # install.sh stops
+                self.assertEqual(self.version(), "old")
+
+    def test_what_can_not_be_put_right_is_said_and_tried_again(self):
+        self.staged()
+        (self.d / "b.mudos-new").write_text("")
+        self.fake("mv", f'[[ "$*" != *"/a.mudos-old "* || -e {self.d}/works ]] || exit 1\nexec /usr/bin/mv "$@"')
+        self.assertEqual(self.finish("boot").returncode, 1)
+        self.assertTrue(self.pending.exists())
+        self.assertIn("damaged", self.said())
+        self.assertTrue((self.d / "a.mudos-old").exists())
+        (self.d / "works").touch()
+        self.assertEqual(self.finish("boot").returncode, 0)
+        self.assertEqual(self.version(), "old")
+
+    def test_a_file_that_was_not_prepared_stops_the_update(self):
+        self.staged(seal=False)
+        (self.d / "b.mudos-new").unlink()
+        self.assertEqual(self.finish("seal").returncode, 1)
+        self.assertFalse(self.pending.exists())
+
+    def test_before_the_swap_the_old_files_stay(self):
+        self.staged(seal=False)
+        self.assertEqual(self.finish("boot").returncode, 0)
+        self.assertEqual(self.version(), "old")
+
+    def test_the_source_is_back_after_a_cut_between_its_two_renames(self):
+        (self.d / "opt.prev").mkdir()
+        self.finish("boot")
+        self.assertTrue((self.d / "opt").is_dir())
+
+    def test_the_input_engine_is_on_as_soon_as_the_new_files_are_in(self):
+        """A cut right after the swap: without it no controller would work."""
+        self.staged()
+        (self.d / "mudos-input.conf").touch()
+        self.finish()
+        calls = self.calls.read_text()
+        self.assertIn("systemctl enable mudos-inputd.service", calls)
+        self.assertNotIn("systemctl start", calls)
+        self.setUp()
+        self.staged()
+        self.finish("boot")
+        self.assertIn("systemctl start --no-block inputplumber.service mudos-inputd.service", self.calls.read_text())
+
+    # ---- packages ----
+    def cut_during_packages(self, *names, changed=("mesa-1:2-1",), lock=True):
+        self.assertEqual(self.finish("during", "packages", *names, "--", "bash", "-c", "kill -9 0").returncode, -9)
+        for entry in changed:
+            (self.local / entry).mkdir()
+            for f in ("desc", "files"):
+                (self.local / entry / f).write_text("x")
+        if lock:
+            self.lock.touch()
+        self.fake("pacman", '[[ $1 != -Slq ]] || printf "mesa\\nlinux-cachyos\\nrust\\n"')
+        self.fake("unshare", 'shift; exec "$@"')
+
+    def test_packages_a_cut_left_are_installed_again_from_the_cache(self):
+        self.cut_during_packages("rust", changed=("mesa-1:2-1", "linux-cachyos-6.1-2", "local-only-1-1"))
+        (self.local / "mesa-1:2-1/desc").write_text("")          # pacman would stop at it
+        self.assertEqual(self.finish("boot").returncode, 0)
+        calls = self.calls.read_text()
+        self.assertRegex(calls, r"unshare -n pacman -Su --noconfirm --overwrite \* (mesa linux-cachyos|linux-cachyos mesa) rust\n")
+        self.assertIn("limine-mkinitcpio", calls)
+        self.assertFalse((self.local / "mesa-1:2-1").exists())
+        self.assertFalse(self.lock.exists() or self.pending.exists())
+        self.assertIn("repaired itself", self.said())
+
+    def test_a_cut_right_after_the_lock_was_cleared_still_repairs(self):
+        self.cut_during_packages(lock=False)
+        self.finish("boot")
+        self.assertIn("pacman -Su", self.calls.read_text())
+
+    def test_packages_that_can_not_be_repaired_are_said_and_tried_again(self):
+        self.cut_during_packages()
+        self.fake("pacman", "[[ $1 == -Slq ]]")
+        self.assertEqual(self.finish("boot").returncode, 1)
+        self.assertTrue(self.pending.exists())
+        self.assertIn("Connect to the internet", self.said())
+        self.assertEqual(self.finish().returncode, 1)
+        self.fake("pacman", "")
+        self.assertEqual(self.finish().returncode, 0)            # the next update, online
+        self.assertIn("pacman -Syu", self.calls.read_text())
+        self.assertFalse(self.pending.exists())
+
+    def test_a_repair_that_is_cut_or_fails_forgets_no_package(self):
+        """The half-written entry is gone by then: only the mark still names it."""
+        for stop in ("[[ $1 == -Slq ]]", "[[ $1 == -Slq ]] || kill -9 0"):
+            for kind in (("packages", "rust"), ("cached", "/c/mesa-1.pkg")):
+                with self.subTest(stop=stop, kind=kind):
+                    self.setUp()
+                    self.assertEqual(self.finish("during", *kind, "--", "bash", "-c", "kill -9 0").returncode, -9)
+                    (self.local / "mesa-1:2-1").mkdir()
+                    self.fake("unshare", 'shift; exec "$@"')
+                    self.fake("pacman", '[[ $1 != -Slq ]] || echo mesa\n' + stop)
+                    self.finish("boot")
+                    self.assertFalse((self.local / "mesa-1:2-1").exists())
+                    self.assertTrue(self.pending.exists())
+                    self.calls.write_text("")
+                    self.fake("pacman", '[[ $1 != -Slq ]] || echo mesa')
+                    self.assertEqual(self.finish("boot").returncode, 0)
+                    self.assertRegex(self.calls.read_text(), r"pacman -Su .* mesa rust\n" if kind[0] == "packages" else r"pacman -U .*mesa-1.pkg\n")
+                    self.assertFalse(self.pending.exists())
+
+    def test_a_cut_before_pacman_changed_anything_needs_no_repair(self):
+        self.cut_during_packages(changed=())
+        self.assertEqual(self.finish("boot").returncode, 0)
+        self.assertNotIn("pacman -Su", self.calls.read_text() if self.calls.exists() else "")
+        self.assertFalse(self.lock.exists() or self.pending.exists())
+        self.assertIn("cut off", self.said())
+
+    def test_a_revert_that_was_cut_puts_the_same_packages_back(self):
+        self.assertEqual(self.finish("during", "cached", "/c/mesa-1.pkg", "--", "bash", "-c", "kill -9 0").returncode, -9)
+        (self.local / "mesa-1-1").mkdir()
+        self.finish("boot")
+        self.assertIn("pacman -U --noconfirm --overwrite * /c/mesa-1.pkg", self.calls.read_text())
+
+    def test_a_lock_an_older_updater_left_is_enough_to_repair(self):
+        self.lock.touch()
+        os.utime(self.lock, (1, 1))
+        (self.local / "mesa-1-1").mkdir()
+        self.finish("boot")
+        self.assertIn("pacman -Su", self.calls.read_text())
+        self.assertFalse(self.lock.exists())
+
+    def test_a_package_update_that_fails_cleanly_leaves_nothing_to_repair(self):
+        self.assertEqual(self.finish("during", "packages", "--", "false").returncode, 1)
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(self.finish("during", "packages", "--", "bash", "-c", f"mkdir {self.local}/x-1-1; exit 3").returncode, 3)
+        self.assertTrue(self.pending.exists())
+
+    def test_a_held_package_lock_is_left(self):
+        with self.lock.open("w"):
+            self.assertEqual(self.finish("clear-lock").returncode, 1)
+        self.assertTrue(self.lock.exists())
+        self.assertEqual(self.finish("clear-lock").returncode, 0)
+        self.assertFalse(self.lock.exists())
+
+    # ---- install.sh and the unit ----
+    def test_the_unit_runs_before_the_console_and_is_in_place_first(self):
+        unit = (ROOT / "system/systemd/system/mudos-update-finish.service").read_text()
+        self.assertRegex(unit, r"Before=.*mudos-session\.service")
+        self.assertIn("ConditionPathExists=|/usr/lib/mudos/.update/pending", unit)
+        text = (ROOT / "install.sh").read_text()
+        self.assertLess(text.index("graphical.target.wants/mudos-update-finish.service"), text.index("pacman -Syu"))
+
+    def test_every_package_change_leaves_a_mark(self):
+        for name in ("install.sh", "system/lib/mudos-update"):
+            for line in (ROOT / name).read_text().splitlines():
+                if re.search(r'^[^#]*(\["pacman", "-|\bpacman -)(Syu|U)\b.*(\$|noconfirm")', line):
+                    self.assertIn("during", line)
+
+    def test_a_file_replaced_by_itself_is_on_the_disk_before_it_counts(self):
+        """Without it a power cut soon after leaves an empty file."""
+        for name in ("install.sh", "builds/common/retroarch/build.sh", "builds/bc250/setup-bc250.sh"):
+            lines = [line.strip() for line in (ROOT / name).read_text().splitlines()]
+            for i, line in enumerate(lines):
+                if re.search(r'mv (-f )?"?\S+\.new"? "?[$/]', line) and ".mudos-" not in line and "$RECORD" not in line:
+                    before = " ".join([*lines[max(0, i - 3):i], line.split("mv ")[0]])
+                    self.assertRegex(before, r"\bsync\b", f"{name}: {line}")
+
+    def test_the_repair_itself_is_on_the_disk_before_it_replaces_the_old_one(self):
+        lines = [line.strip() for line in (ROOT / "install.sh").read_text().splitlines()]
+        for name in ("$STATE/finish", "$finish_unit.mudos-new"):
+            i = next(i for i, line in enumerate(lines) if line.startswith(f'mv -f "{name}"'))
+            self.assertEqual(lines[i - 1], f'sync "{name}"')
+
+    def test_the_old_version_is_on_record_before_anything_else(self):
+        """dev.5 puts the new release's record in place itself."""
+        text = (ROOT / "install.sh").read_text()
+        self.assertRegex(text, r'touch "\$SRC/\.mudos-installing"\n +sync\b')
+
+    def test_the_version_is_written_last(self):
+        text = (ROOT / "install.sh").read_text()
+        end = text.index('mv -f "$RECORD.new" "$RECORD"; fi\nrm -f')
+        self.assertNotRegex(text[end:], r"\n(install|stage|finish|systemctl|bash) ")
+
+    def test_install_changes_nothing_the_console_starts_from_before_the_swap(self):
+        """A new file added with plain install would bring the half-updated
+        console back: it goes through stage."""
+        text = (ROOT / "install.sh").read_text()
+        before = text[text.index("# --- InputPlumber ---"):text.index("\nfinish seal\n")]
+        plain = re.findall(r"(?<![\w-])install -D.*", before)
+        fetched = ("$dest.new", "$LUDUSAVI", "$GALAXY", "$XODUS_CLI", "$XODUS_SVC", "/doc/mudos/architecture.md")
+        self.assertEqual([line for line in plain if not any(f in line for f in fetched)], [])
+        self.assertNotRegex(before, r'rm -rf "\$PREFIX')
 
 
 class GraphicsGuard(unittest.TestCase):
@@ -703,7 +1151,8 @@ class GraphicsGuard(unittest.TestCase):
               mock.patch.object(tool, "run", side_effect=fake_run),
               self.assertRaisesRegex(RuntimeError, r"reverted 2 package\(s\)")):
             tool.verify_graphics_runtime(self.status, before, after, icd_dir=self.icd_dir, cache_dir=self.cache)
-        self.assertEqual(calls, [["pacman", "-U", "--noconfirm", str(pkg2), str(pkg1)]])
+        self.assertEqual(calls, [["bash", str(tool.FINISH), "during", "cached", str(pkg2), str(pkg1), "--",
+                                  "pacman", "-U", "--noconfirm", str(pkg2), str(pkg1)]])
 
     def test_verify_graphics_runtime_guides_snapshot_when_cache_incomplete(self):
         before = {"libdisplay-info": "0.3.0-1.1"}
