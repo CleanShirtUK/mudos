@@ -164,6 +164,37 @@ FocusScope {
     onAboutChanged: refit.restart()
     onAboutLinesChanged: refit.restart()
     readonly property real factsWidth: 600
+    readonly property int factGap: 18
+    readonly property real factLabelMin: 96
+    readonly property real factLabelPad: 4
+    readonly property real factLabelMax: 190   // never crush values below the old 392px column
+    readonly property real factLabelWidth: Math.min(factLabelMax, Math.max(factLabelMin, Math.ceil(measuredFactLabelWidth) + factLabelPad))
+    property real measuredFactLabelWidth: 0
+    TextMetrics {   // widest Format.gameFacts label, matching the rendered uppercase/tracked style
+        id: factLabelMetrics
+        font.family: Theme.font
+        font.pixelSize: Theme.textSmall - 4
+        font.weight: Font.DemiBold
+        font.capitalization: Font.AllUppercase
+        font.letterSpacing: 1
+        onFontChanged: tab.measureFactLabels()
+    }
+    function measureFactLabels() {
+        if (!factLabelMetrics) return
+        const labels = [
+            qsTr("Last played"), qsTr("Play time"),
+            qsTr("Genre"), qsTr("Players"), qsTr("Developer")
+        ]
+        for (const entry of tab.facts) if (entry && entry[0]) labels.push(entry[0])
+        let widest = 0
+        for (const label of labels) {
+            factLabelMetrics.text = label
+            if (factLabelMetrics.advanceWidth > widest) widest = factLabelMetrics.advanceWidth
+        }
+        measuredFactLabelWidth = widest
+    }
+    onFactsChanged: measureFactLabels()
+    Component.onCompleted: measureFactLabels()
     Item {
         id: about
         visible: !!tab.current
@@ -185,11 +216,11 @@ FocusScope {
                     required property var modelData
                     required property int index
                     height: tab.factHeight
-                    spacing: 18
+                    spacing: tab.factGap
                     opacity: tab.wordIn(index + 2)
                     transform: Translate { x: tab.wordsShift * (1 - tab.wordIn(index + 2)) }
                     Text {
-                        width: 190
+                        width: tab.factLabelWidth
                         anchors.verticalCenter: parent.verticalCenter
                         text: modelData[0]
                         color: Qt.rgba(1, 1, 1, 0.66)
@@ -198,10 +229,11 @@ FocusScope {
                         font.weight: Font.DemiBold
                         font.capitalization: Font.AllUppercase
                         font.letterSpacing: 1
+                        elide: Text.ElideRight
                         style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.3)
                     }
                     Text {
-                        width: tab.factsWidth - 208
+                        width: tab.factsWidth - tab.factLabelWidth - tab.factGap
                         anchors.verticalCenter: parent.verticalCenter
                         text: modelData[1]
                         color: "white"
