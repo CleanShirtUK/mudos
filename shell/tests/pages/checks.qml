@@ -21,6 +21,7 @@ Item {
         function push(file, props) { return stack.push(file, props || {}) }
         function pop(expected) { if (stack.depth > 1 && (!expected || stack.currentItem === expected)) stack.pop() }
         function focusContent() {}
+        function perfLevelName(level) { return String(level) }
         StackView { id: stack; anchors.fill: parent }
     }
     Component { id: plain; Item {} }
@@ -242,14 +243,16 @@ Item {
             answer("social.overview", { networks: [gog, { id: "steam", state: "ready" }], friends: [], unread: 0, ready: true })
             compare(view.rows.map(r => r.network.id).join(), "gog")
             tryVerify(() => view.aside && view.aside.about === "GOG did not.")
+            view.compact = true         // over a game: signed in, so not told to sign in
+            shell.said = []
+            view.openRow(view.rows[0])
+            compare(shell.said.join(), "GOG did not.")
+            view.openRow({ kind: "network", network: { id: "epic", state: "signedOut" } })
+            verify(shell.said[1].startsWith("Sign in"))
+            view.compact = false
             answer("social.overview", { networks: [gog], unread: 0, ready: true,
                                         friends: [{ key: "gog:1", id: "1", network: "gog", name: "A", state: "offline" }] })
             compare(view.rows.map(r => r.kind).join(), "friend")
-        }
-        function find(item, wanted) {
-            if (wanted(item)) return item
-            for (const child of item.children) { const found = find(child, wanted); if (found) return found }
-            return null
         }
 
         // ---- controllers ------------------------------------------------------
@@ -287,7 +290,59 @@ Item {
             verify(!screen.btAvailable)
         }
 
+        // ---- the menu list ------------------------------------------------------
+        Component { id: tallList; MenuList { width: 700; backed: false; topMargin: 20; bottomMargin: 20 } }
+        function manyRows(n, heads) {
+            const out = []
+            for (let i = 0; i < n; i++) out.push(heads && i % 7 === 0 ? { heading: "H" + i } : { text: "Row " + i, action: () => {} })
+            return out
+        }
+        // Whatever the rows become and wherever the page then puts the
+        // selection, it ends in view: A never sets something unseen.
+        function test_a_lists_selection_is_always_in_view() {
+            const all = [], bad = []
+            for (const height of [560, 791]) for (const heads of [false, true])
+                for (const [n, from, m, to] of [[11, 7, 50, 0], [50, 0, 11, 9], [1, 0, 11, 8], [11, 9, 50, 49], [50, 49, 12, 2], [50, 30, 49, 25], [0, 0, 30, 17]]) {
+                    const list = createTemporaryObject(tallList, root, { height: height, items: manyRows(n, heads) })
+                    list.currentIndex = from
+                    all.push({ list: list, items: manyRows(m, heads), to: to, was: [height, heads, n, from, m, to].join(" ") })
+                    // Opened so, and only then given its place.
+                    const late = createTemporaryObject(tallList, root, { height: 0, items: manyRows(m, heads), currentIndex: to })
+                    all.push({ list: late, height: height, to: to, was: ["opened", height, heads, m, to].join(" ") })
+                }
+            const change = () => {
+                for (const c of all) {
+                    if (c.items) c.list.items = c.items
+                    if (c.height) c.list.height = c.height
+                    Qt.callLater(() => c.list.currentIndex = c.to)
+                }
+                wait(300)
+                const unseen = () => all.filter(c => { const row = c.list.currentItem; return !row || !row.shown || row.heading })
+                for (let i = 0; i < 40 && unseen().length; i++) wait(100)
+                bad.push(...unseen().map(c => c.was))
+            }
+            change()
+            // Again with the lists still moving from the last one.
+            for (const c of all) c.list.currentIndex = c.list.items.length - 1
+            wait(40)
+            for (const c of all) { c.items = manyRows(45, false); c.to = 3; c.was += ", moving" }
+            change()
+            compare(bad.length, 0, bad.length + ": " + bad.join(" | "))
+        }
+
         // ---- System -----------------------------------------------------------
+        function test_the_version_is_not_guessed_before_it_is_known() {
+            const tab = open("SystemTab.qml")
+            const version = () => tab.items.find(r => r.id === "about").panel.facts[0]
+            tab.refresh()
+            verify(version().pending)
+            compare(version().value, "")
+            answer("updates.status", { installed: { tag: "v2026.12.25", commit: "4edbefae1" } })
+            verify(!version().pending)
+            compare(version().value, "v2026.12.25")
+            tab.updates = {}
+            compare(version().value, "Not a release")
+        }
         function test_fresh_news_ends_couldnt_check() {
             const tab = open("SystemTab.qml")
             tab.refresh()

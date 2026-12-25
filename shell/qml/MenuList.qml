@@ -105,8 +105,10 @@ ListView {
     readonly property real band: height - topMargin - bottomMargin
     function reveal() {
         if (height <= 0 || currentIndex < 0) return
+        scroll.stop()               // where it was going may be another set of rows
+        if (!itemAtIndex(currentIndex)) positionViewAtIndex(currentIndex, ListView.Contain)
         const cur = itemAtIndex(currentIndex)
-        if (!cur) { positionViewAtIndex(currentIndex, ListView.Contain); return }
+        if (!cur) return
         const prev = itemAtIndex(currentIndex - 1), next = itemAtIndex(currentIndex + 1)
         let from = prev ? prev.y : cur.y, to = next ? next.y + next.height : cur.y + cur.height
         if (to - from > band) { from = cur.y; to = cur.y + cur.height }
@@ -125,8 +127,10 @@ ListView {
         y = Math.max(lowest, Math.min(highest, y - topMargin))
         if (Math.abs(y - contentY) > 0.5) { scroll.to = y; scroll.restart() }
     }
-    NumberAnimation { id: scroll; target: list; property: "contentY"; duration: Theme.fast; easing.type: Easing.OutCubic }
-    onHeightChanged: Qt.callLater(reveal)
+    NumberAnimation { id: scroll; target: list; property: "contentY"; duration: Theme.fast; easing.type: Easing.OutCubic
+        // The list's length was a guess until its rows were made: look again.
+        onFinished: if (list.currentItem && !list.currentItem.shown) list.reveal() }
+    onBandChanged: Qt.callLater(reveal)
     // Pages rebuild `items` whenever what a row shows changes (a status, a
     // live sensor every few seconds). The model is only the row count, and
     // each row reads its entry from `items`, so a rebuild refreshes the rows
@@ -140,8 +144,10 @@ ListView {
         model = items.length
         currentIndex = at
         following = false
+        scroll.stop()
         positionViewAtIndex(currentIndex, ListView.Contain)
         skipHeading(1)
+        Qt.callLater(reveal)        // Contain knows nothing of the margins
     }
     Component.onCompleted: { model = items.length; skipHeading(1); keeper.see(items[currentIndex]) }
     RowKeeper { id: keeper }
