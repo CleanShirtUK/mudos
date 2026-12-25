@@ -29,7 +29,8 @@ FocusScope {
     // over, whatever came of it, and none is running. When the network comes up
     // late, the stores are asked again and waited for.
     readonly property var providers: Backend.connected ? Backend.providers : []
-    readonly property var busy: providers.filter(p => p.available && (!p.settled || p.busy))
+    // One without an account has nothing to sign in to or read.
+    readonly property var busy: providers.filter(p => p.available && (!p.settled || p.busy) && !(p.needsAccount && !p.account))
     // Set, never bound: bound, it became `started` the moment a late network
     // came up, and home opened before the stores were asked again.
     property real onlineAt: 0

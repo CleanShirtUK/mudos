@@ -127,6 +127,11 @@ class GogProvider(Provider):
             task = self._token_task = asyncio.ensure_future(self._fetch_token())
         return await asyncio.shield(task)
 
+    async def fresh_token(self) -> str:
+        """GOG turned the kept token away: ask gogdl again."""
+        self._token_cache = None
+        return await self._token()
+
     async def _fetch_token(self) -> str:
         try:
             out = await procutil.run(self._cli("auth"), timeout=60)
@@ -156,6 +161,8 @@ class GogProvider(Provider):
         token = str(creds["access_token"])
         try:
             life = float(creds.get("expires_in") or 0)
+            if creds.get("loginTime"):      # expires_in counts from there, not from now
+                life += float(creds["loginTime"]) - time.time()
         except (TypeError, ValueError):
             life = 0.0
         try:

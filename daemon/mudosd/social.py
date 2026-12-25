@@ -339,13 +339,28 @@ class EpicNetwork(Network):
 
 class GogNetwork(Network):
     id, name = "gog", "GOG"
+    _refused = ""       # the token GOG's chat service turned away: not asked with it again
+
+    async def _list(self, uid: str) -> Any:
+        p = self.provider()
+        token = await p._token()
+        for _ in range(2):
+            if token == self._refused:
+                break
+            try:
+                return await asyncio.to_thread(_get_json, GOG_FRIENDS.format(uid), token, "Bearer")
+            except urllib.error.HTTPError as err:
+                if err.code not in (401, 403):
+                    raise
+                log.info("GOG's chat service answered %s", err.code)
+                self._refused, token = token, await p.fresh_token()
+        raise ProviderError("GOG did not give the console your friends list. Your games are not affected.")
 
     async def friends(self) -> list[dict]:
-        p = self.provider()
-        uid = p.user_id()
+        uid = self.provider().user_id()
         if not uid:
-            return []
-        data = await asyncio.to_thread(_get_json, GOG_FRIENDS.format(uid), await p._token(), "Bearer")
+            raise ProviderError("GOG did not say which account this is. Sign out of GOG, then sign in again.")
+        data = await self._list(uid)
         out = []
         for r in (data or {}).get("items", []):
             user = r.get("user") if isinstance(r.get("user"), dict) else r
@@ -500,7 +515,9 @@ class Social:
                     rows = await net.friends()
                     net.state, net.message = "ready", ""
                 except (ProviderError, RpcError, urllib.error.URLError, OSError, ValueError) as err:
-                    net.state, net.message = "error", str(err)[:200]
+                    net.state = "error"
+                    net.message = str(err)[:200] if isinstance(err, (ProviderError, RpcError)) \
+                        else f"{net.name} did not answer. The console asks again by itself."
                     log.info("social: %s friends unavailable: %s", net.name, str(err)[:200])
                     # a passing failure keeps what we knew
                     rows = [f for f in self._friends.values() if f["network"] == net.id]

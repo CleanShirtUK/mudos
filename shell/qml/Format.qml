@@ -95,6 +95,9 @@ QtObject {
             out.push([qsTr("Developer"), [g.developer, g.year ? String(g.year) : ""].filter(x => x).join(", ")])
         return out
     }
+    // The Mudos release the console runs (system.info's version, updates.status's
+    // installed): its name, or a build's commit; "" where there is none.
+    function release(v) { return !v ? "" : v.tag || (v.commit || "").slice(0, 7) }
     function games(n) { return n === 1 ? qsTr("1 game") : qsTr("%1 games").arg(number(n)) }
     function bytes(n) {
         if (!n || n <= 0) return ""

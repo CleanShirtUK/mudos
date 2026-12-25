@@ -3,14 +3,8 @@ import Mudos
 
 // Date and time, top right, as the cross bar shows them: small and light.
 Row {
-    id: row
     spacing: 24
-    property date now: new Date()
-    Timer {
-        interval: (60 - new Date().getSeconds()) * 1000
-        running: true; repeat: true
-        onTriggered: { row.now = new Date(); interval = 60000 }
-    }
+    MinuteClock { id: clock }
     Repeater {
         model: Gamepad.controllers
         Text {
@@ -24,7 +18,7 @@ Row {
     }
     NetworkIcon { anchors.verticalCenter: parent.verticalCenter }
     Text {
-        text: Qt.formatDate(row.now, "d/M") + "   " + Qt.formatTime(row.now, Qt.locale().timeFormat(Locale.ShortFormat))
+        text: Qt.formatDate(clock.now, "d/M") + "   " + Qt.formatTime(clock.now, Qt.locale().timeFormat(Locale.ShortFormat))
         color: Theme.text
         font.family: Theme.font
         font.pixelSize: Theme.textBody

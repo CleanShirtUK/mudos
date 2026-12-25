@@ -76,6 +76,8 @@ class LibrarySetup(unittest.TestCase):
             self.assertEqual(self.store.reads, 0)
             self.assertEqual(self.ctx.metadata.scheduled, 0)
             self.assertIn("provider.changed", self.methods())     # sign-ins still show
+            states = [p["settled"] for m, p in self.rpc.notes if m == "provider.changed"]
+            self.assertTrue(all(states))      # the boot screen has nothing to wait for
             await lib.build()
         asyncio.run(go())
         self.assertEqual(self.store.reads, 1)

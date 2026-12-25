@@ -307,7 +307,8 @@ class Library:
                  # A backend still starting (boot) reads as updating, not as an error.
                  # For the boot splash: its first pass is over (whatever came of
                  # it), and whether a pass is running right now.
-                 "settled": provider.id in self._settled,
+                 # Before first setup there is none to wait for.
+                 "settled": self.held or provider.id in self._settled,
                  "busy": provider.id in self._refreshing,
                  "refreshing": provider.id in self._refreshing
                                or bool(self._provider_state.get(provider.id, {}).get("waiting")),

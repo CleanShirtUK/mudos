@@ -37,6 +37,7 @@ from . import procutil
 from .companion import _lan_address
 from .redact import redact
 from .rpc import RpcError
+from .updates import RELEASE
 
 if TYPE_CHECKING:
     from .context import Context
@@ -347,6 +348,7 @@ class RemoteAccess:
                 ("failed-units.txt", ["systemctl", "--failed", "--no-pager"]),
                 ("sensors.txt", ["sensors"]),
                 ("system.txt", ["uname", "-a"]),
+                ("mudos-version.txt", ["cat", str(RELEASE)]),
             ]
             outputs = await asyncio.gather(*(_capture(argv) for _, argv in parts))
             path = self.logs_dir / name

@@ -181,6 +181,77 @@ Item {
             tryCompare(stack, "depth", 1, 4000)
         }
 
+        // ---- the clock and the time zone --------------------------------------
+        function menu(page) { return find(page, i => i.items !== undefined && i.currentIndex !== undefined) }
+        readonly property var zones: [
+            { id: "Africa/Accra", region: "Africa", city: "Accra", offset: "UTC+00:00" },
+            { id: "Europe/Berlin", region: "Europe", city: "Berlin", offset: "UTC+01:00" },
+            { id: "Europe/London", region: "Europe", city: "London", offset: "UTC+00:00" }]
+        function test_time_zone_opens_on_the_one_in_use() {
+            const page = open("TimeZonePage.qml")
+            answer("system.timezone", { zones: zones, zone: "Europe/London", chosen: true, suggested: "" })
+            tryVerify(() => menu(page).items[menu(page).currentIndex].text === "London")
+            verify(page.onBack())
+            tryVerify(() => menu(page).items[menu(page).currentIndex].text === "Europe")
+            verify(!page.onBack())
+        }
+        function test_time_zone_in_setup_opens_on_the_regions() {
+            const page = open("TimeZonePage.qml", { onChosen: () => {} })
+            answer("system.timezone", { zones: zones, zone: "Europe/London", chosen: false, suggested: "" })
+            compare(page.region, "")
+        }
+        Component { id: minuteClock; MinuteClock {} }
+        function test_clock_follows_a_new_time_zone_at_once() {
+            const clock = createTemporaryObject(minuteClock, root)
+            const before = clock.now
+            wait(20)
+            Backend.notification("other", {})
+            compare(clock.now, before)
+            Backend.notification("system.timezoneChanged", { zone: "Europe/Berlin" })
+            verify(clock.now > before)
+        }
+
+        // ---- the boot screen --------------------------------------------------
+        Component { id: bootSplash; BootSplash {} }
+        function test_boot_waits_only_for_stores_with_an_account() {
+            const store = over => Object.assign({ id: "gog", name: "GOG", available: true, needsAccount: true,
+                                                  settled: false, busy: true, account: null }, over)
+            const splash = createTemporaryObject(bootSplash, root)
+            Backend.providers = [store({}), store({ id: "epic", account: { name: "x", unverified: true } }),
+                                 store({ id: "emulation", needsAccount: false })]
+            compare(splash.busy.map(p => p.id).join(), "epic,emulation")
+            Backend.providers = [store({})]
+            compare(splash.busy.length, 0)
+        }
+
+        // ---- the version ------------------------------------------------------
+        function test_about_and_updates_name_the_same_version() {
+            const about = open("AboutPage.qml")
+            answer("system.info", { version: { tag: "v2026.12.25-dev.10", commit: "4edbefae1" } })
+            compare(about.facts[0].value, "v2026.12.25-dev.10")
+            const updates = open("UpdatesPage.qml")
+            compare(updates.version({ tag: "v2026.12.25-dev.10", commit: "4edbefae1" }), about.facts[0].value)
+            compare(updates.version({ tag: "", commit: "4edbefae1" }), "4edbefa")
+        }
+
+        // ---- friends ----------------------------------------------------------
+        function test_friends_that_could_not_be_read_are_said() {
+            const page = open("SocialPage.qml")
+            const view = find(page, i => i.openRow !== undefined)
+            const gog = { id: "gog", state: "error", message: "GOG did not." }
+            answer("social.overview", { networks: [gog, { id: "steam", state: "ready" }], friends: [], unread: 0, ready: true })
+            compare(view.rows.map(r => r.network.id).join(), "gog")
+            tryVerify(() => view.aside && view.aside.about === "GOG did not.")
+            answer("social.overview", { networks: [gog], unread: 0, ready: true,
+                                        friends: [{ key: "gog:1", id: "1", network: "gog", name: "A", state: "offline" }] })
+            compare(view.rows.map(r => r.kind).join(), "friend")
+        }
+        function find(item, wanted) {
+            if (wanted(item)) return item
+            for (const child of item.children) { const found = find(child, wanted); if (found) return found }
+            return null
+        }
+
         // ---- controllers ------------------------------------------------------
         function test_an_older_search_refused_does_not_end_the_new_one() {
             const page = open("ControllersPage.qml")

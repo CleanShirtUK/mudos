@@ -19,7 +19,7 @@ TAB = "# comment\nGB,GG,IM,JE\t+513030-0000731\tEurope/London\nUS\t+404251-07400
 class Zones(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.tab = Path(self.tmp.name) / "zone1970.tab"
+        self.tab = Path(self.tmp.name) / "zone.tab"
         self.tab.write_text(TAB)
 
     def tearDown(self):
@@ -41,6 +41,20 @@ class Zones(unittest.TestCase):
         self.assertEqual(system.zone_for_country(zones, "FR"), "")
 
 
+    @unittest.skipUnless((system.ZONEINFO / "zone.tab").is_file(), "no tzdata")
+    def test_the_cities_people_look_for(self):
+        ids = [z["id"] for z in system.zone_list()]
+        self.assertEqual(len(ids), len(set(ids)))
+        for city in ("Amsterdam", "Oslo", "Stockholm", "Copenhagen", "Luxembourg", "London", "Berlin"):
+            self.assertIn("Europe/" + city, ids)
+        for old in ("Europe/Kiev", "US/Eastern", "GB", "Asia/Calcutta"):
+            self.assertNotIn(old, ids)
+        self.assertEqual(system.zone_for_country(system.zone_list(), "NL"), "Europe/Amsterdam")
+        self.assertEqual(system.zone_for_country(system.zone_list(), "UA"), "Europe/Kyiv")
+        kiev = [z for z in system.zone_list(None, "Europe/Kiev", "Europe/London") if z["id"] in ("Europe/Kiev", "Europe/London")]
+        self.assertEqual([(z["region"], z["city"]) for z in kiev], [("Europe", "Kiev"), ("Europe", "London")])
+
+
 class Setting(unittest.IsolatedAsyncioTestCase):
     def make(self):
         settings = {}
@@ -51,18 +65,21 @@ class Setting(unittest.IsolatedAsyncioTestCase):
 
     async def test_set_goes_through_the_helper(self):
         sysm, settings = self.make()
-        with mock.patch.object(system, "zone_list", lambda: [{"id": "Europe/London"}]), \
-             mock.patch.object(system.procutil, "run_helper", mock.AsyncMock(return_value="")) as helper:
+        with mock.patch.object(system.procutil, "run_helper", mock.AsyncMock(return_value="")) as helper:
             await sysm.rpc_set_timezone("Europe/London")
             helper.assert_awaited_with("timezone:Europe/London", timeout=30)
             self.assertTrue(settings["timezone_chosen"])
-            with self.assertRaises(RpcError):
-                await sysm.rpc_set_timezone("../../etc/passwd")
+            for zone in ("Europe/Amsterdam", "US/Eastern"):     # a seed's zone, an old name of a PC's
+                await sysm.rpc_set_timezone(zone)
+                helper.assert_awaited_with(f"timezone:{zone}", timeout=30)
+            for bad in ("../../etc/passwd", "zone.tab", "Europe", ""):
+                with self.assertRaises(RpcError):
+                    await sysm.rpc_set_timezone(bad)
 
     async def test_seed_zone_is_suggested(self):
         sysm, settings = self.make()
         settings["timezone_seed"] = "Europe/London"
-        with mock.patch.object(system, "zone_list", lambda: []), \
+        with mock.patch.object(system, "zone_list", lambda *_: []), \
              mock.patch.object(system, "current_zone", lambda: "UTC"):
             r = await sysm.rpc_timezone()
         self.assertEqual((r["zone"], r["chosen"], r["suggested"]), ("UTC", False, "Europe/London"))
