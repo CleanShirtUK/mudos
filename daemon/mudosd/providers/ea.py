@@ -774,6 +774,7 @@ class EaProvider(Provider):
 
     def __init__(self, ctx: Context) -> None:
         super().__init__(ctx)
+        self._recent_launches: dict[str, list[float]] = {}
         self._catalogue_cache: tuple[float, list[dict[str, Any]]] = (0.0, [])
         self._last_link_rest_at = 0.0
         self._last_token_refresh_at = 0.0
@@ -1902,6 +1903,18 @@ class EaProvider(Provider):
         self._invalidate_catalogue()
 
     # ---- direct launch via Maxima LSX + bootstrap shim ---------------------
+    def _check_recent_launches(self, game_id: str) -> None:
+        # Count launch attempts in this session. EA's activation limit is unknown.
+        now = time.monotonic()
+        recent = [t for t in self._recent_launches.get(game_id, []) if now - t < 20 * 60]
+        if len(recent) >= 3:
+            self._recent_launches.pop(game_id)
+            raise ProviderError(
+                "Three starts in 20 minutes. EA may block this game. "
+                "Wait or press Play again."
+            )
+        self._recent_launches[game_id] = [*recent, now]
+
     async def launch(self, game: dict[str, Any]) -> LaunchSpec:
         ok, reason = await self.available()
         if not ok:
@@ -1951,11 +1964,13 @@ class EaProvider(Provider):
             except ProviderError as err:
                 log.info("maxima-cli register-install skipped for %s: %s", slug, err)
 
+        self._check_recent_launches(slug)
         return LaunchSpec(
             argv=[self._maxima(), "launch", slug],
             env=env,
             cwd=str(install_dir) if install_dir and install_dir.is_dir() else None,
             failure_reasons=(
+                (r"[Tt]oo many computers have", "EA has paused access to this game. Try again later."),
                 (r"is not installed", "EA could not find this game's installation. Try repairing or reinstalling it."),
                 (r"no offer was found", "EA does not show this game on your account. Check your Xbox link and EA Play subscription."),
                 (r"bootstrap was not found", "EA launcher shim (maxima-bootstrap) is missing."),
