@@ -159,6 +159,7 @@ class RetroSavePathTest(unittest.TestCase):
     def test_save_where_expected_is_found(self):
         with tempfile.TemporaryDirectory() as tmp:
             saves, game, where = self._setup(tmp)
+            game = {**game, "extra": {"rom_id": 145}}
             where.mkdir(parents=True)
             (where / "Apotris.srm").write_bytes(b"s")
             self.assertEqual(saves._retro_files(game)[1], {"autosave": where / "Apotris.srm"})
@@ -166,10 +167,13 @@ class RetroSavePathTest(unittest.TestCase):
     def test_save_matched_case_insensitively(self):
         with tempfile.TemporaryDirectory() as tmp:
             saves, game, where = self._setup(tmp)
+            game = {**game, "extra": {"rom_id": 145}}
             where.mkdir(parents=True)
             (where / "apotris.SRM").write_bytes(b"s")
             (where / "Apotris2.srm").write_bytes(b"other")
-            self.assertEqual(saves._retro_files(game)[1], {"autosave": where / "apotris.SRM"})
+            self.assertEqual(saves._retro_files(game)[1], {"autosave": where / "Apotris.srm"})
+            self.assertEqual((where / "Apotris.srm").read_bytes(), b"s")
+            self.assertNotIn("apotris.SRM", [p.name for p in where.iterdir()])
 
     def test_core_sorted_save_matched_case_insensitively(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -177,17 +181,87 @@ class RetroSavePathTest(unittest.TestCase):
             (where / "mGBA").mkdir(parents=True)
             (where / "mGBA/APOTRIS.srm").write_bytes(b"score")
             _stem, found = saves._retro_files(game)
-            self.assertEqual(found, {"autosave": where / "APOTRIS.srm"})
-            self.assertEqual((where / "APOTRIS.srm").read_bytes(), b"score")
+            self.assertEqual(found, {"autosave": where / "Apotris.srm"})
+            self.assertEqual((where / "Apotris.srm").read_bytes(), b"score")
+            self.assertNotIn("APOTRIS.srm", [p.name for p in where.iterdir()])
+
+    def test_unique_case_variant_normalized_and_download_writes_expected_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saves, game, where = self._setup(tmp)
+            game = {**game, "extra": {"rom_id": 145}}
+            where.mkdir(parents=True)
+            (where / "APOTRIS.srm").write_bytes(b"old")
+            saves.snapshot = lambda _gid, _paths: None
+            saves._romm_tell = lambda _device, _agreed: None
+            saves._romm_done = lambda _plan, _done, _failed: None
+
+            def fake_call(method, path, body=None, raw=False):
+                if path == "/api/sync/negotiate":
+                    return {
+                        "session_id": 7,
+                        "operations": [{
+                            "slot": "autosave",
+                            "save_id": 99,
+                            "action": "download",
+                            "file_name": "APOTRIS.srm",
+                            "server_content_hash": "serverhash",
+                            "server_updated_at": "2026-01-01T00:00:00+00:00",
+                        }],
+                    }
+                if path == "/api/saves/99/content":
+                    return b"from-cloud"
+                raise AssertionError(f"unexpected call: {method} {path}")
+
+            saves._romm_call = fake_call
+            done, _agreed = saves._romm_sync(game, "dev1", "down", True, {})
+            self.assertEqual(done, 1)
+            self.assertEqual([p.name for p in where.iterdir()], ["Apotris.srm"])
+            self.assertEqual((where / "Apotris.srm").read_bytes(), b"from-cloud")
+
+    def test_identical_case_variant_duplicates_are_consolidated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saves, game, where = self._setup(tmp)
+            game = {**game, "extra": {"rom_id": 145}}
+            where.mkdir(parents=True)
+            (where / "Apotris.srm").write_bytes(b"same")
+            (where / "APOTRIS.srm").write_bytes(b"same")
+            (where / "apotris.SRM").write_bytes(b"same")
+            _stem, found = saves._retro_files(game)
+            self.assertEqual(found, {"autosave": where / "Apotris.srm"})
+            self.assertEqual([p.name for p in where.iterdir()], ["Apotris.srm"])
+            self.assertEqual((where / "Apotris.srm").read_bytes(), b"same")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            saves, game, where = self._setup(tmp)
+            game = {**game, "extra": {"rom_id": 145}}
+            where.mkdir(parents=True)
+            (where / "APOTRIS.srm").write_bytes(b"same")
+            (where / "apotris.srm").write_bytes(b"same")
+            _stem, found = saves._retro_files(game)
+            self.assertEqual(found, {"autosave": where / "Apotris.srm"})
+            self.assertEqual([p.name for p in where.iterdir()], ["Apotris.srm"])
+
+    def test_identical_different_extension_is_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saves, game, where = self._setup(tmp)
+            game = {**game, "extra": {"rom_id": 145}}
+            where.mkdir(parents=True)
+            (where / "Apotris.srm").write_bytes(b"same")
+            (where / "Apotris.sav").write_bytes(b"same")
+            _stem, found = saves._retro_files(game)
+            self.assertEqual(found, {"autosave": where / "Apotris.sav"})
+            self.assertEqual(sorted(p.name for p in where.iterdir()), ["Apotris.sav", "Apotris.srm"])
 
     def test_conflicting_case_variant_saves_still_raise(self):
         with tempfile.TemporaryDirectory() as tmp:
             saves, game, where = self._setup(tmp)
+            game = {**game, "extra": {"rom_id": 145}}
             where.mkdir(parents=True)
             (where / "Apotris.srm").write_bytes(b"one")
             (where / "apotris.srm").write_bytes(b"two")
             with self.assertRaisesRegex(ProviderError, "two different saves"):
                 saves._retro_files(game)
+            self.assertEqual(sorted(p.name for p in where.iterdir()), ["Apotris.srm", "apotris.srm"])
 
     def test_retroarch_config_turns_core_sorting_off(self):
         import inspect

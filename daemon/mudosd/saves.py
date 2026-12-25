@@ -146,6 +146,39 @@ def _save_suffix(filename: str, name: str) -> str | None:
     return None
 
 
+def _canonical_save_path(where: Path, name: str, suffix: str) -> Path:
+    """Expected RetroArch filename for ``<name><suffix>`` (VMU suffix case kept)."""
+    is_vmu = bool(VMU_SUFFIX.fullmatch(suffix))
+    return where / (name + (suffix if is_vmu else suffix.lower()))
+
+
+def _normalize_case_variants(paths: list[Path], canonical: Path) -> Path:
+    """Rename or consolidate identical case variants of ``canonical`` safely.
+
+    Callers must verify all ``paths`` share identical contents before calling.
+    Only files whose lowercased name equals ``canonical.name.lower()`` are touched.
+    """
+    matching = [p for p in paths if p.name.lower() == canonical.name.lower()]
+    if not matching:
+        return paths[0]
+    exact = next((p for p in matching if p.name == canonical.name), None)
+    if exact is None:
+        source = max(matching, key=lambda p: p.stat().st_mtime)
+        if canonical.exists():
+            # Case-insensitive filesystem: rename through a temp name so spelling updates.
+            tmp = canonical.with_name(f".{canonical.name}.{uuid.uuid4().hex}.tmp")
+            source.replace(tmp)
+            tmp.replace(canonical)
+        else:
+            source.replace(canonical)
+        exact = canonical
+        matching = [p for p in matching if p != source]
+    for extra in matching:
+        if extra.name != canonical.name and extra.exists():
+            extra.unlink()
+    return exact
+
+
 def _lift_core_sorted(where: Path, name: str) -> None:
     """Saves RetroArch put in a core's folder (saves/<content>/<core>/<game>.srm:
     its sort-by-core setting, on by default in 1.22, before the console turned
@@ -155,14 +188,20 @@ def _lift_core_sorted(where: Path, name: str) -> None:
         return
     for sub in (d for d in where.iterdir() if d.is_dir()):
         for path in sub.iterdir():
-            if _save_suffix(path.name, name) is None:
+            suffix = _save_suffix(path.name, name)
+            if suffix is None:
                 continue
             if path.suffix.lower() not in RETRO_SAVES or not path.is_file():
                 continue
-            dest = where / path.name
-            if dest.exists() and dest.stat().st_mtime >= path.stat().st_mtime:
+            dest = _canonical_save_path(where, name, suffix)
+            variants = [p for p in where.iterdir() if p.is_file() and p.name.lower() == dest.name.lower()]
+            if len(variants) > 1:
+                continue
+            if variants and variants[0].stat().st_mtime >= path.stat().st_mtime:
                 continue
             path.replace(dest)
+            if variants and variants[0].name != dest.name and variants[0].exists():
+                variants[0].unlink()
             log.info("save moved out of RetroArch's core folder: %s", dest)
 
 
@@ -1074,13 +1113,27 @@ class CloudSaves:
         where = self.ctx.paths.games / "saves" / folder.name
         _lift_core_sorted(where, name)
         found = {}
+        by_slot: dict[str, list[Path]] = {}
         for path in sorted(where.iterdir()) if where.is_dir() else []:
             suffix = _save_suffix(path.name, name)
             slot = _retro_slot(suffix) if suffix is not None else None
             if slot and path.is_file():
-                if _md5(found.setdefault(slot, path)) != _md5(path):
-                    raise ProviderError(f"This game has two different saves here, {found[slot].name} and {path.name}. "
+                by_slot.setdefault(slot, []).append(path)
+        for slot, paths in by_slot.items():
+            first_hash = _md5(paths[0])
+            for path in paths[1:]:
+                if _md5(path) != first_hash:
+                    raise ProviderError(f"This game has two different saves here, {paths[0].name} and {path.name}. "
                                         "Rename or delete the one you don't use, then sync again.")
+            groups: dict[str, list[Path]] = {}
+            for path in paths:
+                groups.setdefault(path.name.lower(), []).append(path)
+            normalized: list[Path] = []
+            for group in groups.values():
+                suffix = _save_suffix(group[0].name, name) or ""
+                canonical = _canonical_save_path(where, name, suffix)
+                normalized.append(_normalize_case_variants(group, canonical))
+            found[slot] = sorted(normalized, key=lambda p: p.name)[0]
         # Flycast's per-game cards are named after the disc's product code
         # (MK-51035.A1.bin), not the file: the folder is the game's own, so
         # every card in it is this game's.
