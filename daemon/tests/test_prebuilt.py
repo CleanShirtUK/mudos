@@ -142,6 +142,81 @@ class ImageKeepsTheModesTest(unittest.TestCase):
             text = (ROOT / f"builds/common/{tool}/build.sh").read_text()
             self.assertIn("git -c advice.detachedHead=false clone", text)
 
+    def test_broken_clone_is_replaced_atomically_with_stall_timeouts(self):
+        for tool, env_extra in (
+            ("aurelia", {}),
+            ("inputplumber", {"MUDOS_INPUTPLUMBER_VERSION": "0.86.1-1"}),
+        ):
+            with self.subTest(tool=tool), tempfile.TemporaryDirectory() as tmp:
+                top = Path(tmp)
+                out = top / "out"
+                cache = top / "cache"
+                tag = (ROOT / "builds/common/aurelia/version").read_text().strip() if tool == "aurelia" else "v0.86.1"
+                broken = cache / tag
+                (broken / ".git").mkdir(parents=True)
+                (broken / "partial-garbage").write_text("leftover")
+
+                git_log = top / "git.log"
+                fake_git = top / "git"
+                fake_git.write_text(f"""#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "{git_log}"
+if [[ "$*" == *" rev-parse --verify HEAD"* ]]; then
+    dir=""
+    while [[ $# -gt 0 ]]; do
+        if [[ $1 == -C ]]; then dir=$2; shift 2; else shift; fi
+    done
+    [[ -f "$dir/.git/VALID_HEAD" ]] && exit 0 || exit 128
+fi
+if [[ "$*" == *" clone "* ]]; then
+    dest="${{@: -1}}"
+    [[ "$dest" == "{cache}/.clone."* ]] || {{ echo "not staging dir: $dest" >&2; exit 2; }}
+    if [[ "${{FAKE_CLONE_FAIL:-0}}" == "1" ]]; then
+        echo partial > "$dest/half"
+        exit 1
+    fi
+    mkdir -p "$dest/.git" "$dest/target/release"
+    touch "$dest/.git/VALID_HEAD"
+    echo bin > "$dest/target/release/{tool}"
+    exit 0
+fi
+exit 0
+""")
+                fake_git.chmod(0o755)
+                fake_cargo = top / "cargo"
+                fake_cargo.write_text("#!/bin/sh\nexit 0\n")
+                fake_cargo.chmod(0o755)
+
+                env = {**os.environ, **env_extra, "PATH": f"{top}:{os.environ['PATH']}"}
+                # First: failed clone cleans up temp dir and leaves no broken $src.
+                fail = subprocess.run(
+                    ["bash", str(ROOT / f"builds/common/{tool}/build.sh"), str(out), str(cache)],
+                    env={**env, "FAKE_CLONE_FAIL": "1"},
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(fail.returncode, 0)
+                self.assertFalse(broken.exists())
+                self.assertEqual(list(cache.glob(".clone.*")), [])
+
+                # Recreate broken clone, then succeed: wiped, cloned into sibling temp, moved atomically.
+                (broken / ".git").mkdir(parents=True)
+                (broken / "partial-garbage").write_text("leftover")
+                git_log.write_text("")
+                ok = subprocess.run(
+                    ["bash", str(ROOT / f"builds/common/{tool}/build.sh"), str(out), str(cache)],
+                    env=env, capture_output=True, text=True,
+                )
+                self.assertEqual(ok.returncode, 0, ok.stderr)
+                self.assertFalse((broken / "partial-garbage").exists())
+                self.assertTrue((broken / ".git/VALID_HEAD").is_file())
+                self.assertEqual(list(cache.glob(".clone.*")), [])
+                log_text = git_log.read_text()
+                clone_line = next(line for line in log_text.splitlines() if " clone " in line)
+                self.assertIn("http.lowSpeedLimit=1000", clone_line)
+                self.assertIn("http.lowSpeedTime=60", clone_line)
+                self.assertIn(f"{cache}/.clone.", clone_line)
+                self.assertTrue((out / tool).is_file())
+                self.assertTrue((out / f"{tool}.version").is_file())
+
 
 class InstallUsesThemOnlyForTheirSourceTest(unittest.TestCase):
     def test_install_compares_the_source_and_the_packages(self):
