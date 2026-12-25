@@ -108,16 +108,16 @@ class System:
         """The zone set, whether the player chose it, a suggestion, and every
         zone by region with its offset now. The suggestion sends nothing out:
         a seed's zone, else the country the Wi-Fi's regulatory domain names."""
-        zones = await asyncio.to_thread(zone_list)
         current = current_zone()
         suggested = str(self.ctx.db.setting("timezone_seed", "") or "")
+        zones = await asyncio.to_thread(zone_list, None, *(z for z in (current, suggested) if known_zone(z)))
         if not suggested and (country := await _wifi_country()):
             suggested = zone_for_country(zones, country)
         return {"zone": current, "chosen": bool(self.ctx.db.setting("timezone_chosen", False)),
                 "suggested": suggested, "zones": zones}
 
     async def rpc_set_timezone(self, zone: str) -> dict:
-        if zone not in {z["id"] for z in await asyncio.to_thread(zone_list)}:
+        if not await asyncio.to_thread(known_zone, zone):
             raise RpcError(f"Unknown time zone: {zone}")
         try:
             await procutil.run_helper(f"timezone:{zone}", timeout=30)
@@ -777,12 +777,20 @@ def current_zone() -> str:
     return target.split("zoneinfo/", 1)[1] if "zoneinfo/" in target else ""
 
 
-def zone_list(tab: Path | None = None) -> list[dict]:
-    """One row per zone that has its own clocks (zone1970.tab), plus UTC:
+def known_zone(zone: str) -> bool:
+    """Any zone tzdata has, as mudos-helper takes it: a PC's own can be an
+    old name the list leaves out."""
+    from zoneinfo import available_timezones
+    return zone in available_timezones()
+
+
+def zone_list(tab: Path | None = None, *also: str) -> list[dict]:
+    """The places people look for (zone.tab: each country's own, no old
+    names), plus UTC and those in ``also``:
     {id, region, city, countries, offset ("UTC+01:00")}, by region then city."""
     import datetime as dt
     from zoneinfo import ZoneInfo
-    tab = tab or ZONEINFO / "zone1970.tab"
+    tab = tab or ZONEINFO / "zone.tab"
     zones: dict[str, list[str]] = {}
     try:
         for line in tab.read_text().splitlines():
@@ -792,7 +800,8 @@ def zone_list(tab: Path | None = None) -> list[dict]:
             zones[parts[2]] = parts[0].split(",")
     except OSError:
         pass
-    zones.setdefault("UTC", [])
+    for zone in ("UTC", *also):
+        zones.setdefault(zone, [])
     now = dt.datetime.now(dt.timezone.utc)
     rows = []
     for n, (zone, countries) in enumerate(zones.items()):
@@ -811,10 +820,17 @@ def zone_list(tab: Path | None = None) -> list[dict]:
     return rows
 
 
+# Countries zone.tab starts with somewhere else.
+BEST_KNOWN = {"AU": "Australia/Sydney", "BR": "America/Sao_Paulo", "CA": "America/Toronto", "RU": "Europe/Moscow",
+              "UA": "Europe/Kyiv"}
+
+
 def zone_for_country(zones: list[dict], country: str) -> str:
     """The zone a country is best known by: the first listing it first
-    (zone1970.tab puts the most populous first: US, America/New_York)."""
+    (US: America/New_York)."""
     country = country.upper()
+    if (best := BEST_KNOWN.get(country)) and any(z["id"] == best for z in zones):
+        return best
     listed = sorted((z for z in zones if country in z["countries"]),
                     key=lambda z: (z["countries"][0] != country, z.get("n", 0)))
     return listed[0]["id"] if listed else ""
