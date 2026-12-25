@@ -240,17 +240,19 @@ class NetworkService:
 
     async def rpc_scan(self, rescan: bool = True) -> list[dict[str, Any]]:
         if not shutil.which("nmcli"):
-            return []
+            raise RpcError("NetworkManager (nmcli) is not installed.")
         args = ["-t", "-f", "SSID,SIGNAL,SECURITY,ACTIVE", "dev", "wifi", "list"]
         if rescan:
             args += ["--rescan", "yes"]
         else:
             args += ["--rescan", "no"]
-        rc, out, _ = await _nmcli(*args, timeout=18)
+        rc, out, err = await _nmcli(*args, timeout=18)
+        rescan_err = ""
         if rc != 0 and rescan:
-            rc, out, _ = await _nmcli("-t", "-f", "SSID,SIGNAL,SECURITY,ACTIVE", "dev", "wifi", "list", "--rescan", "no", timeout=8)
+            rescan_err = (err or out).strip() or "Could not search for Wi-Fi networks."
+            rc, out, err = await _nmcli("-t", "-f", "SSID,SIGNAL,SECURITY,ACTIVE", "dev", "wifi", "list", "--rescan", "no", timeout=8)
         if rc != 0:
-            return []
+            raise RpcError((err or out).strip() or rescan_err or "Could not search for Wi-Fi networks.")
 
         # Track saved connection names so UI can offer Forget / direct Connect
         _, out_c, _ = await _nmcli("-t", "-f", "NAME,TYPE", "con", "show", timeout=5)
@@ -284,6 +286,8 @@ class NetworkService:
                     "active": active,
                     "saved": ssid in saved_ssids,
                 }
+        if not seen and rescan_err:
+            raise RpcError(rescan_err)
         return sorted(seen.values(), key=lambda x: (not x["active"], not x["saved"], -x["signal"], x["ssid"].casefold()))
 
     async def rpc_connect(self, ssid: str, password: str = "") -> dict[str, Any]:

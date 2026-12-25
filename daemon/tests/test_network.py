@@ -8,6 +8,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from mudosd import network
+from mudosd.rpc import RpcError
 
 WIFI = "wlan0:wifi:connected:Home\nlo:loopback:connected (externally):lo\n"
 
@@ -105,6 +106,77 @@ class Status(unittest.IsolatedAsyncioTestCase):
         self.connectivity = self.after_check = "none"
         await self.look()
         self.assertEqual([p["state"] for _, p in self.sent], ["limited"])
+
+
+class Scan(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.service = network.NetworkService(SimpleNamespace(rpc=SimpleNamespace(notify=lambda *_: None)))
+
+    def patch_nmcli(self, fn):
+        for p in (mock.patch.object(network, "_nmcli", fn),
+                  mock.patch.object(network.shutil, "which", lambda name: "/usr/bin/" + name)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    async def test_refused_scan_raises_real_error_instead_of_empty_list(self):
+        calls = []
+
+        async def nmcli(*args, timeout=20.0):
+            calls.append(args)
+            return 1, "", "Error: Scanning not allowed immediately.\n"
+
+        self.patch_nmcli(nmcli)
+        with self.assertRaises(RpcError) as ctx:
+            await self.service.rpc_scan(rescan=True)
+        self.assertIn("Scanning not allowed immediately", str(ctx.exception))
+        self.assertEqual(len(calls), 2)
+
+    async def test_refused_rescan_with_empty_cache_raises_refusal(self):
+        async def nmcli(*args, timeout=20.0):
+            if "--rescan" in args and "yes" in args:
+                return 4, "", "Error: Not authorized to scan.\n"
+            if "con" in args:
+                return 0, "", ""
+            return 0, "", ""
+
+        self.patch_nmcli(nmcli)
+        with self.assertRaises(RpcError) as ctx:
+            await self.service.rpc_scan(rescan=True)
+        self.assertIn("Not authorized to scan", str(ctx.exception))
+
+    async def test_refused_rescan_falls_back_to_nonempty_cache(self):
+        async def nmcli(*args, timeout=20.0):
+            if "--rescan" in args and "yes" in args:
+                return 1, "", "Error: Scanning not allowed immediately.\n"
+            if "con" in args:
+                return 0, "Home:802-11-wireless\n", ""
+            return 0, "Home:70:WPA2:no\n", ""
+
+        self.patch_nmcli(nmcli)
+        found = await self.service.rpc_scan(rescan=True)
+        self.assertEqual([n["ssid"] for n in found], ["Home"])
+
+    async def test_failed_cached_scan_raises_error(self):
+        async def nmcli(*args, timeout=20.0):
+            return 8, "", "Error: NetworkManager is not running.\n"
+
+        self.patch_nmcli(nmcli)
+        with self.assertRaises(RpcError) as ctx:
+            await self.service.rpc_scan(rescan=False)
+        self.assertIn("NetworkManager is not running", str(ctx.exception))
+
+    async def test_missing_nmcli_raises_error(self):
+        with mock.patch.object(network.shutil, "which", lambda _name: None):
+            with self.assertRaises(RpcError) as ctx:
+                await self.service.rpc_scan()
+        self.assertIn("nmcli", str(ctx.exception))
+
+    async def test_successful_empty_scan_returns_empty_list(self):
+        async def nmcli(*args, timeout=20.0):
+            return 0, "", ""
+
+        self.patch_nmcli(nmcli)
+        self.assertEqual(await self.service.rpc_scan(rescan=True), [])
 
 
 if __name__ == "__main__":

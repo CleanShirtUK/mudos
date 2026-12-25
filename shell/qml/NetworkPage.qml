@@ -35,7 +35,10 @@ SubPage {
             scanError = ""
             Busy.run("wifi-scan", qsTr("Searching…"), "network.scan", { rescan: true }, show,
                      { failed: err => page.scanError = qsTr("Could not search for networks: %1").arg(err) })
-        } else Backend.call("network.scan", { rescan: false }, (r, err) => { if (!err) show(r) })
+        } else Backend.call("network.scan", { rescan: false }, (r, err) => {
+            if (err) page.scanError = qsTr("Could not search for networks: %1").arg(err)
+            else { page.scanError = ""; show(r) }
+        })
     }
     // Changed elsewhere (Quick Settings, a cable): the page follows.
     Connections {
@@ -115,7 +118,7 @@ SubPage {
                 })
                 if (page.net.wifiEnabled) {
                     rows.push({
-                        text: page.networks.length ? qsTr("Search again") : qsTr("No networks found. Search again"),
+                        text: page.networks.length || page.scanError ? qsTr("Search again") : qsTr("No networks found. Search again"),
                         busy: Busy.text("wifi-scan"),
                         enabled: !Busy.on("wifi"),
                         action: () => page.refresh(true),
