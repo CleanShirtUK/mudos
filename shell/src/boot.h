@@ -42,6 +42,9 @@ public:
 
     // What the loader can start: [{ id, title, detail, current }], newest first.
     Q_INVOKABLE QVariantList entries() const;
+    static QVariantList entriesOf(const QStringList &ids, const QString &selected);
+    static QList<QByteArray> procLines(const QString &path);
+    static int snapshotIn(const QList<QByteArray> &mountinfo);
     // The start has finished (home is showing): this boot counts as good.
     Q_INVOKABLE void finished();
     Q_INVOKABLE void startEntry(const QString &id);        // once, then restart
@@ -65,11 +68,12 @@ public:
 
 signals:
     void onlineChanged();
-    void resetFailed(const QString &mode, int code);   // "settings", "erase" or "reinstall"
+    void resetFailed(const QString &mode, int code);   // "settings", "erase", "reinstall" or "keep" (restoreSnapshot)
 
 private:
     void helper(const QString &action);
     void reset(const QString &mode);
+    void ask(const QString &action, const QString &mode);
     void updateOnline();
 
     QString m_reason;
