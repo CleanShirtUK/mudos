@@ -155,6 +155,7 @@ FocusScope {
 
     // ---- View + Menu held: recovery ------------------------------------------------
     property var held: ({})
+    onDoneChanged: if (done) { holdTimer.stop(); held = ({}) }
     Keys.onPressed: (event) => {
         if (splash.done) return
         if (event.key === Buttons.select || event.key === Buttons.start) {
@@ -164,10 +165,10 @@ FocusScope {
         event.accepted = true
     }
     Keys.onReleased: (event) => {
-        if (splash.done || event.isAutoRepeat) return
+        if (event.isAutoRepeat) return
         delete held[event.key]
         holdTimer.stop()
-        event.accepted = true
+        if (!splash.done) event.accepted = true
     }
     Timer {
         id: holdTimer

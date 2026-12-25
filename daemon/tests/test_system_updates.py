@@ -1327,6 +1327,8 @@ if "@CASE@" == "fails":
     ask("Close the terminal when ready? [y/N]: ", lambda a: a == "y"); sys.exit(1)
 print("Success: mv \u2019/run/lss/@\u2019"); sys.stdout.flush()
 ask("Cleanup 3 unused files? [y/N]: ")
+if "@CASE@" == "eof_after_cleanup":
+    sys.exit(7)
 if ask("\nRestore complete. Reboot now? [Y/n]: ") != "n":
     open(LOG, "a").write("its own reboot\n")
 if "@CASE@" == "exit7":
@@ -1434,13 +1436,15 @@ class HelperRestoreSnapshot(unittest.TestCase):
                 self.assertEqual(calls[-1], last)
                 self.assertNotIn("systemctl reboot", calls)
                 self.assertIsNone(self._last_marker)
-        # Ambiguous completion ("Restore complete." followed by non-zero exit) retains blocking marker.
-        code, err, calls, _ = self.run_helper("restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]", "exit7")
-        self.assertEqual(code, 5)
-        self.assertIn("may have finished", err)
-        self.assertEqual(calls[-1], "Restore=n")
-        self.assertNotIn("systemctl reboot", calls)
-        self.assertEqual(self._last_marker, "state=repair-pending\nsnapshot=12\n")
+        # Ambiguous completion ("Restore complete." or EOF/exit after mutation/cleanup) retains blocking marker.
+        for case, last in (("exit7", "Restore=n"), ("eof_after_cleanup", "Cleanup=n")):
+            with self.subTest(case=case):
+                code, err, calls, _ = self.run_helper("restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]", case)
+                self.assertEqual(code, 5)
+                self.assertIn("may have finished", err)
+                self.assertEqual(calls[-1], last)
+                self.assertNotIn("systemctl reboot", calls)
+                self.assertEqual(self._last_marker, "state=repair-pending\nsnapshot=12\n")
 
     def test_restore_handles_invalid_saved_default_and_rewrite_failure(self):
         for saved in ("99", "1", "4", "5", "Arch Linux", "Arch Linux/Snapshots",
@@ -1567,11 +1571,14 @@ class HelperRestoreSnapshot(unittest.TestCase):
         self.assertIn("default_entry: Arch Linux/linux-cachyos\n", after)
         self.assertNotIn("#mudos-normal-entry:", after)
 
-        # Refuse repair without a pending restore marker, on a normal boot, or for a mismatched snapshot.
+        # Refuse repair without a pending restore marker, on a normal boot, for a mismatched snapshot,
+        # while restore-in-progress, or with a missing snapshot/invalid state.
         for source, marker_text in (
             ("/dev/nvme90n1p2[/@]", "state=repair-pending\nsnapshot=12\n"),
             ("/dev/nvme90n1p2[/@/.snapshots/12/snapshot]", None),
             ("/dev/nvme90n1p2[/@/.snapshots/12/snapshot]", "state=repair-pending\nsnapshot=99\n"),
+            ("/dev/nvme90n1p2[/@/.snapshots/12/snapshot]", "state=repair-pending\n"),
+            ("/dev/nvme90n1p2[/@/.snapshots/12/snapshot]", "state=restore-in-progress\nsnapshot=12\n"),
             ("/dev/nvme90n1p2[/@/.snapshots/12/snapshot]", "state=bogus\nsnapshot=12\n"),
         ):
             with self.subTest(source=source, marker_text=marker_text):
@@ -1604,17 +1611,22 @@ class HelperRestoreSnapshot(unittest.TestCase):
         self.assertIn("could not repair limine.conf", err)
         self.assertEqual(calls, [])
 
-        snap_cmdline = LIMINE_PC.replace(
-            "protocol: linux\n",
-            "protocol: linux\n  cmdline: root=/dev/nvme0n1p2 rootflags=subvol=/@/.snapshots/12/snapshot rw\n",
-            1,
-        )
-        code, err, calls, _ = self.run_helper(
-            "repair-boot-config", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]",
-            limine_text=snap_cmdline, marker_text="state=repair-pending\nsnapshot=12\n")
-        self.assertEqual(code, 5)
-        self.assertIn("could not repair limine.conf", err)
-        self.assertEqual(calls, [])
+        for cmdline in (
+            "root=/dev/nvme0n1p2 rootflags=subvol=/@/.snapshots/12/snapshot rw",
+            "root=/dev/nvme0n1p2 rootflags=subvol=/@/.snapshots/12/snapshot/ rw",
+        ):
+            with self.subTest(cmdline=cmdline):
+                snap_cmdline = LIMINE_PC.replace(
+                    "protocol: linux\n",
+                    f"protocol: linux\n  cmdline: {cmdline}\n",
+                    1,
+                )
+                code, err, calls, _ = self.run_helper(
+                    "repair-boot-config", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]",
+                    limine_text=snap_cmdline, marker_text="state=repair-pending\nsnapshot=12\n")
+                self.assertEqual(code, 5)
+                self.assertIn("could not repair limine.conf", err)
+                self.assertEqual(calls, [])
 
     def test_refuses_other_snapshots_bad_numbers_and_the_main_system(self):
         for action, source in [("restore-snapshot:11", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]"),
@@ -1979,6 +1991,12 @@ class HelperKernelTrial(unittest.TestCase):
             LIMINE_PC.replace("default_entry: 2", "default_entry: Arch Linux/linux-cachyos-lts\n   default_entry: 2"),
         ):
             self.assertEqual(run_session_check("Arch-Linux.linux-cachyos-lts", "Arch-Linux.linux-cachyos-lts\n", dup_conf)[0], "")
+        # Snapshot cmdline (including trailing slash) must NOT trigger update recovery.
+        snap_trail = fallback_conf.replace(
+            "protocol: linux\n",
+            "protocol: linux\n  cmdline: root=/dev/nvme0n1p2 rootflags=subvol=/@/.snapshots/12/snapshot/ rw\n",
+        )
+        self.assertEqual(run_session_check("Arch-Linux.linux-cachyos-lts", "Arch-Linux.linux-cachyos-lts\n", snap_trail)[0], "")
         # Missing fallback marker must NOT trigger update recovery.
         self.assertEqual(run_session_check("Arch-Linux.linux-cachyos-lts", None, fallback_conf)[0], "")
         # Unreadable limine.conf delegates to privileged helper check and fails closed when helper refuses.
@@ -2097,20 +2115,26 @@ class SnapshotFlow(unittest.IsolatedAsyncioTestCase):
 
     async def test_repair_rpc_requires_matching_pending_snapshot(self):
         helper = mock.AsyncMock(return_value="")
-        # No pending marker -> refused.
-        with mock.patch.object(updates.procutil, "run_helper", helper), self.assertRaises(RpcError) as cm:
-            await self.u.rpc_repair_boot_config()
-        self.assertEqual(cm.exception.code, 409)
-        helper.assert_not_awaited()
-
-        # Mismatched snapshot in marker -> refused.
-        self.repair_marker.write_text("state=repair-pending\nsnapshot=99\n")
-        with mock.patch.object(updates.procutil, "run_helper", helper), self.assertRaises(RpcError) as cm2:
-            await self.u.rpc_repair_boot_config()
-        self.assertEqual(cm2.exception.code, 409)
-        helper.assert_not_awaited()
+        # No pending marker, mismatched snapshot, missing snapshot, restore-in-progress, or invalid state -> refused.
+        for marker_text in (
+            None,
+            "state=repair-pending\nsnapshot=99\n",
+            "state=repair-pending\n",
+            "state=restore-in-progress\nsnapshot=12\n",
+            "state=bogus\nsnapshot=12\n",
+        ):
+            with self.subTest(marker_text=marker_text):
+                if marker_text is None:
+                    self.repair_marker.unlink(missing_ok=True)
+                else:
+                    self.repair_marker.write_text(marker_text)
+                with mock.patch.object(updates.procutil, "run_helper", helper), self.assertRaises(RpcError) as cm:
+                    await self.u.rpc_repair_boot_config()
+                self.assertEqual(cm.exception.code, 409)
+                helper.assert_not_awaited()
 
         # Normal boot (no snapshot) -> refused even if marker exists.
+        self.repair_marker.write_text("state=repair-pending\nsnapshot=12\n")
         main = Path(tempfile.mkdtemp()) / "mountinfo"
         main.write_text(MAIN_MOUNTINFO)
         u_main = updates.Updates(self.ctx, status_file=self.status, mountinfo=main,

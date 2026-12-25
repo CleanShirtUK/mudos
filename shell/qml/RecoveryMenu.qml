@@ -47,13 +47,21 @@ FocusScope {
         // system is what the loader starts by default). If the snapshot was
         // already restored and only the boot menu update failed, offer repair
         // only so the full restore is never rerun.
-        const snap = Boot.bootedSnapshot < 0 ? [] : (Boot.bootRepairNeeded ? [
+        const snap = Boot.bootedSnapshot < 0 ? [] : (Boot.bootRepairNeeded ? ((Boot.bootRepairState === "restore-in-progress" || Boot.bootRepairState === "invalid") ? [
+            { text: Boot.bootRepairState === "invalid" ? qsTr("Restore status unavailable") : qsTr("Keeping this version…"),
+              detail: Boot.bootRepairState === "invalid"
+                      ? qsTr("A restore may have started; do not restore it again")
+                      : qsTr("A restore is already in progress; do not restore it again"),
+              action: () => menu.say(Boot.bootRepairState === "invalid"
+                                     ? qsTr("A restore may have started; do not restore it again.")
+                                     : qsTr("A restore is already in progress; do not restore it again.")) },
+        ] : [
             { text: qsTr("Update boot menu and restart"),
               detail: Boot.bootRepairState === "reboot-pending"
                       ? qsTr("The earlier version is restored and the boot menu is updated; restart to finish")
                       : qsTr("The earlier version is already restored; do not restore it again"),
               action: () => { Boot.repairBootConfig(); menu.say(qsTr("Working. The console restarts by itself.")) } },
-        ] : [
+        ]) : [
             { text: qsTr("Keep this version"),
               detail: qsTr("The console restarts, and uses this version from then on"),
               action: () => menu.open({ title: qsTr("Keep earlier version %1?").arg(Format.number(Boot.bootedSnapshot)),

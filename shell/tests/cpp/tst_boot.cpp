@@ -297,10 +297,42 @@ private slots:
         QCOMPARE(failed.first(), (QList<QVariant>{"keep", 5}));
         QVERIFY(!asked().contains("restore\\x2dsnapshot:12.service"));
 
-        // Retrying boot-config repair runs only repair-boot-config.
+        // Retrying boot-config repair requires a matching repair-pending/reboot-pending marker.
+        QFile mk(marker);
+        QVERIFY(mk.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        mk.write("state=repair-pending\nsnapshot=12\n");
+        mk.close();
         boot.repairBootConfig();
         QTRY_VERIFY(asked().contains("repair\\x2dboot\\x2dconfig.service"));
         QVERIFY(!asked().contains("restore\\x2dsnapshot:12.service"));
+        qunsetenv("MUDOS_PREVIEW_SNAPSHOT");
+        qunsetenv("MUDOS_BOOT_REPAIR_MARKER");
+        QFile::remove(marker);
+    }
+
+    // restore-in-progress, missing snapshot, and invalid state must refuse repairBootConfig.
+    void bootRepairRejectsInProgressOrInvalidMarker() {
+        const QString marker = dir.path() + "/boot-repair-pending";
+        qputenv("MUDOS_BOOT_REPAIR_MARKER", marker.toUtf8());
+        for (const QByteArray &content : {
+                 QByteArray("state=restore-in-progress\nsnapshot=12\n"),
+                 QByteArray("state=repair-pending\n"),
+                 QByteArray("state=bogus\nsnapshot=12\n"),
+                 QByteArray("state=repair-pending\nsnapshot=99\n"),
+             }) {
+            QFile m(marker);
+            QVERIFY(m.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            m.write(content);
+            m.close();
+            systemctl(0);
+            qputenv("MUDOS_READONLY", "1");
+            qputenv("MUDOS_PREVIEW_SNAPSHOT", "12");
+            Boot boot(true);
+            qunsetenv("MUDOS_READONLY");
+            boot.repairBootConfig();
+            QTest::qWait(150);
+            QVERIFY(!asked().contains("repair\\x2dboot\\x2dconfig.service"));
+        }
         qunsetenv("MUDOS_PREVIEW_SNAPSHOT");
         qunsetenv("MUDOS_BOOT_REPAIR_MARKER");
         QFile::remove(marker);

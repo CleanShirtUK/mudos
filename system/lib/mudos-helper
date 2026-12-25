@@ -104,8 +104,8 @@ is_snapshot_entry() {
             next
         }
         cur == target && /^[ \t]*(cmdline|kernel_cmdline)[ \t]*:/ {
-            if ($0 ~ /(^|[\/,=])\.?snapshots\/[0-9]+\/snapshot([[:space:],]|$)/) { found = 1; exit 0 }
-            if ($0 ~ /rootflags=[^[:space:]]*subvol=[^[:space:]]*\/[0-9]+\/snapshot([[:space:],]|$)/) { found = 1; exit 0 }
+            if ($0 ~ /(^|[\/,=])\.?snapshots\/[0-9]+\/snapshot([\/[:space:],]|$)/) { found = 1; exit 0 }
+            if ($0 ~ /rootflags=[^[:space:]]*subvol=[^[:space:]]*\/[0-9]+\/snapshot([\/[:space:],]|$)/) { found = 1; exit 0 }
         }
         END { exit !found }
     ' "$conf"
@@ -334,7 +334,7 @@ repair_and_verify_limine() {
 # So: one answer, once, when it is asked for. It also ends with 0 when nothing
 # was restored; only its own last question says that it was.
 restore_snapshot() {
-    local out="" char pid answer said restored=1 timed_out=0 rc status
+    local out="" char pid answer said restored=1 timed_out=0 mutated=0 clean_abort=0 rc status
     local -A done=()
     coproc RESTORE { LC_ALL=C TERM=dumb exec timeout -k 10 1200 limine-snapper-restore 2>&1; }
     pid=$RESTORE_PID
@@ -349,12 +349,15 @@ restore_snapshot() {
         printf '%s' "$char"
         out+=$char
         case $out in
+            *"Success: mv"*|*"btrfs subvolume"*"snapshot"*|*"moving subvolume"*) mutated=1 ;;
+        esac
+        case $out in
             *"[r/l/c]: ") said=method answer=r ;;
             *"Description for backup subvolume"*": ") said=name answer="Before going back" ;;
-            *"[s/r/c]: ") said=action answer=c ;;                # something does not fit: not anyway
-            *"Cleanup "*"[y/N]: ") said=cleanup answer=n ;;
-            *"Close the terminal"*"[y/N]: ") said=close answer=y ;;
-            *"Restore complete. "*": ") said=end answer=n restored=0 ;;   # the restart is ours
+            *"[s/r/c]: ") said=action answer=c clean_abort=1 ;;    # something does not fit: not anyway
+            *"Cleanup "*"[y/N]: ") said=cleanup answer=n mutated=1 ;;
+            *"Close the terminal"*"[y/N]: ") said=close answer=y clean_abort=1 ;;
+            *"Restore complete. "*": ") said=end answer=n restored=0 mutated=1 ;;   # the restart is ours
             *) continue ;;
         esac
         out=""
@@ -372,8 +375,11 @@ restore_snapshot() {
     fi
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
-    (( timed_out != 0 )) && return 2
-    return 1
+    # Only treat as a clean abort when no mutation occurred and the tool explicitly aborted/closed.
+    if (( mutated == 0 && clean_abort == 1 && timed_out == 0 )); then
+        return 1
+    fi
+    return 2
 }
 
 # The Snapper snapshot / was started from (/@/.snapshots/<N>/snapshot), or "".
@@ -1091,8 +1097,15 @@ repair-boot-config)
         exit 2
     }
     case "$repair_state" in
-        restore-in-progress|repair-pending|reboot-pending) ;;
-        *) echo "pending restore marker has invalid state; refusing boot-config repair" >&2; exit 2 ;;
+        repair-pending|reboot-pending) ;;
+        restore-in-progress)
+            echo "restore of snapshot $booted is still in progress or did not finish cleanly; refusing boot-config repair" >&2
+            exit 2
+            ;;
+        *)
+            echo "pending restore marker has invalid state; refusing boot-config repair" >&2
+            exit 2
+            ;;
     esac
     if ! repair_and_verify_limine; then
         echo "could not repair limine.conf default entry" >&2

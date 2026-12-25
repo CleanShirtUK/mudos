@@ -143,7 +143,15 @@ SubPage {
         width: page.listWidth
         rowHeight: 96
         focus: true
-        items: page.inSnapshot ? (page.bootRepairNeeded ? [
+        items: page.inSnapshot ? (page.bootRepairNeeded ? ((page.bootRepairState === "restore-in-progress" || page.bootRepairState === "invalid") ? [
+            { text: page.bootRepairState === "invalid" ? qsTr("Restore status unavailable") : qsTr("Keeping this version…"),
+              busy: page.bootRepairState === "restore-in-progress" ? qsTr("Working…") : "",
+              subtitle: page.bootRepairState === "invalid"
+                        ? qsTr("A restore may have started; do not restore it again")
+                        : qsTr("A restore is already in progress; do not restore it again"),
+              enabled: false,
+              action: () => {} },
+        ] : [
             { text: qsTr("Update boot menu and restart"), busy: page.restoring ? qsTr("Working…") : "",
               subtitle: page.status.playing ? qsTr("Quit the game first")
                         : (page.bootRepairState === "reboot-pending"
@@ -151,7 +159,7 @@ SubPage {
                            : qsTr("The earlier version is already restored; do not restore it again")),
               enabled: !page.restoring && !page.status.playing,
               action: () => page.repairBootConfig() },
-        ] : [
+        ]) : [
             { text: qsTr("Keep this version"), busy: page.restoring ? qsTr("Working…") : "",
               subtitle: page.status.playing ? qsTr("Quit the game first") : qsTr("Restarts the console"),
               enabled: !page.restoring && !page.status.playing,
