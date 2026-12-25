@@ -150,6 +150,28 @@ class InstallUsesThemOnlyForTheirSourceTest(unittest.TestCase):
         self.assertIn('prebuilt.sh" check "$SRC/prebuilt/deps"', text)
         self.assertIn('if [[ $BUILD == 1 && $PREBUILT == 0 ]]; then', text)
 
+    def retroarch(self, stamp: str) -> tuple[int, str]:
+        """build.sh with that stamp and FFmpeg 63.5.100; 0 is "nothing to compile"."""
+        with tempfile.TemporaryDirectory() as tmp:
+            top = Path(tmp)
+            for name, body in (("pkg-config", "echo 63.5.100"), ("curl", "exit 9"), ("retroarch-mudos", "exit 0")):
+                (top / name).write_text(f"#!/bin/sh\n{body}\n")
+                (top / name).chmod(0o755)
+            (top / "retroarch-mudos.build").write_text(stamp + "\n")
+            done = subprocess.run(["bash", str(ROOT / "builds/common/retroarch/build.sh"), str(top / "retroarch-mudos"),
+                                   str(top / "cache")], env={**os.environ, "PATH": f"{top}:{os.environ['PATH']}"},
+                                  capture_output=True)
+            return done.returncode, (top / "retroarch-mudos.build").read_text().strip()
+
+    def test_the_last_releases_retroarch_is_not_compiled_again(self):
+        old = "1.22.2 21b1240644acbd8bd93fd551b4a08491e8fe3b215b4edf252178aca26d6db654 "
+        done, stamp = self.retroarch(old + "63.4.100")
+        self.assertEqual(done, 0)
+        self.assertTrue(stamp.endswith(" 63"), stamp)
+        self.assertEqual(self.retroarch(stamp), (0, stamp))
+        for other in (old + "62.4.100", old.replace("21b1", "0000") + "63.4.100", ""):
+            self.assertNotEqual(self.retroarch(other)[0], 0, other)
+
     def test_retroarch_links_no_jack(self):
         self.assertIn("--disable-jack", (ROOT / "builds/common/retroarch/build.sh").read_text())
 
