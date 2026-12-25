@@ -52,6 +52,9 @@ MUDOS_LABELS = (ESP_LABEL, ROOT_LABEL, RECOVERY_LABEL)
 MARKER_LABEL = "MUDOS-UNFINISHED"
 MARKER_MAGIC = "mudos-unfinished-install-1"
 MARKER_BYTES = 4096
+PROVENANCE_MAGIC = "mudos-flatpak-provenance-1"
+PROVENANCE_OFFSET = MARKER_BYTES
+PROVENANCE_BYTES = 4096
 CONSOLE_USER = "mudos"
 ESP_TYPE = "ef00"
 LINUX_TYPE = "8300"
@@ -581,6 +584,76 @@ def read_marker(block: bytes) -> dict | None:
     return record if isinstance(record, dict) and record.get("magic") == MARKER_MAGIC else None
 
 
+def _sha256_file(path: Path) -> str:
+    """SHA-256 hex digest of a regular file without following symlinks."""
+    h = hashlib.sha256()
+    with _open_regular(path) as fh:
+        while chunk := fh.read(65536):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def flatpak_manifest(home_dir: Path) -> dict[str, str]:
+    """Map installer-created Flatpak relative paths to their SHA-256 hex digests."""
+    manifest: dict[str, str] = {}
+    for name in _files(home_dir):
+        if not name:
+            raise PlanError("Unexpected symlink in console home directory.")
+        if name in HOME_WRITTEN_FLATPAK or HOME_WRITTEN_FLATPAK_RE.fullmatch(name):
+            path = home_dir / name
+            info = _lstat(path)
+            if info is None or not stat.S_ISREG(info.st_mode):
+                raise PlanError(f"Unexpected Flatpak entry: {name}")
+            manifest[name] = _sha256_file(path)
+    return manifest
+
+
+def provenance_block(files: dict[str, str]) -> bytes:
+    body = json.dumps({"magic": PROVENANCE_MAGIC, "files": files}, sort_keys=True)
+    block = (body + "\n" + hashlib.sha256(body.encode()).hexdigest() + "\n").encode()
+    if len(block) > PROVENANCE_BYTES:
+        raise PlanError("Internal error: the Flatpak provenance record is too long.")
+    return block.ljust(PROVENANCE_BYTES, b"\0")
+
+
+def read_provenance(block: bytes) -> dict[str, str] | None:
+    try:
+        body, digest = block.rstrip(b"\0").decode().splitlines()
+        if hashlib.sha256(body.encode()).hexdigest() != digest:
+            return None
+        record = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(record, dict) or record.get("magic") != PROVENANCE_MAGIC:
+        return None
+    files = record.get("files")
+    if not isinstance(files, dict):
+        return None
+    out: dict[str, str] = {}
+    for name, value in files.items():
+        if (not isinstance(name, str)
+                or (name not in HOME_WRITTEN_FLATPAK and not HOME_WRITTEN_FLATPAK_RE.fullmatch(name))
+                or not isinstance(value, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", value)):
+            return None
+        out[name] = value
+    return out
+
+
+def record_flatpak_provenance(plan: Plan, home_dir: Path, sh: Shell) -> dict[str, str]:
+    """Record SHA-256 hashes of installer-created Flatpak files in the marker partition."""
+    if plan.mode != "alongside" or plan.marker is None:
+        return {}
+    marker = next((p for p in inspect(plan.disk, sh).partitions
+                   if p.partlabel == MARKER_LABEL and p.partuuid in plan.created), None)
+    if marker is None:
+        return {}
+    files = flatpak_manifest(home_dir)
+    if files:
+        sh.write_bytes(plan.disk, marker.start + PROVENANCE_OFFSET, provenance_block(files))
+    return files
+
+
 def find_unfinished(info: DiskInfo, sh: Shell) -> Unfinished | None:
     """The install of ours that stopped partway on this drive, or None when
     anything about it is in doubt."""
@@ -659,6 +732,10 @@ def used_since(unfinished: Unfinished, sh: Shell) -> str:
 
 def _used_since(unfinished: Unfinished, sh: Shell) -> str:
     ours = ("", b"")        # the root first: it says which files on the ESP are its own
+    try:
+        flatpak_hashes = read_provenance(sh.read_bytes(unfinished.marker.path, PROVENANCE_OFFSET, PROVENANCE_BYTES))
+    except (OSError, subprocess.SubprocessError):
+        flatpak_hashes = None
     for p in sorted(unfinished.parts, key=lambda p: p.partlabel != ROOT_LABEL):
         if not p.fstype:
             if any(sh.read_bytes(p.path, 0, MiB)):
@@ -670,7 +747,7 @@ def _used_since(unfinished: Unfinished, sh: Shell) -> str:
         options = {"btrfs": "ro,rescue=nologreplay,subvolid=5", "ext4": "ro,noload"}.get(p.fstype, "ro")
         with sh.mounted(p.path, options) as top:
             if p.partlabel == ROOT_LABEL:
-                other, ours = _other_on_root(top), _boot_files(top / "@")
+                other, ours = _other_on_root(top, flatpak_hashes=flatpak_hashes), _boot_files(top / "@")
             elif p.partlabel == ESP_LABEL:
                 other = _other_on_esp(top, *ours)
             else:
@@ -837,14 +914,18 @@ def _matches_dev_ssh_keys(entry: Path) -> bool:
     return actual == expected
 
 
-def _is_installer_flatpak_file(name: str, path: Path) -> bool:
-    """True only for exact regular files created by `flatpak remote-add --user flathub`."""
+def _is_installer_flatpak_file(name: str, path: Path, flatpak_hashes: dict[str, str] | None) -> bool:
+    """True only for exact regular files matching the installer's recorded SHA-256."""
     if name not in HOME_WRITTEN_FLATPAK and not HOME_WRITTEN_FLATPAK_RE.fullmatch(name):
         return False
-    return _is_readable_regular(path)
+    if not _is_readable_regular(path):
+        return False
+    if flatpak_hashes is None or name not in flatpak_hashes:
+        return False
+    return _sha256_file(path) == flatpak_hashes[name]
 
 
-def _other_on_root(top: Path) -> str:
+def _other_on_root(top: Path, *, flatpak_hashes: dict[str, str] | None = None) -> str:
     for folder, known in ((top, SUBVOLUMES), (top / "@", ROOT_FOLDERS), (top / "@home", {CONSOLE_USER})):
         if other := next((n for n in _names(folder) if n not in known), ""):
             return other
@@ -871,7 +952,7 @@ def _other_on_root(top: Path) -> str:
                 return f"home/{name}"
             continue
         if name in HOME_WRITTEN_FLATPAK or HOME_WRITTEN_FLATPAK_RE.fullmatch(name):
-            if not _is_installer_flatpak_file(name, home_dir / name):
+            if not _is_installer_flatpak_file(name, home_dir / name, flatpak_hashes):
                 return f"home/{name}"
             continue
         if not _matches_skel(home_dir / name, skel / name):

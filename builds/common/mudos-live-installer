@@ -872,6 +872,8 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
                          "bash", "/opt/mudos/install.sh", "--profile", profile], cache, RETRY_AFTER[:2],
                         # How many lines it has to say is not known: slower towards the end.
                         on_line=lambda _line: step(_SHOWN["progress"] + (0.895 - _SHOWN["progress"]) * 0.004))
+    if alongside:
+        dualboot.record_flatpak_provenance(plan, MOUNT_ROOT / "home" / dualboot.CONSOLE_USER, InstallerShell())
 
     # Get the clean installation onto the recovery volume before importing
     # any of the player's Wi-Fi, account, seed or developer SSH credentials.
