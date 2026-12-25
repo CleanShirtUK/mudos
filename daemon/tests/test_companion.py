@@ -149,6 +149,55 @@ class Server(unittest.IsolatedAsyncioTestCase):
         status, _, _ = await request(self.port, "GET", "/api/inbox", headers={"Cookie": cookie})
         self.assertEqual(status, 403)                       # removed devices lose access
 
+    async def test_tokens_are_hashed_in_db_and_legacy_plaintext_migrates(self):
+        import hashlib
+
+        # Newly paired device stores only sha256:<hex>, never the raw token.
+        code = self.c.rpc_start_pairing()["pairUrl"].split("code=")[1]
+        status, hdrs, _ = await request(self.port, "GET", f"/pair?code={code}",
+                                        headers={"User-Agent": "Mozilla (iPhone)"})
+        self.assertEqual(status, 303)
+        cookie = hdrs["Set-Cookie"].split(";")[0]
+        raw_token = cookie.split("=", 1)[1]
+        stored_devices = self.c.ctx.db.setting("companion.devices", {})
+        self.assertEqual(len(stored_devices), 1)
+        device_id, entry = next(iter(stored_devices.items()))
+        expected_hash = f"sha256:{hashlib.sha256(raw_token.encode()).hexdigest()}"
+        self.assertEqual(entry["token"], expected_hash)
+        self.assertNotIn(raw_token, entry["token"])
+        self.assertNotIn("token", self.c.rpc_status()["devices"][0])
+
+        # Valid cookie authenticates; wrong cookie is rejected.
+        status, _, _ = await request(self.port, "GET", "/api/inbox", headers={"Cookie": cookie})
+        self.assertEqual(status, 200)
+        status, _, _ = await request(self.port, "GET", "/api/inbox",
+                                     headers={"Cookie": f"mudos_device={raw_token}x"})
+        self.assertEqual(status, 403)
+
+        # A literal stored hash value must NOT be accepted as a cookie token.
+        status, _, _ = await request(self.port, "GET", "/api/inbox",
+                                     headers={"Cookie": f"mudos_device={expected_hash}"})
+        self.assertEqual(status, 403)
+
+        # Legacy plaintext token in library.db keeps working and migrates transparently.
+        legacy_token = "legacy-plain-device-token-12345"
+        self.c.ctx.db.set_setting("companion.devices", {
+            "old1": {"token": legacy_token, "name": "Old Phone", "added": 1.0, "lastSeen": 1.0},
+        })
+        status, _, _ = await request(self.port, "GET", "/api/inbox",
+                                     headers={"Cookie": f"mudos_device={legacy_token}"})
+        self.assertEqual(status, 200)
+        migrated = self.c.ctx.db.setting("companion.devices", {})["old1"]["token"]
+        self.assertEqual(migrated, f"sha256:{hashlib.sha256(legacy_token.encode()).hexdigest()}")
+        self.assertNotEqual(migrated, legacy_token)
+
+        # Revoking removes the hashed entry and rejects the token.
+        self.c.rpc_remove_device("old1")
+        status, _, _ = await request(self.port, "GET", "/api/inbox",
+                                     headers={"Cookie": f"mudos_device={legacy_token}"})
+        self.assertEqual(status, 403)
+        self.assertNotEqual(device_id, "old1")
+
     async def test_pin_pairing_and_lockout(self):
         status, _, body = await request(self.port, "GET", "/")
         self.assertEqual(status, 403)
