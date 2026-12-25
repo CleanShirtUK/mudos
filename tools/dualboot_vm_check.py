@@ -284,7 +284,7 @@ def installed_by(inst, mode: list[str], fail_at: str) -> int:
     inst.recovery.live_payload = contextlib.nullcontext
     inst.stage_seed = inst.ensure_pacman_ready = lambda: None
     if hasattr(inst, "check_downloads"):
-        inst.check_downloads = lambda: None
+        inst.check_downloads = lambda *_a: None
     inst.InstallerShell.is_uefi = lambda _self: True
     real_run = inst.run
 
@@ -612,6 +612,8 @@ def odd_disks_check() -> None:
 
 
 def main() -> int:
+    # The VM's own scratch folder there: the installer refuses a /mnt in use.
+    sh("umount", "/mnt", ok=(0, 1, 32))
     os.environ.setdefault("TMPDIR", "/run/t")
     Path("/run/t").mkdir(parents=True, exist_ok=True)
     if sys.argv[1:2] == ["cut"]:
