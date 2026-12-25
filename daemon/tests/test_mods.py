@@ -640,3 +640,47 @@ class ModsTests(unittest.IsolatedAsyncioTestCase):
         self.mods.prepare(self.game, clean)
         output = await asyncio.to_thread(subprocess.check_output, clean.argv, cwd=clean.cwd, text=True)
         self.assertEqual(output, "baseprogress")
+
+    async def test_missing_mod_folder_does_not_block_play(self):
+        game_id = self.game["id"]
+        (self.install / "file").write_text("base")
+        mod = (await self._import("GoneMod", "file", "mod"))["mods"][0]
+        self.mods.rpc_edit(game_id, mod["id"], "toggle")
+        shutil.rmtree(self.mods._dir(game_id) / mod["id"])
+        spec = LaunchSpec(["/bin/true"], cwd=str(self.install))
+        with self.assertLogs("mudosd.mods", "WARNING") as logged:
+            self.mods.prepare(self.game, spec)
+        self.assertEqual(spec.argv, ["/bin/true"])
+        self.assertTrue(any("GoneMod" in line for line in logged.output))
+
+    async def test_missing_mod_folder_skipped_alongside_present_mod(self):
+        game_id = self.game["id"]
+        (self.install / "file").write_text("base")
+        gone = (await self._import("GoneMod", "file", "gone"))["mods"][0]
+        good = next(m for m in (await self._import("GoodMod", "other", "good"))["mods"] if m["name"] == "GoodMod")
+        self.mods.rpc_edit(game_id, gone["id"], "toggle")
+        self.mods.rpc_edit(game_id, good["id"], "toggle")
+        shutil.rmtree(self.mods._dir(game_id) / gone["id"])
+        spec = LaunchSpec(["/bin/true"], cwd=str(self.install))
+        with patch("mudosd.mods.shutil.which", return_value="/usr/bin/bwrap"), \
+                self.assertLogs("mudosd.mods", "WARNING") as logged:
+            self.mods.prepare(self.game, spec)
+        self.assertTrue(any("GoneMod" in line for line in logged.output))
+        self.assertIn(str(self.mods._dir(game_id) / good["id"]), spec.argv)
+        self.assertNotIn(str(self.mods._dir(game_id) / gone["id"]), spec.argv)
+
+    def test_missing_emulator_overlay_folder_is_skipped(self):
+        game_id = self.game["id"]
+        profile_path = self.mods._dir(game_id) / "profile.json"
+        profile_path.parent.mkdir(parents=True, exist_ok=True)
+        present = profile_path.parent / "good"
+        present.mkdir()
+        profile_path.write_text(json.dumps([
+            {"id": "gone", "name": "Missing Textures", "kind": "textures", "enabled": True},
+            {"id": "good", "name": "Present Textures", "kind": "textures", "enabled": True},
+        ]))
+        with self.assertLogs("mudosd.mods", "WARNING") as logged:
+            patch_path, overlays = self.mods.emulator_profile(game_id)
+        self.assertIsNone(patch_path)
+        self.assertEqual(overlays, [present])
+        self.assertTrue(any("Missing Textures" in line for line in logged.output))
