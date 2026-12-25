@@ -15,6 +15,10 @@ FocusScope {
     }
 
     readonly property var colors: (Theme.t.blades || {}).colors || ["#5cb31b", "#1c8fd6", "#f08c12", "#d6383a", "#17a398", "#8b4fcf", "#5f7f99"]
+    readonly property var currentBlade: {
+        const b = blades.blades[blades.current]
+        return b ? { name: b.name, color: b.color } : null
+    }
 
     BladeStack {
         id: blades

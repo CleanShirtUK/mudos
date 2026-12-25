@@ -103,8 +103,30 @@ Glass {
             Repeater {
                 model: panel.facts
                 Item {
+                    id: factRow
                     required property var modelData
                     required property int index
+                    readonly property bool alone: modelData.value === "" && !modelData.pending
+                    readonly property real avail: Math.max(0, width - 16)
+                    readonly property real labelWidth: {
+                        if (alone) return width
+                        if (modelData.pending) return Math.round(width * 0.6)
+                        const lw = labelMetrics.width, vw = valueMetrics.width
+                        if (lw + vw <= avail) return lw
+                        if (vw <= avail * 0.45) return avail - vw
+                        if (lw <= avail * 0.55) return lw
+                        return Math.round(avail * (lw / Math.max(1, lw + vw)))
+                    }
+                    TextMetrics {
+                        id: labelMetrics
+                        font: label.font
+                        text: label.text
+                    }
+                    TextMetrics {
+                        id: valueMetrics
+                        font: valueText.font
+                        text: valueText.text
+                    }
                     width: parent.width
                     height: panel.factHeight
                     Rectangle {   // hairline between facts
@@ -116,7 +138,7 @@ Glass {
                     Text {
                         id: label
                         anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-                        width: parent.width * (modelData.value === "" && !modelData.pending ? 1 : 0.42)   // alone on its line, it may use all of it
+                        width: factRow.labelWidth
                         text: modelData.label
                         color: Theme.textDim
                         font.family: Theme.font
@@ -135,6 +157,7 @@ Glass {
                         height: 12
                     }
                     Text {
+                        id: valueText
                         visible: !modelData.pending
                         anchors { left: label.right; leftMargin: 16; right: parent.right
                                   verticalCenter: parent.verticalCenter }

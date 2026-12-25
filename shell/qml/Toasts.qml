@@ -14,6 +14,7 @@ Item {
         Sounds.play(sound || (kind === "bad" ? "error" : "toast"))
     }
     ListModel { id: model }
+    readonly property bool blade: Theme.layout === "blades"
     readonly property int drain: Motion.full ? 360 : 0
     Timer {
         id: expiry
@@ -31,7 +32,15 @@ Item {
         }
     }
     Column {
-        anchors { top: parent.top; right: parent.right; topMargin: 120; rightMargin: Theme.margin }
+        anchors {
+            top: root.blade ? undefined : parent.top
+            right: root.blade ? undefined : parent.right
+            topMargin: 120
+            rightMargin: Theme.margin
+            bottom: root.blade ? parent.bottom : undefined
+            horizontalCenter: root.blade ? parent.horizontalCenter : undefined
+            bottomMargin: 164
+        }
         spacing: 12
         // Liquid: the others slide to their new place when one comes or goes.
         move: Transition { enabled: Motion.full; NumberAnimation { properties: "y"; duration: Motion.ms(Theme.normal); easing.type: Easing.OutCubic } }
@@ -54,9 +63,10 @@ Item {
                 onLeavingChanged: if (leaving && Motion.full) { pouring.stop(); draining.start() }
                 NumberAnimation on pour { id: draining; running: false; to: 0; duration: Motion.ms(340); easing.type: Easing.InCubic }
                 opacity: Math.max(0, Math.min(1, pour * 1.6))
+                anchors.horizontalCenter: root.blade ? parent.horizontalCenter : undefined
                 transform: [
-                    Scale { origin.x: notice.width; origin.y: notice.height / 2; xScale: 0.25 + 0.75 * notice.pour; yScale: 0.6 + 0.4 * Math.min(1, notice.pour * 1.3) },
-                    Translate { x: 60 * (1 - notice.pour) }
+                    Scale { origin.x: notice.blade ? notice.width / 2 : notice.width; origin.y: notice.height / 2; xScale: 0.25 + 0.75 * notice.pour; yScale: 0.6 + 0.4 * Math.min(1, notice.pour * 1.3) },
+                    Translate { x: notice.blade ? 0 : 60 * (1 - notice.pour); y: notice.blade ? 24 * (1 - notice.pour) : 0 }
                 ]
                 Placeholder {
                     x: 24
