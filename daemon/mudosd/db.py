@@ -313,6 +313,9 @@ class Database:
         _private(path)
         self.conn = sqlite3.connect(path, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
+        # Sorting a big library would otherwise need room on the disk: a full
+        # one must still list, to have something to delete.
+        self.conn.execute("PRAGMA temp_store=MEMORY")
 
     def _open(self) -> None:
         self.conn.execute("PRAGMA journal_mode=WAL")

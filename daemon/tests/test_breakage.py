@@ -18,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from fake_romm import RomM
 from mudosd import companion, storage
 from mudosd.compat import CompatibilityService
 from mudosd.db import Database
@@ -596,6 +597,12 @@ class OddFiles(unittest.TestCase):
                 self.emulation.sort_inbox()
         self.assertEqual(move.call_count, 2)
 
+    def test_big_library_lists_on_a_full_disk(self):
+        db = Database(self.games / "library.db")
+        self.addCleanup(db.conn.close)
+        # Its default sorts in /var/tmp, on the console's own disk.
+        self.assertEqual(db.conn.execute("PRAGMA temp_store").fetchone()[0], 2)
+
     def test_name_that_is_not_text_leaves_only_itself_out(self):
         db = Database(self.games / "library.db")
         self.addCleanup(db.conn.close)
@@ -622,25 +629,25 @@ class SavesKept(unittest.TestCase):
         self.saves.service = lambda _g: "romm"
         self.saves.sync_profile = mock.AsyncMock()
 
-    def sync(self, stem, local, ops, direction, got):
-        def call(method, path, body=None, raw=False, data=None, **_kw):
-            got.append(data)
-            return {"session_id": 7, "operations": ops} if "negotiate" in path else b"cloud" if raw else {}
+    def sync(self, stem, local, romm, direction):
         with mock.patch.object(self.saves, "_retro_files", return_value=(stem, local)), \
-                mock.patch.object(self.saves, "_romm_call", side_effect=call):
-            self.saves._romm_sync(self.game, "dev", direction, False)
+                mock.patch.object(self.saves, "_romm_auth", return_value={"url": "http://romm.test", "token": "t"}), \
+                mock.patch("mudosd.saves._http", romm.http):
+            self.saves._romm_sync(self.game, "A", direction, False, {})
 
     def test_save_of_a_name_with_dots_comes_down_under_that_name(self):
         stem = self.dir / "saves/Dr. Mario (v1.2)"
-        self.sync(stem, {}, [{"action": "download", "save_id": 1, "file_name": "x.srm", "slot": "autosave"}], "down", [])
+        romm = RomM()
+        romm.put("cloud", name="x.srm")
+        self.sync(stem, {}, romm, "down")
         self.assertEqual([p.name for p in stem.parent.iterdir()], ["Dr. Mario (v1.2).srm"])
 
     def test_name_with_quotes_goes_up_whole(self):
         save = self.dir / 'Say "Hi".srm'
         save.write_bytes(b"x")
-        got = []
-        self.sync(self.dir / 'Say "Hi"', {"autosave": save}, [{"action": "upload", "slot": "autosave"}], "up", got)
-        self.assertIn(b'filename="Say %22Hi%22.srm"\r\n', b"".join(filter(None, got)))
+        romm = RomM()
+        self.sync(self.dir / 'Say "Hi"', {"autosave": save}, romm, "up")
+        self.assertEqual((romm.head()["file_name"], romm.text()), ("Say %22Hi%22.srm", "x"))
 
     def test_snapshot_with_the_clock_behind_is_kept(self):
         save = self.dir / "a.srm"
