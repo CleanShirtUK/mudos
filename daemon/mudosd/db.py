@@ -307,28 +307,44 @@ class Database:
         self.unsaved = True
         log.error("the library cannot be written (%s): nothing changed now is kept", why)
 
-    def _load_revoked_devices(self, *, strict: bool = False) -> dict[str, list[str]]:
-        if not self._revoked_path.is_file():
-            return {}
+    def _load_revoked_devices(self, *, strict: bool = False) -> dict[str, list[str]] | None:
         try:
-            data = json.loads(self._revoked_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as err:
+            raw = self._revoked_path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {}
+        except OSError as err:
             if strict:
                 raise OSError(f"could not read device revocations: {err}") from err
-            log.warning("could not read device revocations: %s", err)
-            return {}
+            log.error("could not read device revocations (%s): failing closed", err)
+            return None
+        try:
+            data = json.loads(raw)
+        except (ValueError, TypeError) as err:
+            if strict:
+                raise OSError(f"could not parse device revocations: {err}") from err
+            log.error("could not parse device revocations (%s): failing closed", err)
+            return None
         if not isinstance(data, dict):
-            return {}
+            if strict:
+                raise OSError("device revocations file has invalid format")
+            log.error("device revocations file has invalid format: failing closed")
+            return None
         out: dict[str, list[str]] = {}
         for dev_id, hashes in data.items():
-            if isinstance(dev_id, str) and isinstance(hashes, list):
-                out[dev_id] = [h for h in hashes if isinstance(h, str) and h]
+            if not isinstance(dev_id, str) or not isinstance(hashes, list) or not all(isinstance(h, str) and h for h in hashes):
+                if strict:
+                    raise OSError("device revocations file has invalid entry")
+                log.error("device revocations file has invalid entry: failing closed")
+                return None
+            out[dev_id] = list(hashes)
         return out
 
     def record_revoked_device(self, device_id: str, token_hash: str = "") -> None:
         """Persist a device revocation independently of library.db.bak."""
         import hashlib
         revoked = self._load_revoked_devices(strict=True)
+        if revoked is None:
+            raise OSError("device revocations could not be loaded")
         hashes = list(revoked.get(device_id, []))
         if token_hash:
             norm = token_hash if token_hash.startswith("sha256:") else "sha256:" + hashlib.sha256(token_hash.encode()).hexdigest()
@@ -359,16 +375,20 @@ class Database:
     def _apply_revocations_to_conn(self) -> None:
         import hashlib
         revoked = self._load_revoked_devices()
-        if not revoked:
+        if revoked == {}:
             return
-        revoked_ids = set(revoked)
-        revoked_hashes = {h for hs in revoked.values() for h in hs}
         try:
             row = self.conn.execute("SELECT value FROM settings WHERE key = 'companion.devices'").fetchone()
         except sqlite3.OperationalError:
             return
         if not row:
             return
+        if revoked is None:
+            self.conn.execute("UPDATE settings SET value = '{}' WHERE key = 'companion.devices'")
+            log.error("recovery: device revocations unreadable; cleared recovered companion devices")
+            return
+        revoked_ids = set(revoked)
+        revoked_hashes = {h for hs in revoked.values() for h in hs}
         try:
             devices = json.loads(row[0])
         except (ValueError, TypeError):

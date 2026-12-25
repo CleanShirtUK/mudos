@@ -338,6 +338,8 @@ class StorageManager:
                         "id": sid,
                         "uuid": uuid,
                         "partuuid": str(p.get("partuuid") or "").strip(),
+                        "partDiskSeq": str(p.get("diskseq") or "").strip(),
+                        "partSize": int(p.get("size") or 0),
                         **identity,
                         "name": name,
                         "kind": kind,
@@ -601,6 +603,9 @@ class StorageManager:
                 continue
             if (d.get("needsMount") and d.get("partName")
                     and (d["id"] in known or d["name"].upper().startswith("MUDOS"))):
+                if not _mount_identity(d):
+                    log.warning("auto-mount %s skipped: missing stable device identity", d["partName"])
+                    continue
                 try:
                     await self._run_helper(_mount_action(d["partName"], d))
                 except (RpcError, procutil.CommandError, OSError) as err:
@@ -912,9 +917,11 @@ class StorageManager:
                     item_src_raw = str(item.get("src") or "").strip()
                     item_dst_raw = str(item.get("dst") or "").strip()
                     dev, ino, is_dir = item.get("dev"), item.get("ino"), item.get("isDir")
+                    manifest = item.get("manifest")
                     if not (item_src_raw and item_dst_raw
-                            and type(dev) is int and type(ino) is int and type(is_dir) is bool):
-                        log.warning("preserving ambiguous move target %s for %s (missing identity)", item_dst_raw, game_id)
+                            and type(dev) is int and type(ino) is int and type(is_dir) is bool
+                            and isinstance(manifest, list) and manifest):
+                        log.warning("preserving ambiguous move target %s for %s (missing identity or manifest)", item_dst_raw, game_id)
                         continue
                     try:
                         item_src = _check_move_source(item_src_raw, move_roots, protected, game.get("title") or game_id)
@@ -935,6 +942,9 @@ class StorageManager:
                         continue
                     if stat.S_ISLNK(st.st_mode) or not _stat_matches(st, dev, ino, is_dir):
                         log.warning("preserving ambiguous move target %s for %s (identity mismatch)", item_dst, game_id)
+                        continue
+                    if not _verify_manifest(item_dst, dev, ino, is_dir, manifest):
+                        log.warning("preserving modified move target %s for %s (manifest mismatch)", item_dst, game_id)
                         continue
                     log.info("removing abandoned move copy %s for %s", item_dst, game_id)
                     _remove_path_safe(item_dst)
@@ -1147,21 +1157,36 @@ class StorageManager:
 
 
 def _mount_identity(drive: dict[str, Any] | None) -> str:
-    """Best identity token accepted by mudos-helper's storage_mount:<dev>[:<id>]."""
+    """Best unique identity token for mudos-helper's storage_mount:<dev>:<id>.
+
+    Never uses a shared card-reader serial alone; falls back to diskseq+size.
+    """
     if not drive:
         return ""
     raw_uuid = str(drive.get("uuid") or "").strip()
     if not raw_uuid and str(drive.get("id") or "").startswith("uuid:"):
         raw_uuid = str(drive["id"])[len("uuid:"):].strip()
-    for candidate in (raw_uuid, str(drive.get("partuuid") or "").strip(), str(drive.get("serial") or "").strip()):
+    for candidate in (raw_uuid, str(drive.get("partuuid") or "").strip()):
         if candidate and IDENTITY_TOKEN_RE.fullmatch(candidate):
+            return candidate
+    diskseq = str(drive.get("diskSeq") or drive.get("partDiskSeq") or "").strip()
+    raw_size = drive.get("partSize") or drive.get("total") or 0
+    try:
+        size = int(raw_size)
+    except (ValueError, TypeError):
+        size = 0
+    if diskseq and size > 0:
+        candidate = f"diskseq-{diskseq}-{size}"
+        if IDENTITY_TOKEN_RE.fullmatch(candidate):
             return candidate
     return ""
 
 
 def _mount_action(part: str, drive: dict[str, Any] | None) -> str:
     token = _mount_identity(drive)
-    return f"storage_mount:{part}:{token}" if token else f"storage_mount:{part}"
+    if not token:
+        raise RpcError(f"Cannot safely identify /dev/{part} to mount it. Reconnect the drive and try again.", code=412)
+    return f"storage_mount:{part}:{token}"
 
 
 def _resolved(p: Path) -> Path:
@@ -1362,6 +1387,14 @@ def _verify_manifest(dst: Path, dev: int, ino: int, is_dir: bool,
                     or not stat.S_ISREG(st.st_mode) or st.st_size != size):
                 return False
         else:
+            return False
+    if is_dir:
+        expected_rels = {m["rel"] for m in manifest if m.get("rel") != ""}
+        try:
+            actual_rels = set(_tree(dst))
+        except OSError:
+            return False
+        if actual_rels != expected_rels:
             return False
     return True
 

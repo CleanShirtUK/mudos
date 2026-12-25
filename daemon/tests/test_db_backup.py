@@ -146,6 +146,42 @@ class DatabaseBackupAndAsideTests(unittest.TestCase):
             self.assertNotIn("dev-old", devices)
             self.assertIn("dev-keep", devices)
 
+    def test_unreadable_or_corrupt_revocations_fail_closed_on_recovery(self):
+        import hashlib
+        for bad_kind in ("corrupt_json", "bad_schema", "unreadable"):
+            with self.subTest(bad_kind=bad_kind), tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "library.db"
+                db = Database(path)
+                db.set_setting("companion.devices", {
+                    "dev-1": {"name": "Phone", "token": "sha256:" + hashlib.sha256(b"tok").hexdigest()},
+                })
+                db.refresh_backup()
+                rev_path = db._revoked_path
+                db.conn.close()
+                if bad_kind == "corrupt_json":
+                    rev_path.write_text("{not valid json", encoding="utf-8")
+                elif bad_kind == "bad_schema":
+                    rev_path.write_text('["wrong", "type"]', encoding="utf-8")
+                else:
+                    rev_path.write_text("{}", encoding="utf-8")
+                path.write_bytes(b"corrupt" * 100)
+                if bad_kind == "unreadable":
+                    real_read = Path.read_text
+
+                    def fail_revoked(self_path, *args, **kw):
+                        if self_path == rev_path:
+                            raise OSError(errno.EIO, "Input/output error")
+                        return real_read(self_path, *args, **kw)
+
+                    with mock.patch.object(Path, "read_text", fail_revoked), \
+                         self.assertLogs("mudosd.db", level="ERROR"):
+                        recovered = Database(path)
+                else:
+                    with self.assertLogs("mudosd.db", level="ERROR"):
+                        recovered = Database(path)
+                self.addCleanup(recovered.conn.close)
+                self.assertEqual(recovered.setting("companion.devices", {}), {})
+
 
 if __name__ == "__main__":
     unittest.main()

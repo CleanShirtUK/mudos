@@ -719,6 +719,32 @@ class StorageTests(unittest.TestCase):
             self.assertTrue(link_dst.is_symlink())
             self.assertTrue((real_target / "safe.bin").is_file())
 
+            # 4) Matching dev/ino directory where a new file was added after interruption -> preserve untouched!
+            dst_mod = sd_root / "fake" / "game_modified"
+            dst_mod.mkdir(parents=True)
+            (dst_mod / "game.bin").write_bytes(b"payload")
+            (dst_mod / "new-save.sav").write_bytes(b"precious")
+            mod_st = dst_mod.lstat()
+            pending_mod = [{
+                **pending_no_id[0],
+                "dst": str(dst_mod),
+                "published": [{
+                    "src": str(src),
+                    "dst": str(dst_mod),
+                    "dev": mod_st.st_dev,
+                    "ino": mod_st.st_ino,
+                    "isDir": True,
+                    "manifest": [{"rel": "game.bin", "type": "file", "size": 7}],
+                }],
+            }]
+            ctx.db.set_setting("storage.pendingMove", pending_mod)
+            with patch.object(ctx.storage, "drives", return_value=drives), \
+                 patch.object(ctx.storage, "drive", side_effect=lambda sid: next((d for d in drives if d["id"] == sid), None)), \
+                 patch.object(ctx.storage, "is_mounted", return_value=True):
+                ctx.storage.recover_pending_moves()
+            self.assertTrue((dst_mod / "new-save.sav").is_file())
+            self.assertTrue((dst_mod / "game.bin").is_file())
+
     def test_recover_pending_moves_keeps_multidisc_source_when_track_missing(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
@@ -812,16 +838,33 @@ class StorageTests(unittest.TestCase):
             ctx.mode = "console"
             drives = [
                 {
-                    "id": "uuid:aaaa-1111", "uuid": "aaaa-1111", "partuuid": "pu-1", "serial": "SER1",
+                    "id": "uuid:aaaa-1111", "uuid": "aaaa-1111", "partuuid": "pu-1", "serial": "READER-SERIAL",
+                    "diskSeq": "3", "partSize": 100 << 30,
                     "name": "MUDOS-SD", "kind": "sdcard", "partName": "mmcblk0p1",
                     "needsMount": True, "mounted": False, "ready": False,
                     "fstype": "ext4", "total": 100 << 30, "free": 0, "used": 0, "mountPoint": "",
                 },
                 {
-                    "id": "part:sdb1", "uuid": "", "partuuid": "", "serial": "SER-USB2",
-                    "name": "MUDOS-USB", "kind": "usb", "partName": "sdb1",
+                    "id": "part:sdb1", "uuid": "", "partuuid": "pu-only-2", "serial": "READER-SERIAL",
+                    "diskSeq": "4", "partSize": 50 << 30,
+                    "name": "MUDOS-PU", "kind": "usb", "partName": "sdb1",
                     "needsMount": True, "mounted": False, "ready": False,
-                    "fstype": "ext4", "total": 100 << 30, "free": 0, "used": 0, "mountPoint": "",
+                    "fstype": "ext4", "total": 50 << 30, "free": 0, "used": 0, "mountPoint": "",
+                },
+                {
+                    "id": "part:sdc1", "uuid": "", "partuuid": "", "serial": "READER-SERIAL",
+                    "diskSeq": "9", "partSize": 64000000000,
+                    "name": "MUDOS-SEQ", "kind": "usb", "partName": "sdc1",
+                    "needsMount": True, "mounted": False, "ready": False,
+                    "fstype": "ext4", "total": 64000000000, "free": 0, "used": 0, "mountPoint": "",
+                },
+                {
+                    # Only a shared card-reader serial (no UUID, PARTUUID, or diskseq) -> must refuse!
+                    "id": "part:sdd1", "uuid": "", "partuuid": "", "serial": "READER-SERIAL",
+                    "diskSeq": "", "partSize": 0,
+                    "name": "MUDOS-BAD", "kind": "usb", "partName": "sdd1",
+                    "needsMount": True, "mounted": False, "ready": False,
+                    "fstype": "ext4", "total": 0, "free": 0, "used": 0, "mountPoint": "",
                 },
             ]
             ctx.storage._drives_cache = drives
@@ -837,15 +880,22 @@ class StorageTests(unittest.TestCase):
                     await ctx.storage._auto_mount_known()
                     await ctx.storage.rpc_mount("mmcblk0p1", "uuid:aaaa-1111")
                     await ctx.storage.rpc_mount("sdb1", "part:sdb1")
+                    await ctx.storage.rpc_mount("sdc1", "part:sdc1")
+                    with self.assertRaisesRegex(RpcError, "safely identify"):
+                        await ctx.storage.rpc_mount("sdd1", "part:sdd1")
 
             asyncio.run(run())
             calls = [c.args[0] for c in helper.await_args_list]
             self.assertEqual(calls, [
                 "storage_mount:mmcblk0p1:aaaa-1111",
-                "storage_mount:sdb1:SER-USB2",
+                "storage_mount:sdb1:pu-only-2",
+                "storage_mount:sdc1:diskseq-9-64000000000",
                 "storage_mount:mmcblk0p1:aaaa-1111",
-                "storage_mount:sdb1:SER-USB2",
+                "storage_mount:sdb1:pu-only-2",
+                "storage_mount:sdc1:diskseq-9-64000000000",
             ])
+            for call in calls:
+                self.assertNotIn("READER-SERIAL", call)
 
     def test_recover_pending_moves_skips_unmounted_and_refuses_outside_roots(self):
         with tempfile.TemporaryDirectory() as td:

@@ -897,6 +897,51 @@ class RomM(Case):
         self.assertEqual(calls, [("read1", 65536)])
         self.assertFalse(tmp.exists())
 
+    def test_romm_download_bounds_socket_timeout_to_remaining_deadline(self):
+        from mudosd import saves as saves_mod
+
+        timeouts = []
+        clock = [100.0]
+
+        class FakeSock:
+            def settimeout(self, val):
+                timeouts.append(val)
+
+        class FakeRaw:
+            _sock = FakeSock()
+
+        class FakeFP:
+            raw = FakeRaw()
+
+        class ChunkedTrickleResp:
+            headers = {}
+            fp = FakeFP()
+
+            def read1(self, n=-1):
+                # Advance past remaining deadline on the second read (like a slow chunk header).
+                clock[0] += 0.6
+                if clock[0] >= 101.0:
+                    raise TimeoutError("timed out reading chunk header")
+                return b"a"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+        tmp = self.dir / "live/slot1.srm.part"
+        tmp.parent.mkdir(parents=True, exist_ok=True)
+        with mock.patch.object(saves_mod, "_http", saves_mod._DEFAULT_HTTP), \
+             mock.patch("urllib.request.urlopen", return_value=ChunkedTrickleResp()), \
+             mock.patch("mudosd.saves.time.monotonic", side_effect=lambda: clock[0]):
+            with self.assertRaisesRegex(ProviderError, "took too long"):
+                self.saves._romm_download_to(7, tmp, threading.Event(), timeout=15.0, max_seconds=1.0)
+        self.assertEqual(len(timeouts), 2)
+        self.assertAlmostEqual(timeouts[0], 1.0, places=2)
+        self.assertAlmostEqual(timeouts[1], 0.4, places=2)
+        self.assertFalse(tmp.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -96,6 +96,24 @@ class SyncConflict(Exception):
     """Saves changed both here and in the cloud since the last sync."""
 
 
+def _set_stream_timeout(resp: Any, timeout_s: float) -> None:
+    """Bound the socket timeout on ``resp`` so chunk headers cannot block past a deadline."""
+    raw_sock = None
+    for candidate in (
+        resp,
+        getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None),
+        getattr(getattr(getattr(resp, "raw", None), "_connection", None), "sock", None),
+        getattr(resp, "raw", None),
+    ):
+        setter = getattr(candidate, "settimeout", None)
+        if callable(setter):
+            raw_sock = setter
+            break
+    if raw_sock is not None:
+        with contextlib.suppress(OSError, AttributeError, ValueError, TypeError):
+            raw_sock(timeout_s)
+
+
 def _http(url: str, data: bytes | None = None, headers: dict | None = None, method: str | None = None,
           raw: bool = False, timeout: float = 60) -> Any:
     request = urllib.request.Request(url, data=data, headers={"User-Agent": "mudos", **(headers or {})},
@@ -1137,8 +1155,10 @@ class CloudSaves:
                     while True:
                         if stop is not None and stop.is_set():
                             raise ProviderError("The last sync did not finish.")
-                        if time.monotonic() >= deadline:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
                             raise ProviderError("The RomM download took too long.")
+                        _set_stream_timeout(resp, max(0.001, min(timeout, remaining)))
                         chunk = reader(_ROMM_DOWNLOAD_CHUNK)
                         if stop is not None and stop.is_set():
                             raise ProviderError("The last sync did not finish.")
@@ -1153,6 +1173,8 @@ class CloudSaves:
                 raise self._romm_http_error(err) from err
             except (urllib.error.URLError, TimeoutError) as err:
                 tmp.unlink(missing_ok=True)
+                if time.monotonic() >= deadline:
+                    raise ProviderError("The RomM download took too long.") from err
                 raise ProviderError("Could not reach the RomM server.") from err
             except BaseException:
                 tmp.unlink(missing_ok=True)
