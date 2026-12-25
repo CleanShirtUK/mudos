@@ -72,6 +72,7 @@ class FakeDisk(dualboot.Shell):
         self.fail_shrink = False
         self.written: dict[int, bytes] = {}     # byte offset on the drive: data
         self.holds: dict[str, list[str]] = {}   # partition name: the files in its file system
+        self.text: dict[str, str] = {}          # what is in some of them
 
     # -- helpers
     def part(self, path):
@@ -95,7 +96,7 @@ class FakeDisk(dualboot.Shell):
                         path.mkdir(parents=True, exist_ok=True)
                     else:
                         path.parent.mkdir(parents=True, exist_ok=True)
-                        path.touch()
+                        path.write_text(self.text.get(name, ""))
                 yield Path(top)
             return
         self.calls.append(["mount", "-o", options, device, "/run/mudos/shrink"])
@@ -632,7 +633,9 @@ class UnfinishedInstall(unittest.TestCase):
                 self.refused(sh)
 
     WRITTEN = {
-        "MUDOS-ESP": ["EFI/BOOT/BOOTX64.EFI", "EFI/limine/limine_x64.efi", "EFI/mudos/installer.efi", "limine.conf"],
+        "MUDOS-ESP": ["EFI/BOOT/BOOTX64.EFI", "EFI/limine/limine_x64.efi", "EFI/mudos/installer.efi", "limine.conf",
+                      "limine.conf.old", "amd-ucode.img", f"{'ab' * 16}/linux-cachyos/vmlinuz",
+                      f"EFI/Linux/{'ab' * 16}_linux-cachyos.efi"],
         "MUDOS-ROOT": ["@/usr/bin/bash", "@/etc/skel/.bashrc", "@/etc/skel/.config/fish/config.fish", "@/srv/http/",
                        "@/root/.ssh/authorized_keys", "@log/pacman.log", "@swap/swapfile", "@cache/", "@tmp/",
                        "@home/mudos/.bashrc", "@home/mudos/.config/fish/config.fish",
@@ -647,6 +650,9 @@ class UnfinishedInstall(unittest.TestCase):
             if p.partlabel in dualboot.FS_TYPES:
                 p.fstype, p.uuid = dualboot.FS_TYPES[p.partlabel], plan.filesystems[p.partlabel]
         sh.holds = {k: list(v) for k, v in self.WRITTEN.items()}
+        sh.text = {"@/etc/machine-id": "ab" * 16 + "\n", "@/usr/share/limine/BOOTX64.EFI": "limine",
+                   "EFI/BOOT/BOOTX64.EFI": "limine"}
+        sh.holds["MUDOS-ROOT"] += ["@/etc/machine-id", "@/usr/share/limine/BOOTX64.EFI"]
         return sh
 
     def test_what_the_installer_wrote_itself_can_be_removed(self):
@@ -685,6 +691,24 @@ class UnfinishedInstall(unittest.TestCase):
                 since(sh)
                 self.refused(sh)
                 self.assertIn("own partition tool", self.look(sh)["reason"])
+
+    def test_another_system_that_boots_from_the_leftover_efi_partition(self):
+        """It took it as its /boot without formatting it, and lost its kernels."""
+        for name in ("vmlinuz-linux", f"{'cd' * 16}/linux-cachyos/vmlinuz", "backup.zip", "loader/entries/arch.conf",
+                     "EFI/Linux/other.efi", f"EFI/Linux/{'cd' * 16}_linux.efi", "EFI/BOOT/grubx64.efi"):
+            with self.subTest(name):
+                sh = self.installed()
+                sh.holds["MUDOS-ESP"].append(name)
+                self.refused(sh)
+        for name, text in (("EFI/BOOT/BOOTX64.EFI", "another boot loader"), ("@/etc/machine-id", "cd" * 16),
+                           ("@/etc/machine-id", "")):
+            with self.subTest(name, text=text):
+                sh = self.installed()
+                sh.text[name] = text
+                self.refused(sh)
+        sh = self.installed()
+        sh.text["EFI/BOOT/BOOTX64.EFI"] = ""        # its copy was cut off
+        self.assertTrue(self.look(sh)["unfinished"])
 
     def test_one_that_was_played_on_is_a_mudos_like_any_other(self):
         for made in ("library.db", ""):         # its folder alone, too

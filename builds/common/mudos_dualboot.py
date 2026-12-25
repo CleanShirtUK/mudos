@@ -622,6 +622,7 @@ def marked_unfinished(info: DiskInfo, sh: Shell) -> Unfinished | None:
 SUBVOLUMES = {"@", "@home", "@log", "@cache", "@tmp", "@swap"}
 ROOT_FOLDERS = {"bin", "boot", "dev", "etc", "home", "lib", "lib64", "mnt", "opt", "proc", "root", "run", "sbin", "srv",
                 "sys", "tmp", "usr", "var", "swap", ".snapshots"}
+ESP_NAMES = {"efi", "amd-ucode.img", "intel-ucode.img"}
 EFI_FOLDERS = {"boot", "limine", "linux", "mudos"}
 # In the console user's home, beside copies of /etc/skel: the Flathub source,
 # and a development build's SSH key.
@@ -636,7 +637,8 @@ def used_since(unfinished: Unfinished, sh: Shell) -> str:
     system the installer made, with nothing in it that is not the installer's.
     Whatever cannot be read counts as used."""
     try:
-        for p in unfinished.parts:
+        ours = ("", b"")        # the root first: it says which files on the ESP are its own
+        for p in sorted(unfinished.parts, key=lambda p: p.partlabel != ROOT_LABEL):
             if not p.fstype:
                 if any(sh.read_bytes(p.path, 0, MiB)):
                     return f"{p.path} is not blank"
@@ -646,8 +648,13 @@ def used_since(unfinished: Unfinished, sh: Shell) -> str:
                 return f"{p.path} was formatted since"
             options = {"btrfs": "ro,rescue=nologreplay,subvolid=5", "ext4": "ro,noload"}.get(p.fstype, "ro")
             with sh.mounted(p.path, options) as top:
-                if other := {ESP_LABEL: _other_on_esp, ROOT_LABEL: _other_on_root,
-                             RECOVERY_LABEL: _other_on_recovery}[p.partlabel](top):
+                if p.partlabel == ROOT_LABEL:
+                    other, ours = _other_on_root(top), _boot_files(top / "@")
+                elif p.partlabel == ESP_LABEL:
+                    other = _other_on_esp(top, *ours)
+                else:
+                    other = _other_on_recovery(top)
+                if other:
                     return f"{p.path} holds {other}"
     except (OSError, subprocess.SubprocessError) as err:
         return str(err)
@@ -672,8 +679,33 @@ def _files(folder: Path) -> Iterator[str]:
             yield os.path.relpath(os.path.join(at, name), folder)
 
 
-def _other_on_esp(top: Path) -> str:
-    return next((f"EFI/{n}" for n in _names(top / "EFI") if n.lower() not in EFI_FOLDERS), "")
+def _boot_files(root: Path) -> tuple[str, bytes]:
+    """What names that system's own files on the ESP: (its machine id, the
+    boot loader copied to EFI/BOOT), empty where it has none yet."""
+    def read(path: Path) -> bytes:
+        return path.read_bytes() if path.is_file() and not path.is_symlink() else b""
+    machine = read(root / "etc/machine-id").decode("ascii", "replace").strip()
+    return machine if re.fullmatch(r"[0-9a-f]{32}", machine) else "", read(root / "usr/share/limine/BOOTX64.EFI")
+
+
+def _other_on_esp(top: Path, machine: str, loader: bytes) -> str:
+    """Another system may have this as its /boot without formatting it: then
+    its kernels are here."""
+    for name in _names(top):
+        if not (name.lower() in ESP_NAMES or name.lower().startswith(("limine.conf", ".limine.conf"))
+                or (machine and name.lower() == machine)):
+            return name
+    for name in _names(top / "EFI"):
+        if name.lower() not in EFI_FOLDERS:
+            return f"EFI/{name}"
+    for name in _names(top / "EFI/Linux"):
+        if not (machine and name.lower().startswith(machine)):
+            return f"EFI/Linux/{name}"
+    for name in _names(top / "EFI/BOOT"):
+        # Empty: the copy was cut off.
+        if name.lower() != "bootx64.efi" or (top / "EFI/BOOT" / name).read_bytes() not in (b"", loader):
+            return f"EFI/BOOT/{name}"
+    return ""
 
 
 def _other_on_recovery(top: Path) -> str:
