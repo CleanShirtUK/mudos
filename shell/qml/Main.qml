@@ -91,6 +91,7 @@ Window {
         if (managedLauncherRunning || result.gameId !== runningId || !result.profile) return
         // Store the current game's newly saved choice alongside the runtime state.
         gameControlsOverride = result.profile
+        if (announcedPointer) profileBeforePointer = result.profile
         applyGamepadProfile(result.profile)
     }
     function openGameControls() { guideMenu.openSubPanel("controls") }
@@ -110,6 +111,7 @@ Window {
         if (!list.length) return
         const idx = list.findIndex(p => p.id === home.activeGamepadProfileId)
         const next = list[(idx + 1) % list.length]
+        if (announcedPointer) profileBeforePointer = next
         home.applyGamepadProfile(next)
         home.toast(qsTr("Controller type: %1").arg(next.name), "info")
     }

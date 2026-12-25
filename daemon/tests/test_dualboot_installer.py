@@ -109,6 +109,8 @@ class FakeDisk(dualboot.Shell):
 
     def read_bytes(self, path, offset, length):
         p = self.part(path)
+        if p.start + offset in self.written:
+            return self.written[p.start + offset][:length]
         if p.start in self.written:
             return self.written[p.start][offset:offset + length]
         boot = bytearray(512)
@@ -700,6 +702,21 @@ class UnfinishedInstall(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
+    @staticmethod
+    def write_flatpak_provenance(sh, *, files: dict[str, str] | None = None):
+        import hashlib
+        marker = next(p for p in sh.parts if p.partlabel == dualboot.MARKER_LABEL)
+        if files is None:
+            prefix = f"@home/{dualboot.CONSOLE_USER}/"
+            files = {}
+            for entry in sh.holds.get("MUDOS-ROOT", ()):
+                if not entry.startswith(prefix):
+                    continue
+                rel = entry[len(prefix):]
+                if rel in dualboot.HOME_WRITTEN_FLATPAK or dualboot.HOME_WRITTEN_FLATPAK_RE.fullmatch(rel):
+                    files[rel] = hashlib.sha256(sh.text.get(entry, "").encode()).hexdigest()
+        sh.written[marker.start + dualboot.PROVENANCE_OFFSET] = dualboot.provenance_block(files)
+
     def installed(self):
         """Cut off with everything on it but the boot entry."""
         sh, plan = self.cut(4)
@@ -712,6 +729,7 @@ class UnfinishedInstall(unittest.TestCase):
                    "@/root/.ssh/authorized_keys": self.DEV_SSH_KEY,
                    "@home/mudos/.ssh/authorized_keys": self.DEV_SSH_KEY}
         sh.holds["MUDOS-ROOT"] += ["@/etc/machine-id", "@/usr/share/limine/BOOTX64.EFI"]
+        self.write_flatpak_provenance(sh)
         return sh
 
     def test_what_the_installer_wrote_itself_can_be_removed(self):
@@ -1395,6 +1413,7 @@ class RootAndSkelSafetyTest(unittest.TestCase):
                    "@/root/.ssh/authorized_keys": UnfinishedInstall.DEV_SSH_KEY,
                    "@home/mudos/.ssh/authorized_keys": UnfinishedInstall.DEV_SSH_KEY}
         sh.holds["MUDOS-ROOT"] += ["@/etc/machine-id", "@/usr/share/limine/BOOTX64.EFI"]
+        UnfinishedInstall.write_flatpak_provenance(sh)
         return sh
 
     def _look(self, sh):
@@ -1526,6 +1545,54 @@ class RootAndSkelSafetyTest(unittest.TestCase):
                 self.assertIn("may hold a Mudos with games and saves", out["reason"])
                 self._refused(sh)
 
+    def test_edited_flatpak_file_and_missing_provenance_block_removal(self):
+        # Edited allowlisted repo/config content differs from recorded SHA-256.
+        sh = self._installed_with_marker()
+        sh.text["@home/mudos/.local/share/flatpak/repo/config"] = "player secret data\n"
+        out = self._look(sh)
+        self.assertIsNone(out["unfinished"])
+        self.assertIn("may hold a Mudos with games and saves", out["reason"])
+        self.assertIn("repo/config", out["reason"])
+        self._refused(sh)
+
+        # Missing or corrupted provenance manifest refuses deletion when Flatpak files exist.
+        sh_missing = self._installed_with_marker()
+        marker = next(p for p in sh_missing.parts if p.partlabel == dualboot.MARKER_LABEL)
+        sh_missing.written[marker.start + dualboot.PROVENANCE_OFFSET] = bytes(dualboot.PROVENANCE_BYTES)
+        self.assertIsNone(self._look(sh_missing)["unfinished"])
+        self._refused(sh_missing)
+
+        sh_corrupt = self._installed_with_marker()
+        marker = next(p for p in sh_corrupt.parts if p.partlabel == dualboot.MARKER_LABEL)
+        sh_corrupt.written[marker.start + dualboot.PROVENANCE_OFFSET] = b"corrupt"
+        self.assertIsNone(self._look(sh_corrupt)["unfinished"])
+        self._refused(sh_corrupt)
+
+        # Unrecorded allowlisted Flatpak file is rejected even when a manifest exists.
+        sh_extra = self._installed_with_marker()
+        UnfinishedInstall.write_flatpak_provenance(sh_extra, files={".local/share/flatpak/.changed": "0" * 64})
+        self.assertIsNone(self._look(sh_extra)["unfinished"])
+        self._refused(sh_extra)
+
+        # record_flatpak_provenance writes hashes matching disk content and permits clean removal.
+        sh_rec = self._installed_with_marker()
+        marker = next(p for p in sh_rec.parts if p.partlabel == dualboot.MARKER_LABEL)
+        sh_rec.written.pop(marker.start + dualboot.PROVENANCE_OFFSET)
+        with tempfile.TemporaryDirectory() as tmp:
+            home_dir = Path(tmp)
+            cfg = home_dir / ".local/share/flatpak/repo/config"
+            cfg.parent.mkdir(parents=True)
+            cfg.write_text("[core]\nrepo_version=1\n")
+            sh_rec.holds["MUDOS-ROOT"] = [
+                f for f in sh_rec.holds["MUDOS-ROOT"] if ".local/share/flatpak/" not in f
+            ] + ["@home/mudos/.local/share/flatpak/repo/config"]
+            sh_rec.text["@home/mudos/.local/share/flatpak/repo/config"] = "[core]\nrepo_version=1\n"
+            plan = SimpleNamespace(mode="alongside", disk=DISK, marker=marker, created={marker.partuuid: marker.path})
+            recorded = dualboot.record_flatpak_provenance(plan, home_dir, sh_rec)
+            self.assertEqual(list(recorded), [".local/share/flatpak/repo/config"])
+            self.assertIsNotNone(self._look(sh_rec)["unfinished"])
+            dualboot.remove_unfinished(DISK, sh_rec)
+
         # Release / non-dev image has no installer dev SSH key material: any key blocks removal.
         missing = Path("/nonexistent/mudos-dev-authorized-keys")
         with patch.object(dualboot, "DEV_SSH_KEYS", missing):
@@ -1560,3 +1627,51 @@ class RootAndSkelSafetyTest(unittest.TestCase):
                 self.assertIsNone(out["unfinished"])
                 self.assertIn("may hold a Mudos with games and saves", out["reason"])
                 self._refused(sh)
+
+    def test_edited_flatpak_file_and_missing_provenance_block_removal(self):
+        # Edited allowlisted repo/config content differs from recorded SHA-256.
+        sh = self._installed_with_marker()
+        sh.text["@home/mudos/.local/share/flatpak/repo/config"] = "player secret data\n"
+        out = self._look(sh)
+        self.assertIsNone(out["unfinished"])
+        self.assertIn("may hold a Mudos with games and saves", out["reason"])
+        self.assertIn("repo/config", out["reason"])
+        self._refused(sh)
+
+        # Missing or corrupted provenance manifest refuses deletion when Flatpak files exist.
+        sh_missing = self._installed_with_marker()
+        marker = next(p for p in sh_missing.parts if p.partlabel == dualboot.MARKER_LABEL)
+        sh_missing.written[marker.start + dualboot.PROVENANCE_OFFSET] = bytes(dualboot.PROVENANCE_BYTES)
+        self.assertIsNone(self._look(sh_missing)["unfinished"])
+        self._refused(sh_missing)
+
+        sh_corrupt = self._installed_with_marker()
+        marker = next(p for p in sh_corrupt.parts if p.partlabel == dualboot.MARKER_LABEL)
+        sh_corrupt.written[marker.start + dualboot.PROVENANCE_OFFSET] = b"corrupt"
+        self.assertIsNone(self._look(sh_corrupt)["unfinished"])
+        self._refused(sh_corrupt)
+
+        # Unrecorded allowlisted Flatpak file is rejected even when a manifest exists.
+        sh_extra = self._installed_with_marker()
+        UnfinishedInstall.write_flatpak_provenance(sh_extra, files={".local/share/flatpak/.changed": "0" * 64})
+        self.assertIsNone(self._look(sh_extra)["unfinished"])
+        self._refused(sh_extra)
+
+        # record_flatpak_provenance writes hashes matching disk content and permits clean removal.
+        sh_rec = self._installed_with_marker()
+        marker = next(p for p in sh_rec.parts if p.partlabel == dualboot.MARKER_LABEL)
+        sh_rec.written.pop(marker.start + dualboot.PROVENANCE_OFFSET)
+        with tempfile.TemporaryDirectory() as tmp:
+            home_dir = Path(tmp)
+            cfg = home_dir / ".local/share/flatpak/repo/config"
+            cfg.parent.mkdir(parents=True)
+            cfg.write_text("[core]\nrepo_version=1\n")
+            sh_rec.holds["MUDOS-ROOT"] = [
+                f for f in sh_rec.holds["MUDOS-ROOT"] if ".local/share/flatpak/" not in f
+            ] + ["@home/mudos/.local/share/flatpak/repo/config"]
+            sh_rec.text["@home/mudos/.local/share/flatpak/repo/config"] = "[core]\nrepo_version=1\n"
+            plan = SimpleNamespace(mode="alongside", disk=DISK, marker=marker, created={marker.partuuid: marker.path})
+            recorded = dualboot.record_flatpak_provenance(plan, home_dir, sh_rec)
+            self.assertEqual(list(recorded), [".local/share/flatpak/repo/config"])
+            self.assertIsNotNone(self._look(sh_rec)["unfinished"])
+            dualboot.remove_unfinished(DISK, sh_rec)

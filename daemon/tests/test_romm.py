@@ -271,6 +271,68 @@ class Catalogue(unittest.TestCase):
             romm._index = None
             self.assertEqual([r["id"] for r in romm.rom_index()], [10])
 
+    def test_malformed_rom_name_falls_back_to_stem_for_ports_and_reload(self):
+        import asyncio
+        import json
+        from types import SimpleNamespace
+        from mudosd.db import Database
+        from mudosd.providers.ports import PortsProvider
+        from mudosd.providers.romm import RommProvider
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = Database(root / "mudos.db")
+            self.addCleanup(db.conn.close)
+            emu = EmulationProvider.__new__(EmulationProvider)
+            emu.systems = {}
+            ctx = SimpleNamespace(
+                paths=SimpleNamespace(data=root, install_root=lambda pid: root / pid,
+                                      provider_config=lambda pid: root / "cfg" / pid),
+                library=SimpleNamespace(provider=lambda pid: emu, providers={}),
+                db=db,
+                rpc=SimpleNamespace(notify=lambda _m, _p: None))
+            romm = RommProvider(ctx)
+            romm._auth = lambda: {"url": "https://romm.test", "token": "t"}
+            bad_name = {"id": 31, "name": ["bad"], "fs_name": "Star Fox 64.n64",
+                        "platform_id": 2, "fs_size_bytes": 100}
+            blank_name = {"id": 32, "name": "   ", "fs_name": "F-Zero X.n64",
+                          "platform_id": 2, "fs_size_bytes": 100}
+            answers = {"/api/platforms": [{"id": 2, "slug": "n64", "fs_slug": "n64", "rom_count": 2}]}
+            romm._get_json = lambda path, auth=None: answers.get(path) or {
+                "items": [bad_name, blank_name], "total": 2,
+            }
+            entries = asyncio.run(romm.catalogue())
+            self.assertEqual([e["title"] for e in entries], ["Star Fox 64", "F-Zero X"])
+            index = romm.rom_index()
+            self.assertEqual([r["name"] for r in index], ["Star Fox 64", "F-Zero X"])
+
+            ports = PortsProvider.__new__(PortsProvider)
+            hit = ports._romm_match(
+                {"consoles": ["n64"], "games": [{"title": "Star Fox 64"}]},
+                {"extensions": ["n64"]},
+                index,
+            )
+            self.assertIsNotNone(hit)
+            self.assertEqual(hit["id"], 31)
+
+            # Reloading a cached index with non-string name sanitizes via stem and matches cleanly.
+            (root / "romm-index.json").write_text(json.dumps([
+                {"id": 41, "name": ["bad"], "file": "Mario Kart 64.n64", "platform": "n64", "size": 100,
+                 "sha1": "", "md5": "", "crc": ""},
+                {"id": 42, "name": ["bad"], "file": "", "platform": "n64", "size": 100,
+                 "sha1": "", "md5": "", "crc": ""},
+            ]))
+            romm._index = None
+            reloaded = romm.rom_index()
+            self.assertEqual([(r["id"], r["name"]) for r in reloaded], [(41, "Mario Kart 64")])
+            hit2 = ports._romm_match(
+                {"consoles": ["n64"], "games": [{"title": "Mario Kart 64"}]},
+                {"extensions": ["n64"]},
+                reloaded,
+            )
+            self.assertIsNotNone(hit2)
+            self.assertEqual(hit2["id"], 41)
+
 class DiscListOnlyTest(unittest.TestCase):
     """RomM's Valkyrie Profile is a folder with only its 72-byte .m3u: the
     discs it names are not on the server, so it says so instead of

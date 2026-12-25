@@ -152,6 +152,13 @@ def _canonical_save_path(where: Path, name: str, suffix: str) -> Path:
     return where / (name + (suffix if is_vmu else suffix.lower()))
 
 
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
 def _normalize_case_variants(paths: list[Path], canonical: Path) -> Path:
     """Rename or consolidate identical case variants of ``canonical`` safely.
 
@@ -174,7 +181,7 @@ def _normalize_case_variants(paths: list[Path], canonical: Path) -> Path:
         exact = canonical
         matching = [p for p in matching if p != source]
     for extra in matching:
-        if extra.name != canonical.name and extra.exists():
+        if extra.name != canonical.name and extra.exists() and not _same_file(extra, exact):
             extra.unlink()
     return exact
 
@@ -183,7 +190,8 @@ def _lift_core_sorted(where: Path, name: str) -> None:
     """Saves RetroArch put in a core's folder (saves/<content>/<core>/<game>.srm:
     its sort-by-core setting, on by default in 1.22, before the console turned
     it off) move up to saves/<content>/, where they are synced from and where
-    RetroArch now reads them. Of two copies, the newer is kept."""
+    RetroArch now reads them. Identical copies keep the newer; a newer copy that
+    differs from the top-level save raises a conflict without deleting either."""
     if not where.is_dir():
         return
     for sub in (d for d in where.iterdir() if d.is_dir()):
@@ -195,13 +203,23 @@ def _lift_core_sorted(where: Path, name: str) -> None:
                 continue
             dest = _canonical_save_path(where, name, suffix)
             variants = [p for p in where.iterdir() if p.is_file() and p.name.lower() == dest.name.lower()]
+            if not variants:
+                path.replace(dest)
+                log.info("save moved out of RetroArch's core folder: %s", dest)
+                continue
             if len(variants) > 1:
                 continue
-            if variants and variants[0].stat().st_mtime >= path.stat().st_mtime:
+            existing = variants[0]
+            if existing.stat().st_mtime >= path.stat().st_mtime:
                 continue
+            if _md5(existing) != _md5(path):
+                raise ProviderError(
+                    f"This game has two different saves here, {existing.name} and {sub.name}/{path.name}. "
+                    "Rename or delete the one you don't use, then sync again."
+                )
             path.replace(dest)
-            if variants and variants[0].name != dest.name and variants[0].exists():
-                variants[0].unlink()
+            if existing.name != dest.name and existing.exists() and not _same_file(existing, dest):
+                existing.unlink()
             log.info("save moved out of RetroArch's core folder: %s", dest)
 
 
