@@ -550,6 +550,19 @@ class Applying(unittest.TestCase):
         self.assertEqual(sh.calls[0], ["wipefs", "-af", DISK])
 
 
+@contextlib.contextmanager
+def sh_errors(tool, broken, sh):
+    """Read errors in the drive's file systems, not while the test makes them."""
+    mounted = sh.mounted
+
+    @contextlib.contextmanager
+    def reading(device, options):
+        with mounted(device, options) as top, patch.object(os, tool, broken):
+            yield top
+    with patch.object(sh, "mounted", reading):
+        yield
+
+
 class UnfinishedInstall(unittest.TestCase):
     """The power went partway through "install alongside"."""
 
@@ -717,7 +730,8 @@ class UnfinishedInstall(unittest.TestCase):
                 sh = self.installed()
                 since(sh)
                 self.refused(sh)
-                self.assertIn("own partition tool", self.look(sh)["reason"])
+                self.assertIn("may hold a Mudos" if since is no_file_system_we_know else "own partition tool",
+                              self.look(sh)["reason"])
 
     def test_another_system_that_boots_from_the_leftover_efi_partition(self):
         """It took it as its /boot without formatting it, and lost its kernels."""
@@ -743,6 +757,37 @@ class UnfinishedInstall(unittest.TestCase):
             sh.holds["MUDOS-ROOT"].append(f"@home/mudos/.local/share/mudos/{made}")
             self.refused(sh)
             self.assertIn("already has Mudos on it", self.look(sh)["reason"])
+
+    def test_a_mudos_that_cannot_be_read_is_neither_continued_nor_removed(self):
+        """Its marker stayed (the power went in the last second), and later the
+        drive got bad blocks: exists() and is_dir() call those "not there"."""
+        def failing(real, bad, only_in):
+            def call(path, *a, **k):
+                if Path(path).name == bad and (only_in is None or Path(path).parent.name == only_in):
+                    raise OSError(5, "Input/output error")
+                return real(path, *a, **k)
+            return call
+        for tool in ("lstat", "listdir", "stat"):
+            for bad, only_in, played in (("mudos", "@home", True), (".local", "mudos", True), ("mudos", "share", True),
+                                         ("@home", None, True), ("http", "srv", False), ("EFI", None, False)):
+                if tool != "lstat" and bad == "http":
+                    continue        # looked at with scandir, after lstat
+                with self.subTest(tool=tool, bad=bad, parent=only_in):
+                    sh = self.installed()
+                    if played:
+                        sh.holds["MUDOS-ROOT"].append("@home/mudos/.local/share/mudos/library.db")
+                    parts = self.layout_of(sh)
+                    with sh_errors(tool, failing(getattr(os, tool), bad, only_in), sh):
+                        out = self.look(sh)
+                        if tool == "stat" and not played:
+                            continue            # only lstat is asked there
+                        self.assertIsNone(out["unfinished"])
+                        self.assertRegex(out["reason"], "may hold a Mudos with games and saves|already has Mudos on it")
+                        with self.assertRaisesRegex(dualboot.PlanError, "games and saves"):
+                            dualboot.remove_unfinished(DISK, sh)
+                        with self.assertRaisesRegex(dualboot.PlanError, "games and saves"):
+                            dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+                    self.assertEqual(self.layout_of(sh), parts)
 
     def test_what_lay_there_before_does_not_show_through(self):
         sh, plan = self.cut(4)
