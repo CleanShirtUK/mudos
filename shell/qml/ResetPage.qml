@@ -46,7 +46,7 @@ SubPage {
               qsTr("Nothing is erased until you confirm the reinstall there."),
               qsTr("Restart"), () => { page.working = true; Boot.reinstall() }, true)
             : page.twice(qsTr("Erase everything?"),
-              qsTr("Your games, sign-ins, Wi-Fi networks, paired controllers, settings, and the saves kept only on this console are erased. Saves kept online by a store or on a computer at home are not touched."),
+              qsTr("Your games, sign-ins, Wi-Fi networks, paired controllers, settings, the earlier versions of the system, and the saves kept only on this console are erased. Saves kept online by a store or on a computer at home are not touched."),
               qsTr("Erase everything and restart"), () => Boot.factoryRestore()),
           panel: { title: Boot.hasInstaller ? qsTr("Reinstall Mudos") : qsTr("Erase everything"),
                    about: Boot.hasInstaller ? qsTr("Installs Mudos again from the copy kept on this console.")

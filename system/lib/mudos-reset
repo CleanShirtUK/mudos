@@ -13,10 +13,15 @@
                            console user's home (games installed on the internal
                            drive, saves, sign-ins), Wi-Fi networks, Bluetooth
                            pairings, remote access, the time zone, and on a
-                           BC-250 its tuning. Game drives (SD cards, USB and
-                           other disks) and the games on them are kept. The
-                           console starts as it did after the installer, at setup.
+                           BC-250 its tuning; and the earlier versions of the
+                           system, which hold the Wi-Fi networks too. Game
+                           drives (SD cards, USB and other disks) and the games
+                           on them are kept. The console starts as it did after
+                           the installer, at setup.
                            Only after the player was asked for exactly that.
+                           Not while an earlier version is running: exit 4,
+                           nothing changed (it can't be deleted, and the main
+                           system would keep what it has).
     mudos-reset resume     At start-up: finish an erase the power cut off. Once: if
                            that fails, or the console was started since, it is
                            only done again when the player asks for it again.
@@ -128,6 +133,43 @@ def as_user(argv: list[str]) -> None:
     run(["setpriv", f"--reuid={USER}", f"--regid={USER}", "--init-groups", "--reset-env", *argv])
 
 
+def running_snapshot() -> bool:
+    """Whether / is an earlier version (/@/.snapshots/<N>/snapshot)."""
+    cols = [ln.split() for ln in MOUNTINFO.read_text().splitlines()]
+    return any(c[4] == "/" and re.search(r"/\.?snapshots/\d+/snapshot$", c[3]) for c in cols if len(c) > 4)
+
+
+def snapshots() -> list[Path]:
+    folder = ROOT / ".snapshots"
+    return sorted((p for p in folder.iterdir() if p.name.isdigit()), key=lambda p: int(p.name)) if folder.is_dir() else []
+
+
+def snapshot_entries() -> bool:
+    """Whether the start menu still offers one."""
+    confs = [ROOT / "boot" / n for n in ("limine.conf", "limine/limine.conf", "EFI/limine/limine.conf")]
+    return any(re.search(r"(?m)^\s*cmdline:.*/\.?snapshots/\d+/snapshot", c.read_text(errors="replace")) for c in confs if c.is_file())
+
+
+def forget_snapshots() -> str:
+    """The earlier versions and their start menu entries go. What is left, or ""."""
+    if found := snapshots():
+        # Not with snapper: it starts one menu update per snapshot, all at
+        # once, and the menu kept its entries. Its service has the old list.
+        run(["systemctl", "stop", "snapperd.service"])
+        for item in found:
+            if (item / "snapshot").is_dir():
+                run(["btrfs", "subvolume", "delete", "--commit-after", str(item / "snapshot")])
+            # Its folder stays with one that couldn't be deleted: without the
+            # list in there, the menu keeps the entries of the others too.
+            if not (item / "snapshot").is_dir():
+                shutil.rmtree(item, ignore_errors=True)
+    if snapshot_entries():
+        run(["limine-snapper-sync"])
+    if left := snapshots():
+        return "earlier versions: " + ", ".join(p.name for p in left[:5])
+    return "start menu entries of earlier versions" if snapshot_entries() else ""
+
+
 def kept(key: str) -> bool:
     return key in KEEP or key.startswith(KEEP_PREFIXES)
 
@@ -234,6 +276,9 @@ def factory(h: Path, resuming: bool = False) -> None:
     if not resuming:
         run(["systemctl", "stop", "mudos-session.service"])
         run(["loginctl", "terminate-user", USER])
+    # First: none can be started any more with the home gone. One that can't be
+    # deleted is said at the end, with the rest erased all the same.
+    old = forget_snapshots()
     if h.is_dir():
         # A drive or another folder mounted in there keeps its files.
         keep = mounts_below(h)
@@ -274,6 +319,8 @@ def factory(h: Path, resuming: bool = False) -> None:
     lt.unlink(missing_ok=True)
     lt.symlink_to("../usr/share/zoneinfo/UTC")
     log("Wi-Fi, Bluetooth pairings, remote access and the time zone cleared")
+    if old:
+        raise OSError(f"not everything could be erased: {old}")
 
 
 # Written by installers whose on-disk reinstall retargets the restored Limine
@@ -321,6 +368,9 @@ def main() -> int:
         return 0
     if mode == "resume" and not (ROOT / STARTED).is_file():
         return 0
+    if mode in ("erase", "resume") and running_snapshot():
+        log("an earlier version of the system is running: nothing was changed")
+        return 4
     h = home()
     if mode == "settings":
         if REAL and os.geteuid() == 0:

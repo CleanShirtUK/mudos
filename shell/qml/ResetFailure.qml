@@ -21,6 +21,8 @@ QtObject {
             return qsTr("The console still runs it for now. Try again.")
         if (code === 2)   // the helper doesn't know it: older than this screen
             return qsTr("Nothing was changed. Update Mudos, then try again.")
+        if (code === 4)
+            return qsTr("The console is running an earlier version. Keep it or go back to the latest version, then erase.")
         if (code <= 0)    // it could not be asked, or not what became of it
             return qsTr("Restart the console, then try again.")
         return mode === "settings" ? qsTr("It stopped before the end. Try again.")

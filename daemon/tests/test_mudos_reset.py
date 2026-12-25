@@ -357,6 +357,94 @@ class Reset(unittest.TestCase):
         self.assertIn(str(self.home / ".bashrc"), given)
         self.assertFalse([p for p in given if "SD card" in p or "other" in p])
 
+    ENTRY = "    ////linux\n    cmdline: quiet rootflags=subvol=/@/.snapshots/{}/snapshot root=UUID=x\n"
+
+    def with_earlier_versions(self, stuck=(), says_nothing=False):
+        """Two earlier versions with the Wi-Fi password in them, and what
+        btrfs and limine-snapper-sync do about them. → (the script, its calls)"""
+        import shutil
+        old = self.root / ".snapshots"
+        for n in "1", "12":
+            wifi = old / n / "snapshot/etc/NetworkManager/system-connections/Home.nmconnection"
+            wifi.parent.mkdir(parents=True, exist_ok=True)
+            wifi.write_text("psk=secret")
+            (old / n / "info.xml").write_text("<snapshot/>")
+        conf = self.root / "boot/limine.conf"
+        conf.parent.mkdir(exist_ok=True)
+        normal = "/+Arch\n    cmdline: rootflags=subvol=/@ root=UUID=x\n"
+        conf.write_text(normal + "".join(self.ENTRY.format(n) for n in (1, 12)))
+        mod, calls = self.load(), []
+
+        def run(argv):
+            calls.append(argv)
+            if argv[:3] == ["btrfs", "subvolume", "delete"]:
+                at = Path(argv[-1])
+                self.assertTrue(at.is_relative_to(old), at)
+                if at.parent.name not in stuck:
+                    shutil.rmtree(at)
+            elif argv == ["limine-snapper-sync"] and not says_nothing:
+                left = [p.name for p in old.iterdir() if (p / "info.xml").exists()]
+                if left or not any(old.iterdir()):      # it refuses when snapper lists none and there are some
+                    conf.write_text(normal + "".join(self.ENTRY.format(n) for n in left))
+        mod.run = run
+        return mod, calls
+
+    def erase(self, mod, mode="erase", mountinfo="29 1 0:26 /@ / rw - btrfs /dev/x rw\n"):
+        from unittest.mock import patch
+        info = Path(self.tmp.name + "-mountinfo")
+        info.write_text(mountinfo)
+        self.addCleanup(info.unlink, missing_ok=True)
+        with patch.object(mod.sys, "argv", ["mudos-reset", mode]), patch.object(mod, "MOUNTINFO", info):
+            return mod.main()
+
+    def test_erase_takes_the_earlier_versions_with_it(self):
+        """They held the old owner's Wi-Fi password, and could be started."""
+        mod, _calls = self.with_earlier_versions()
+        self.assertEqual(self.erase(mod), 0)
+        self.assertEqual(list((self.root / ".snapshots").iterdir()), [])
+        self.assertNotIn("snapshots", (self.root / "boot/limine.conf").read_text())
+        self.assertIn("subvol=/@ ", (self.root / "boot/limine.conf").read_text())
+        self.assertFalse((self.root / "var/lib/mudos/erase-started").exists())
+
+    def test_an_earlier_version_that_stays_is_not_called_erased(self):
+        for case in ({"stuck": ("1",)}, {"says_nothing": True}):
+            mod, _calls = self.with_earlier_versions(**case)
+            self.erase(mod)
+            self.assertTrue((self.root / "var/lib/mudos/erase-started").exists(), case)
+            self.assertEqual(self.erase(mod, "resume"), 1, case)
+            self.assertTrue((self.root / "var/lib/mudos/erase-unfinished").exists(), case)
+            # The rest is gone all the same, and no entry leads to one that went.
+            self.assertEqual(sorted(p.name for p in self.home.iterdir()), [".bashrc"])
+            self.assertEqual(list((self.root / "etc/NetworkManager/system-connections").iterdir()), [])
+            if "stuck" in case:
+                conf = (self.root / "boot/limine.conf").read_text()
+                self.assertIn("/1/snapshot", conf)
+                self.assertNotIn("/12/snapshot", conf)
+
+    def test_an_erase_cut_off_among_the_earlier_versions_is_finished(self):
+        """The menu entries too, when only they were left."""
+        import shutil
+        for gone in ("1/snapshot",), ("1", "12/snapshot"), ("1", "12"):
+            mod, _calls = self.with_earlier_versions()
+            for name in gone:
+                shutil.rmtree(self.root / ".snapshots" / name)
+            mod.mark_started()
+            self.assertEqual(self.erase(mod, "resume"), 0, gone)
+            self.assertEqual(list((self.root / ".snapshots").iterdir()), [], gone)
+            self.assertNotIn("snapshots", (self.root / "boot/limine.conf").read_text(), gone)
+            self.assertFalse((self.root / "var/lib/mudos/erase-started").exists(), gone)
+
+    def test_nothing_is_erased_while_an_earlier_version_runs(self):
+        mod, calls = self.with_earlier_versions()
+        before = self.snapshot()
+        self.assertEqual(self.erase(mod, mountinfo="29 1 0:26 /@/.snapshots/1/snapshot / rw - btrfs /dev/x rw\n"
+                                                   "30 29 0:26 /@home /home rw - btrfs /dev/x rw\n"), 4)
+        self.assertEqual((self.snapshot(), calls), (before, []))
+        # /.snapshots mounted beside the main system is an ordinary console.
+        self.assertEqual(self.erase(mod, mountinfo="29 1 0:26 /@ / rw - btrfs /dev/x rw\n"
+                                                   "30 29 0:26 /@/.snapshots/1/snapshot /mnt rw - btrfs /dev/x rw\n"), 0)
+        self.assertIn("code === 4", (SCRIPT.parents[2] / "shell/qml/ResetFailure.qml").read_text())
+
     def test_no_login_session_is_waited_for(self):
         """The start after a power cut stood still for two minutes: runuser
         asks logind for a session, and that waits for this script."""
