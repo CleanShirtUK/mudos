@@ -629,9 +629,19 @@ ESP_NAMES = {"efi", "amd-ucode.img", "intel-ucode.img"}
 EFI_FOLDERS = {"boot", "limine", "linux", "mudos"}
 # In the console user's home, beside copies of /etc/skel: the Flathub source,
 # and a development build's SSH key.
+DEV_SSH_KEYS = Path("/root/.ssh/authorized_keys")
 ROOT_WRITTEN = (".ssh/authorized_keys",)
-HOME_WRITTEN_DIRS = (".local/share/flatpak/", ".cache/flatpak/")
-HOME_WRITTEN_FILES = (".ssh/authorized_keys",)
+HOME_WRITTEN_SSH = (".ssh/authorized_keys",)
+HOME_WRITTEN_FLATPAK = frozenset({
+    ".local/share/flatpak/.changed",
+    ".local/share/flatpak/repo/config",
+    ".local/share/flatpak/repo/flathub.trustedkeys.gpg",
+    ".local/share/flatpak/repo/tmp/cache/summaries/flathub.idx",
+    ".local/share/flatpak/repo/tmp/cache/summaries/flathub.idx.sig",
+})
+HOME_WRITTEN_FLATPAK_RE = re.compile(
+    r"\.local/share/flatpak/repo/tmp/cache/summaries/flathub-[A-Za-z0-9_]+-[0-9a-f]{64}\.sub"
+)
 FS_TYPES = {ESP_LABEL: "vfat", ROOT_LABEL: "btrfs", RECOVERY_LABEL: "ext4"}
 
 
@@ -783,10 +793,10 @@ def _is_readable_regular(path: Path) -> bool:
     return True
 
 
-def _matches_skel(home_entry: Path, skel_entry: Path) -> bool:
-    """True only if home_entry matches skel_entry in type and exact byte content."""
-    hinfo = _lstat(home_entry)
-    sinfo = _lstat(skel_entry)
+def _matches_exact_file(path: Path, expected: Path) -> bool:
+    """True only if both paths are regular files with identical byte contents."""
+    hinfo = _lstat(path)
+    sinfo = _lstat(expected)
     if hinfo is None or sinfo is None:
         return False
     if stat.S_IFMT(hinfo.st_mode) != stat.S_IFMT(sinfo.st_mode):
@@ -795,7 +805,7 @@ def _matches_skel(home_entry: Path, skel_entry: Path) -> bool:
         return False
     if hinfo.st_size != sinfo.st_size:
         return False
-    with _open_regular(home_entry) as hf, _open_regular(skel_entry) as sf:
+    with _open_regular(path) as hf, _open_regular(expected) as sf:
         while True:
             hc = hf.read(65536)
             sc = sf.read(65536)
@@ -803,6 +813,35 @@ def _matches_skel(home_entry: Path, skel_entry: Path) -> bool:
                 return False
             if not hc:
                 return True
+
+
+def _matches_skel(home_entry: Path, skel_entry: Path) -> bool:
+    """True only if home_entry matches skel_entry in type and exact byte content."""
+    return _matches_exact_file(home_entry, skel_entry)
+
+
+def _matches_dev_ssh_keys(entry: Path) -> bool:
+    """True only if entry is a regular file matching the live installer's dev SSH keys."""
+    if not _is_readable_regular(entry):
+        return False
+    try:
+        ref_info = _lstat(DEV_SSH_KEYS)
+        if ref_info is None or not stat.S_ISREG(ref_info.st_mode):
+            return False
+        with _open_regular(DEV_SSH_KEYS) as ref_fh:
+            expected = ref_fh.read()
+    except OSError:
+        return False
+    with _open_regular(entry) as entry_fh:
+        actual = entry_fh.read(len(expected) + 1)
+    return actual == expected
+
+
+def _is_installer_flatpak_file(name: str, path: Path) -> bool:
+    """True only for exact regular files created by `flatpak remote-add --user flathub`."""
+    if name not in HOME_WRITTEN_FLATPAK and not HOME_WRITTEN_FLATPAK_RE.fullmatch(name):
+        return False
+    return _is_readable_regular(path)
 
 
 def _other_on_root(top: Path) -> str:
@@ -816,7 +855,7 @@ def _other_on_root(top: Path) -> str:
     if other := next((n for n in _names(root_dir) if n != ".ssh"), ""):
         return f"root/{other}"
     for name in _files(root_dir):
-        if name not in ROOT_WRITTEN or not _is_readable_regular(root_dir / name):
+        if name not in ROOT_WRITTEN or not _matches_dev_ssh_keys(root_dir / name):
             return f"root/{name}" if name else "root"
     if found := _install_log_or_journal(top):
         return found
@@ -827,8 +866,12 @@ def _other_on_root(top: Path) -> str:
     for name in _files(home_dir):
         if not name:
             return "home"
-        if name in HOME_WRITTEN_FILES or name.startswith(HOME_WRITTEN_DIRS):
-            if not _is_readable_regular(home_dir / name):
+        if name in HOME_WRITTEN_SSH:
+            if not _matches_dev_ssh_keys(home_dir / name):
+                return f"home/{name}"
+            continue
+        if name in HOME_WRITTEN_FLATPAK or HOME_WRITTEN_FLATPAK_RE.fullmatch(name):
+            if not _is_installer_flatpak_file(name, home_dir / name):
                 return f"home/{name}"
             continue
         if not _matches_skel(home_dir / name, skel / name):
