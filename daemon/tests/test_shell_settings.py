@@ -147,7 +147,7 @@ class Erasing(unittest.TestCase):
             self.assertEqual(clash, [], path.name)
 
     def test_storage_erases_only_the_drive_it_asked_about(self):
-        # Drives swapped while the question was open: both can be sdb, and the
+        # Drives swapped while the question was open: both can be sdzzb, and the
         # new one was erased.
         text = (QML / "StoragePage.qml").read_text()
         run = text.split('"storage.format", {', 1)
