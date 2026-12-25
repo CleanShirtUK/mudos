@@ -48,19 +48,26 @@ trial_file="${MUDOS_UPDATE_TRIAL:-/var/lib/mudos/update-trial}"
 trial_fallback_file="${trial_file}-fallback"
 selected=$(tail -c +5 "$efivars/LoaderEntrySelected-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f" 2>/dev/null \
            | tr -d '\000') || selected=""
-# Resolve default_entry in limine.conf (when readable) to a loader id so
-# recovery only triggers when the booted entry matches both the intended
-# fallback and the loader's current default.
+# Resolve default_entry in limine.conf to a loader id so recovery only
+# triggers when the booted entry matches both the intended fallback and the
+# loader's current default. When limine.conf is unreadable by the session user,
+# delegate to the privileged read-only mudos-helper check (fail closed).
 limine_default_matches() {
     want_id=$1
     conf=""
     for c in ${MUDOS_LIMINE_CONF:-/boot/limine.conf /boot/limine/limine.conf /boot/EFI/limine/limine.conf}; do
         [ -r "$c" ] && { conf=$c; break; }
     done
-    [ -n "$conf" ] || return 0
+    if [ -z "$conf" ]; then
+        command -v systemd-escape >/dev/null 2>&1 || return 1
+        unit=$(systemd-escape --template=mudos-helper@.service -- "check-default:$want_id") || return 1
+        systemctl start --wait "$unit" >/dev/null 2>&1
+        return $?
+    fi
     raw=$(sed -nE 's/^default_entry:[[:space:]]*\+?(.*[^[:space:]])[[:space:]]*$/\1/p' "$conf" | head -1)
     [ -n "$raw" ] || return 1
     resolved=$(RAW="$raw" awk '
+        /^default_entry:/ { dcnt++; next }
         /^[ \t]*\/+[^\/]/ {
             line = $0; sub(/^[ \t]*/, "", line); sub(/[ \t\r]+$/, "", line)
             match(line, /^\/+/); d = RLENGTH; name = substr(line, d + 1)
@@ -80,6 +87,7 @@ limine_default_matches() {
             if (proto[n] == "") proto[n] = tolower(p)
         }
         END {
+            if (dcnt != 1) exit 1
             raw = ENVIRON["RAW"]
             if (raw ~ /^[0-9]+$/) {
                 idx = 0

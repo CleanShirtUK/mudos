@@ -15,6 +15,7 @@
 #   trial-fallback-ok  the intended fallback kernel finished: keep it as default
 #                 and record the failed trial build so it is not picked again
 #   repair-boot-config  retry only the post-restore Limine default-entry repair
+#   check-default:<entry>  read-only check: exit 0 iff limine.conf defaults to <entry>
 #   update-channel:<main|dev>  the release channel System › Updates follows
 #   restore-snapshot:<N>  started from Snapper snapshot N (Limine's Snapshots
 #                 entries): make it the main system for good, then restart.
@@ -32,6 +33,7 @@ TRIAL=/var/lib/mudos/update-trial
 TRIAL_FALLBACK="${TRIAL}-fallback"
 TRIAL_VERSION="${TRIAL}-version"
 REJECTED=/var/lib/mudos/rejected-kernel
+REPAIR_MARKER=${MUDOS_BOOT_REPAIR_MARKER:-/run/mudos-boot-repair-pending}
 action=${1:-}
 
 # The loader's entries, as it reported them at this boot.
@@ -126,11 +128,18 @@ main_entry() {
     path=$(resolve_default_entry "$conf" "$want") || return 0
     printf '%s\n' "$path" | loader_id
 }
+# Require exactly one default_entry: line in limine.conf.
+has_single_default_entry() {
+    local conf=$1
+    awk '/^default_entry:/ { n++ } END { exit (n != 1) }' "$conf"
+}
 # The entry Limine will actually start next (default_entry:, ignoring any
 # saved #mudos-normal-entry: comment), as a loader id.
 current_default_entry() {
     local conf want path
     conf=$(limine_conf) || return 0
+    [[ -r $conf ]] || return 0
+    has_single_default_entry "$conf" || return 0
     want=$(sed -nE 's/^default_entry:[[:space:]]*(.*)$/\1/p' "$conf" | head -1)
     path=$(resolve_default_entry "$conf" "$want") || return 0
     printf '%s\n' "$path" | loader_id
@@ -139,6 +148,8 @@ current_default_entry() {
 clear_normal_comment() {
     local conf
     conf=$(limine_conf) || return 1
+    [[ -r $conf ]] || return 1
+    has_single_default_entry "$conf" || return 1
     MARK=$NORMAL awk 'index($0, ENVIRON["MARK"]) == 1 { next } { print }' "$conf" > "$conf.new" || { rm -f "$conf.new"; return 1; }
     sync
     mv -f "$conf.new" "$conf" || { rm -f "$conf.new"; return 1; }
@@ -159,7 +170,7 @@ kernel_version() {
     fi
     printf '%s\n' "${ver:-unknown}"
 }
-# Persist a failed trial kernel's id and version so arm-trial skips it as a fallback.
+# Persist a failed trial kernel's (loader id, version) so arm-trial skips it as a fallback.
 record_rejected_kernel() {
     local id=$1 ver=$2 tmp
     [[ -n $id ]] || return 0
@@ -167,7 +178,7 @@ record_rejected_kernel() {
     mkdir -p "$(dirname "$REJECTED")"
     tmp="${REJECTED}.new"
     if [[ -f $REJECTED ]]; then
-        ID=$id awk -F'\t' '$1 != ENVIRON["ID"] { print }' "$REJECTED" > "$tmp" || { rm -f "$tmp"; return 1; }
+        ID=$id VER=$ver awk -F'\t' '!($1 == ENVIRON["ID"] && $2 == ENVIRON["VER"]) { print }' "$REJECTED" > "$tmp" || { rm -f "$tmp"; return 1; }
     else
         : > "$tmp" || return 1
     fi
@@ -181,19 +192,20 @@ is_rejected_kernel() {
     local id=$1 cur_ver rec_id rec_ver
     [[ -f $REJECTED ]] || return 1
     cur_ver=$(kernel_version "$id")
-    while IFS=$'\t' read -r rec_id rec_ver; do
+    while IFS=$'\t' read -r rec_id rec_ver || [[ -n $rec_id ]]; do
         [[ -n $rec_id && $rec_id == "$id" ]] || continue
         [[ $rec_ver == "$cur_ver" ]] && return 0
     done < "$REJECTED"
     return 1
 }
-# Forget a rejected build once that kernel boots cleanly.
+# Forget only the exact (loader id, version) proven to have booted cleanly.
 clear_rejected_kernel() {
-    local id=$1 tmp
+    local id=$1 ver=${2:-} tmp
     [[ -f $REJECTED && -n $id ]] || return 0
-    ID=$id awk -F'\t' '$1 == ENVIRON["ID"] { found=1 } END { exit !found }' "$REJECTED" || return 0
+    [[ -n $ver ]] || ver=$(kernel_version "$id")
+    ID=$id VER=$ver awk -F'\t' '$1 == ENVIRON["ID"] && $2 == ENVIRON["VER"] { found=1 } END { exit !found }' "$REJECTED" || return 0
     tmp="${REJECTED}.new"
-    ID=$id awk -F'\t' '$1 != ENVIRON["ID"] { print }' "$REJECTED" > "$tmp" || { rm -f "$tmp"; return 1; }
+    ID=$id VER=$ver awk -F'\t' '!($1 == ENVIRON["ID"] && $2 == ENVIRON["VER"]) { print }' "$REJECTED" > "$tmp" || { rm -f "$tmp"; return 1; }
     sync
     if [[ -s $tmp ]]; then
         mv -f "$tmp" "$REJECTED" || { rm -f "$tmp"; return 1; }
@@ -209,6 +221,8 @@ clear_rejected_kernel() {
 start_by_default() {
     local conf path="" shown bootable proto entry_path normal cur
     conf=$(limine_conf) || return 1
+    [[ -r $conf ]] || return 1
+    has_single_default_entry "$conf" || return 1
     normal=$(sed -nE "s/^$NORMAL[[:space:]]*(.*)$/\1/p" "$conf" | head -1)
     if [[ -n $1 ]]; then
         while IFS=$'\t' read -r shown bootable proto entry_path; do
@@ -247,6 +261,46 @@ start_by_default() {
     sync                                # without this file the console does not start
     mv -f "$conf.new" "$conf" || { rm -f "$conf.new"; return 1; }
     sync
+}
+# Record root-owned per-boot post-restore status (repair-pending | reboot-pending).
+write_repair_marker() {
+    local state=$1 snap=${2:-} dir tmp
+    dir=$(dirname "$REPAIR_MARKER")
+    mkdir -p -- "$dir" || return 1
+    tmp="${REPAIR_MARKER}.new.$$"
+    {
+        printf 'state=%s\n' "$state"
+        [[ -z $snap ]] || printf 'snapshot=%s\n' "$snap"
+    } > "$tmp" || { rm -f "$tmp"; return 1; }
+    chmod 0644 "$tmp" || { rm -f "$tmp"; return 1; }
+    sync
+    mv -f "$tmp" "$REPAIR_MARKER" || { rm -f "$tmp"; return 1; }
+    sync
+}
+read_repair_field() {
+    local key=$1
+    [[ -r $REPAIR_MARKER ]] || return 0
+    sed -nE "s/^${key}=(.*)$/\\1/p" "$REPAIR_MARKER" | head -1
+}
+# Rewrite (if needed) and verify limine.conf points to a valid non-snapshot
+# Linux kernel entry (matching #mudos-normal-entry when that comment was valid).
+repair_and_verify_limine() {
+    local conf normal expected="" cur resolved
+    conf=$(limine_conf) && [[ -r $conf ]] || return 1
+    has_single_default_entry "$conf" || return 1
+    normal=$(sed -nE "s/^$NORMAL[[:space:]]*(.*)$/\1/p" "$conf" | head -1)
+    if [[ -n $normal ]]; then
+        expected=$(resolve_default_entry "$conf" "$normal") || expected=""
+    fi
+    start_by_default "" || return 1
+    [[ -r $conf ]] || return 1
+    has_single_default_entry "$conf" || return 1
+    ! grep -q "^$NORMAL" "$conf" || return 1
+    cur=$(sed -nE 's/^default_entry:[[:space:]]*(.*)$/\1/p' "$conf" | head -1)
+    resolved=$(resolve_default_entry "$conf" "$cur") || return 1
+    if [[ -n $expected && $resolved != "$expected" ]]; then
+        return 1
+    fi
 }
 
 # Make snapshot $1 the main system. limine-snapper-restore (1.33) asks each
@@ -569,17 +623,34 @@ trial-ok)
         start_by_default ""
         rm -f "$TRIAL" "$TRIAL_FALLBACK" "$TRIAL_VERSION"
     fi
-    clear_rejected_kernel "$selected"
+    clear_rejected_kernel "$selected" "$(kernel_version "$selected")"
+    ;;
+check-default:*)
+    # Read-only check: exit 0 iff limine.conf is readable and its single
+    # default_entry resolves to the given loader id.
+    want=${action#check-default:}
+    [[ $want =~ ^[A-Za-z0-9+_.-]+$ ]] || exit 2
+    default_id=$(current_default_entry)
+    [[ -n $default_id && $default_id == "$want" ]]
     ;;
 trial-fallback-ok)
     [[ -e $TRIAL && -e $TRIAL_FALLBACK ]] || exit 0
-    [[ -z $(booted_snapshot) ]] || exit 0
+    if [[ -n $(booted_snapshot) ]]; then
+        echo "mudos-helper: trial-fallback-ok refused while booted from a snapshot" >&2
+        exit 1
+    fi
     selected=$(selected_entry)
     trial_id=$(cat "$TRIAL")
     fallback_id=$(cat "$TRIAL_FALLBACK")
     default_id=$(current_default_entry)
-    [[ -n $selected && -n $trial_id && -n $fallback_id ]] || exit 0
-    [[ $selected != "$trial_id" && $selected == "$fallback_id" && $default_id == "$selected" ]] || exit 0
+    if [[ -z $selected || -z $trial_id || -z $fallback_id ]]; then
+        echo "mudos-helper: trial-fallback-ok refused: incomplete trial metadata" >&2
+        exit 1
+    fi
+    if [[ $selected == "$trial_id" || $selected != "$fallback_id" || -z $default_id || $default_id != "$selected" ]]; then
+        echo "mudos-helper: trial-fallback-ok refused: selected='$selected' fallback='$fallback_id' default='$default_id'" >&2
+        exit 1
+    fi
     trial_ver=""
     [[ -f $TRIAL_VERSION ]] && trial_ver=$(cat "$TRIAL_VERSION")
     record_rejected_kernel "$trial_id" "$trial_ver" || exit 1
@@ -924,28 +995,59 @@ restore-snapshot:*)
     booted=$(booted_snapshot)
     [[ -n $booted ]] || { echo "not running from a snapshot" >&2; exit 2; }
     [[ $booted == "$id" ]] || { echo "running from snapshot $booted, not $id" >&2; exit 2; }
+    if [[ -e $REPAIR_MARKER ]]; then
+        repair_state=$(read_repair_field state)
+        saved_id=$(read_repair_field snapshot)
+        if [[ $repair_state == reboot-pending ]]; then
+            echo "snapshot ${saved_id:-$id} was already restored and limine.conf was repaired; restart instead of restoring again" >&2
+        else
+            echo "snapshot ${saved_id:-$id} was already restored; run repair-boot-config instead of restoring again" >&2
+        fi
+        exit 5
+    fi
     command -v limine-snapper-restore >/dev/null \
         || { echo "limine-snapper-restore is not installed" >&2; exit 2; }
     if ! restore_snapshot; then
         echo "the restore of snapshot $id did not finish" >&2
         exit 1
     fi
+    # Record completed restore immediately so a failed or interrupted boot-config
+    # repair can never invite a second destructive snapshot restore.
+    write_repair_marker repair-pending "$id" || {
+        echo "restored snapshot $id, but could not record post-restore marker" >&2
+        exit 5
+    }
     # A kernel trial of the system that was replaced: its fallback would stay
     # the normal start for good (the file that says so is not in this one).
-    if limine_conf >/dev/null 2>&1 && ! start_by_default ""; then
+    if ! repair_and_verify_limine; then
         echo "restored snapshot $id, but could not repair limine.conf default entry" >&2
         exit 5
     fi
-    systemctl reboot
+    write_repair_marker reboot-pending "$id" || {
+        echo "restored snapshot $id and repaired limine.conf, but could not update post-restore marker" >&2
+        exit 5
+    }
+    if ! systemctl reboot; then
+        echo "restored snapshot $id and repaired limine.conf, but could not reboot" >&2
+        exit 5
+    fi
     ;;
 repair-boot-config)
     # Retry only the post-restore Limine default-entry repair (without
     # rerunning limine-snapper-restore against an already replaced system).
-    if limine_conf >/dev/null 2>&1 && ! start_by_default ""; then
+    saved_id=$(read_repair_field snapshot)
+    if ! repair_and_verify_limine; then
         echo "could not repair limine.conf default entry" >&2
         exit 5
     fi
-    systemctl reboot
+    write_repair_marker reboot-pending "$saved_id" || {
+        echo "repaired limine.conf default entry, but could not update post-restore marker" >&2
+        exit 5
+    }
+    if ! systemctl reboot; then
+        echo "repaired limine.conf default entry, but could not reboot" >&2
+        exit 5
+    fi
     ;;
 update-channel:main|update-channel:dev)
     install -d -m755 /etc/mudos

@@ -49,7 +49,9 @@ FocusScope {
         // only so the full restore is never rerun.
         const snap = Boot.bootedSnapshot < 0 ? [] : (Boot.bootRepairNeeded ? [
             { text: qsTr("Update boot menu and restart"),
-              detail: qsTr("The earlier version is already restored; do not restore it again"),
+              detail: Boot.bootRepairState === "reboot-pending"
+                      ? qsTr("The earlier version is restored and the boot menu is updated; restart to finish")
+                      : qsTr("The earlier version is already restored; do not restore it again"),
               action: () => { Boot.repairBootConfig(); menu.say(qsTr("Working. The console restarts by itself.")) } },
         ] : [
             { text: qsTr("Keep this version"),

@@ -1364,7 +1364,8 @@ class HelperRestoreSnapshot(unittest.TestCase):
     """mudos-helper restore-snapshot:<N>: digits only, and only the snapshot running now."""
     HELPER = ROOT / "system/lib/mudos-helper"
 
-    def run_helper(self, action, source, case="", limine_text=LIMINE_PC, limine_readonly=False):
+    def run_helper(self, action, source, case="", limine_text=LIMINE_PC, limine_readonly=False,
+                   marker_text=None, limine_missing=False, limine_unreadable=False, reboot_exit=0):
         with tempfile.TemporaryDirectory() as td:
             bin_dir = Path(td)
             log = bin_dir / "calls"
@@ -1372,26 +1373,44 @@ class HelperRestoreSnapshot(unittest.TestCase):
             conf_dir = bin_dir / "boot"
             conf_dir.mkdir()
             conf = conf_dir / "limine.conf"
-            conf.write_text(limine_text)
+            if not limine_missing:
+                conf.write_text(limine_text)
+                if limine_unreadable:
+                    conf.chmod(0o000)
             if limine_readonly:
                 conf_dir.chmod(0o555)
+            marker = bin_dir / "boot-repair-pending"
+            if marker_text is not None:
+                marker.write_text(marker_text)
             for name, body in {
                 "findmnt": f'#!/bin/bash\necho "{source}"\n',
                 "limine-snapper-restore": RESTORE_TOOL.replace("@LOG@", str(log)).replace("@CASE@", case),
-                "systemctl": f'#!/bin/bash\necho "systemctl $*" >> "{log}"\n',
+                "systemctl": f'#!/bin/bash\necho "systemctl $*" >> "{log}"\nexit {reboot_exit}\n',
                 "timeout": '#!/bin/bash\nshift 3; exec "$@"\n',
                 "sync": "#!/bin/bash\n",
                 "mv": '#!/bin/bash\nexec /usr/bin/mv "$@"\n',
+                "chmod": '#!/bin/bash\nexec /usr/bin/chmod "$@"\n',
+                "rm": '#!/bin/bash\nexec /usr/bin/rm "$@"\n',
             }.items():
                 (bin_dir / name).write_text(body)
                 (bin_dir / name).chmod(0o755)
-            env = {"PATH": disk_guard.safe_path(bin_dir), "MUDOS_LIMINE_CONF": str(conf)}
+            env = {
+                "PATH": disk_guard.safe_path(bin_dir),
+                "MUDOS_LIMINE_CONF": str(conf),
+                "MUDOS_BOOT_REPAIR_MARKER": str(marker),
+            }
             try:
                 proc = subprocess.run(["bash", str(self.HELPER), action], capture_output=True, text=True, env=env, check=False, timeout=60)
-                return proc.returncode, proc.stderr, log.read_text().splitlines(), conf.read_text()
+                after_conf = ""
+                if conf.exists() and not limine_unreadable:
+                    after_conf = conf.read_text()
+                self._last_marker = marker.read_text() if marker.exists() else None
+                return proc.returncode, proc.stderr, log.read_text().splitlines(), after_conf
             finally:
                 if limine_readonly:
                     conf_dir.chmod(0o755)
+                if conf.exists() and limine_unreadable:
+                    conf.chmod(0o644)
 
     def test_restores_the_running_snapshot_then_restarts(self):
         """Each question is answered when it is asked, and the restart is the helper's own."""
@@ -1430,10 +1449,12 @@ class HelperRestoreSnapshot(unittest.TestCase):
         self.assertEqual(after, both_folders)
         self.assertNotIn("systemctl reboot", calls)
 
-        # Missing or duplicate default_entry must fail cleanly and keep #mudos-normal-entry intact.
+        # Missing or duplicate default_entry (including with an invalid saved folder index)
+        # must fail cleanly and keep #mudos-normal-entry intact.
         for bad_conf in (
             LIMINE_PC.replace("default_entry: 2", "#mudos-normal-entry: Arch Linux/linux-cachyos"),
             LIMINE_PC.replace("default_entry: 2", "default_entry: 2\ndefault_entry: 3\n#mudos-normal-entry: Arch Linux/linux-cachyos"),
+            LIMINE_PC.replace("default_entry: 2", "default_entry: 2\ndefault_entry: 3\n#mudos-normal-entry: 1"),
         ):
             with self.subTest(bad_conf=bad_conf.splitlines()[:5]):
                 code, err, calls, after = self.run_helper(
@@ -1442,6 +1463,7 @@ class HelperRestoreSnapshot(unittest.TestCase):
                 self.assertIn("could not repair limine.conf", err)
                 self.assertEqual(after, bad_conf)
                 self.assertNotIn("systemctl reboot", calls)
+                self.assertEqual(self._last_marker, "state=repair-pending\nsnapshot=12\n")
 
         valid_saved = LIMINE_PC.replace("default_entry: 2", "default_entry: Arch Linux/linux-cachyos-lts\n#mudos-normal-entry: 2")
         code, err, calls, after = self.run_helper(
@@ -1451,6 +1473,60 @@ class HelperRestoreSnapshot(unittest.TestCase):
         self.assertIn("could not repair limine.conf", err)
         self.assertEqual(after, valid_saved)
         self.assertNotIn("systemctl reboot", calls)
+        self.assertEqual(self._last_marker, "state=repair-pending\nsnapshot=12\n")
+
+        # Missing limine.conf during restore-snapshot also fails with exit 5 and records marker.
+        code, err, calls, _ = self.run_helper(
+            "restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]", limine_missing=True)
+        self.assertEqual(code, 5)
+        self.assertIn("could not repair limine.conf", err)
+        self.assertNotIn("systemctl reboot", calls)
+        self.assertEqual(self._last_marker, "state=repair-pending\nsnapshot=12\n")
+
+    def test_repair_marker_blocks_second_restore_and_survives_reboot_failure(self):
+        # Second restore is blocked when repair-pending marker exists.
+        code, err, calls, _ = self.run_helper(
+            "restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]",
+            marker_text="state=repair-pending\nsnapshot=12\n")
+        self.assertEqual(code, 5)
+        self.assertIn("repair-boot-config", err)
+        self.assertEqual(calls, [])
+
+        # Missing or unreadable limine.conf during pending repair must fail without rebooting.
+        for kw in ({"limine_missing": True}, {"limine_unreadable": True}):
+            with self.subTest(kw=kw):
+                code, err, calls, _ = self.run_helper(
+                    "repair-boot-config", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]",
+                    marker_text="state=repair-pending\nsnapshot=12\n", **kw)
+                self.assertEqual(code, 5)
+                self.assertIn("could not repair limine.conf", err)
+                self.assertEqual(calls, [])
+                self.assertEqual(self._last_marker, "state=repair-pending\nsnapshot=12\n")
+
+        # Failed reboot after completed restore retains reboot-pending marker and blocks restore.
+        code, err, calls, _ = self.run_helper(
+            "restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]",
+            reboot_exit=1)
+        self.assertEqual(code, 5)
+        self.assertIn("could not reboot", err)
+        self.assertIn("systemctl reboot", calls)
+        self.assertEqual(self._last_marker, "state=reboot-pending\nsnapshot=12\n")
+
+        code, err, calls, _ = self.run_helper(
+            "restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]",
+            marker_text="state=reboot-pending\nsnapshot=12\n")
+        self.assertEqual(code, 5)
+        self.assertIn("already restored", err)
+        self.assertEqual(calls, [])
+
+        # Failed reboot after repair-boot-config also retains reboot-pending marker.
+        code, err, calls, _ = self.run_helper(
+            "repair-boot-config", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]",
+            marker_text="state=repair-pending\nsnapshot=12\n", reboot_exit=1)
+        self.assertEqual(code, 5)
+        self.assertIn("could not reboot", err)
+        self.assertEqual(calls, ["systemctl reboot"])
+        self.assertEqual(self._last_marker, "state=reboot-pending\nsnapshot=12\n")
 
     def test_repair_boot_config_retries_only_limine_without_rerunning_restore(self):
         valid_saved = LIMINE_PC.replace(
@@ -1519,11 +1595,15 @@ class HelperKernelTrial(unittest.TestCase):
     def var(self, name, *values):
         (self.d / f"{name}-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f").write_bytes(b"\6\0\0\0" + "".join(v + "\0" for v in values).encode("utf-16le"))
 
-    def helper(self, action):
+    def helper_rc(self, action):
         env = {"PATH": disk_guard.safe_path(self.d), "MUDOS_LIMINE_CONF": str(self.conf), "LC_ALL": self.lang}
         run = subprocess.run(["bash", str(self.d / "helper"), action], capture_output=True, text=True, env=env, check=False, timeout=30)
-        self.assertEqual(run.returncode, 0, run.stderr)
-        return run.stderr
+        return run.returncode, run.stderr
+
+    def helper(self, action):
+        rc, err = self.helper_rc(action)
+        self.assertEqual(rc, 0, err)
+        return err
 
     def default(self):
         return [line for line in self.conf.read_text().splitlines() if "entry: " in line and "<" not in line]
@@ -1583,20 +1663,26 @@ class HelperKernelTrial(unittest.TestCase):
         self.var("LoaderEntries", *self.PC)
         self.helper("arm-trial")
         self.assertEqual((self.d / "trial-fallback").read_text(), "Arch-Linux.linux-cachyos-lts\n")
-        # On the trial kernel itself, trial-fallback-ok does nothing.
+        # On the trial kernel itself, trial-fallback-ok refuses and logs clearly.
         self.var("LoaderEntrySelected", "Arch-Linux.linux-cachyos")
-        self.helper("trial-fallback-ok")
+        rc, err = self.helper_rc("trial-fallback-ok")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("refused", err)
         self.assertTrue((self.d / "trial").exists())
         self.assertEqual(self.default(), ["default_entry: Arch Linux/linux-cachyos-lts", "#mudos-normal-entry: Arch Linux/linux-cachyos"])
-        # On a third working kernel, trial-fallback-ok does nothing.
+        # On a third working kernel, trial-fallback-ok refuses and logs clearly.
         self.var("LoaderEntrySelected", "Arch-Linux.linux-cachyos-zen")
-        self.helper("trial-fallback-ok")
+        rc, err = self.helper_rc("trial-fallback-ok")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("refused", err)
         self.assertTrue((self.d / "trial").exists())
-        # On the fallback kernel when default_entry no longer matches it, trial-fallback-ok does nothing.
+        # On the fallback kernel when default_entry no longer matches it, trial-fallback-ok refuses and logs clearly.
         saved_conf = self.conf.read_text()
         self.conf.write_text(saved_conf.replace("default_entry: Arch Linux/linux-cachyos-lts", "default_entry: Arch Linux/linux-cachyos"))
         self.var("LoaderEntrySelected", "Arch-Linux.linux-cachyos-lts")
-        self.helper("trial-fallback-ok")
+        rc, err = self.helper_rc("trial-fallback-ok")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("refused", err)
         self.assertTrue((self.d / "trial").exists())
         self.conf.write_text(saved_conf)
         # Missing trial-fallback marker, trial-fallback-ok does nothing.
@@ -1605,11 +1691,13 @@ class HelperKernelTrial(unittest.TestCase):
         self.helper("trial-fallback-ok")
         self.assertTrue((self.d / "trial").exists())
         (self.d / "trial-fallback").write_text(saved_fb)
-        # On a snapshot, trial-fallback-ok does nothing.
+        # On a snapshot, trial-fallback-ok refuses and logs clearly.
         snap_findmnt = self.d / "findmnt"
         snap_findmnt.write_text('#!/bin/bash\necho "/dev/mudostest0[/@/.snapshots/1/snapshot]"\n')
         snap_findmnt.chmod(0o755)
-        self.helper("trial-fallback-ok")
+        rc, err = self.helper_rc("trial-fallback-ok")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("refused", err)
         self.assertTrue((self.d / "trial").exists())
         snap_findmnt.unlink()
         # On the intended fallback matching current default, trial-fallback-ok records the failed trial and clears state.
@@ -1618,6 +1706,73 @@ class HelperKernelTrial(unittest.TestCase):
         self.assertFalse((self.d / "trial-fallback").exists())
         self.assertEqual(self.default(), ["default_entry: Arch Linux/linux-cachyos-lts"])
         self.assertEqual((self.d / "rejected-kernel").read_text(), "Arch-Linux.linux-cachyos\t6.13.4-1\n")
+
+    def test_rejected_history_persists_per_loader_and_version(self):
+        # Reject A1 (6.13.4-1).
+        self.setUp()
+        self.conf.write_text(LIMINE_PC)
+        self.var("LoaderEntries", *self.PC)
+        self.helper("arm-trial")
+        self.var("LoaderEntrySelected", "Arch-Linux.linux-cachyos-lts")
+        self.helper("trial-fallback-ok")
+        self.assertEqual((self.d / "rejected-kernel").read_text(), "Arch-Linux.linux-cachyos\t6.13.4-1\n")
+
+        # Boot A2 (6.13.5-1) cleanly via trial-ok: A1 MUST remain rejected.
+        self.versions["linux-cachyos"] = "6.13.5-1"
+        self.write_pacman()
+        self.var("LoaderEntrySelected", "Arch-Linux.linux-cachyos")
+        self.helper("trial-ok")
+        self.assertEqual((self.d / "rejected-kernel").read_text(), "Arch-Linux.linux-cachyos\t6.13.4-1\n")
+
+        # Downgrade back to A1 while LTS is default: A1 must STILL be rejected.
+        self.versions["linux-cachyos"] = "6.13.4-1"
+        self.write_pacman()
+        err = self.helper("arm-trial")
+        self.assertIn("no fallback kernel", err)
+        self.assertFalse((self.d / "trial").exists())
+
+        # Reject A2 (6.13.5-1) too: BOTH A1 and A2 must remain recorded.
+        self.versions["linux-cachyos"] = "6.13.5-1"
+        self.write_pacman()
+        self.conf.write_text(LIMINE_PC)
+        self.helper("arm-trial")
+        self.var("LoaderEntrySelected", "Arch-Linux.linux-cachyos-lts")
+        self.helper("trial-fallback-ok")
+        records = set((self.d / "rejected-kernel").read_text().splitlines())
+        self.assertEqual(records, {
+            "Arch-Linux.linux-cachyos\t6.13.4-1",
+            "Arch-Linux.linux-cachyos\t6.13.5-1",
+        })
+
+        # Proving A1 boots cleanly clears ONLY A1, keeping A2 rejected.
+        self.versions["linux-cachyos"] = "6.13.4-1"
+        self.write_pacman()
+        self.var("LoaderEntrySelected", "Arch-Linux.linux-cachyos")
+        self.helper("trial-ok")
+        self.assertEqual((self.d / "rejected-kernel").read_text(), "Arch-Linux.linux-cachyos\t6.13.5-1\n")
+
+    def test_check_default_readonly_action(self):
+        self.setUp()
+        self.conf.write_text(LIMINE_PC)
+        rc, _ = self.helper_rc("check-default:Arch-Linux.linux-cachyos")
+        self.assertEqual(rc, 0)
+        rc, _ = self.helper_rc("check-default:Arch-Linux.linux-cachyos-lts")
+        self.assertNotEqual(rc, 0)
+        # Duplicate default_entry fails closed.
+        self.conf.write_text(LIMINE_PC.replace("default_entry: 2", "default_entry: 2\ndefault_entry: 3"))
+        rc, _ = self.helper_rc("check-default:Arch-Linux.linux-cachyos")
+        self.assertNotEqual(rc, 0)
+        # Unreadable limine.conf fails closed.
+        self.conf.write_text(LIMINE_PC)
+        self.conf.chmod(0o000)
+        try:
+            rc, _ = self.helper_rc("check-default:Arch-Linux.linux-cachyos")
+            self.assertNotEqual(rc, 0)
+        finally:
+            self.conf.chmod(0o644)
+        # Invalid entry id rejected with exit 2.
+        rc, _ = self.helper_rc("check-default:../bad")
+        self.assertEqual(rc, 2)
 
     def test_rejected_kernel_excluded_until_upgraded_or_booted_ok(self):
         self.setUp()
@@ -1685,7 +1840,7 @@ class HelperKernelTrial(unittest.TestCase):
         session = (ROOT / "system/lib/mudos-session").read_text()
         self.assertIn("trial_fallback_file", session)
 
-        def run_session_check(selected, fallback_text, limine_text):
+        def run_session_check(selected, fallback_text, limine_text, unreadable=False, helper_rc=1):
             d = Path(tempfile.mkdtemp())
             state = d / "state"
             (state / "mudos").mkdir(parents=True)
@@ -1695,8 +1850,11 @@ class HelperKernelTrial(unittest.TestCase):
                 (d / "update-trial-fallback").write_text(fallback_text)
             conf = d / "limine.conf"
             conf.write_text(limine_text)
+            if unreadable:
+                conf.chmod(0o000)
             (d / "LoaderEntrySelected-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f").write_bytes(
                 b"\6\0\0\0" + (selected + "\0").encode("utf-16le"))
+            calls = d / "systemctl-calls"
             # Run only the recovery-detection block by overriding systemctl and stopping after export MUDOS_RECOVERY.
             snippet = session.split("export MUDOS_RECOVERY", 1)[0] + 'printf "%s" "$MUDOS_RECOVERY"\n'
             env = {
@@ -1708,30 +1866,54 @@ class HelperKernelTrial(unittest.TestCase):
                 "MUDOS_UPDATE_TRIAL": str(trial),
                 "MUDOS_LIMINE_CONF": str(conf),
             }
-            for name, body in {"systemctl": "exit 0"}.items():
+            for name, body in {
+                "systemctl": f'echo "$*" >> "{calls}"\n[ "$2" = "--wait" ] && exit {helper_rc}\nexit 0',
+                "systemd-escape": 'echo "mudos-helper@escaped.service"',
+            }.items():
                 (d / name).write_text(f"#!/bin/sh\n{body}\n")
                 (d / name).chmod(0o755)
-            out = subprocess.run(["sh", "-c", snippet], capture_output=True, text=True, env=env, check=True, timeout=15)
-            return out.stdout
+            try:
+                out = subprocess.run(["sh", "-c", snippet], capture_output=True, text=True, env=env, check=True, timeout=15)
+                logged = calls.read_text() if calls.exists() else ""
+                return out.stdout, logged
+            finally:
+                if unreadable:
+                    conf.chmod(0o644)
 
         fallback_conf = LIMINE_PC.replace("default_entry: 2", "default_entry: Arch Linux/linux-cachyos-lts")
         # Matching fallback and default triggers update recovery.
-        self.assertEqual(run_session_check("Arch-Linux.linux-cachyos-lts", "Arch-Linux.linux-cachyos-lts\n", fallback_conf), "update")
+        self.assertEqual(run_session_check("Arch-Linux.linux-cachyos-lts", "Arch-Linux.linux-cachyos-lts\n", fallback_conf)[0], "update")
         # Third kernel must NOT trigger update recovery.
-        self.assertEqual(run_session_check("Arch-Linux.linux-cachyos-zen", "Arch-Linux.linux-cachyos-lts\n", fallback_conf), "")
+        self.assertEqual(run_session_check("Arch-Linux.linux-cachyos-zen", "Arch-Linux.linux-cachyos-lts\n", fallback_conf)[0], "")
         # Mismatched limine default_entry must NOT trigger update recovery.
-        self.assertEqual(run_session_check("Arch-Linux.linux-cachyos-lts", "Arch-Linux.linux-cachyos-lts\n", LIMINE_PC), "")
+        self.assertEqual(run_session_check("Arch-Linux.linux-cachyos-lts", "Arch-Linux.linux-cachyos-lts\n", LIMINE_PC)[0], "")
+        # Duplicate default_entry must NOT trigger update recovery.
+        dup_conf = LIMINE_PC.replace("default_entry: 2", "default_entry: Arch Linux/linux-cachyos-lts\ndefault_entry: 2")
+        self.assertEqual(run_session_check("Arch-Linux.linux-cachyos-lts", "Arch-Linux.linux-cachyos-lts\n", dup_conf)[0], "")
         # Missing fallback marker must NOT trigger update recovery.
-        self.assertEqual(run_session_check("Arch-Linux.linux-cachyos-lts", None, fallback_conf), "")
+        self.assertEqual(run_session_check("Arch-Linux.linux-cachyos-lts", None, fallback_conf)[0], "")
+        # Unreadable limine.conf delegates to privileged helper check and fails closed when helper refuses.
+        res, logged = run_session_check("Arch-Linux.linux-cachyos-lts", "Arch-Linux.linux-cachyos-lts\n", fallback_conf,
+                                        unreadable=True, helper_rc=1)
+        self.assertEqual(res, "")
+        self.assertIn("start --wait mudos-helper@escaped.service", logged)
+        # Unreadable limine.conf triggers update recovery only when privileged helper confirms match.
+        res, logged = run_session_check("Arch-Linux.linux-cachyos-lts", "Arch-Linux.linux-cachyos-lts\n", fallback_conf,
+                                        unreadable=True, helper_rc=0)
+        self.assertEqual(res, "update")
+        self.assertIn("start --wait mudos-helper@escaped.service", logged)
 
 
 class SnapshotFlow(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         await Flow.asyncSetUp(self)
-        info = Path(tempfile.mkdtemp()) / "mountinfo"
-        info.write_text(SNAP_MOUNTINFO)
+        td = Path(tempfile.mkdtemp())
+        self.mountinfo = td / "mountinfo"
+        self.mountinfo.write_text(SNAP_MOUNTINFO)
+        self.repair_marker = td / "boot-repair-pending"
         self.ctx.system = SimpleNamespace(rpc_restart=mock.AsyncMock())
-        self.u = updates.Updates(self.ctx, status_file=self.status, mountinfo=info)
+        self.u = updates.Updates(self.ctx, status_file=self.status, mountinfo=self.mountinfo,
+                                 repair_marker=self.repair_marker)
 
     async def test_the_version_is_what_is_installed_not_the_last_check(self):
         from mudosd import system
@@ -1780,6 +1962,51 @@ class SnapshotFlow(unittest.IsolatedAsyncioTestCase):
     async def test_return_to_main_restarts(self):
         await self.u.rpc_return_to_main()
         self.ctx.system.rpc_restart.assert_awaited_once()
+
+    async def test_restore_exit5_refuses_second_restore_and_routes_to_repair(self):
+        failing5 = mock.AsyncMock(side_effect=updates.procutil.CommandError(
+            ["systemctl"], 5, "restored snapshot 12, but could not repair limine.conf default entry"))
+        with mock.patch.object(updates.procutil, "run_helper", failing5), self.assertRaises(RpcError) as cm:
+            await self.u.rpc_restore_snapshot("12")
+        self.assertEqual(cm.exception.code, 409)
+        self.assertTrue(cm.exception.data.get("bootRepairNeeded"))
+        self.assertTrue(self.u.rpc_status()["bootRepairNeeded"])
+        self.assertEqual(self.u.rpc_status()["bootRepairState"], "repair-pending")
+
+        # Second restore attempt is refused without calling run_helper.
+        helper = mock.AsyncMock(return_value="")
+        with mock.patch.object(updates.procutil, "run_helper", helper), self.assertRaises(RpcError) as cm2:
+            await self.u.rpc_restore_snapshot("12")
+        self.assertEqual(cm2.exception.code, 409)
+        self.assertIn("do not restore it again", str(cm2.exception))
+        helper.assert_not_awaited()
+
+        # Simulate daemon restart with root-owned marker present on disk.
+        self.repair_marker.write_text("state=repair-pending\nsnapshot=12\n")
+        restarted = updates.Updates(self.ctx, status_file=self.status, mountinfo=self.mountinfo,
+                                    repair_marker=self.repair_marker)
+        self.assertTrue(restarted.rpc_status()["bootRepairNeeded"])
+        self.assertEqual(restarted.rpc_status()["bootRepairState"], "repair-pending")
+        with mock.patch.object(updates.procutil, "run_helper", helper), self.assertRaises(RpcError):
+            await restarted.rpc_restore_snapshot("12")
+        helper.assert_not_awaited()
+
+        # repairBootConfig calls only repair-boot-config.
+        with mock.patch.object(updates.procutil, "run_helper", helper):
+            await restarted.rpc_repair_boot_config()
+        helper.assert_awaited_once_with("repair-boot-config", timeout=120)
+
+    async def test_reboot_pending_marker_blocks_restore(self):
+        self.repair_marker.write_text("state=reboot-pending\nsnapshot=12\n")
+        st = self.u.rpc_status()
+        self.assertTrue(st["bootRepairNeeded"])
+        self.assertEqual(st["bootRepairState"], "reboot-pending")
+        helper = mock.AsyncMock(return_value="")
+        with mock.patch.object(updates.procutil, "run_helper", helper), self.assertRaises(RpcError) as cm:
+            await self.u.rpc_restore_snapshot("12")
+        self.assertEqual(cm.exception.code, 409)
+        self.assertIn("could not restart", str(cm.exception))
+        helper.assert_not_awaited()
 
     async def test_main_system_has_no_snapshot_actions(self):
         main = Path(tempfile.mkdtemp()) / "mountinfo"

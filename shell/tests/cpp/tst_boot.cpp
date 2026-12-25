@@ -168,6 +168,17 @@ private slots:
         qputenv("XDG_STATE_HOME", (dir.path() + "/state").toUtf8());
         qunsetenv("MUDOS_PREVIEW_SNAPSHOT");
 
+        // Trial fallback refusal is surfaced via trialFallbackFailed (not silently swallowed).
+        systemctl(1);
+        writeSelected(efiDir, "Arch-Linux.linux-cachyos-lts");
+        qputenv("MUDOS_RECOVERY", "update");
+        Boot failedFallbackBoot(false);
+        QSignalSpy fbFailed(&failedFallbackBoot, &Boot::trialFallbackFailed);
+        failedFallbackBoot.finished();
+        QVERIFY(fbFailed.wait(5000));
+        QCOMPARE(fbFailed.first(), (QList<QVariant>{1}));
+        QVERIFY(asked().contains("trial\\x2dfallback\\x2dok.service"));
+
         // Intended fallback selected during update recovery -> trial-fallback-ok.
         systemctl(0);
         writeSelected(efiDir, "Arch-Linux.linux-cachyos-lts");
@@ -224,6 +235,9 @@ private slots:
     // Post-restore boot-config failure (exit 5) blocks rerunning full restore
     // and exposes a repair-only retry action.
     void bootRepairOnlyRetriesConfig() {
+        const QString marker = dir.path() + "/boot-repair-pending";
+        QFile::remove(marker);
+        qputenv("MUDOS_BOOT_REPAIR_MARKER", marker.toUtf8());
         qputenv("MUDOS_READONLY", "1");
         qputenv("MUDOS_PREVIEW_SNAPSHOT", "12");
         Boot boot(true);
@@ -237,6 +251,7 @@ private slots:
         QVERIFY(failed.wait(5000));
         QCOMPARE(failed.first(), (QList<QVariant>{"keep", 5}));
         QVERIFY(boot.bootRepairNeeded());
+        QCOMPARE(boot.bootRepairState(), QStringLiteral("repair-pending"));
         QCOMPARE(repair.size(), 1);
         QVERIFY(asked().contains("restore\\x2dsnapshot:12.service"));
 
@@ -253,6 +268,51 @@ private slots:
         QTRY_VERIFY(asked().contains("repair\\x2dboot\\x2dconfig.service"));
         QVERIFY(!asked().contains("restore\\x2dsnapshot:12.service"));
         qunsetenv("MUDOS_PREVIEW_SNAPSHOT");
+        qunsetenv("MUDOS_BOOT_REPAIR_MARKER");
+        QFile::remove(marker);
+    }
+
+    // Shell restart after exit 5 reads the root-owned marker, keeps restore blocked,
+    // and routes straight to repair-boot-config.
+    void bootRepairPersistsAcrossShellRestart() {
+        const QString marker = dir.path() + "/boot-repair-pending";
+        QFile m(marker);
+        QVERIFY(m.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        m.write("state=repair-pending\nsnapshot=12\n");
+        m.close();
+
+        qputenv("MUDOS_BOOT_REPAIR_MARKER", marker.toUtf8());
+        qputenv("MUDOS_READONLY", "1");
+        qputenv("MUDOS_PREVIEW_SNAPSHOT", "12");
+        Boot restarted(true);
+        qunsetenv("MUDOS_READONLY");
+
+        QVERIFY(restarted.bootRepairNeeded());
+        QCOMPARE(restarted.bootRepairState(), QStringLiteral("repair-pending"));
+
+        systemctl(0);
+        QSignalSpy failed(&restarted, &Boot::resetFailed);
+        restarted.restoreSnapshot(12);
+        QCOMPARE(failed.size(), 1);
+        QCOMPARE(failed.first(), (QList<QVariant>{"keep", 5}));
+        QVERIFY(!asked().contains("restore\\x2dsnapshot:12.service"));
+
+        restarted.repairBootConfig();
+        QTRY_VERIFY(asked().contains("repair\\x2dboot\\x2dconfig.service"));
+
+        // reboot-pending state is also preserved across restart.
+        QVERIFY(m.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        m.write("state=reboot-pending\nsnapshot=12\n");
+        m.close();
+        qputenv("MUDOS_READONLY", "1");
+        Boot rebootPending(true);
+        qunsetenv("MUDOS_READONLY");
+        QVERIFY(rebootPending.bootRepairNeeded());
+        QCOMPARE(rebootPending.bootRepairState(), QStringLiteral("reboot-pending"));
+
+        qunsetenv("MUDOS_PREVIEW_SNAPSHOT");
+        qunsetenv("MUDOS_BOOT_REPAIR_MARKER");
+        QFile::remove(marker);
     }
 };
 

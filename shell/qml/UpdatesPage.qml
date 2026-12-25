@@ -18,6 +18,8 @@ SubPage {
     readonly property int snapshot: page.status.snapshot !== undefined && page.status.snapshot !== null
                                     ? page.status.snapshot : Boot.bootedSnapshot
     readonly property bool inSnapshot: page.snapshot >= 0
+    readonly property bool bootRepairNeeded: Boolean(page.status.bootRepairNeeded || Boot.bootRepairNeeded)
+    readonly property string bootRepairState: page.status.bootRepairState || Boot.bootRepairState || ""
     property bool restoring: false
     function restoreSnapshot() {
         confirm.ask(qsTr("Keep earlier version %1?").arg(Format.number(page.snapshot)),
@@ -26,9 +28,22 @@ SubPage {
                         page.restoring = true
                         Backend.call("updates.restoreSnapshot", { id: page.snapshot }, (r, e) => {
                             page.restoring = false
-                            if (e) page.shell.toast(e, "bad")
+                            if (e) {
+                                page.shell.toast(e, "bad")
+                                page.refresh()
+                            }
                         })
                     })
+    }
+    function repairBootConfig() {
+        page.restoring = true
+        Backend.call("updates.repairBootConfig", {}, (r, e) => {
+            page.restoring = false
+            if (e) {
+                page.shell.toast(e, "bad")
+                page.refresh()
+            }
+        })
     }
     function returnToMain() {
         confirm.ask(qsTr("Go back to the latest version?"),
@@ -96,9 +111,17 @@ SubPage {
     }
 
     aside: ({
-        title: page.inSnapshot ? qsTr("Earlier version running") : qsTr("Updates"),
+        title: page.inSnapshot
+               ? (page.bootRepairNeeded
+                  ? (page.bootRepairState === "reboot-pending" ? qsTr("Restart needed") : qsTr("Boot menu update needed"))
+                  : qsTr("Earlier version running"))
+               : qsTr("Updates"),
         about: page.inSnapshot
-               ? qsTr("Mudos keeps copies of the system from before updates, and the console started from one of them. Updates wait until you keep this version or go back to the latest one.")
+               ? (page.bootRepairNeeded
+                  ? (page.bootRepairState === "reboot-pending"
+                     ? qsTr("The earlier version was restored and the boot menu was updated, but the console could not restart. Do not restore it again; restart to finish.")
+                     : qsTr("The earlier version was restored, so do not restore it again. Only the boot menu update failed. Retry updating the boot menu."))
+                  : qsTr("Mudos keeps copies of the system from before updates, and the console started from one of them. Updates wait until you keep this version or go back to the latest one."))
                : page.running
                ? qsTr("The console stays usable while updating. Keep it powered on.")
                : page.status.restart === "reboot" ? qsTr("The update is installed. Restart the console to start using it.")
@@ -120,7 +143,15 @@ SubPage {
         width: page.listWidth
         rowHeight: 96
         focus: true
-        items: page.inSnapshot ? [
+        items: page.inSnapshot ? (page.bootRepairNeeded ? [
+            { text: qsTr("Update boot menu and restart"), busy: page.restoring ? qsTr("Working…") : "",
+              subtitle: page.status.playing ? qsTr("Quit the game first")
+                        : (page.bootRepairState === "reboot-pending"
+                           ? qsTr("The earlier version is restored and the boot menu is updated; restart to finish")
+                           : qsTr("The earlier version is already restored; do not restore it again")),
+              enabled: !page.restoring && !page.status.playing,
+              action: () => page.repairBootConfig() },
+        ] : [
             { text: qsTr("Keep this version"), busy: page.restoring ? qsTr("Working…") : "",
               subtitle: page.status.playing ? qsTr("Quit the game first") : qsTr("Restarts the console"),
               enabled: !page.restoring && !page.status.playing,
@@ -129,7 +160,7 @@ SubPage {
               subtitle: qsTr("Restarts the console"),
               enabled: !page.restoring,
               action: () => page.returnToMain() },
-        ] : [].concat(
+        ]) : [].concat(
             page.running ? [{ text: page.runningLabel, detail: page.run.stage || "", enabled: false, action: () => {} }] : [],
             !page.running && page.status.restart
                 ? [{ text: qsTr("Restart now"), detail: page.status.restart === "session" ? qsTr("A few seconds") : "",

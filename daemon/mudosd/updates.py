@@ -58,6 +58,7 @@ UNIT_SYSTEM = "mudos-update@system.service"
 UNITS = (UNIT_MUDOS, UNIT_SYSTEM, UNIT)
 CHANNELS = ("main", "dev")
 MOUNTINFO = Path("/proc/self/mountinfo")
+BOOT_REPAIR_MARKER = Path("/run/mudos-boot-repair-pending")
 # The root of the filesystem mounted at / (mountinfo's 4th field), when it is
 # a Snapper snapshot: /@/.snapshots/<N>/snapshot.
 _SNAPSHOT_ROOT = re.compile(r"/\.?snapshots/([0-9]+)/snapshot$")
@@ -97,13 +98,15 @@ def snapshot_refusal(number: int) -> str:
 
 class Updates:
     def __init__(self, ctx: "Context", status_file: Path = STATUS, mountinfo: Path = MOUNTINFO,
-                 result_file: Path = RESULT) -> None:
+                 result_file: Path = RESULT, repair_marker: Path = BOOT_REPAIR_MARKER) -> None:
         self.ctx = ctx
         self.status_file = status_file
         self.result_file = result_file
+        self.repair_marker = repair_marker
         # What / is for this whole boot: a snapshot only by starting from one.
         self.snapshot = booted_snapshot(mountinfo)
         self._restoring = False
+        self._repair_latch = ""
         self._system: dict = {}
         self._games: dict[str, str] = {}      # game id -> title
         self._apps = 0
@@ -395,6 +398,32 @@ class Updates:
         return any(s in ("activating", "active", "deactivating", "reloading") for s in out.split())
 
     # ---- started from a snapshot ---------------------------------------------------
+    def _repair_state(self) -> str:
+        """Read root's per-boot post-restore marker ('repair-pending', 'reboot-pending', or '')."""
+        try:
+            text = self.repair_marker.read_text()
+        except FileNotFoundError:
+            return ""
+        except OSError:
+            return "repair-pending"
+        for line in text.splitlines():
+            if line.startswith("state="):
+                val = line.split("=", 1)[1].strip()
+                if val in ("repair-pending", "reboot-pending"):
+                    return val
+        return "repair-pending"
+
+    def _active_repair_state(self) -> str:
+        return self._repair_state() or self._repair_latch
+
+    @staticmethod
+    def _repair_message(state: str) -> str:
+        if state == "reboot-pending":
+            return ("This version was restored and the boot menu was updated, "
+                    "but the console could not restart. Restart to finish.")
+        return ("This version was restored, so do not restore it again. "
+                "Only the boot menu update failed. Retry updating the boot menu.")
+
     async def rpc_restore_snapshot(self, id: Any) -> dict:
         """Make the snapshot running now the main system, then restart (root's
         mudos-helper checks the number again against what / is)."""
@@ -405,6 +434,10 @@ class Updates:
             raise RpcError("The console is not running from a snapshot", code=409)
         if int(number) != self.snapshot:
             raise RpcError(f"The console is running from Snapshot #{self.snapshot}, not #{int(number)}", code=409)
+        repair_state = self._active_repair_state()
+        if repair_state:
+            raise RpcError(self._repair_message(repair_state), code=409,
+                           data={"bootRepairNeeded": True, "bootRepairState": repair_state})
         if self._playing():
             raise RpcError("Quit the game first.", code=409)
         if self._restoring:
@@ -416,7 +449,40 @@ class Updates:
             await procutil.run_helper(f"restore-snapshot:{self.snapshot}", timeout=1500)
         except procutil.CommandError as err:
             log.warning("snapshot %s was not restored: %s", self.snapshot, err)
+            if err.code == 5 or self._repair_state():
+                state = self._repair_state() or (
+                    "reboot-pending" if "could not reboot" in err.output else "repair-pending")
+                self._repair_latch = state
+                raise RpcError(self._repair_message(state), code=409,
+                               data={"bootRepairNeeded": True, "bootRepairState": state}) from err
             raise RpcError("This version could not be kept. The console still runs it for now. Try again.") from err
+        finally:
+            self._restoring = False
+            self._push()
+        return self.rpc_status()
+
+    async def rpc_repair_boot_config(self) -> dict:
+        """Retry only the post-restore Limine default-entry repair (without
+        rerunning limine-snapper-restore)."""
+        if self._playing():
+            raise RpcError("Quit the game first.", code=409)
+        if self._restoring:
+            return self.rpc_status()
+        self._restoring = True
+        self._push()
+        try:
+            await procutil.run_helper("repair-boot-config", timeout=120)
+        except procutil.CommandError as err:
+            log.warning("boot config repair failed: %s", err)
+            if err.code == 5 or self._repair_state():
+                state = self._repair_state() or (
+                    "reboot-pending" if "could not reboot" in err.output else "repair-pending")
+                self._repair_latch = state
+                raise RpcError(self._repair_message(state), code=409,
+                               data={"bootRepairNeeded": True, "bootRepairState": state}) from err
+            raise RpcError("The boot menu could not be updated. Do not restore the earlier version again. Try updating the boot menu again.") from err
+        else:
+            self._repair_latch = ""
         finally:
             self._restoring = False
             self._push()
@@ -482,6 +548,8 @@ class Updates:
             # the page offers restoring it or returning to the main system.
             "snapshot": self.snapshot,
             "restoringSnapshot": self._restoring,
+            "bootRepairNeeded": bool(repair_state := self._active_repair_state()),
+            "bootRepairState": repair_state,
         }
 
     def _push(self) -> None:

@@ -29,8 +29,9 @@ class Boot : public QObject {
     // snapshot can be made the main system, or the console go back to it.
     Q_PROPERTY(int bootedSnapshot READ bootedSnapshot CONSTANT)
     // True after restoreSnapshot succeeded (exit 5) while post-restore Limine
-    // repair failed: retries must run repairBootConfig(), never restore again.
+    // repair or reboot is pending: retries must run repairBootConfig(), never restore again.
     Q_PROPERTY(bool bootRepairNeeded READ bootRepairNeeded NOTIFY bootRepairNeededChanged)
+    Q_PROPERTY(QString bootRepairState READ bootRepairState NOTIFY bootRepairNeededChanged)
 
 public:
     explicit Boot(bool standalone, QObject *parent = nullptr);
@@ -43,6 +44,7 @@ public:
     QString address() const;
     int bootedSnapshot() const { return m_bootedSnapshot; }
     bool bootRepairNeeded() const { return m_bootRepairNeeded; }
+    QString bootRepairState() const { return m_bootRepairState; }
 
     // What the loader can start: [{ id, title, detail, current }], newest first.
     Q_INVOKABLE QVariantList entries() const;
@@ -77,16 +79,20 @@ signals:
     void onlineChanged();
     void bootRepairNeededChanged();
     void resetFailed(const QString &mode, int code);   // "settings", "erase", "reinstall" or "keep" (restoreSnapshot/repairBootConfig)
+    void trialFallbackFailed(int code);
 
 private:
     void helper(const QString &action);
     void reset(const QString &mode);
     void ask(const QString &action, const QString &mode);
+    void syncBootRepairState();
+    void setBootRepairState(const QString &state);
     void updateOnline();
 
     QString m_reason;
     bool m_standalone = false;
     bool m_online = false;
     bool m_bootRepairNeeded = false;
+    QString m_bootRepairState;
     int m_bootedSnapshot = -1;
 };

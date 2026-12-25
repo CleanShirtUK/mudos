@@ -49,6 +49,22 @@ bool rejectedContains(const QString &path, const QString &id) {
     return false;
 }
 
+QString readBootRepairState() {
+    const QString path = qEnvironmentVariable("MUDOS_BOOT_REPAIR_MARKER",
+                                              QStringLiteral("/run/mudos-boot-repair-pending"));
+    QFile f(path);
+    if (!f.exists()) return {};
+    if (!f.open(QIODevice::ReadOnly)) return QStringLiteral("repair-pending");
+    for (const QByteArray &line : f.readAll().split('\n')) {
+        if (line.startsWith("state=")) {
+            const QString val = QString::fromUtf8(line.mid(6)).trimmed();
+            if (val == QLatin1String("repair-pending") || val == QLatin1String("reboot-pending"))
+                return val;
+        }
+    }
+    return QStringLiteral("repair-pending");
+}
+
 // Where the session keeps its boot marker (see mudos-session).
 QString stateDir() {
     return QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation) + "/mudos";
@@ -110,6 +126,8 @@ Boot::Boot(bool standalone, QObject *parent) : QObject(parent), m_standalone(sta
     m_reason = qEnvironmentVariable("MUDOS_RECOVERY");
     if (m_standalone && m_reason.isEmpty()) m_reason = QStringLiteral("crashed");
     m_bootedSnapshot = bootedSnapshotNow();
+    m_bootRepairState = readBootRepairState();
+    m_bootRepairNeeded = !m_bootRepairState.isEmpty();
     // The network: a default route is enough to say it is up (the providers'
     // own sign-ins say whether the internet answers).
     auto *timer = new QTimer(this);
@@ -243,9 +261,43 @@ void Boot::finished() {
     }
     if (hasTrial && m_reason == QLatin1String("update") && m_bootedSnapshot < 0) {
         const QString fallbackId = readTrimmed(trial + QStringLiteral("-fallback"));
-        if (!fallbackId.isEmpty() && selected == fallbackId && selected != trialId)
-            helper(QStringLiteral("trial-fallback-ok"));
+        if (!fallbackId.isEmpty() && selected == fallbackId && selected != trialId) {
+            const QString action = QStringLiteral("trial-fallback-ok");
+            if (readOnly(qPrintable("mudos-helper " + action))) return;
+            const QString unit = QStringLiteral("mudos-helper@") + unitEscape(action) + QStringLiteral(".service");
+            auto *start = new QProcess(this);
+            connect(start, &QProcess::errorOccurred, this, [this, start](QProcess::ProcessError error) {
+                if (error != QProcess::FailedToStart) return;
+                start->deleteLater();
+                qWarning("mudos-helper trial-fallback-ok could not be started");
+                emit trialFallbackFailed(0);
+            });
+            connect(start, &QProcess::finished, this, [this, start, unit](int code, QProcess::ExitStatus) {
+                start->deleteLater();
+                if (code == 0) return;
+                QProcess show;
+                show.start("systemctl", {"show", "-p", "ExecMainStatus", "--value", unit});
+                show.waitForFinished(3000);
+                const int status = show.readAllStandardOutput().trimmed().toInt();
+                qWarning("mudos-helper trial-fallback-ok failed (exit %d)", status);
+                emit trialFallbackFailed(status);
+            });
+            start->start("systemctl", {"start", unit});
+        }
     }
+}
+
+void Boot::setBootRepairState(const QString &state) {
+    const bool needed = !state.isEmpty();
+    if (needed == m_bootRepairNeeded && state == m_bootRepairState) return;
+    m_bootRepairNeeded = needed;
+    m_bootRepairState = state;
+    emit bootRepairNeededChanged();
+}
+
+void Boot::syncBootRepairState() {
+    const QString state = readBootRepairState();
+    if (!state.isEmpty()) setBootRepairState(state);
 }
 
 void Boot::startEntry(const QString &id) {
@@ -257,6 +309,7 @@ void Boot::startEntry(const QString &id) {
 
 void Boot::restoreSnapshot(int id) {
     if (id < 0 || id != m_bootedSnapshot) return;
+    syncBootRepairState();
     if (m_bootRepairNeeded) {
         emit resetFailed(QStringLiteral("keep"), 5);
         return;
@@ -338,14 +391,17 @@ void Boot::ask(const QString &action, const QString &mode) {
     });
     connect(start, &QProcess::finished, this, [this, start, mode, unit](int code, QProcess::ExitStatus) {
         start->deleteLater();
-        if (code == 0) return;
+        if (code == 0) {
+            if (mode == QLatin1String("keep")) setBootRepairState(readBootRepairState());
+            return;
+        }
         QProcess show;
         show.start("systemctl", {"show", "-p", "ExecMainStatus", "--value", unit});
         show.waitForFinished(3000);
         const int status = show.readAllStandardOutput().trimmed().toInt();
-        if (mode == QLatin1String("keep") && status == 5 && !m_bootRepairNeeded) {
-            m_bootRepairNeeded = true;
-            emit bootRepairNeededChanged();
+        if (mode == QLatin1String("keep") && status == 5) {
+            const QString state = readBootRepairState();
+            setBootRepairState(state.isEmpty() ? QStringLiteral("repair-pending") : state);
         }
         emit resetFailed(mode, status);
     });

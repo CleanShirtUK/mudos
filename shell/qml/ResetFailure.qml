@@ -10,7 +10,9 @@ QtObject {
     signal bootRepairNeeded(string title, string text)
     function title(mode, code = 0) {
         if (mode === "keep" && code === 5)
-            return qsTr("Version kept, boot menu not updated")
+            return Boot.bootRepairState === "reboot-pending"
+                ? qsTr("Version kept, restart needed")
+                : qsTr("Version kept, boot menu not updated")
         return mode === "settings" ? qsTr("The settings were not reset")
              : mode === "reinstall" ? qsTr("Nothing was erased")
              : mode === "keep" ? qsTr("This version could not be kept")
@@ -22,7 +24,9 @@ QtObject {
                               : qsTr("The installer could not be started. You can also reinstall Mudos from a USB stick.")
         if (mode === "keep")
             return code === 5
-                ? qsTr("The earlier version was restored, so do not run the restore again. Only the boot menu update failed. Retry updating the boot menu.")
+                ? (Boot.bootRepairState === "reboot-pending"
+                   ? qsTr("The earlier version was restored and the boot menu was updated, but the console could not restart. Do not restore it again; restart to finish.")
+                   : qsTr("The earlier version was restored, so do not run the restore again. Only the boot menu update failed. Retry updating the boot menu."))
                 : qsTr("The console still runs it for now. Try again.")
         if (code === 2)   // the helper doesn't know it: older than this screen
             return qsTr("Nothing was changed. Update Mudos, then try again.")
