@@ -57,6 +57,7 @@ RELEASE_FILE = ".mudos-release"
 # one; install.sh renames it at the end.
 UNFINISHED = ".mudos-installing"
 NEXT_FILE = ".mudos-release.new"
+FILES_SWAPPING = ".mudos-files-swapping"
 FILES_COMMITTED = ".mudos-files-committed"
 PACMAN_LOCK = Path("/var/lib/pacman/db.lck")
 # Marks what is under way (PENDING) and repairs it after a cut, at the next
@@ -386,15 +387,16 @@ def plain(err: Exception) -> str:
     return str(err)
 
 
-def snapshot(status: Status) -> None:
+def snapshot(status: Status) -> bool:
     if not shutil.which("snapper") or subprocess.run(["findmnt", "-n", "-o", "FSTYPE", "/"], capture_output=True,
                                                      text=True).stdout.strip() != "btrfs":
         status.line("No snapshot: the system is not on btrfs with Snapper.")
-        return
+        return False
     if not Path("/etc/snapper/configs/root").is_file():
         run(status, ["snapper", "--no-dbus", "-c", "root", "create-config", "/"])
     run(status, ["snapper", "--no-dbus", "-c", "root", "create", "--cleanup-algorithm", "number",
                  "--description", "Before Mudos update"])
+    return True
 
 
 def installed_versions() -> dict[str, str]:
@@ -532,7 +534,7 @@ def recover_source() -> None:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def update_mudos(status: Status, rel: dict) -> None:
+def update_mudos(status: Status, rel: dict, *, snapshot_created: bool = False) -> None:
     status.set(stage=f"Downloading Mudos {rel['tag']}", progress=-1)
     # Staged beside /opt/mudos, on its file system: the swap is renames, and
     # a disk-full or a crash never leaves a kept folder half-moved (P2-13).
@@ -602,6 +604,12 @@ def update_mudos(status: Status, rel: dict) -> None:
         # Put the source that matches the installed console back: the next
         # check offers the release again. (The snapshot holds the rest.)
         files_committed = (SRC / FILES_COMMITTED).exists()
+        files_swapping = (SRC / FILES_SWAPPING).exists()
+        pending_files = False
+        try:
+            pending_files = PENDING.exists() and PENDING.read_text().startswith("files")
+        except OSError:
+            pending_files = True
         prev = SRC.with_name(SRC.name + ".prev")
         if prev.is_dir():
             failed = SRC.with_name(SRC.name + ".failed")
@@ -614,11 +622,20 @@ def update_mudos(status: Status, rel: dict) -> None:
                     os.rename(failed / keep, SRC / keep)
             shutil.rmtree(failed, ignore_errors=True)
             os.sync()
+            snapshot_hint = (
+                ", or roll back to the pre-update snapshot from Recovery."
+                if snapshot_created else "."
+            )
             if files_committed:
                 raise RuntimeError(
                     "The update failed after replacing system files. The previous source "
-                    "was restored so you can retry the update, or roll back to the "
-                    "pre-update snapshot from Recovery."
+                    f"was restored so you can retry the update{snapshot_hint}"
+                ) from err
+            if files_swapping or pending_files:
+                raise RuntimeError(
+                    "The update failed while replacing system files, so some system files "
+                    "may have changed. The previous source was restored so you can retry "
+                    f"the update{snapshot_hint}"
                 ) from err
             raise RuntimeError(
                 "The update did not finish, so the previous version was restored. "
@@ -716,7 +733,7 @@ def _apply(scope: str) -> int:
                 unchecked = err
                 status.line(f"Mudos release not checked: {err}")
         status.set(stage="Taking a snapshot to go back to", progress=0.05, release=rel)
-        snapshot(status)
+        snapshot_created = bool(snapshot(status))
         if scope in ("system", "all"):
             status.set(stage="Updating system packages", progress=0.15)
             run_pacman(status, "-Syu", "--noconfirm")
@@ -724,7 +741,7 @@ def _apply(scope: str) -> int:
             verify_graphics_runtime(status, before, installed_versions())
         if scope in ("mudos", "all") and rel:
             status.set(progress=0.3 if scope == "mudos" else 0.6)
-            update_mudos(status, rel)
+            update_mudos(status, rel, snapshot_created=snapshot_created)
         if scope in ("system", "all") and shutil.which("flatpak"):
             status.set(stage="Updating system apps", progress=0.9)
             run(status, ["flatpak", "update", "--system", "-y", "--noninteractive"])

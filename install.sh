@@ -509,11 +509,14 @@ stage -Dm644 -t /etc/modprobe.d "$SRC"/system/modprobe.d/*.conf
 stage -Dm644 -t /etc/vulkan/implicit_layer.d "$SRC"/system/vulkan/implicit_layer.d/*.json
 
 log "putting the new files in place"
-rm -f "$SRC/.mudos-files-committed"
+rm -f "$SRC/.mudos-files-committed" "$SRC/.mudos-files-swapping"
 finish seal
+touch "$SRC/.mudos-files-swapping"
+sync "$SRC/.mudos-files-swapping"
 finish
 touch "$SRC/.mudos-files-committed"
 sync "$SRC/.mudos-files-committed"
+rm -f "$SRC/.mudos-files-swapping"
 # Gone: raw HID for every app (the input engine owns the pads now).
 rm -f /etc/udev/rules.d/70-mudos-controllers.rules
 # Refresh the managed SSH policy for consoles that already have Remote access
@@ -674,7 +677,7 @@ fi
 # Whole: from here this is the release that is installed.
 sync
 if [[ -f $RECORD.new ]]; then mv -f "$RECORD.new" "$RECORD"; fi
-rm -f "$SRC/.mudos-installing" "$SRC/.mudos-files-committed"
+rm -f "$SRC/.mudos-installing" "$SRC/.mudos-files-committed" "$SRC/.mudos-files-swapping"
 sync
 log "done: console user $CONSOLE_USER, home $home"
 echo "Start it now with: systemctl restart mudos-session.service"

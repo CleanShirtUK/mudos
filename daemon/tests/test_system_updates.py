@@ -246,26 +246,70 @@ class Swap(unittest.TestCase):
 
     def test_failed_install_after_files_committed_is_honest_and_restores_source(self):
         import io
-        (self.src / ".mudos-release").write_text(json.dumps({"tag": "v1", "commit": A}))
+        for snap, expect_snap in ((True, True), (False, False)):
+            with self.subTest(snapshot_created=snap):
+                self.setUp()
+                (self.src / ".mudos-release").write_text(json.dumps({"tag": "v1", "commit": A}))
 
-        def run(status, argv, **kw):
-            (self.src / tool.FILES_COMMITTED).touch()
-            raise tool.CommandFailed("bash failed (exit 1)")
+                def run(status, argv, **kw):
+                    (self.src / tool.FILES_COMMITTED).touch()
+                    raise tool.CommandFailed("bash failed (exit 1)")
 
-        with mock.patch.object(tool, "SRC", self.src), \
-             mock.patch.object(tool.urllib.request, "urlopen", lambda _r, timeout=0: io.BytesIO(self.archive)), \
-             mock.patch.object(tool, "run", run), \
-             mock.patch.object(tool, "SIGNERS", self.d / "none"), \
-             mock.patch.object(tool, "CONF", self.d / "none"), \
-             self.assertRaisesRegex(RuntimeError, "after replacing system files.*pre-update snapshot"):
-            tool.update_mudos(self.status, self.rel)
-        self.assertEqual((self.src / "install.sh").read_text(), "old")
-        self.assertEqual(json.loads((self.src / ".mudos-release").read_text())["commit"], A)
-        self.assertFalse((self.src / tool.FILES_COMMITTED).exists())
-        self.assertFalse(self.src.with_name(self.src.name + ".prev").exists())
-        self.assertFalse(self.src.with_name(self.src.name + ".failed").exists())
-        self.assertTrue((self.src / "third_party/discord-social-sdk").is_dir())
-        self.assertEqual((self.src / "shell/build/mudos-shell").read_text(), "old build")
+                with mock.patch.object(tool, "SRC", self.src), \
+                     mock.patch.object(tool, "PENDING", self.d / "no-pending"), \
+                     mock.patch.object(tool.urllib.request, "urlopen", lambda _r, timeout=0: io.BytesIO(self.archive)), \
+                     mock.patch.object(tool, "run", run), \
+                     mock.patch.object(tool, "SIGNERS", self.d / "none"), \
+                     mock.patch.object(tool, "CONF", self.d / "none"), \
+                     self.assertRaises(RuntimeError) as cm:
+                    tool.update_mudos(self.status, self.rel, snapshot_created=snap)
+                msg = str(cm.exception)
+                self.assertIn("after replacing system files", msg)
+                self.assertNotIn("previous version was restored", msg)
+                self.assertEqual("pre-update snapshot" in msg, expect_snap)
+                self.assertEqual((self.src / "install.sh").read_text(), "old")
+                self.assertEqual(json.loads((self.src / ".mudos-release").read_text())["commit"], A)
+                self.assertFalse((self.src / tool.FILES_COMMITTED).exists())
+                self.assertFalse(self.src.with_name(self.src.name + ".prev").exists())
+                self.assertFalse(self.src.with_name(self.src.name + ".failed").exists())
+                self.assertTrue((self.src / "third_party/discord-social-sdk").is_dir())
+                self.assertEqual((self.src / "shell/build/mudos-shell").read_text(), "old build")
+
+    def test_failed_install_during_file_swap_reports_uncertain_state(self):
+        import io
+        for mode, snap in (("swapping", False), ("swapping", True), ("pending", False)):
+            with self.subTest(mode=mode, snapshot_created=snap):
+                self.setUp()
+                (self.src / ".mudos-release").write_text(json.dumps({"tag": "v1", "commit": A}))
+                pending = self.d / "pending"
+
+                def run(status, argv, **kw):
+                    if mode == "swapping":
+                        (self.src / tool.FILES_SWAPPING).touch()
+                    else:
+                        pending.write_text("files\n")
+                    raise tool.CommandFailed("bash failed (exit 1)")
+
+                with mock.patch.object(tool, "SRC", self.src), \
+                     mock.patch.object(tool, "PENDING", pending), \
+                     mock.patch.object(tool.urllib.request, "urlopen", lambda _r, timeout=0: io.BytesIO(self.archive)), \
+                     mock.patch.object(tool, "run", run), \
+                     mock.patch.object(tool, "SIGNERS", self.d / "none"), \
+                     mock.patch.object(tool, "CONF", self.d / "none"), \
+                     self.assertRaises(RuntimeError) as cm:
+                    tool.update_mudos(self.status, self.rel, snapshot_created=snap)
+                msg = str(cm.exception)
+                self.assertIn("some system files may have changed", msg)
+                self.assertNotIn("previous version was restored", msg)
+                self.assertEqual("pre-update snapshot" in msg, snap)
+                self.assertEqual((self.src / "install.sh").read_text(), "old")
+                self.assertFalse((self.src / tool.FILES_SWAPPING).exists())
+                self.assertFalse(self.src.with_name(self.src.name + ".prev").exists())
+                self.assertFalse(self.src.with_name(self.src.name + ".failed").exists())
+        installer = (ROOT / "install.sh").read_text()
+        self.assertIn('touch "$SRC/.mudos-files-swapping"\nsync "$SRC/.mudos-files-swapping"\nfinish\n'
+                      'touch "$SRC/.mudos-files-committed"\nsync "$SRC/.mudos-files-committed"\n'
+                      'rm -f "$SRC/.mudos-files-swapping"', installer)
 
     def test_failure_while_staging_keeps_the_kept_folders(self):
         """P2-13: an error after the kept folders were moved puts them back,

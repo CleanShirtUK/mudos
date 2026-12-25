@@ -25,14 +25,17 @@ upstream=${upstream%-*}
 tag=v$upstream
 src=$cache/$tag
 
+mkdir -p "$cache"
+exec 9>"$cache/.$tag.lock"
+flock 9
+
 if ! { [[ -d $src/.git ]] && GIT_CEILING_DIRECTORIES="$cache" git -C "$src" rev-parse --verify HEAD >/dev/null 2>&1; }; then
     rm -rf "$src"
-    mkdir -p "$cache"
     tmp=$(mktemp -d "$cache/.clone.XXXXXX")
     trap 'rm -rf -- "$tmp"' EXIT
     git -c advice.detachedHead=false clone -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 -q --depth 1 --branch "$tag" https://github.com/ShadowBlip/InputPlumber.git "$tmp"
     GIT_CEILING_DIRECTORIES="$cache" git -C "$tmp" rev-parse --verify HEAD >/dev/null 2>&1
-    mv "$tmp" "$src"
+    mv -T "$tmp" "$src"
     trap - EXIT
 fi
 # Start from the release itself every time (keeping cargo's target/).
