@@ -44,8 +44,14 @@ FocusScope {
               action: () => { Boot.coresRetry(); menu.say(qsTr("All 8 cores are tried at the next start.")) } },
         ]
         // Started from a snapshot: keep it for good, or go back (the main
-        // system is what the loader starts by default).
-        const snap = Boot.bootedSnapshot < 0 ? [] : [
+        // system is what the loader starts by default). If the snapshot was
+        // already restored and only the boot menu update failed, offer repair
+        // only so the full restore is never rerun.
+        const snap = Boot.bootedSnapshot < 0 ? [] : (Boot.bootRepairNeeded ? [
+            { text: qsTr("Update boot menu and restart"),
+              detail: qsTr("The earlier version is already restored; do not restore it again"),
+              action: () => { Boot.repairBootConfig(); menu.say(qsTr("Working. The console restarts by itself.")) } },
+        ] : [
             { text: qsTr("Keep this version"),
               detail: qsTr("The console restarts, and uses this version from then on"),
               action: () => menu.open({ title: qsTr("Keep earlier version %1?").arg(Format.number(Boot.bootedSnapshot)),
@@ -57,7 +63,7 @@ FocusScope {
               ] }) },
             { text: qsTr("Go back to the latest version"), detail: qsTr("Restarts the console"),
               action: () => menu.open(confirmPage(qsTr("Go back to the latest version?"), () => Boot.restart())) },
-        ]
+        ])
         const erase = { text: qsTr("Erase everything"), detail: qsTr("Makes the console like new"),
                         action: () => menu.open(twicePage(menu.factoryQuestion, menu.factoryNote, qsTr("Erase everything and restart"),
                                                 () => { Boot.factoryRestore(); menu.say(qsTr("Erasing. The console restarts by itself.")) })) }
@@ -122,6 +128,15 @@ FocusScope {
             menu.message = ""
             menu.pages = [menu.mainPage()]
             menu.open({ title: title, note: text, items: [{ text: qsTr("Back"), action: () => menu.back() }] })
+        }
+        onBootRepairNeeded: (title, text) => {
+            menu.message = ""
+            menu.pages = [menu.mainPage()]
+            menu.open({ title: title, note: text, items: [
+                { text: qsTr("Retry boot menu update"),
+                  action: () => { Boot.repairBootConfig(); menu.say(qsTr("Working. The console restarts by itself.")) } },
+                { text: qsTr("Back"), action: () => menu.back() },
+            ] })
         }
     }
     property string message: ""

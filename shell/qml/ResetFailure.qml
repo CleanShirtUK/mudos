@@ -7,7 +7,10 @@ import Mudos
 QtObject {
     id: failure
     signal happened(string title, string text)
-    function title(mode) {
+    signal bootRepairNeeded(string title, string text)
+    function title(mode, code = 0) {
+        if (mode === "keep" && code === 5)
+            return qsTr("Version kept, boot menu not updated")
         return mode === "settings" ? qsTr("The settings were not reset")
              : mode === "reinstall" ? qsTr("Nothing was erased")
              : mode === "keep" ? qsTr("This version could not be kept")
@@ -18,7 +21,9 @@ QtObject {
             return code === 3 ? qsTr("This console has no installer that can be used. To reinstall Mudos, start the console from a Mudos USB stick.")
                               : qsTr("The installer could not be started. You can also reinstall Mudos from a USB stick.")
         if (mode === "keep")
-            return qsTr("The console still runs it for now. Try again.")
+            return code === 5
+                ? qsTr("The earlier version was restored, so do not run the restore again. Only the boot menu update failed. Retry updating the boot menu.")
+                : qsTr("The console still runs it for now. Try again.")
         if (code === 2)   // the helper doesn't know it: older than this screen
             return qsTr("Nothing was changed. Update Mudos, then try again.")
         if (code === 4)
@@ -30,6 +35,13 @@ QtObject {
     }
     property Connections heard: Connections {
         target: Boot
-        function onResetFailed(mode, code) { failure.happened(failure.title(mode), failure.text(mode, code)) }
+        function onResetFailed(mode, code) {
+            const t = failure.title(mode, code)
+            const body = failure.text(mode, code)
+            if (mode === "keep" && code === 5)
+                failure.bootRepairNeeded(t, body)
+            else
+                failure.happened(t, body)
+        }
     }
 }
