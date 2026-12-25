@@ -24,6 +24,7 @@ if [[ $revision == 9c109cfe97276e0a2bf60164c227dec0c5cec58afc349f8e1b8f6b2034faf
    [[ $was_version == "$version" && ${was_codec%%.*} == "${codec%%.*}" &&
       $was_revision == 21b1240644acbd8bd93fd551b4a08491e8fe3b215b4edf252178aca26d6db654 ]]; then
     printf '%s\n' "$stamp" > "$destination.build.new"
+    sync "$destination.build.new"
     mv -f "$destination.build.new" "$destination.build"
 fi
 if [[ -x "$destination" && -f "$destination.build" && $(cat "$destination.build") == "$stamp" ]] &&
