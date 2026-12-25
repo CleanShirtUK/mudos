@@ -409,7 +409,7 @@ class ProviderListTests(unittest.TestCase):
                     raise RuntimeError("first boot")
             lib = Library.__new__(Library)
             lib.ctx = ctx; lib.providers = {"broken": Broken(ctx), "xodus": ok}
-            lib._settled = set(); lib._refreshing = {}; lib._provider_state = {}
+            lib.held = False; lib._settled = set(); lib._refreshing = {}; lib._provider_state = {}
             lib.signed_in = lambda p: _none()
             states = await lib.rpc_providers()
             self.assertEqual([s["id"] for s in states], ["broken", "xodus"])
@@ -434,7 +434,7 @@ class ProviderListTests(unittest.TestCase):
                     return True, ""
             lib = Library.__new__(Library)
             lib.ctx = ctx; lib.providers = {"slow": Slow(ctx), "xodus": XodusProvider(ctx)}
-            lib._settled = set(); lib._refreshing = {}; lib._provider_state = {}
+            lib.held = False; lib._settled = set(); lib._refreshing = {}; lib._provider_state = {}
             async def signed_in(p):
                 return (None,)
             lib.signed_in = signed_in

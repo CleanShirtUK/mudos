@@ -195,6 +195,19 @@ Item {
             verify(clock.now > before)
         }
 
+        // ---- the boot screen --------------------------------------------------
+        Component { id: bootSplash; BootSplash {} }
+        function test_boot_waits_only_for_stores_with_an_account() {
+            const store = over => Object.assign({ id: "gog", name: "GOG", available: true, needsAccount: true,
+                                                  settled: false, busy: true, account: null }, over)
+            const splash = createTemporaryObject(bootSplash, root)
+            Backend.providers = [store({}), store({ id: "epic", account: { name: "x", unverified: true } }),
+                                 store({ id: "emulation", needsAccount: false })]
+            compare(splash.busy.map(p => p.id).join(), "epic,emulation")
+            Backend.providers = [store({})]
+            compare(splash.busy.length, 0)
+        }
+
         // ---- controllers ------------------------------------------------------
         function test_an_older_search_refused_does_not_end_the_new_one() {
             const page = open("ControllersPage.qml")
