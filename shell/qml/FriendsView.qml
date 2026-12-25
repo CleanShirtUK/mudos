@@ -81,6 +81,8 @@ FocusScope {
         if (row.kind === "friend") {
             if (compact) { friendPicked(row.friend); return }
             view.shell.push(Qt.resolvedUrl("FriendPage.qml"), { shell: view.shell, friend: row.friend })
+        } else if (compact && row.network.state === "error") {    // signed in: what went wrong
+            view.shell.toast(row.network.message || qsTr("Friends could not be read"), "info")
         } else if (compact) {
             view.shell.toast("Sign in from System › Accounts when not in a game", "info")
         } else if (row.network.id === "discord")

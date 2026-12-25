@@ -242,6 +242,13 @@ Item {
             answer("social.overview", { networks: [gog, { id: "steam", state: "ready" }], friends: [], unread: 0, ready: true })
             compare(view.rows.map(r => r.network.id).join(), "gog")
             tryVerify(() => view.aside && view.aside.about === "GOG did not.")
+            view.compact = true         // over a game: signed in, so not told to sign in
+            shell.said = []
+            view.openRow(view.rows[0])
+            compare(shell.said.join(), "GOG did not.")
+            view.openRow({ kind: "network", network: { id: "epic", state: "signedOut" } })
+            verify(shell.said[1].startsWith("Sign in"))
+            view.compact = false
             answer("social.overview", { networks: [gog], unread: 0, ready: true,
                                         friends: [{ key: "gog:1", id: "1", network: "gog", name: "A", state: "offline" }] })
             compare(view.rows.map(r => r.kind).join(), "friend")
