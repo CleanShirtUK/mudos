@@ -157,6 +157,8 @@ class _LaunchHandle:
         drop = set(patterns)
         quiet = [p for p in cur.get("quiet", []) if not drop or p not in drop]
         changed = quiet != cur.get("quiet", []) or not cur.get("pointer")
+        if not cur.get("pointer"):
+            cur["_savedGamepadProfile"] = cur.get("gamepadProfile")
         cur["quiet"] = quiet
         cur["pointer"] = True
         cur["gamepadProfile"] = SETUP_POINTER
@@ -168,11 +170,14 @@ class _LaunchHandle:
         cur = self._launcher.current
         if not cur or cur.get("gameId") != self.game_id:
             return
-        gp_profile = (
-            self._launcher.ctx.gamepad.resolve_for_game(self.game_id)
-            if hasattr(self._launcher.ctx, "gamepad")
-            else None
-        )
+        if "_savedGamepadProfile" in cur:
+            gp_profile = cur.pop("_savedGamepadProfile")
+        else:
+            gp_profile = (
+                self._launcher.ctx.gamepad.resolve_for_game(self.game_id)
+                if hasattr(self._launcher.ctx, "gamepad")
+                else None
+            )
         changed = bool(cur.get("pointer")) or cur.get("gamepadProfile") != gp_profile
         cur["pointer"] = False
         cur["gamepadProfile"] = gp_profile

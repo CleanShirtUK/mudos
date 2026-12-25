@@ -138,6 +138,38 @@ class PointerModalTests(unittest.TestCase):
         self.assertTrue(pushes[0]["pointer"])
         self.assertIsNone(launcher.current)
 
+    def test_restores_active_profile_over_saved_game_profile(self):
+        from mudosd.launcher import _LaunchHandle
+
+        custom_session_profile = {"id": "kbm", "name": "Keyboard and mouse", "mode": "kbm"}
+        launcher, pushes = self._make_launcher()
+        launcher.current["gamepadProfile"] = custom_session_profile
+        handle = _LaunchHandle(launcher, "xodus:9PK087LNGJC5", launcher.session_env)
+
+        handle.reveal_launcher((r"^Nexus - Cloud saves$",))
+        self.assertTrue(launcher.current["pointer"])
+        self.assertEqual(launcher.current["gamepadProfile"], SETUP_POINTER)
+
+        # Repeated reveal while already in pointer mode must not overwrite saved profile.
+        handle.reveal_launcher((r"^Nexus - Cloud saves$",))
+
+        handle.restore_gamepad()
+        self.assertFalse(launcher.current["pointer"])
+        self.assertEqual(launcher.current["gamepadProfile"], custom_session_profile)
+        self.assertEqual(pushes[-1]["gamepadProfile"], custom_session_profile)
+        self.assertNotIn("_savedGamepadProfile", pushes[-1])
+
+    def test_main_qml_preserves_shell_profile_across_pointer_modal(self):
+        from pathlib import Path
+
+        qml = (Path(__file__).resolve().parents[2] / "shell/qml/Main.qml").read_text(encoding="utf-8")
+        self.assertIn("property bool announcedPointer: false", qml)
+        self.assertIn("property var profileBeforePointer: null", qml)
+        self.assertIn("if (runningId && isPointer && !announcedPointer)", qml)
+        self.assertIn("profileBeforePointer = activeGamepadProfile", qml)
+        self.assertIn("const leavingPointer = runningId && !isPointer && announcedPointer", qml)
+        self.assertIn("applyGamepadProfile(restore || prof || gamepadProfiles[0])", qml)
+
 
 if __name__ == "__main__":
     unittest.main()
