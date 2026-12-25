@@ -1632,12 +1632,16 @@ class RootAndSkelSafetyTest(unittest.TestCase):
         for entry in (
             "@/opt/myapp/data.bin",
             "@/opt/notes.txt",
+            "@/opt/mudos",
             "@/usr/local/bin/mytool",
             "@/usr/local/share/notes.txt",
             "@/usr/local/extra/file",
             "@/var/lib/myservice/state.db",
             "@/var/lib/secret.txt",
             "@/var/lib/mudos/state.json",
+            "@/var/lib/games/save.dat",
+            "@/var/lib/bluetooth/paired",
+            "@/var/lib/logrotate.status/nested",
         ):
             with self.subTest(entry=entry):
                 sh = self._installed_with_marker()
@@ -1658,25 +1662,41 @@ class RootAndSkelSafetyTest(unittest.TestCase):
             "@/var/lib/pacman/local/base-1-1/desc",
             "@/var/lib/systemd/catalog/database",
             "@/var/lib/mudos/",
+            "@/var/lib/games/",
+            "@/var/lib/logrotate.status",
         ]
         self.assertIsNotNone(self._look(sh)["unfinished"])
         dualboot.remove_unfinished(DISK, sh)
 
-        # Symlink in /opt or non-standard /usr/local/man symlink blocks removal.
+        # Wrong entry types (regular file named /opt/mudos, symlink, dir named logrotate.status) block removal.
         with tempfile.TemporaryDirectory() as tmp:
             top = Path(tmp)
             opt = top / "@/opt"
             local = top / "@/usr/local"
+            var_lib = top / "@/var/lib"
             opt.mkdir(parents=True)
             local.mkdir(parents=True)
+            var_lib.mkdir(parents=True)
             (local / "man").symlink_to("share/man")
+            (var_lib / "logrotate.status").write_text("")
+            (var_lib / "games").mkdir()
             self.assertEqual(dualboot._other_on_root(top), "")
+            (opt / "mudos").write_text("user file")
+            self.assertEqual(dualboot._other_on_root(top), "opt/mudos")
+            (opt / "mudos").unlink()
             (opt / "mudos").symlink_to("/tmp/elsewhere")
             self.assertEqual(dualboot._other_on_root(top), "opt/mudos")
             (opt / "mudos").unlink()
             (local / "man").unlink()
             (local / "man").symlink_to("/tmp/other")
             self.assertEqual(dualboot._other_on_root(top), "usr/local/man")
+            (local / "man").unlink()
+            (var_lib / "games" / "save.dat").write_text("save")
+            self.assertEqual(dualboot._other_on_root(top), "var/lib/games/save.dat")
+            (var_lib / "games" / "save.dat").unlink()
+            (var_lib / "logrotate.status").unlink()
+            (var_lib / "logrotate.status").mkdir()
+            self.assertEqual(dualboot._other_on_root(top), "var/lib/logrotate.status")
 
     def test_edited_flatpak_file_and_missing_provenance_block_removal(self):
         # Edited allowlisted repo/config content differs from recorded SHA-256.

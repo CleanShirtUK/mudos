@@ -3,11 +3,14 @@ Description=Finish erasing this console after the power went
 Documentation=file:///usr/lib/mudos/mudos-reset
 # Started by mudos-session.service (Wants=), so it needs no enabling. Before
 # anyone is signed in: nothing may write into the home as it goes.
-ConditionPathExists=/var/lib/mudos/erase-started
+# Always runs so a snapshot boot can inspect and disarm erase-started on the
+# live @ root; on a normal boot without erase-started, mudos-reset exits 0.
 After=local-fs.target
 Before=systemd-user-sessions.service mudos-session.service mudos-seed-apply.service
+OnFailure=mudos-recovery.service
 
 [Service]
 Type=oneshot
 ExecStart=/usr/lib/mudos/mudos-reset resume
+SuccessExitStatus=4
 TimeoutStartSec=20min

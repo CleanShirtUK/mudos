@@ -702,15 +702,19 @@ ROOT_FOLDERS = {"bin", "boot", "dev", "etc", "home", "lib", "lib64", "mnt", "opt
 OPT_ENTRIES = frozenset({"mudos", "mudos-src", "kyty-ps5"})
 USR_LOCAL_FOLDERS = frozenset({"bin", "etc", "games", "include", "lib", "man", "sbin", "share", "src"})
 USR_LOCAL_BIN = frozenset({"bc250-fancurve", "bc250-fancurve.toolkit", "bc250-cu-live-manager"})
-VAR_LIB_ENTRIES = frozenset({
-    "AccountsService", "NetworkManager", "alsa", "avahi", "bluetooth", "boltd", "btrfs",
-    "chwd", "colord", "dbus", "dhcpcd", "dkms", "empty", "flatpak", "fonts", "fwupd",
-    "games", "geoclue", "gssproxy", "iwd", "krb5kdc", "lastlog", "libuuid", "limine",
-    "lock", "logrotate", "logrotate.status", "machines", "misc", "mudos", "nfs", "ntp",
-    "os-prober", "pacman", "plocate", "plymouth", "polkit-1", "portables",
-    "power-profiles-daemon", "private", "rpcbind", "samba", "sddm", "snapper",
-    "swtpm-localca", "systemd", "tpm2-tss", "udisks2", "upower", "urandom",
-    "usb_modeswitch", "wtmpdb", "xfsprogs", "xkb",
+VAR_LIB_FILES = frozenset({"logrotate.status"})
+VAR_LIB_EMPTY_DIRS = frozenset({
+    "AccountsService", "NetworkManager", "bluetooth", "empty", "flatpak",
+    "games", "iwd", "libuuid", "limine", "lock", "machines", "misc",
+    "mudos", "os-prober", "portables", "power-profiles-daemon", "private",
+    "rpcbind", "sddm", "swtpm-localca", "udisks2", "upower",
+    "usb_modeswitch", "xfsprogs",
+})
+VAR_LIB_DIRS = VAR_LIB_EMPTY_DIRS | frozenset({
+    "alsa", "avahi", "boltd", "btrfs", "chwd", "colord", "dbus", "dhcpcd",
+    "dkms", "fonts", "fwupd", "geoclue", "gssproxy", "krb5kdc", "lastlog",
+    "logrotate", "nfs", "ntp", "pacman", "plocate", "plymouth", "polkit-1",
+    "samba", "snapper", "systemd", "tpm2-tss", "urandom", "wtmpdb", "xkb",
 })
 ESP_NAMES = {"efi", "amd-ucode.img", "intel-ucode.img"}
 EFI_FOLDERS = {"boot", "limine", "linux", "mudos"}
@@ -940,12 +944,12 @@ def _is_installer_flatpak_file(name: str, path: Path, flatpak_hashes: dict[str, 
 
 
 def _other_on_system_dirs(top: Path) -> str:
-    """Unexpected entries placed under /opt, /usr/local, or /var/lib."""
+    """Unexpected entries or entry types placed under /opt, /usr/local, or /var/lib."""
     opt_dir = top / "@/opt"
     for name in _names(opt_dir):
         entry = opt_dir / name
         info = _lstat(entry)
-        if name not in OPT_ENTRIES or (info is not None and stat.S_ISLNK(info.st_mode)):
+        if name not in OPT_ENTRIES or info is None or not stat.S_ISDIR(info.st_mode):
             return f"opt/{name}"
     local_dir = top / "@/usr/local"
     for name in _names(local_dir):
@@ -953,13 +957,24 @@ def _other_on_system_dirs(top: Path) -> str:
             return f"usr/local/{name}"
         entry = local_dir / name
         info = _lstat(entry)
-        if info is not None and stat.S_ISLNK(info.st_mode):
-            if name != "man" or os.readlink(entry) != "share/man":
-                return f"usr/local/{name}"
+        if info is None:
+            return f"usr/local/{name}"
+        if name == "man":
+            if stat.S_ISLNK(info.st_mode):
+                if os.readlink(entry) != "share/man":
+                    return "usr/local/man"
+                continue
+            if not stat.S_ISDIR(info.st_mode):
+                return "usr/local/man"
+            for other in _files(entry):
+                return f"usr/local/man/{other}" if other else "usr/local/man"
             continue
+        if not stat.S_ISDIR(info.st_mode):
+            return f"usr/local/{name}"
         if name == "bin":
             for other in _files(entry):
-                if other not in USR_LOCAL_BIN:
+                finfo = _lstat(entry / other) if other else None
+                if other not in USR_LOCAL_BIN or finfo is None or not stat.S_ISREG(finfo.st_mode):
                     return f"usr/local/bin/{other}" if other else "usr/local/bin"
         else:
             for other in _files(entry):
@@ -968,10 +983,19 @@ def _other_on_system_dirs(top: Path) -> str:
     for name in _names(var_lib):
         entry = var_lib / name
         info = _lstat(entry)
-        if name not in VAR_LIB_ENTRIES or (info is not None and stat.S_ISLNK(info.st_mode)):
+        if info is None:
             return f"var/lib/{name}"
-    for other in _files(var_lib / "mudos"):
-        return f"var/lib/mudos/{other}" if other else "var/lib/mudos"
+        if name in VAR_LIB_FILES:
+            if not stat.S_ISREG(info.st_mode):
+                return f"var/lib/{name}"
+        elif name in VAR_LIB_DIRS:
+            if not stat.S_ISDIR(info.st_mode):
+                return f"var/lib/{name}"
+            if name in VAR_LIB_EMPTY_DIRS:
+                for other in _files(entry):
+                    return f"var/lib/{name}/{other}" if other else f"var/lib/{name}"
+        else:
+            return f"var/lib/{name}"
     return ""
 
 
