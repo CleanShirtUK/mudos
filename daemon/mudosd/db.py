@@ -183,7 +183,9 @@ def _aside(path: Path) -> Iterator[Path]:
 class Database:
     def __init__(self, path: Path) -> None:
         backup = path.with_name(path.name + ".bak")     # made at every good start
+        self._db_path = path
         self._backup_path = backup
+        self._revoked_path = path.with_name("companion-revoked.json")
         self.unsaved = False        # working from memory: see _from_memory
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -229,6 +231,7 @@ class Database:
         try:
             self._connect(new)
             self._carry_over(path, backup)
+            self._apply_revocations_to_conn()
             if damaged(self.conn):
                 raise OSError("the new library does not read back")
             self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -300,8 +303,94 @@ class Database:
         else:
             self._connect(Path(":memory:"))
             self._open()
+        self._apply_revocations_to_conn()
         self.unsaved = True
         log.error("the library cannot be written (%s): nothing changed now is kept", why)
+
+    def _load_revoked_devices(self, *, strict: bool = False) -> dict[str, list[str]]:
+        if not self._revoked_path.is_file():
+            return {}
+        try:
+            data = json.loads(self._revoked_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as err:
+            if strict:
+                raise OSError(f"could not read device revocations: {err}") from err
+            log.warning("could not read device revocations: %s", err)
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        out: dict[str, list[str]] = {}
+        for dev_id, hashes in data.items():
+            if isinstance(dev_id, str) and isinstance(hashes, list):
+                out[dev_id] = [h for h in hashes if isinstance(h, str) and h]
+        return out
+
+    def record_revoked_device(self, device_id: str, token_hash: str = "") -> None:
+        """Persist a device revocation independently of library.db.bak."""
+        import hashlib
+        revoked = self._load_revoked_devices(strict=True)
+        hashes = list(revoked.get(device_id, []))
+        if token_hash:
+            norm = token_hash if token_hash.startswith("sha256:") else "sha256:" + hashlib.sha256(token_hash.encode()).hexdigest()
+            if norm not in hashes:
+                hashes.append(norm)
+        revoked[device_id] = hashes
+        self._revoked_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self._revoked_path.with_name(self._revoked_path.name + ".tmp")
+        payload = json.dumps(revoked, sort_keys=True).encode("utf-8")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(payload)
+                f.flush()
+                os.fsync(f.fileno())
+            tmp.replace(self._revoked_path)
+            with contextlib.suppress(OSError):
+                dir_fd = os.open(self._revoked_path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)
+            raise
+
+    def _apply_revocations_to_conn(self) -> None:
+        import hashlib
+        revoked = self._load_revoked_devices()
+        if not revoked:
+            return
+        revoked_ids = set(revoked)
+        revoked_hashes = {h for hs in revoked.values() for h in hs}
+        try:
+            row = self.conn.execute("SELECT value FROM settings WHERE key = 'companion.devices'").fetchone()
+        except sqlite3.OperationalError:
+            return
+        if not row:
+            return
+        try:
+            devices = json.loads(row[0])
+        except (ValueError, TypeError):
+            return
+        if not isinstance(devices, dict):
+            return
+        kept: dict = {}
+        removed = 0
+        for dev_id, entry in devices.items():
+            if dev_id in revoked_ids:
+                removed += 1
+                continue
+            token = entry.get("token", "") if isinstance(entry, dict) else ""
+            norm = (token if token.startswith("sha256:")
+                    else ("sha256:" + hashlib.sha256(token.encode()).hexdigest() if isinstance(token, str) and token else ""))
+            if norm and norm in revoked_hashes:
+                removed += 1
+                continue
+            kept[dev_id] = entry
+        if removed:
+            self.conn.execute("UPDATE settings SET value = ? WHERE key = 'companion.devices'", (json.dumps(kept),))
+            log.info("recovery: stripped %d revoked companion device(s)", removed)
 
     def refresh_backup(self) -> None:
         """Update the recovery copy after a change that must survive recovery."""

@@ -817,6 +817,86 @@ class RomM(Case):
         self.assertEqual(len(fetched), 1)
         self.assertEqual(list(self.save.parent.iterdir()), [])
 
+    def test_romm_download_rejects_truncated_content_length_and_bad_hash(self):
+        from mudosd import saves as saves_mod
+
+        self.save.write_text("valid-save")
+
+        class ShortResp:
+            headers = {"Content-Length": "8"}
+
+            def __init__(self):
+                self._sent = False
+
+            def read1(self, n=-1):
+                if self._sent:
+                    return b""
+                self._sent = True
+                return b"abc"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+        tmp = self.dir / "live/slot1.srm.part"
+        with mock.patch.object(saves_mod, "_http", saves_mod._DEFAULT_HTTP), \
+             mock.patch("urllib.request.urlopen", return_value=ShortResp()):
+            with self.assertRaisesRegex(ProviderError, "incomplete"):
+                self.saves._romm_download_to(7, tmp, threading.Event())
+        self.assertFalse(tmp.exists())
+        self.assertEqual(self.here(), "valid-save")
+
+        # Mismatched server_content_hash must reject the entire batch before replacing valid save.
+        self.romm.put("cloud-good", "autosave", "G.srm")
+        real_http = self.romm.http
+
+        def bad_hash_http(url, *args, **kw):
+            if url.endswith("/content"):
+                return b"corrupted-bytes"
+            return real_http(url, *args, **kw)
+
+        with mock.patch("mudosd.saves._http", bad_hash_http):
+            self.assertEqual(self.sync("down", force=True), "error")
+            self.assertIn("checksum", self.state["saves:romm:1"]["message"])
+        self.assertEqual(self.here(), "valid-save")
+        self.assertEqual([p.name for p in self.save.parent.iterdir()], ["slot1.srm"])
+
+    def test_romm_download_read1_cancels_trickling_response_promptly(self):
+        from mudosd import saves as saves_mod
+
+        stop = threading.Event()
+        calls = []
+
+        class TrickleResp:
+            headers = {}
+
+            def read1(self, n=-1):
+                calls.append(("read1", n))
+                if len(calls) == 1:
+                    stop.set()
+                    return b"x"
+                return b"y"
+
+            def read(self, n=-1):
+                raise AssertionError("should prefer read1() over blocking read()")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+        tmp = self.dir / "live/slot1.srm.part"
+        tmp.parent.mkdir(parents=True, exist_ok=True)
+        with mock.patch.object(saves_mod, "_http", saves_mod._DEFAULT_HTTP), \
+             mock.patch("urllib.request.urlopen", return_value=TrickleResp()):
+            with self.assertRaisesRegex(ProviderError, "did not finish"):
+                self.saves._romm_download_to(7, tmp, stop)
+        self.assertEqual(calls, [("read1", 65536)])
+        self.assertFalse(tmp.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

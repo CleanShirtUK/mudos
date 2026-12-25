@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -36,6 +37,7 @@ SYSTEM_MOUNTS = {"/", "/boot", "/boot/efi", "/efi", "/home", "/var", "/usr", "/e
 DEV_RE = re.compile(r"^(mmcblk[0-9]+|sd[a-z]+|nvme[0-9]+n[0-9]+)$")
 PART_RE = re.compile(r"^(mmcblk[0-9]+p[0-9]+|sd[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+)$")
 LABEL_RE = re.compile(r"^[A-Za-z0-9_-]{1,16}$")
+IDENTITY_TOKEN_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 MIN_DRIVE_BYTES = 256 * 1024 * 1024  # ignore tiny <256 MiB EFI/seed partitions
 # What marks a fixed disk as another operating system's (P1-9): its EFI
 # system partition, Microsoft's reserved and recovery partitions, NTFS,
@@ -114,7 +116,7 @@ def _lsblk() -> list[dict[str, Any]]:
     try:
         out = subprocess.check_output(
             ["lsblk", "-J", "-b", "-o",
-             "NAME,PATH,SIZE,TYPE,FSTYPE,MOUNTPOINT,LABEL,PARTLABEL,PARTTYPE,UUID,MODEL,RM,TRAN,HOTPLUG,PKNAME,SERIAL,WWN"],
+             "NAME,PATH,SIZE,TYPE,FSTYPE,MOUNTPOINT,LABEL,PARTLABEL,PARTTYPE,UUID,PARTUUID,MODEL,RM,TRAN,HOTPLUG,PKNAME,SERIAL,WWN"],
             text=True, timeout=5)
         data = json.loads(out)
         disks = data.get("blockdevices") or []
@@ -334,6 +336,8 @@ class StorageManager:
                         known[sid] = {"name": name, "mountPoint": mnt or known.get(sid, {}).get("mountPoint", "")}
                     result.append({
                         "id": sid,
+                        "uuid": uuid,
+                        "partuuid": str(p.get("partuuid") or "").strip(),
                         **identity,
                         "name": name,
                         "kind": kind,
@@ -598,7 +602,7 @@ class StorageManager:
             if (d.get("needsMount") and d.get("partName")
                     and (d["id"] in known or d["name"].upper().startswith("MUDOS"))):
                 try:
-                    await self._run_helper(f"storage_mount:{d['partName']}")
+                    await self._run_helper(_mount_action(d["partName"], d))
                 except (RpcError, procutil.CommandError, OSError) as err:
                     log.warning("auto-mount %s skipped: %s", d["partName"], err)
                     if "refusing" in str(err):
@@ -708,9 +712,14 @@ class StorageManager:
         part = Path(device).name if device.startswith("/dev/") else device.strip()
         if not PART_RE.fullmatch(part):
             raise RpcError(f"Unsupported partition: {device}")
-        if id and self._still_there(id).get("partName") != part:
-            raise RpcError("That drive was taken out or changed. Choose it again.", code=409)
-        await self._run_helper(f"storage_mount:{part}")
+        chosen: dict[str, Any] | None = None
+        if id:
+            chosen = self._still_there(id)
+            if chosen.get("partName") != part:
+                raise RpcError("That drive was taken out or changed. Choose it again.", code=409)
+        else:
+            chosen = next((d for d in self.drives() if d.get("partName") == part), None)
+        await self._run_helper(_mount_action(part, chosen))
         await asyncio.sleep(0.5)
         for d in self.drives():
             if d.get("partName") == part:
@@ -878,7 +887,8 @@ class StorageManager:
                 return (root / "roms") if provider_id == "emulation" else (root / provider_id)
 
             if cur_path == src_path:
-                # Move never committed to DB: src is authoritative; clean abandoned dst.
+                # Move never committed to DB: src is authoritative; clean ONLY
+                # staged destination objects whose lstat identity matches the journal.
                 if target_sid and not self.is_mounted(target_sid):
                     keep.append(entry)
                     continue
@@ -889,34 +899,50 @@ class StorageManager:
                 if dest_base is None:
                     keep.append(entry)
                     continue
-                move_roots = self._move_roots(provider_id)
-                protected = self._protected_roots()
-                try:
-                    src_checked = _check_move_source(src_raw, move_roots, protected, game.get("title") or game_id)
-                    _check_move_dest(Path(dst_raw), src_checked, dest_base, protected)
-                    extra_pairs: list[tuple[Path, Path]] = []
-                    for esrc_raw, edst_raw in extras:
-                        esrc_checked = _check_move_source(esrc_raw, move_roots, protected, game.get("title") or game_id)
-                        _check_move_dest(Path(edst_raw), esrc_checked, dest_base, protected)
-                        extra_pairs.append((esrc_checked, _resolved(Path(edst_raw))))
-                except RpcError as err:
-                    log.warning("skipping unsafe pending move recovery for %s: %s", game_id, err)
+                published = entry.get("published")
+                if not isinstance(published, list) or not published:
+                    log.warning("skipping pending move cleanup for %s: no published object identity recorded", game_id)
                     changed = True
                     continue
-                if not src_checked.exists():
-                    keep.append(entry)
-                    continue
-                for esrc_checked, edst_checked in extra_pairs:
-                    if esrc_checked.exists() and (edst_checked.exists() or edst_checked.is_symlink()):
-                        log.info("removing abandoned move copy %s for %s", edst_checked, game_id)
-                        _remove_path_safe(edst_checked)
-                dst_target = _resolved(Path(dst_raw))
-                if dst_target.exists() or dst_target.is_symlink():
-                    log.info("removing abandoned move copy %s for %s", dst_target, game_id)
-                    _remove_path_safe(dst_target)
-                changed = True
+                move_roots = self._move_roots(provider_id)
+                protected = self._protected_roots()
+                for item in published:
+                    if not isinstance(item, dict):
+                        continue
+                    item_src_raw = str(item.get("src") or "").strip()
+                    item_dst_raw = str(item.get("dst") or "").strip()
+                    dev, ino, is_dir = item.get("dev"), item.get("ino"), item.get("isDir")
+                    if not (item_src_raw and item_dst_raw
+                            and type(dev) is int and type(ino) is int and type(is_dir) is bool):
+                        log.warning("preserving ambiguous move target %s for %s (missing identity)", item_dst_raw, game_id)
+                        continue
+                    try:
+                        item_src = _check_move_source(item_src_raw, move_roots, protected, game.get("title") or game_id)
+                        _check_move_dest(Path(item_dst_raw), item_src, dest_base, protected)
+                    except RpcError as err:
+                        log.warning("skipping unsafe pending move recovery for %s: %s", game_id, err)
+                        continue
+                    if not item_src.exists():
+                        keep.append(entry)
+                        break
+                    item_dst = Path(item_dst_raw)
+                    try:
+                        st = item_dst.lstat()
+                    except FileNotFoundError:
+                        continue
+                    except OSError as err:
+                        log.warning("preserving unreadable move target %s for %s: %s", item_dst, game_id, err)
+                        continue
+                    if stat.S_ISLNK(st.st_mode) or not _stat_matches(st, dev, ino, is_dir):
+                        log.warning("preserving ambiguous move target %s for %s (identity mismatch)", item_dst, game_id)
+                        continue
+                    log.info("removing abandoned move copy %s for %s", item_dst, game_id)
+                    _remove_path_safe(item_dst)
+                else:
+                    changed = True
             elif cur_path == dst_path:
-                # Move committed to DB: dst is authoritative; clean leftover src.
+                # Move committed to DB: dst is authoritative; clean leftover src ONLY
+                # after verifying the ENTIRE destination manifest is intact and complete.
                 if source_sid and not self.is_mounted(source_sid):
                     keep.append(entry)
                     continue
@@ -930,35 +956,56 @@ class StorageManager:
                 if dest_base is None:
                     keep.append(entry)
                     continue
-                move_roots = self._move_roots(provider_id)
-                protected = self._protected_roots()
-                try:
-                    src_checked = _check_move_source(src_raw, move_roots, protected, game.get("title") or game_id)
-                    dst_checked = _check_move_source(dst_raw, move_roots, protected, game.get("title") or game_id)
-                    _check_move_dest(dst_checked, src_checked, dest_base, protected)
-                    extra_pairs = []
-                    for esrc_raw, edst_raw in extras:
-                        esrc_checked = _check_move_source(esrc_raw, move_roots, protected, game.get("title") or game_id)
-                        edst_checked = _check_move_source(edst_raw, move_roots, protected, game.get("title") or game_id)
-                        _check_move_dest(edst_checked, esrc_checked, dest_base, protected)
-                        extra_pairs.append((esrc_checked, edst_checked))
-                except RpcError as err:
-                    log.warning("skipping unsafe pending move recovery for %s: %s", game_id, err)
-                    changed = True
-                    continue
-                if not dst_checked.exists():
+                published = entry.get("published")
+                if not isinstance(published, list) or not published:
+                    log.warning("keeping source for %s: missing destination copy manifest", game_id)
                     keep.append(entry)
                     continue
+                move_roots = self._move_roots(provider_id)
+                protected = self._protected_roots()
+                expected_pairs = {(str(_resolved(Path(src_raw))), str(_resolved(Path(dst_raw))))}
+                for esrc_raw, edst_raw in extras:
+                    expected_pairs.add((str(_resolved(Path(esrc_raw))), str(_resolved(Path(edst_raw)))))
+                verified_pairs: set[tuple[str, str]] = set()
                 to_remove: list[Path] = []
-                if src_checked.exists() or src_checked.is_symlink():
-                    to_remove.append(src_checked)
-                for esrc_checked, edst_checked in extra_pairs:
-                    if edst_checked.exists() and (esrc_checked.exists() or esrc_checked.is_symlink()):
-                        to_remove.append(esrc_checked)
+                all_ok = True
+                for item in published:
+                    if not isinstance(item, dict):
+                        all_ok = False
+                        break
+                    item_src_raw = str(item.get("src") or "").strip()
+                    item_dst_raw = str(item.get("dst") or "").strip()
+                    dev, ino, is_dir = item.get("dev"), item.get("ino"), item.get("isDir")
+                    manifest = item.get("manifest")
+                    if not (item_src_raw and item_dst_raw
+                            and type(dev) is int and type(ino) is int and type(is_dir) is bool
+                            and isinstance(manifest, list) and manifest):
+                        all_ok = False
+                        break
+                    try:
+                        item_src = _check_move_source(item_src_raw, move_roots, protected, game.get("title") or game_id)
+                        item_dst = _check_move_source(item_dst_raw, move_roots, protected, game.get("title") or game_id)
+                        _check_move_dest(item_dst, item_src, dest_base, protected)
+                    except RpcError as err:
+                        log.warning("skipping unsafe pending move recovery for %s: %s", game_id, err)
+                        all_ok = False
+                        break
+                    if not _verify_manifest(Path(item_dst_raw), dev, ino, is_dir, manifest):
+                        log.warning("keeping source for %s: destination copy %s is incomplete or mismatched", game_id, item_dst_raw)
+                        all_ok = False
+                        break
+                    verified_pairs.add((str(_resolved(Path(item_src_raw))), str(_resolved(Path(item_dst_raw)))))
+                    if item_src.exists() or item_src.is_symlink():
+                        to_remove.append(item_src)
+                if not all_ok or not expected_pairs.issubset(verified_pairs):
+                    if all_ok:
+                        log.warning("keeping source for %s: destination manifest missing expected members", game_id)
+                    keep.append(entry)
+                    continue
                 if to_remove:
-                    old_root = Path(src_root) if src_root and Path(src_root).is_dir() else src_checked.parent
+                    old_root = Path(src_root) if src_root and Path(src_root).is_dir() else to_remove[0].parent
                     log.info("removing leftover source copy for %s after completed move", game_id)
-                    _remove_moved(to_remove, self._staging(old_root, src_checked.parent), threading.Event())
+                    _remove_moved(to_remove, self._staging(old_root, to_remove[0].parent), threading.Event())
                 changed = True
             else:
                 changed = True
@@ -1054,7 +1101,7 @@ class StorageManager:
                 _check_move_dest(edst, esrc, dest_base, self._protected_roots())
             old_root = next((Path(d["gamesRoot"]) for d in self.drives() if d["id"] == current_sid
                              and d.get("gamesRoot")), src.parent)
-            self._record_pending_move({
+            base_pending = {
                 "gameId": game_id,
                 "src": str(src),
                 "dst": str(dst),
@@ -1064,10 +1111,18 @@ class StorageManager:
                 "dstRoot": str(target["gamesRoot"]),
                 "sourceStorageId": current_sid,
                 "targetStorageId": target_storage_id,
-            })
+            }
+            loop = asyncio.get_running_loop()
+
+            def record_published(published: list[dict[str, Any]]) -> None:
+                async def _write() -> None:
+                    self._record_pending_move({**base_pending, "published": published})
+                asyncio.run_coroutine_threadsafe(_write(), loop).result()
+
             try:
                 await _to_the_end(_move_copy, src, dst, job, extras,
-                                  self._staging(Path(target["gamesRoot"]), dest_base))
+                                  self._staging(Path(target["gamesRoot"]), dest_base),
+                                  on_published=record_published)
             except BaseException:
                 self._clear_pending_move(game_id)
                 raise
@@ -1089,6 +1144,24 @@ class StorageManager:
             self.ctx.library.refresh(provider_id)
 
         return self.ctx.jobs.submit(game_id, game["title"], "move", work).public()
+
+
+def _mount_identity(drive: dict[str, Any] | None) -> str:
+    """Best identity token accepted by mudos-helper's storage_mount:<dev>[:<id>]."""
+    if not drive:
+        return ""
+    raw_uuid = str(drive.get("uuid") or "").strip()
+    if not raw_uuid and str(drive.get("id") or "").startswith("uuid:"):
+        raw_uuid = str(drive["id"])[len("uuid:"):].strip()
+    for candidate in (raw_uuid, str(drive.get("partuuid") or "").strip(), str(drive.get("serial") or "").strip()):
+        if candidate and IDENTITY_TOKEN_RE.fullmatch(candidate):
+            return candidate
+    return ""
+
+
+def _mount_action(part: str, drive: dict[str, Any] | None) -> str:
+    token = _mount_identity(drive)
+    return f"storage_mount:{part}:{token}" if token else f"storage_mount:{part}"
 
 
 def _resolved(p: Path) -> Path:
@@ -1185,12 +1258,12 @@ class _Stopped(Exception):
     pass
 
 
-async def _to_the_end(work: Callable[..., None], *args: Any) -> None:
+async def _to_the_end(work: Callable[..., None], *args: Any, **kwargs: Any) -> None:
     """Run file work in a thread that is never left going by itself. When the
     job is cancelled the thread is told to stop and waited for; past the
     point where it can stop, it finishes and the cancel comes too late."""
     stop = threading.Event()
-    thread = asyncio.ensure_future(asyncio.to_thread(work, *args, stop))
+    thread = asyncio.ensure_future(asyncio.to_thread(work, *args, stop, **kwargs))
     while True:
         try:
             return await asyncio.shield(thread)
@@ -1236,8 +1309,66 @@ def _check_movable(src: Path, tree: dict[str, int | str], place: Path) -> None:
                        "Rename or delete it first.", code=409)
 
 
+def _stat_matches(st: os.stat_result, dev: int, ino: int, is_dir: bool) -> bool:
+    return st.st_dev == dev and st.st_ino == ino and stat.S_ISDIR(st.st_mode) == is_dir
+
+
+def _tree_to_manifest(tree: dict[str, int | str]) -> list[dict[str, Any]]:
+    manifest: list[dict[str, Any]] = []
+    for rel, what in tree.items():
+        if what == "folder":
+            manifest.append({"rel": rel, "type": "dir"})
+        elif isinstance(what, str) and what.startswith("link "):
+            manifest.append({"rel": rel, "type": "link", "target": what.removeprefix("link ")})
+        elif isinstance(what, int):
+            manifest.append({"rel": rel, "type": "file", "size": what})
+    return manifest
+
+
+def _verify_manifest(dst: Path, dev: int, ino: int, is_dir: bool,
+                     manifest: list[dict[str, Any]]) -> bool:
+    try:
+        top_st = dst.lstat()
+    except OSError:
+        return False
+    if stat.S_ISLNK(top_st.st_mode) or not _stat_matches(top_st, dev, ino, is_dir):
+        return False
+    for member in manifest:
+        if not isinstance(member, dict):
+            return False
+        rel = member.get("rel")
+        kind = member.get("type")
+        if not isinstance(rel, str):
+            return False
+        target = dst if rel == "" else (dst / rel)
+        try:
+            st = target.lstat()
+        except OSError:
+            return False
+        if kind == "dir":
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                return False
+        elif kind == "link":
+            if not stat.S_ISLNK(st.st_mode):
+                return False
+            try:
+                if os.readlink(target) != member.get("target"):
+                    return False
+            except OSError:
+                return False
+        elif kind == "file":
+            size = member.get("size")
+            if (type(size) is not int or stat.S_ISLNK(st.st_mode)
+                    or not stat.S_ISREG(st.st_mode) or st.st_size != size):
+                return False
+        else:
+            return False
+    return True
+
+
 def _move_copy(src: Path, dst: Path, job: Job, extras: list[tuple[Path, Path]], work: Path,
-               stop: threading.Event) -> None:
+               stop: threading.Event, *,
+               on_published: Callable[[list[dict[str, Any]]], None] | None = None) -> None:
     """Copy a game (a folder, or a file with the files it names) to its new
     place. It appears there only once every file is copied, checked and
     written out (P2-11); otherwise nothing is left there, and nothing already
@@ -1261,7 +1392,8 @@ def _move_copy(src: Path, dst: Path, job: Job, extras: list[tuple[Path, Path]], 
         with contextlib.suppress(OSError):
             shutil.copystat(source, target)
 
-    done: list[Path] = []
+    done: list[tuple[Path, int, int, bool]] = []
+    published: list[dict[str, Any]] = []
     work.mkdir(parents=True)
     try:
         for n, ((source, _), tree) in enumerate(zip(moves, trees, strict=True)):
@@ -1286,18 +1418,35 @@ def _move_copy(src: Path, dst: Path, job: Job, extras: list[tuple[Path, Path]], 
             place.parent.mkdir(parents=True, exist_ok=True)
             _check_movable(source, tree, place)         # taken while it was copied
             (work / str(n)).rename(place)
-            done.append(place)
+            st = place.lstat()
+            is_dir = stat.S_ISDIR(st.st_mode)
+            done.append((place, st.st_dev, st.st_ino, is_dir))
             with contextlib.suppress(OSError):          # exFAT and NTFS may not offer it
                 folder = os.open(place.parent, os.O_RDONLY)
                 try:
                     os.fsync(folder)        # its new name too
                 finally:
                     os.close(folder)
+            published.append({
+                "src": str(source),
+                "dst": str(place),
+                "dev": st.st_dev,
+                "ino": st.st_ino,
+                "isDir": is_dir,
+                "manifest": _tree_to_manifest(tree),
+            })
+            if on_published is not None:
+                on_published(list(published))
         if [_tree(place) for _, place in moves] != trees:
             raise RpcError("The copy is not complete, so the game stays where it was. Try again.")
     except BaseException:
-        for place in done:              # ours, all of them: the game is still where it was
-            shutil.rmtree(place, True) if place.is_dir() else place.unlink(missing_ok=True)
+        for place, dev, ino, is_dir in done:
+            try:
+                st = place.lstat()
+            except OSError:
+                continue
+            if not stat.S_ISLNK(st.st_mode) and _stat_matches(st, dev, ino, is_dir):
+                _remove_path_safe(place)
         raise
     finally:
         shutil.rmtree(work, ignore_errors=True)

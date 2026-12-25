@@ -19,6 +19,7 @@ Plain HTTP on the local network only; the token is the only credential.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import errno
 import hashlib
 import json
@@ -365,7 +366,8 @@ class Companion:
         (``sshKeys`` in the status says which), and still open the console
         while Remote access is on."""
         devices = self._devices()
-        if devices.pop(device_id, None) is not None:
+        removed = devices.pop(device_id, None)
+        if removed is not None:
             remote = getattr(self.ctx, "remote", None)
             try:
                 keys = remote.device_keys(device_id) if remote is not None else []
@@ -376,6 +378,13 @@ class Companion:
                     remote.remove_keys({k["id"] for k in keys})
                 except OSError as err:      # nothing removed: the player can try again
                     raise RpcError(f"The SSH keys could not be removed: {err.strerror}. The device is still paired.") from err
+            stored_token = removed.get("token", "") if isinstance(removed, dict) else ""
+            token_hash = (stored_token if isinstance(stored_token, str) and stored_token.startswith(TOKEN_HASH_PREFIX)
+                          else (_hash_token(stored_token) if isinstance(stored_token, str) and stored_token else ""))
+            try:
+                self.ctx.db.record_revoked_device(device_id, token_hash)
+            except OSError as err:
+                raise RpcError(f"Could not save device revocation: {err.strerror or err}. The device is still paired.") from err
             self._save_devices(devices)
             self.ctx.db.refresh_backup()
             if remote is not None:
@@ -731,8 +740,21 @@ class Companion:
                 except OSError as err:
                     if err.errno not in (errno.EPERM, errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL):
                         raise
+                    # Filesystem without hard links: reserve destination exclusively
+                    # (O_CREAT | O_EXCL) so a competing file is never overwritten.
                     target = _unique(target)
-                    partial.rename(target)
+                    try:
+                        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+                    except FileExistsError:
+                        target = _unique(target)
+                        continue
+                    try:
+                        with os.fdopen(fd, "wb") as dst_f, open(partial, "rb") as src_f:  # noqa: ASYNC230
+                            shutil.copyfileobj(src_f, dst_f, 1 << 20)
+                    except BaseException:
+                        with contextlib.suppress(OSError):
+                            target.unlink(missing_ok=True)
+                        raise
                     break
             else:
                 raise ValueError("too many files with this name")
