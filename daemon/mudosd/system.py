@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 from . import procutil
 from .rpc import RpcError
+from .updates import installed
 
 if TYPE_CHECKING:
     from .context import Context
@@ -152,7 +153,7 @@ class System:
         return {"hostname": socket.gethostname(), "address": _address(), "os": _os_name(),
                 "kernel": platform.release(), "cpu": _cpu(), "gpu": _gpu(),
                 "memory": _meminfo("MemTotal"), "uptime": _uptime(),
-                "canSuspend": _can_suspend(), "profile": self.ctx.profile}
+                "canSuspend": _can_suspend(), "profile": self.ctx.profile, "version": installed()}
 
     # ---- audio (PipeWire / WirePlumber via wpctl) --------------------------
     async def rpc_audio_status(self) -> dict:

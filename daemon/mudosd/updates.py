@@ -49,6 +49,7 @@ RETRY_WHILE_PLAYING = 600.0
 STATUS = Path("/run/mudos/update.json")
 # How the last update ended, kept over a restart: by the updater, or by
 # mudos-update-finish, which puts one right that was cut off.
+RELEASE = Path("/opt/mudos/.mudos-release")
 RESULT = Path("/var/lib/mudos/update-result.json")
 RESULT_SHOWN = 3 * 86400.0
 UNIT = "mudos-update.service"
@@ -76,6 +77,17 @@ def booted_snapshot(mountinfo: Path = MOUNTINFO) -> int | None:
                 return int(m.group(1))
             return None
     return None
+
+
+def installed() -> dict:
+    """The release this console runs, {tag, commit}: what every screen shows.
+    install.sh replaces the file as its last step. Empty where there is none
+    (a developer's PC)."""
+    try:
+        have = json.loads(RELEASE.read_text())
+        return {k: str(have.get(k) or "") for k in ("tag", "commit")} if have else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
 
 
 def snapshot_refusal(number: int) -> str:
@@ -448,7 +460,7 @@ class Updates:
             restart = ""
         return {
             "channel": system.get("channel") or "main",
-            "installed": system.get("installed") or {},
+            "installed": installed() or system.get("installed") or {},
             "release": release,
             "packages": len(packages),
             "packageNames": [p["name"] for p in packages[:50]],

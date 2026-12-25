@@ -1341,6 +1341,18 @@ class SnapshotFlow(unittest.IsolatedAsyncioTestCase):
         self.ctx.system = SimpleNamespace(rpc_restart=mock.AsyncMock())
         self.u = updates.Updates(self.ctx, status_file=self.status, mountinfo=info)
 
+    async def test_the_version_is_what_is_installed_not_the_last_check(self):
+        from mudosd import system
+        record = Path(self.enterContext(tempfile.TemporaryDirectory())) / ".mudos-release"
+        with mock.patch.object(updates, "RELEASE", record):
+            for text in ("", "[]", "{}"):
+                record.write_text(text)
+                self.assertEqual(updates.installed(), {})
+            record.write_text('{"tag": "v2026.12.25-dev.10", "commit": "4edbefa", "dirty": false}')
+            new = {"tag": "v2026.12.25-dev.10", "commit": "4edbefa"}
+            self.assertEqual(self.u.rpc_status()["installed"], new)
+            self.assertEqual(system.System(SimpleNamespace(profile="pc")).rpc_info()["version"], new)
+
     async def test_status_says_which_snapshot_and_updates_wait(self):
         self.assertEqual(self.u.rpc_status()["snapshot"], 12)
         run_mock = mock.AsyncMock(return_value="")

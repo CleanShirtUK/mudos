@@ -24,7 +24,7 @@ SubPage {
     }
 
     readonly property var facts: [
-        { label: qsTr("Version"), value: "Mudos " + Qt.application.version },
+        { label: qsTr("Version"), value: Format.release(page.info.version) || qsTr("Not a release") },
     ].concat(Backend.connected ? [] : [{ label: qsTr("Mudos service"), value: qsTr("Not running"), tone: "bad" }], [
         { label: qsTr("Name on the network"), value: page.info.hostname || "" },
         { label: qsTr("Address"), value: page.info.address || qsTr("Not connected") },

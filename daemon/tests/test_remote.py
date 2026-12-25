@@ -252,6 +252,7 @@ class Keys(unittest.IsolatedAsyncioTestCase):
         with tarfile.open(path) as tar:
             names = {Path(n).name for n in tar.getnames()}
             self.assertIn("journal-previous-boot.txt", names)
+            self.assertIn("mudos-version.txt", names)
             member = next(m for m in tar.getmembers() if m.name.endswith("journal-previous-boot.txt"))
             self.assertIn(b"-b -1", tar.extractfile(member).read())
         self.assertEqual(status["logs"][0]["name"], status["saved"])

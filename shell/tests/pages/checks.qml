@@ -208,6 +208,16 @@ Item {
             compare(splash.busy.length, 0)
         }
 
+        // ---- the version ------------------------------------------------------
+        function test_about_and_updates_name_the_same_version() {
+            const about = open("AboutPage.qml")
+            answer("system.info", { version: { tag: "v2026.12.25-dev.10", commit: "4edbefae1" } })
+            compare(about.facts[0].value, "v2026.12.25-dev.10")
+            const updates = open("UpdatesPage.qml")
+            compare(updates.version({ tag: "v2026.12.25-dev.10", commit: "4edbefae1" }), about.facts[0].value)
+            compare(updates.version({ tag: "", commit: "4edbefae1" }), "4edbefa")
+        }
+
         // ---- controllers ------------------------------------------------------
         function test_an_older_search_refused_does_not_end_the_new_one() {
             const page = open("ControllersPage.qml")

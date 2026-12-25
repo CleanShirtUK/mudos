@@ -86,10 +86,7 @@ SubPage {
             if (done) done(r)
         }, { limit: 120000 })
     }
-    function version(v) {
-        if (!v) return "—"
-        return v.tag || (v.commit ? v.commit.slice(0, 7) : "—")
-    }
+    function version(v) { return Format.release(v) || "—" }
     function when(t) {
         if (!t) return qsTr("Not yet")
         const mins = Math.round((Date.now() / 1000 - t) / 60)
