@@ -119,6 +119,7 @@ class SeedPartition(unittest.TestCase):
                 patch.object(self.w["Path"], "rmdir"):
             self.assertTrue(self._run(fake))
         self.assertIn(["mkfs.vfat", "-F", "32", "-n", "MUDOS-SEED", "/dev/sdzzx3"], fake.calls)
+        self.assertEqual(next(c for c in fake.calls if c[0] == "mount")[:4], ["mount", "-t", "vfat", "/dev/sdzzx3"])
 
     def test_a_failed_seed_still_ejects_a_ready_stick(self):
         w = self.w
@@ -235,7 +236,7 @@ class SwappedDisk(unittest.TestCase):
         """Every step that changes the disk asks first."""
         w = _writer()
         fn = w["write_seed_partition"]
-        changing = (["sfdisk", "--append"], ["wipefs", "--all"], ["mkfs.vfat", "-F"], ["mount", "/dev/sdzzx3"])
+        changing = (["sfdisk", "--append"], ["wipefs", "--all"], ["mkfs.vfat", "-F"], ["mount", "-t"])
         for stop in range(4):
             fake = FakeSystem(ISO, ISO + [{"node": "/dev/sdzzx3", "start": 9000, "size": 131072}])
             asked = []

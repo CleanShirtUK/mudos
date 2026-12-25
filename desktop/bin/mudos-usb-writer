@@ -458,7 +458,9 @@ def write_seed_partition(device: str, seed_path: Path | bytes, accounts_path: Pa
     mnt = Path(tempfile.mkdtemp(prefix="mudos-seed-mnt-"))
     try:
         same()
-        subprocess.run(["mount", node, str(mnt)], check=True)
+        # Named: left to guess, mount failed on a file system just made about
+        # one time in twenty, and the stick had no Wi-Fi and no sign-ins.
+        subprocess.run(["mount", "-t", "vfat", node, str(mnt)], check=True)
         (mnt / "mudos-seed.json").write_bytes(seed_path)
         if accounts_path:
             (mnt / "mudos-accounts.enc").write_bytes(accounts_path)

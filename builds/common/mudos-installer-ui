@@ -58,9 +58,9 @@ def needs_charger() -> bool:
 GAMEPAD_MOD_PATH = Path(__file__).resolve().with_name("mudos-installer-gamepad.py")
 
 PROFILE_META = {
-    "pc": ("Standard PC Edition", "CachyOS + Gamescope + Mudos Console (AMD, Intel, NVIDIA)"),
-    "bc250": ("ASRock BC-250 Edition", "BC-250 Kernel, CU Unlock, SMU OC, Adaptive Cooling"),
-    "handheld": ("Handheld Edition (Steam Deck)", "Deckify Kernel, InputPlumber, scx_lavd, Touch UI"),
+    "pc": ("Standard PC Edition", "Turns this PC into a games console. For AMD, Intel and NVIDIA graphics."),
+    "bc250": ("ASRock BC-250 Edition", "Turns this board into a games console."),
+    "handheld": ("Handheld Edition (Steam Deck)", "Turns your handheld into a games console."),
 }
 
 INSTALLER_CSS = """
@@ -108,9 +108,8 @@ window, .mudos-root {
     border: 2px solid rgba(255, 255, 255, 0.14);
 }
 .mudos-btn-primary {
-    background-color: #2f7cf6;
-    color: #ffffff;
-    border: 2px solid rgba(160, 205, 255, 0.55);
+    /* Not filled: only the button that is chosen now is blue. */
+    border: 2px solid rgba(130, 185, 255, 0.55);
 }
 .mudos-btn-danger {
     background-color: #c01c28;
@@ -344,6 +343,50 @@ def list_target_disks() -> tuple[list[dict[str, Any]], str]:
     except ValueError:
         return [], "The drive check gave an answer the installer could not read."
     return (disks if isinstance(disks, list) else []), ""
+
+
+CONNECTIONS = {"nvme": "Built-in SSD", "sata": "SATA drive", "ata": "SATA drive", "sas": "SAS drive",
+               "usb": "USB drive", "mmc": "Built-in storage", "virt": "Virtual drive"}
+
+
+def size_words(size: int) -> str:
+    """As it says on the drive's box: 1 TB, not 931.5 GiB."""
+    gb = size / 1000**3
+    return f"{gb / 1000:.1f}".removesuffix(".0") + " TB" if gb >= 950 else f"{round(gb)} GB"
+
+
+def name_drives(disks: list[dict[str, Any]]) -> None:
+    """Give each drive the name a person knows it by, make and size ("name"),
+    and a line about it ("about"). Two alike get their serial numbers too, or
+    the system's own name when those don't tell them apart."""
+    for d in disks:
+        d["name"] = f"{d.get('model') or 'Drive'}, {size_words(int(d.get('size') or 0) or int(d['size_gb'] * 1024**3))}"
+        d["about"] = CONNECTIONS.get(str(d.get("tran") or ""), "Drive")
+        if d.get("serial"):
+            d["about"] += f", serial number {d['serial']}"
+    for more in ("serial", "path"):
+        names = [d["name"] for d in disks]
+        for d, name in zip(disks, names):
+            if names.count(name) > 1 and d.get(more):
+                d["name"] = f"{name}, {'serial number ' if more == 'serial' else ''}{d[more]}"
+                d["about"] = d["about"].split(",")[0]       # said once
+
+
+def part_name(p: dict[str, Any]) -> str:
+    kind = {"ntfs": "Windows", "btrfs": "Linux", "ext4": "Linux"}.get(str(p.get("fstype") or ""), "")
+    name = p.get("label") or p.get("partlabel") or kind or "partition"
+    return f"{name} ({round(int(p.get('size') or 0) / 1024**3, 1)} GiB)"
+
+
+def done_text(copied: list[str], notice: str = "") -> str:
+    """The last screen's words: what came along is named only if it did."""
+    text = "You can now unplug the USB stick and restart into your new Mudos system."
+    if copied:
+        words = " and ".join([", ".join(copied[:-1]), copied[-1]] if len(copied) > 1 else copied)
+        text += f"\nCopied to this console: your {words}."
+        if "sign-ins" in copied:
+            text += " The console asks for the PIN Mudos Desktop showed."
+    return text + (f"\n{notice}" if notice else "")
 
 
 class OnScreenKeyboardBox(Gtk.Box):
@@ -641,7 +684,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             panel.append(note)
         if seed_parts:
             badge = Gtk.Label(
-                label="✓ Pre-seeded USB config detected: " + ", ".join(seed_parts),
+                label="✓ Found on your USB stick: " + ", ".join(seed_parts),
                 wrap=True, justify=Gtk.Justification.CENTER,
             )
             badge.add_css_class("mudos-pill-seed")
@@ -685,7 +728,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.btn_net_continue.connect("clicked", lambda *_: self._show_screen("disks"))
         panel.append(self.btn_net_continue)
 
-        self.wifi_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.wifi_list_box = self._list_box()
         scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, child=self.wifi_list_box)
         panel.append(scroll)
 
@@ -711,6 +754,13 @@ class InstallerWindow(Adw.ApplicationWindow):
         panel.append(self.osk)
         return panel
 
+    @staticmethod
+    def _list_box() -> Gtk.Box:
+        # The scrolled area cuts off what is outside it: room for the ring
+        # around the chosen row.
+        return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=6, margin_bottom=6,
+                       margin_start=6, margin_end=6)
+
     # ---- Screen 3: Target Disk Selection ----------------------------------
     def _build_disks(self) -> Gtk.Widget:
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
@@ -727,7 +777,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         panel.append(t)
         panel.append(sub)
 
-        self.disk_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.disk_list_box = self._list_box()
         scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, child=self.disk_list_box)
         panel.append(scroll)
 
@@ -753,7 +803,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.mode_sub.add_css_class("mudos-hero-sub")
         panel.append(t)
         panel.append(self.mode_sub)
-        self.mode_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.mode_list_box = self._list_box()
         panel.append(Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True,
                                         child=self.mode_list_box))
         self.btn_mode_back = Gtk.Button(label="Back")
@@ -772,7 +822,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.size_sub.add_css_class("mudos-hero-sub")
         panel.append(t)
         panel.append(self.size_sub)
-        self.size_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.size_list_box = self._list_box()
         panel.append(Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True,
                                         child=self.size_list_box))
         self.btn_size_back = Gtk.Button(label="Back")
@@ -855,6 +905,8 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.inst_detail = Gtk.Label(label="Starting Mudos OS installer", xalign=0, wrap=True)
         self.inst_detail.add_css_class("mudos-hero-sub")
         self.inst_bar = Gtk.ProgressBar(show_text=True, fraction=0.02)
+        self.inst_clock = Gtk.Label(label="", xalign=0)
+        self.inst_clock.add_css_class("mudos-row-sub")
 
         self.log_buf = Gtk.TextBuffer()
         log_view = Gtk.TextView(buffer=self.log_buf, editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
@@ -868,6 +920,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         panel.append(self.inst_stage)
         panel.append(self.inst_detail)
         panel.append(self.inst_bar)
+        panel.append(self.inst_clock)
         panel.append(self.log_scroll)
         panel.append(self.btn_inst_retry)
         return panel
@@ -884,9 +937,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         title.add_css_class("mudos-hero-title")
         sub = Gtk.Label(
             label=("Restart to set up Mudos again. The on-disk installer stays available."
-                   if ON_DISK_RECOVERY else "You can now unplug the USB stick and restart into your new Mudos system.\n"
-                  "Pre-seeded Wi-Fi, settings and sign-ins were copied to this device and apply on first boot\n"
-                  "(sign-ins ask for the PIN Mudos Desktop showed). The stick is not needed for that."),
+                   if ON_DISK_RECOVERY else done_text([])),
             wrap=True, justify=Gtk.Justification.CENTER,
         )
         sub.add_css_class("mudos-hero-sub")
@@ -980,7 +1031,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             "mode": ("Step 3 of 4: Installation Mode", 0.72, [("dpad", "Choose"), ("a", "Select"), ("b", "Back")]),
             "size": ("Step 3 of 4: Space for Mudos", 0.73, [("dpad", "Choose"), ("a", "Select"), ("b", "Back")]),
             "confirm": ("Step 3 of 4: Confirm", 0.75, [("dpad", "Choose"), ("a", "Confirm"), ("b", "Cancel")]),
-            "installing": ("Step 4 of 4: Installing Mudos OS", 0.88, [("", "Installing Mudos OS — do not power off")]),
+            "installing": ("Step 4 of 4: Installing Mudos OS", 0.88, [("", "Do not power off")]),
             "done": ("Complete: Ready to Boot", 1.00, [("a", "Restart into Mudos OS")]),
         }
         pill, frac, hints = meta.get(name, ("Mudos OS Installer", 0.5, []))
@@ -989,8 +1040,12 @@ class InstallerWindow(Adw.ApplicationWindow):
         self._render_hints(hints)
 
         if name == "welcome":
-            self._set_focusables([self.btn_cancel_reinstall, self.btn_begin, self.btn_poweroff] if ON_DISK_RECOVERY
-                                 else [self.btn_begin, self.btn_poweroff], 0)
+            # In the order of the screen. Reinstalling erases the console, so
+            # the button that leaves it as it is comes chosen.
+            if ON_DISK_RECOVERY:
+                self._set_focusables([self.btn_begin, self.btn_cancel_reinstall, self.btn_poweroff], 1)
+            else:
+                self._set_focusables([self.btn_begin, self.btn_poweroff], 0)
         elif name == "network":
             self._refresh_network(scan=True)
         elif name == "disks":
@@ -1184,6 +1239,7 @@ class InstallerWindow(Adw.ApplicationWindow):
     def _refresh_disks(self) -> None:
         self._clear_box(self.disk_list_box)
         disks, error = list_target_disks()
+        name_drives(disks)
         focus: list[Gtk.Widget] = []
         if error:
             lbl = Gtk.Label(label=error, xalign=0, wrap=True)
@@ -1196,8 +1252,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         else:
             for d in disks:
                 row = self._make_row_button(
-                    f"{d['model']} ({d['size_gb']} GiB)",
-                    f"Device: {d['path']}, Bus: {d['tran']}",
+                    d["name"], d["about"],
                     lambda disk=d: self._confirm_disk(disk),
                 )
                 self.disk_list_box.append(row)
@@ -1236,7 +1291,7 @@ class InstallerWindow(Adw.ApplicationWindow):
 
     def _show_mode(self, disk: dict[str, Any]) -> None:
         self._clear_box(self.mode_list_box)
-        self.mode_sub.set_text(f"Checking {disk['model']} ({disk['path']}, {disk['size_gb']} GiB)…")
+        self.mode_sub.set_text(f"Checking {disk['name']}…")
         self._list_focus["mode"] = ([self.btn_mode_back], 0)
         self._show_screen("mode")
 
@@ -1253,15 +1308,13 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.drive_info = info if ok else {}
         focus: list[Gtk.Widget] = []
         parts = (info.get("partitions") or []) if ok else []
+        by_path = {p.get("path"): p for p in parts}
         if ok and parts:
             self.mode_sub.set_text(
-                f"{disk['model']} ({disk['path']}) already has {len(parts)} partition(s): "
-                + ", ".join(f"{p.get('partlabel') or p.get('label') or p.get('fstype') or 'partition'}"
-                            f" ({round(p['size'] / 1024**3, 1)} GiB)" for p in parts[:6])
-                + ". Choose how to install Mudos.")
+                f"{disk['name']}\nAlready on it: " + ", ".join(part_name(p) for p in parts[:6])
+                + (f" and {len(parts) - 6} more" if len(parts) > 6 else "") + ". Choose how to install Mudos.")
         else:
-            self.mode_sub.set_text(f"{disk['model']} ({disk['path']}, {disk['size_gb']} GiB). "
-                                   "Choose how to install Mudos.")
+            self.mode_sub.set_text(f"{disk['name']}\nChoose how to install Mudos.")
         unfinished = info.get("unfinished") if ok else None
         if unfinished:
             for title, sub, args, wanted in (
@@ -1284,8 +1337,8 @@ class InstallerWindow(Adw.ApplicationWindow):
                 sub = (f"Uses {along['size_gib']} GiB of unallocated space. Existing partitions are not touched; "
                        "Mudos gets its own EFI partition and boot entry.")
             elif along:
-                sub = (f"Shrinks {along['partition']} ({along['fstype']}) to make room — you choose how much, "
-                       f"{along['min_gib']}–{along['max_gib']} GiB. Nothing else is touched.")
+                sub = (f"Shrinks {part_name(by_path.get(along['partition'], along))} to make room. You choose how much, "
+                       f"from {along['min_gib']} to {along['max_gib']} GiB. Nothing else is touched.")
             else:
                 sub = str(info.get("reason") or "Not possible on this drive.")
             row = self._make_row_button("Install alongside existing OS", sub, lambda: self._choose_alongside(disk))
@@ -1301,7 +1354,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.mode_list_box.append(note)
         erase = self._make_row_button(
             "Erase disk and install Mudos",
-            f"Everything on {disk['path']} ({disk['size_gb']} GiB) is deleted, including other systems.",
+            f"Everything on {disk['name']} is deleted, including other systems.",
             lambda: self._choose_erase(disk))
         erase.get_child().get_last_child().set_wrap(True)
         self.mode_list_box.append(erase)
@@ -1315,11 +1368,11 @@ class InstallerWindow(Adw.ApplicationWindow):
         ed_name, _ = PROFILE_META.get(self.profile, PROFILE_META["pc"])
         self.install_args = ["--mode", "erase"]
         self._confirm_back = "mode"
-        self.confirm_title.set_text(f"Erase {disk['path']} and install Mudos OS?")
+        self.confirm_title.set_text(f"Erase {disk['name']} and install Mudos OS?")
         self.confirm_body.set_justify(Gtk.Justification.CENTER)
         self.confirm_body.set_text(
-            f"ALL DATA on {disk['model']} ({disk['path']}, {disk['size_gb']} GiB) will be permanently erased "
-            f"and replaced with Mudos OS — {ed_name}."
+            f"ALL DATA on this drive will be permanently erased and replaced with Mudos OS, {ed_name}.\n"
+            f"{disk['about']}"
         )
         self.btn_confirm_go.set_label("Erase Drive & Install Mudos OS")
         self.btn_confirm_go.add_css_class("mudos-btn-danger")
@@ -1338,14 +1391,14 @@ class InstallerWindow(Adw.ApplicationWindow):
         part = next((p for p in self.drive_info.get("partitions") or [] if p.get("path") == along["partition"]), {})
         size_gib = round(int(part.get("size") or 0) / 1024**3)
         self.size_sub.set_text(
-            f"Mudos takes this space from the end of {along['partition']} ({along['fstype']}, {size_gib} GiB). "
+            f"Mudos takes this space from the end of {part_name(part or along)}. "
             f"That partition always keeps at least 20 GiB free. With 64 GiB or more, Mudos also keeps an "
             f"on-disk recovery partition.")
         focus: list[Gtk.Widget] = []
         default_idx = 0
         for i, gib in enumerate(along.get("presets") or []):
             title = f"{gib} GiB for Mudos" + ("  (maximum)" if gib == along["max_gib"] else "")
-            sub = (f"{along['partition']} shrinks to about {max(0, size_gib - gib)} GiB, "
+            sub = (f"The other partition shrinks to about {max(0, size_gib - gib)} GiB, "
                    + ("includes the 24 GiB recovery partition" if gib >= 64 else "no on-disk recovery partition"))
             row = self._make_row_button(title, sub, lambda g=gib: self._plan_alongside(
                 disk, ["--mode", "alongside", "--shrink", along["partition"], "--size-gib", str(g)], back="size"))
@@ -1386,8 +1439,9 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.confirm_body.set_text(f"Mudos cannot be installed this way: {plan}")
             self._set_focusables([self.btn_confirm_cancel], 0)
             return False
-        lines = [f"{plan['slice_gib']} GiB of {plan['disk']} becomes free again." if plan.get("remove") else
-                 f"{plan['slice_gib']} GiB of {plan['disk']} for Mudos."]
+        drive = (self.selected_disk or {}).get("name") or plan["disk"]
+        lines = [f"{plan['slice_gib']} GiB becomes free again on {drive}." if plan.get("remove") else
+                 f"{plan['slice_gib']} GiB for Mudos on {drive}."]
         for title, key in (("Left untouched", "keep"), ("Removed", "remove"), ("Shrunk (filesystem first, then its partition)", "resize"),
                            ("Created for Mudos", "create")):
             if plan.get(key):
@@ -1414,6 +1468,13 @@ class InstallerWindow(Adw.ApplicationWindow):
         vadj = self.log_scroll.get_vadjustment()
         vadj.set_value(vadj.get_upper())
 
+    def _show_clock(self) -> bool:
+        """A sign of life while the bar stands still."""
+        if self.installing:
+            minutes, seconds = divmod(int(time.monotonic() - self._inst_started), 60)
+            self.inst_clock.set_text(f"{minutes} min {seconds:02d} s so far. The bar can stand still for some minutes.")
+        return self.installing
+
     def _start_installation(self) -> None:
         if self.installing or not self.selected_disk:
             return
@@ -1424,7 +1485,10 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.inst_bar.set_fraction(0.02)
         removing = "--remove-unfinished" in self.install_args
         self.inst_stage.set_text("Removing the unfinished install…" if removing else "Starting installation…")
-        self.inst_detail.set_text(f"Target: {disk['path']} ({self.profile})")
+        self.inst_detail.set_text(f"On {disk['name']}")
+        self._inst_started = time.monotonic()
+        self._show_clock()
+        GLib.timeout_add_seconds(1, self._show_clock)
         self._show_screen("installing")
 
         if self.preview_mode:
@@ -1473,10 +1537,10 @@ class InstallerWindow(Adw.ApplicationWindow):
     def _apply_install_event(self, ev: dict[str, Any]) -> bool:
         if st := ev.get("stage"):
             self.inst_stage.set_text(str(st))
-        if det := ev.get("detail"):
-            self.inst_detail.set_text(str(det))
-        if ev.get("notice"):
-            self.done_sub.set_text(str(ev["notice"]))
+        if "detail" in ev:
+            self.inst_detail.set_text(str(ev["detail"]))
+        if float(ev.get("progress") or 0) >= 1.0 and not ON_DISK_RECOVERY:
+            self.done_sub.set_text(done_text(ev.get("copied") or [], str(ev.get("notice") or "")))
         if "progress" in ev:
             f = max(0.0, min(1.0, float(ev["progress"])))
             self.inst_bar.set_fraction(f)
@@ -1494,6 +1558,10 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.inst_stage.set_text("The unfinished install could not be removed" if removing else
                                      "Installation Failed")
             self.inst_detail.set_text(detail)
+            self.inst_clock.set_text("")
+            # It said "do not power off" for ever.
+            self.step_pill.set_text("Stopped")
+            self._render_hints([("a", "Back to Drive Selection")])
             self.btn_inst_retry.set_visible(True)
             self._set_focusables([self.btn_inst_retry], 0)
         return False

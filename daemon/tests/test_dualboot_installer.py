@@ -287,7 +287,15 @@ class FreeSpacePlans(unittest.TestCase):
                 dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
         sh = cachyos(free_gib=100)
         sh.parts.append(FakePart(3, 480 * GiB, 10 * GiB, "btrfs", "MUDOS-ROOT"))
-        with self.assertRaisesRegex(dualboot.PlanError, "already has Mudos"):
+        for holds, word in (([], "did not finish"), (["@/usr/bin/mudos-shell", "@log/journal/0a1b/"], "did not finish"),
+                            (["@log/mudos-install.log"], "already has Mudos"),
+                            (["@log/journal/0a1b/system.journal"], "already has Mudos"),
+                            (["@home/mudos/.local/share/mudos/"], "already has Mudos")):
+            sh.holds["MUDOS-ROOT"] = holds
+            with self.subTest(holds), self.assertRaisesRegex(dualboot.PlanError, word):
+                dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+        with patch.object(sh, "mounted", side_effect=OSError("damaged")), \
+                self.assertRaisesRegex(dualboot.PlanError, "may be a Mudos"):
             dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
 
     def test_blank_disk_offers_only_erase(self):
@@ -745,6 +753,8 @@ class UnfinishedInstall(unittest.TestCase):
         plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
         dualboot.apply(plan, sh)
         dualboot.finish(plan, sh)
+        next(p for p in sh.parts if p.partlabel == "MUDOS-ROOT").fstype = "btrfs"
+        sh.holds["MUDOS-ROOT"] = ["@log/mudos-install.log"]
         self.assertEqual(len(sh.parts), 5)
         self.refused(sh)
         self.assertIn("already has Mudos on it", self.look(sh)["reason"])
@@ -946,6 +956,63 @@ class InstallerCli(unittest.TestCase):
             def stop(*_a, said=said):
                 raise self.mod.subprocess.CalledProcessError(1, ["pacstrap", "/mnt"], output=said)
             self.assertIn(told, self.run_failing(stop)[2])
+
+    def test_a_stopped_download_is_tried_again_and_keeps_what_arrived(self):
+        mod = self.mod
+        slow = "error: failed retrieving file 'mesa.pkg' : Operation too slow. Less than 1 bytes/sec"
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            (cache / "linux.pkg").write_text("whole")
+            half = cache / "mesa.pkg.part"
+            half.write_text("half")
+            said, kept = [slow, "error: mesa.pkg : HTTP server does not seem to support byte ranges. Cannot resume."], []
+
+            def run(cmd, **_k):
+                kept.append(half.exists())
+                if said:
+                    raise mod.subprocess.CalledProcessError(1, cmd, output=said.pop(0))
+            with patch.object(mod, "run", run), patch.object(mod.time, "sleep") as slept, \
+                    patch.object(mod, "_log_line"), contextlib.redirect_stdout(io.StringIO()):
+                mod.run_downloading(["pacstrap"], cache)
+                self.assertEqual(kept, [True, True, False])
+                self.assertEqual([c.args[0] for c in slept.call_args_list], [5, 15])
+                self.assertTrue((cache / "linux.pkg").exists())
+                # Not for ever, and not for anything else.
+                for text, tries in ((slow, 5), ("error: disk full", 1)):
+                    said[:], kept[:] = [text] * 9, []
+                    with self.assertRaises(mod.subprocess.CalledProcessError):
+                        mod.run_downloading(["pacstrap"], cache)
+                    self.assertEqual(len(kept), tries)
+
+    def test_the_long_steps_show_how_far_they_are(self):
+        mod = self.mod
+        shown = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(mod, "JSON_PROGRESS", True), \
+                patch.object(mod, "_log_line"), contextlib.redirect_stdout(shown):
+            (Path(tmp) / "old.pkg").write_bytes(bytes(1 << 20))
+            mod.emit("Downloading…", 0.22)
+            progress = mod.PackageProgress(Path(tmp))
+            progress.line("Packages (2) linux-1  mesa-2")
+            progress.line("Total Download Size:   3.00 MiB")
+            (Path(tmp) / "download-x").mkdir()          # what is under way counts too
+            (Path(tmp) / "download-x/mesa.pkg.part").write_bytes(bytes(1 << 20))
+            progress.look()
+            progress.look()
+            progress.line("installing linux...")
+            progress.look()
+        said = [json.loads(ln) for ln in shown.getvalue().splitlines()]
+        self.assertEqual([(e["stage"], e["progress"], e["detail"]) for e in said],
+                         [("Downloading…", 0.22, ""), ("Downloading…", 0.32, "Downloaded 2 of 4 MB"),
+                          ("Downloading…", 0.495, "Installing part 1 of 2")])
+
+    def test_only_what_was_copied_is_named(self):
+        words = self.mod.copied_words
+        self.assertEqual(words(None, None), [])
+        self.assertEqual(words(b'{"version": 1, "wifi": {"ssid": "Home", "psk": "x"}}', None), ["Wi-Fi"])
+        self.assertEqual(words(b'{"version": 1, "wifi": null, "timezone": "Europe/London"}', b"x"),
+                         ["settings", "sign-ins"])
+        for damaged in (b"{", b"[]", b'{"wifi": "Home"}'):
+            self.assertEqual(words(damaged, None), [])
 
     def test_no_internet_is_found_before_the_drive_is_touched(self):
         mod = self.mod

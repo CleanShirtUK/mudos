@@ -19,7 +19,7 @@ src=$cache/$tag
 if [[ ! -d $src/.git ]]; then
     rm -rf "$src"
     mkdir -p "$cache"
-    git clone -q --depth 1 --branch "$tag" https://github.com/Drackrath/Aurelia.git "$src"
+    git -c advice.detachedHead=false clone -q --depth 1 --branch "$tag" https://github.com/Drackrath/Aurelia.git "$src"
 fi
 git -C "$src" reset -q --hard
 git -C "$src" clean -qfd -e target

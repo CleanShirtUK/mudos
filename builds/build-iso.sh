@@ -344,8 +344,8 @@ fi
 
 # The shell, its Discord helper and RetroArch's console build, compiled here
 # rather than on every console it installs (about 7 minutes on a Steam Deck).
-# install.sh uses them only if the console has the very package versions they
-# were built against (builds/common/prebuilt.sh) and compiles them otherwise.
+# install.sh uses them only if they run with the libraries the console has
+# (builds/common/prebuilt.sh) and compiles them otherwise.
 # Built as the user who ran sudo, once per commit (the three images share it).
 # InputPlumber with Mudos's patches (builds/common/inputplumber), for the
 # version the repositories install now; cached by that version and the patches.
@@ -414,6 +414,14 @@ prebuild() {
     chown -R root:root "$out"
 }
 prebuild || echo "warning: no prebuilt binaries in this image: consoles will compile the shell and RetroArch" >&2
+# mkarchiso copies the files without their modes: name each program, or
+# install.sh finds none it can run and compiles them all on the player's PC.
+if [[ -d $STAGED/airootfs/opt/mudos-src/prebuilt ]]; then
+    programs=$(bash "$SRC/builds/common/prebuilt.sh" programs "$STAGED/airootfs/opt/mudos-src/prebuilt")
+    for bin in $programs; do
+        printf 'file_permissions["/opt/mudos-src/prebuilt/%s"]="0:0:755"\n' "$bin" >> "$STAGED/profiledef.sh"
+    done
+fi
 
 [[ $EUID -eq 0 ]] || { echo "error: run with sudo to invoke mkarchiso (or use --prepare-only)" >&2; exit 1; }
 command -v mkarchiso >/dev/null 2>&1 || {
@@ -434,6 +442,11 @@ if [[ "$PROFILE" == bc250 && ( -e "$PROFILE_SRC/pkgs/mudos-bc250.asc" || -e "$PR
     mkarchiso -v -C "$BUILD_WORK/mudos-build-pacman.conf" -w "$BUILD_WORK" -o "$OUT_DIR" "$STAGED"
 else
     mkarchiso -v -w "$BUILD_WORK" -o "$OUT_DIR" "$STAGED"
+fi
+if [[ -d $STAGED/airootfs/opt/mudos-src/prebuilt ]]; then
+    # What went into the image, not what was meant to.
+    built=$(bash "$SRC/builds/common/prebuilt.sh" programs "$BUILD_WORK/x86_64/airootfs/opt/mudos-src/prebuilt") &&
+        [[ $built == "$programs" ]] || { echo "error: the image's prebuilt programs are missing or not executable" >&2; exit 1; }
 fi
 
 # Normalize output filename & emit SHA-256 checksum sidecar (matching USB Creator releases.py)

@@ -36,7 +36,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 sys.path.insert(0, "/usr/lib/mudos")
@@ -74,13 +76,32 @@ def _log_line(line: str) -> None:
         pass
 
 
-def emit(stage: str, progress: float, detail: str = "", notice: str = "") -> None:
+_OUT = threading.Lock()     # a download's progress comes from its own thread
+_SHOWN = {"stage": "", "progress": 0.0, "detail": ""}
+
+
+def say(text: str) -> None:
+    with _OUT:
+        print(text, flush=True)
+
+
+def emit(stage: str, progress: float, detail: str = "", notice: str = "", copied: list[str] | None = None) -> None:
     _log_line(f"[{int(progress * 100):3d}%] {stage} {detail}".strip())
+    _SHOWN.update(stage=stage, progress=progress, detail=detail)
     if JSON_PROGRESS:
-        print(json.dumps({"stage": stage, "progress": round(progress, 4), "detail": detail,
-                          **({"notice": notice} if notice else {})}), flush=True)
+        say(json.dumps({"stage": stage, "progress": round(progress, 4), "detail": detail,
+                        **({"notice": notice} if notice else {}), **({"copied": copied} if copied else {})}))
     else:
-        print(f"==> [{int(progress * 100):3d}%] {stage}" + (f" ({detail})" if detail else ""), flush=True)
+        say(f"==> [{int(progress * 100):3d}%] {stage}" + (f" ({detail})" if detail else ""))
+
+
+def step(progress: float = 0.0, detail: str = "") -> None:
+    """How far the stage on the screen has got: never back, not in the log."""
+    shown = {"progress": round(max(progress, _SHOWN["progress"]), 4), "detail": detail or _SHOWN["detail"]}
+    if JSON_PROGRESS and (int(shown["progress"] * 100), shown["detail"]) != \
+            (int(_SHOWN["progress"] * 100), _SHOWN["detail"]):
+        say(json.dumps({"stage": _SHOWN["stage"], **shown}))
+    _SHOWN.update(shown)
 
 
 # Set in main() for the drive being installed to, and checked before every
@@ -90,11 +111,12 @@ CHANGES_DISKS = ("wipefs", "sgdisk", "sfdisk", "partprobe", "mkfs.fat", "mkfs.ex
                  "e2fsck", "resize2fs", "ntfsresize", "efibootmgr")
 
 
-def run(cmd: list[str], *, check: bool = True, input_text: str | None = None) -> subprocess.CompletedProcess:
+def run(cmd: list[str], *, check: bool = True, input_text: str | None = None,
+        on_line: Callable[[str], None] | None = None) -> subprocess.CompletedProcess:
     if PIN is not None and cmd[0] in CHANGES_DISKS:
         PIN.check()
     header = f"==> {' '.join(cmd)}"
-    print(header, flush=True)
+    say(header)
     _log_line(header)
     if input_text is not None:
         return subprocess.run(cmd, check=check, text=True, input=input_text)
@@ -104,12 +126,98 @@ def run(cmd: list[str], *, check: bool = True, input_text: str | None = None) ->
     for line in proc.stdout:
         s = line.rstrip("\n")
         tail = [*tail[-39:], s]
-        print(s, flush=True)
+        say(s)
         _log_line(s)
+        if on_line:
+            on_line(s)
     rc = proc.wait()
     if check and rc != 0:
         raise subprocess.CalledProcessError(rc, cmd, output="\n".join(tail))
     return subprocess.CompletedProcess(cmd, rc)
+
+
+def download_stopped(said: str) -> bool:
+    said = said.lower()
+    return any(s in said for s in ("failed retrieving", "could not resolve", "failed to connect", "timed out",
+                                   "too slow", "failed to retrieve", "download library error", "connection was",
+                                   "connection re", "connection died", "cannot resume"))
+
+
+RETRY_AFTER = (5, 15, 30, 60)       # seconds before each new try
+
+
+class PackageProgress:
+    """The bar and the words while pacman works: it says nothing itself during
+    a download, so what has arrived in its cache is counted."""
+
+    def __init__(self, cache: Path) -> None:
+        self.cache, self.total, self.count, self.done, self.seen = cache, 0, 0, 0, 0
+        self.stopped = threading.Event()
+
+    def arrived(self) -> int:
+        size = 0
+        for folder, _dirs, files in os.walk(self.cache):
+            for name in files:
+                try:
+                    size += os.stat(os.path.join(folder, name)).st_size
+                except OSError:
+                    pass
+        return size
+
+    def line(self, text: str) -> None:
+        units = {"B": 1, "KiB": 1 << 10, "MiB": 1 << 20, "GiB": 1 << 30}
+        if found := re.match(r"Total Download Size:\s+([\d.]+) (\w+)", text):
+            self.total = self.arrived() + int(float(found[1]) * units.get(found[2], 0))
+        elif found := re.match(r"Packages \((\d+)\)", text):
+            self.count, self.done = int(found[1]), 0
+        elif text.startswith("installing ") and self.count:
+            self.total = 0
+            self.done += 1
+            step(0.42 + 0.15 * min(1.0, self.done / self.count), f"Installing part {self.done} of {self.count}")
+
+    def look(self) -> None:
+        if total := self.total:
+            have = min(self.arrived(), total)
+            if have == self.seen:       # standing still: leave what is said about that
+                return
+            self.seen = have
+            step(0.22 + 0.20 * have / total, f"Downloaded {have // 1000000} of {total // 1000000} MB")
+
+    def watch(self) -> None:
+        while not self.stopped.wait(2):
+            self.look()
+
+    def __enter__(self) -> PackageProgress:
+        self.thread = threading.Thread(target=self.watch, daemon=True)
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.stopped.set()
+        self.thread.join()
+
+
+def run_downloading(cmd: list[str], cache: Path, waits: tuple[int, ...] = RETRY_AFTER, *,
+                    on_line: Callable[[str], None] | None = None) -> None:
+    """Run a command that downloads packages, again when a download stopped: one
+    that stood still for ten seconds threw the whole install away, the drive
+    already erased. What arrived stays in the cache and pacman goes on from there."""
+    for wait in (*waits, None):
+        try:
+            run(cmd, on_line=on_line)
+            return
+        except subprocess.CalledProcessError as err:
+            said = str(err.output or "")
+            if wait is None or not (download_stopped(said) or "corrupted" in said.lower()):
+                raise
+            if "resume" in said.lower():        # this server can't go on with half a file
+                for part in cache.glob("*.part"):
+                    part.unlink(missing_ok=True)
+        before = _SHOWN["detail"]
+        step(detail="The download stopped. Trying again…")
+        _log_line(f"a download stopped; trying again in {wait} s")
+        time.sleep(wait)
+        step(detail=before)
 
 
 def pacstrap_failure(said: str) -> str:
@@ -119,8 +227,7 @@ def pacstrap_failure(said: str) -> str:
         return "The drive filled up while Mudos was being installed. Give it more space, then try again."
     if "corrupted" in said or "invalid or" in said or "signature" in said:
         return "A download arrived damaged. Try again; if it happens again, make a new Mudos USB stick."
-    if any(s in said for s in ("failed retrieving", "could not resolve", "failed to connect", "timed out",
-                               "too slow", "failed to retrieve", "download library error", "connection")):
+    if download_stopped(said):
         return "The download stopped before it was finished. Check the internet connection, then try again."
     return "The system could not be installed. Try again; the reason is in /tmp/mudos-install.log."
 
@@ -373,6 +480,22 @@ def copy_seed_if_present() -> bool:
     return True
 
 
+def copied_words(seed: bytes | None, accounts: bytes | None) -> list[str]:
+    """What the setup file and sign-ins just copied hold, in a player's words."""
+    try:
+        data = json.loads((seed or b"{}").decode("utf-8"))
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    wifi = data.get("wifi")
+    about_itself = ("version", "build", "wifi", "accountsOneTime", "createdBy")
+    found = (("Wi-Fi", isinstance(wifi, dict) and wifi.get("ssid")),
+             ("settings", any(v for k, v in data.items() if k not in about_itself)),
+             ("sign-ins", accounts is not None))
+    return [word for word, there in found if there]
+
+
 def _is_one_time(seed: bytes | None) -> bool:
     try:
         return json.loads((seed or b"{}").decode("utf-8")).get("accountsOneTime") is True
@@ -531,16 +654,29 @@ def disarm_retry_boot(entry: str) -> None:
         subprocess.run(["efibootmgr", "--delete-bootnext"], capture_output=True, timeout=20, check=False)
 
 
+def keep_log() -> None:
+    """The log on the new system; also how the installer knows later that this
+    install was finished (dualboot.finished_install)."""
+    _log_line("install finished")
+    try:
+        saved = MOUNT_ROOT / "var/log/mudos-install.log"
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(LOG_FILE, saved)
+        saved.chmod(0o600)
+    except OSError:
+        pass
+
+
 def reinstall(disk: str, profile: str, source: tuple[str, str, Path]) -> None:
     boot, _version, bundle = source
     recovery.check_reinstall_target(disk, boot)
-    emit("Verifying the on-disk installer…", 0.05)
+    emit("Checking the installer on this drive…", 0.05)
     recovery.validate_bundle(bundle, profile)
     retry_entry = arm_retry_boot()
-    emit("Preparing the system partition…", 0.14, "Recovery files stay on disk")
+    emit("Preparing the drive…", 0.14, "The installer on it stays")
     _efi, root_part, _recovery = partition_and_format(disk, reinstalling=True, boot=boot)
     root_uuid = recovery.attr(root_part, "UUID")
-    emit("Reinstalling Mudos…", 0.30, "Using the offline recovery image")
+    emit("Reinstalling Mudos…", 0.30, "This takes a few minutes and needs no internet")
     run(["tar", "--extract", "--zstd", "--numeric-owner", "--xattrs", "--xattrs-include=*", "--acls",
          "-f", str(bundle / recovery.RUN_ARCHIVE), "-C", str(MOUNT_ROOT)])
     recovery.stage_efi(MOUNT_ROOT / "boot", bundle)
@@ -548,7 +684,7 @@ def reinstall(disk: str, profile: str, source: tuple[str, str, Path]) -> None:
     retarget_boot_entries(MOUNT_ROOT / "boot", root_uuid)
     # fstab deliberately excludes the recovery volume. The device is
     # mounted only by its own live system or a recovery update.
-    emit("Finalizing boot entries…", 0.94)
+    emit("Finishing…", 0.94)
     (MOUNT_ROOT / "usr/lib/mudos/recovery-installed").write_text(recovery.attr(boot, "PARTUUID") + "\n")
     (MOUNT_ROOT / "usr/lib/mudos/recovery-boot-safe").write_text("retarget_boot_entries\n")
     (MOUNT_ROOT / "etc/machine-id").touch()
@@ -563,10 +699,11 @@ def reinstall(disk: str, profile: str, source: tuple[str, str, Path]) -> None:
     run(["arch-chroot", str(MOUNT_ROOT), "pacman-key", "--init"])
     run(["arch-chroot", str(MOUNT_ROOT), "pacman-key", "--populate", "archlinux", "cachyos"])
     if profile == "bc250":
-        run(["arch-chroot", str(MOUNT_ROOT), "/opt/mudos/builds/bc250/pkgs/configure-signed-repo.sh",
+        run(["arch-chroot", str(MOUNT_ROOT), "bash", "/opt/mudos/builds/bc250/pkgs/configure-signed-repo.sh",
              "/etc/pacman.conf", "/etc/pacman.d/gnupg"])
     run(["arch-chroot", str(MOUNT_ROOT), "limine-update"])
     retarget_boot_entries(MOUNT_ROOT / "boot", root_uuid)
+    keep_log()
     run(["sync"])
     disarm_retry_boot(retry_entry)
     emit("Reinstall complete", 1.0, "Restart to set up Mudos")
@@ -625,7 +762,7 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
     if plan is None:
         plan = dualboot.plan_erase(dualboot.inspect(disk, InstallerShell()))
     alongside = plan.mode == "alongside"
-    emit("Preparing package mirrors & keys…", 0.04, "Initializing Arch & CachyOS keyring")
+    emit("Getting ready…", 0.04, "Checking the internet connection and the drive")
     with recovery.live_payload():
         pass
     # Read now, while the stick is surely in: a loose connection later in the
@@ -635,21 +772,23 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
 
     if profile == "bc250":
         configure_repo = BUNDLED_SRC / "builds/bc250/pkgs/configure-signed-repo.sh"
-        run([str(configure_repo), "/etc/pacman.conf", "/etc/pacman.d/gnupg"])
+        run(["bash", str(configure_repo), "/etc/pacman.conf", "/etc/pacman.d/gnupg"])
     pkgs = read_profile_packages(profile)
     check_downloads(pkgs)
 
     if alongside and plan.shrink:
-        emit("Making room for Mudos…", 0.08, f"Shrinking {plan.shrink.partition.path}; this can take a while")
+        emit("Making room for Mudos…", 0.08, "This can take a while")
     else:
-        emit("Partitioning & formatting drive…", 0.08,
-             f"{disk}: {'new Mudos partitions in free space' if alongside else 'GPT + Btrfs subvolumes'}")
+        emit("Preparing the drive…", 0.08, "Only the free space is used" if alongside else "")
     efi_part, root_part, recovery_part = partition_and_format(disk, plan=plan)
 
-    emit("Installing CachyOS base & drivers…", 0.22, f"{len(pkgs)} packages via pacstrap")
+    emit("Downloading and installing the system…", 0.22, "This can take 10 minutes or more")
     # Note: omit -K so pacstrap copies our initialized & populated (archlinux + cachyos)
     # live keyring into /mnt instead of creating an empty unpopulated keyring!
-    run(["pacstrap", "-C", "/etc/pacman.conf", str(MOUNT_ROOT), *pkgs])
+    cache = MOUNT_ROOT / "var/cache/pacman/pkg"
+    with PackageProgress(cache) as progress:
+        run_downloading(["pacstrap", "-C", "/etc/pacman.conf", str(MOUNT_ROOT), *pkgs], cache,
+                        on_line=progress.line)
 
     # Preserve CachyOS repos & active mirrors inside the installed target so install.sh can install
     # CachyOS packages (umu-launcher, lsfg-vk, etc.) cleanly inside arch-chroot.
@@ -658,7 +797,7 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
         shutil.copy2(ml, MOUNT_ROOT / "etc/pacman.d" / ml.name)
     run(["arch-chroot", str(MOUNT_ROOT), "pacman-key", "--populate", "archlinux", "cachyos"], check=False)
 
-    emit("Configuring system, locale & networking…", 0.58, hostname)
+    emit("Setting up the system…", 0.58, "Language, clock and network")
     fstab = subprocess.check_output(["genfstab", "-U", str(MOUNT_ROOT)], text=True)
     fstab += "\n# Swap file (Btrfs subvolume @swap)\n/swap/swapfile none swap defaults 0 0\n"
     (MOUNT_ROOT / "etc/fstab").write_text(fstab, encoding="utf-8")
@@ -682,7 +821,7 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
     # images with --dev-ssh turn it on below, with their key).
     run(["arch-chroot", str(MOUNT_ROOT), "systemctl", "enable", "NetworkManager", "bluetooth", "avahi-daemon"])
 
-    emit("Setting up Limine bootloader & Snapper…", 0.68, f"Profile: {profile}")
+    emit("Making the drive start Mudos…", 0.68)
     # Configure Limine + kernel cmdline
     uuid = subprocess.check_output(["blkid", "-s", "UUID", "-o", "value", root_part], text=True).strip()
     limine_default = MOUNT_ROOT / "etc/default/limine"
@@ -718,7 +857,7 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
         shutil.copy2(limine_efi, fallback_efi)
 
     # Copy bundled Mudos sources into installed system and run unified install.sh --profile <profile>
-    emit("Installing Mudos Console & hardware profile…", 0.78, f"install.sh --profile {profile}")
+    emit("Installing Mudos…", 0.78, "This can take 10 minutes or more")
     target_src = MOUNT_ROOT / "opt/mudos"
     if BUNDLED_SRC.is_dir():
         if target_src.exists():
@@ -727,25 +866,27 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
         # Nothing else runs during an install: RetroArch's build may use every
         # core (on a console update it keeps to two, beside a game).
         jobs = str(os.cpu_count() or 2)
-        run(["arch-chroot", str(MOUNT_ROOT), "env", f"MUDOS_RETROARCH_JOBS={jobs}",
-             "bash", "/opt/mudos/install.sh", "--profile", profile])
+        run_downloading(["arch-chroot", str(MOUNT_ROOT), "env", f"MUDOS_RETROARCH_JOBS={jobs}",
+                         "bash", "/opt/mudos/install.sh", "--profile", profile], cache, RETRY_AFTER[:2],
+                        # How many lines it has to say is not known: slower towards the end.
+                        on_line=lambda _line: step(_SHOWN["progress"] + (0.895 - _SHOWN["progress"]) * 0.004))
 
     # Get the clean installation onto the recovery volume before importing
     # any of the player's Wi-Fi, account, seed or developer SSH credentials.
     run(["arch-chroot", str(MOUNT_ROOT), "limine-update"])
     if recovery_part:
-        emit("Keeping a clean installer on disk…", 0.90, "Creating the offline recovery image")
+        emit("Keeping an installer on the drive…", 0.90, "To reinstall Mudos later without a USB stick")
         (MOUNT_ROOT / "usr/lib/mudos/recovery-installed").write_text(
             recovery.attr(recovery_part, "PARTUUID") + "\n")
         (MOUNT_ROOT / "usr/lib/mudos/recovery-boot-safe").write_text("retarget_boot_entries\n")
         recovery.capture(recovery_part, MOUNT_ROOT, profile, uuid)
     else:
-        emit("Skipping the on-disk installer…", 0.90,
-             f"The Mudos space is under {dualboot.RECOVERY_SLICE_GIB} GiB; factory reset erases data instead")
+        emit("Almost there…", 0.90,
+             f"No installer is kept on the drive: the space for Mudos is under {dualboot.RECOVERY_SLICE_GIB} GiB")
 
     # Copy MUDOS-SEED from installer USB if present
-    emit("Applying pre-seeded USB configuration…", 0.92, "Checking MUDOS-SEED partition")
-    copy_seed_if_present()
+    emit("Copying your settings…", 0.92, "From the USB stick, if you put any on it")
+    copied = copied_words(*(_STAGED_SEED or (None, None))) if copy_seed_if_present() else []
 
     # Carry over any Wi-Fi profiles configured during the live installer so first boot stays online.
     # Strip interface-name= (e.g. wlan0 -> wlo1 across kernels) so NetworkManager matches any Wi-Fi NIC.
@@ -761,6 +902,8 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
             ]
             dst.write_text("".join(lines), encoding="utf-8")
             os.chmod(dst, 0o600)
+            if "Wi-Fi" not in copied and "type=wifi" in "".join(lines).replace("802-11-wireless", "wifi"):
+                copied.insert(0, "Wi-Fi")
 
     # Carry over --dev-ssh authorized_keys into the installed system (only present on dev ISOs)
     dev_keys = Path("/root/.ssh/authorized_keys")
@@ -782,16 +925,9 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
         run(["arch-chroot", str(MOUNT_ROOT), "systemctl", "enable", "sshd"], check=False)
 
     # Final bootloader sync
-    emit("Finalizing boot entries & syncing disk…", 0.96, "limine-update")
+    emit("Finishing…", 0.96, "Saving everything to the drive")
     run(["arch-chroot", str(MOUNT_ROOT), "limine-update"], check=False)
-    _log_line("install finished")
-    try:
-        saved = MOUNT_ROOT / "var/log/mudos-install.log"
-        saved.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(LOG_FILE, saved)
-        saved.chmod(0o600)
-    except OSError:
-        pass
+    keep_log()
     if alongside:
         sh = InstallerShell()
         esp = dualboot.partition_by_uuid(disk, recovery.attr(efi_part, "PARTUUID"), sh)
@@ -801,7 +937,7 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
     run(["sync", "-f", str(MOUNT_ROOT), str(MOUNT_ROOT / "boot")])
     plan.committed = True
     if alongside:
-        emit("Adding Mudos to the firmware boot menu…", 0.98, "Other boot entries stay as they are")
+        emit("Adding Mudos to the PC's boot menu…", 0.98, "Your other systems stay in it")
         try:
             dualboot.register_boot_entry(disk, esp, sh)
         except (OSError, ValueError, subprocess.SubprocessError) as err:
@@ -815,7 +951,7 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
             _log_line(f"the install marker stayed: {err}")      # Mudos works with it
     left = clear_one_time_accounts()
     run(["sync"], check=False)
-    emit("Installation complete!", 1.0, left or "Remove USB stick and restart into Mudos OS", notice=left)
+    emit("Mudos is installed", 1.0, left or "Remove the USB stick and restart", notice=left, copied=copied)
 
 
 def validate_args(args: argparse.Namespace) -> str:
@@ -873,7 +1009,7 @@ def remove_unfinished(target: str, args: argparse.Namespace, sh: dualboot.Shell)
         if input("\nType YES to remove them: ").strip() != "YES":
             print("Cancelled.")
             return 0
-    emit("Removing the unfinished install…", 0.3, target)
+    emit("Removing the unfinished install…", 0.3, "Everything else on the drive stays")
     dualboot.remove_unfinished(target, sh, expect=found.guids)
     emit("Unfinished install removed", 1.0, "Its space is free again")
     return 0
@@ -1028,7 +1164,7 @@ def install_to(target: str, chosen: dict, args: argparse.Namespace, sh: dualboot
         return 1
     except subprocess.CalledProcessError as err:
         msg = f"Command failed (exit {err.returncode}): {' '.join(err.cmd[:4])} — see /tmp/mudos-install.log"
-        if err.cmd[0] == "pacstrap":
+        if err.cmd[0] in ("pacstrap", "arch-chroot"):
             _log_line(msg)
             msg = pacstrap_failure(str(err.output or ""))
         print(msg, file=sys.stderr, flush=True)
