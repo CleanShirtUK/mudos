@@ -6,8 +6,8 @@ sticks made here are used by [uat-steam-deck.md](uat-steam-deck.md) and
 [uat-generic-pc.md](uat-generic-pc.md). See [README.md](README.md) for
 prerequisites, logs, the bug template and sign-off.
 
-**Build under test:** `v2026.12.22-dev.8` (`8918058` or newer). Use fresh ISOs from
-`8918058` or newer for the USB tests.
+**Build under test:** `v2026.12.25-dev.12` (`9cc8425e` or newer). Build Desktop
+and fresh ISOs from the same commit; record the actual tag, commit and image.
 
 **Machine:** CachyOS (or another Arch-based desktop) with GNOME/KDE, a GPU
 that runs Proton games, Steam installed, internet, a 16 GB+ USB stick you can
@@ -355,7 +355,7 @@ or Discord helper still running after Desktop closed (step 8).
 **Preconditions:** Portable keys filled in; a spare disposable stick, or re-create
 the DSK-25 stick before DSK-27.
 1. **Export Seed File Only** → **Save mudos-seed.json…**; inspect it.
-2. **Choose Local .iso…** with a fresh ISO built from `8918058` or newer;
+2. **Choose Local .iso…** with a fresh ISO built from `9cc8425e` or newer;
    disable account pre-seeding and write a stick from it.
 
 **Pass:** Exported JSON holds Wi-Fi, time zone, appearance and defaults, and

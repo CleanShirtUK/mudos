@@ -27,7 +27,7 @@ its commit.
 
 Push every tested commit on `dev` to `origin/dev` as soon as the change is
 committed. Publish a GitHub prerelease for that exact commit in the same
-session, before handing off for console testing. System › Updates reads
+session, before handing off for console testing. System › Console › Updates reads
 published GitHub Releases, so a branch push alone leaves consoles on the
 previous release.
 
@@ -50,9 +50,9 @@ GitHub returned `dev.9` before `dev.10` in its release list. The updater in
 still on dev.9 can see the one-time `v2026.12.18-dev.95` upgrade release, which
 contains the fix and the dev.10 changes.
 
-For the first console test, open **System › Updates**, set **Release channel**
-to **Dev**, then choose **Check for updates**. Verify the offered tag, select
-**Update now**, and use **Restart now** when prompted. Check the installed
+For the first console test, open **System › Console › Updates**, set **Get early
+versions** to **On**, choose **Check for updates**, verify the offered tag, then
+choose **Update Mudos** and **Restart now** when prompted. Check the installed
 version before testing the change. From a terminal on the console,
 `/usr/lib/mudos/mudos-update check` reports the installed and offered commits.
 

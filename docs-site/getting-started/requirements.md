@@ -16,7 +16,7 @@ These requirements apply to all three console builds.
     First boot asks for the PIN and removes the console's encrypted copy after import. The dedicated Steam step explains the two Steam Guard QR approvals needed for library access and downloads and the background DRM runtime. You can skip either Steam setup or the second approval, and the runtime finishes setting up in the background after approval. Manual flashing on Windows, macOS or Linux with balenaEtcher, Rufus or `dd` as appropriate is supported, with Wi-Fi and accounts configured on the console. See [Make a bootable USB](install.md#make-a-bootable-usb).
 
 !!! warning "Back up before installing Mudos OS"
-    Flashing the installer destroys the contents of the USB stick. Choosing a drive in the console installer destroys its existing partitions. Dual-boot alongside an existing OS is in development. Check your backups and drive sizes before confirming either step. Keep your current OS on a different drive if you want to retain it.
+    Flashing the installer destroys the contents of the USB stick. Back up the target drive before installing Mudos OS. On **Installation Mode**, choose **Install alongside existing OS** when enabled and review the partition plan before selecting **Install Mudos Alongside**. Choosing **Erase disk and install Mudos** deletes everything on the drive. Check your backups and drive sizes before confirming either step.
 
 === "Generic PC"
 

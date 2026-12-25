@@ -63,7 +63,7 @@ plus narrowly allow-listed system units (`mudos-update.service`, `mudos-helper@<
 
 ## Updates
 
-System › Updates is one flow for everything that updates (`daemon/mudosd/updates.py`).
+System › Console › Updates is one flow for everything that updates (`daemon/mudosd/updates.py`).
 It checks a few minutes after start, every six hours, and when asked.
 
 - **By themselves, when no game is running** (Downloads jobs): store games
@@ -71,7 +71,7 @@ It checks a few minutes after start, every six hours, and when asked.
   gogdl `update`), ports from their project's releases, the player's Flatpaks
   and runtimes (`flatpak update --user`), and a newer GE-Proton when the
   console already uses GE-Proton. Found during a game, they wait until it ends.
-- **When the player asks** (*Update now*): the system, by root, in
+- **When the player asks** (*Update Mudos*): the system, by root, in
   `mudos-update.service` (`system/lib/mudos-update apply`). It takes a Snapper
   snapshot, runs `pacman -Syu`, and installs the newest Mudos release on the
   channel in `/etc/mudos/update.conf`: `main` (full releases, the default) or
@@ -169,7 +169,7 @@ QR session requested by `steam_qr.py` on the daemon, which writes Valve's
 Linux client login files and bootstraps the runtime in the background. The
 shell can move on after approval, or skip the runtime or Steam entirely.
 The remaining Accounts step lets the player connect any missing accounts;
-heavy Wine runtime sign-ins are deferred to first play or System › Accounts.
+heavy Wine runtime sign-ins are deferred to first play or System › Accounts and saves › Accounts.
 See [Desktop USB Creator](../desktop/README.md#usb-stick-creator-and-mudos-seed),
 [daemon account handling](../daemon/README.md#account-seeding-and-sign-in) and
 [shell onboarding](../shell/README.md#onboarding-and-account-input).

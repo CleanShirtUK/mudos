@@ -4,7 +4,7 @@
 
 1. For a wireless controller, open **System › Console › Controllers › Pair a controller**. Put the controller in pairing mode. You can also plug it in with a cable.
 2. In **Controllers**, check each player number. Press **A** on a controller's row to make it vibrate. Under **A and B in Nintendo games**, choose **By letter** to follow the printed letters or **By position** to follow the Nintendo layout. Restart the game to apply the change.
-3. For a mouse game, open **Guide › Controls**. Choose **Switch mode for this session** until you see **Keyboard and mouse**. Switch to **Gamepad** for normal play. [More about controls](../everyday/guide.md).
+3. For a mouse game, open **Guide › Controls**. Choose **Switch controller type** (which lasts until you close the game) until you see **Keyboard and mouse**. Switch back to **Gamepad** for normal play. [More about controls](../everyday/guide.md).
 
 ## No sound or wrong display
 
@@ -32,7 +32,7 @@ Check **System › Advanced › Reset**. With a usable copy of the installer, **
 
 ## My EA, Ubisoft or Battle.net game takes a long time to start
 
-This is normal. The publisher's client or licence check runs first, so allow 30 seconds to a minute or more, and longer the first time. See [Some games take a while to start](../games/stores.md#some-games-take-a-while-to-start).
+This is normal. The publisher's client or licence check runs first, so allow 30 seconds to a minute or more, and longer the first time. For EA games, Mudos also guards against rapid retries: if you see *Three starts in 20 minutes. EA may block this game. Wait or press Play again.*, wait before trying again. If you see *EA has paused access to this game. Try again later.*, stop and retry later. See [Some games take a while to start](../games/stores.md#some-games-take-a-while-to-start).
 
 ## Can my store account get banned?
 
@@ -40,14 +40,15 @@ We don't expect it, but we can't rule it out. Mudos uses unofficial community to
 
 ## The game will not start, or starts to a black screen
 
-1. Read any compatibility note on the game page. A warning can mean anti-cheat will block it, even with the correct account. See [Game Pass and Unsupported badges](../games/stores.md#understand-the-badges) for details on EA Javelin. Check [AreWeAntiCheatYet](https://github.com/AreWeAntiCheatYet/AreWeAntiCheatYet) and [ProtonDB](https://www.protondb.com/) for background.
-2. On the game's page, choose **More… › Launch options**. For a Windows game, try the recommended settings first. Use **Proton version** to try a different version. Choose **Use the recommended settings** to go back.
-3. If you recently installed a mod, select **Mods › Manage installed mods**. Choose the mod, select **Turn off** and try the game again.
-4. On an emulated game, check that all required BIOS, firmware and keys are present. See the [emulation guide](../emulation/emulators.md).
+1. For a Game Pass title, check whether **Nexus - Cloud saves › Which save do you want to keep?** is open behind the launch screen and resolve each conflict (if the controller does not focus the buttons, try **Shift+Tab** twice and **Enter** with a keyboard).
+2. Read any compatibility note on the game page. A warning can mean anti-cheat will block it, even with the correct account. See [Game Pass and Unsupported badges](../games/stores.md#understand-the-badges) for details on EA Javelin. Check [AreWeAntiCheatYet](https://github.com/AreWeAntiCheatYet/AreWeAntiCheatYet) and [ProtonDB](https://www.protondb.com/) for background.
+3. On the game's page, choose **More… › Launch options**. Use **Proton version** to try a different version. To clear a game's override, choose **More… › Launch options › Proton version › Default**; for Game Pass, Mudos then prefers the installed Proton-XO build with the most recently modified folder. **Use the recommended settings** applies an optional preset.
+4. If you recently installed a mod, select **Mods › Manage installed mods**. Choose the mod, select **Turn off** and try the game again.
+5. On an emulated game, check that all required BIOS, firmware and keys are present. See the [emulation guide](../emulation/emulators.md).
 
 ## I want to keep my existing OS
 
-Dual-boot installation is in development. The current live installer erases the selected drive. Use Mudos Desktop if you need a launcher on your existing Linux desktop while waiting. See [Installing Mudos](../getting-started/install.md) for the latest guide.
+Back up the drive first. On **Installation Mode**, choose **Install alongside existing OS** when enabled and review the partition plan before selecting **Install Mudos Alongside**. The installer explains why alongside installation may be disabled on unsupported layouts. **Erase disk and install Mudos** deletes everything on the drive. Use Mudos Desktop if you prefer a launcher on your existing Linux desktop. See [Installing Mudos](../getting-started/install.md) for the full guide.
 
 ## Save logs for a bug report
 

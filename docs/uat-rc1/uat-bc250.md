@@ -4,8 +4,9 @@ Update an existing BC-250 to the release candidate, bring it back to factory
 state from **System › Advanced › Reset**, verify the build again, and test every console feature on it. See
 [README.md](README.md) for prerequisites, logs, the bug template and sign-off.
 
-**Build under test:** `v2026.12.22-dev.8` (`8918058` or newer). For a bare-metal
-reinstall use a fresh `mudos-bc250-*.iso` from `8918058` or newer.
+**Build under test:** `v2026.12.25-dev.12` (`9cc8425e` or newer). Build Desktop
+and a fresh `mudos-bc250-*.iso` from the same commit; record the actual tag,
+commit and image.
 
 **Hardware:** ASRock BC-250 with Mudos already installed from a BC-250 image
 (so the on-disk `MUDOS-RECOVERY` partition exists), HDMI display, Ethernet or
@@ -175,17 +176,26 @@ controller input, and quits from the Guide.
    With a passkey-enabled Microsoft account, exercise embedded sign-in and
    select password, code or Authenticator.
 2. Browse Game Pass games: titles show a **Game Pass** badge; install one.
-3. Downloads run silently in **System › Files and downloads › Downloads** (no pop-up windows); launch it
-   directly from its page; play to a save point; **Quit game** from the Guide.
-4. Relaunch: the cloud save is there (uploaded on quit, B9).
+3. Downloads run in **System › Files and downloads › Downloads** (with no
+   pop-up store windows; in Blades, check the header indicator for progress or
+   `…` and a count of extra jobs). Launch the game directly from its page. If
+   a Game Pass title such as *Balatro* stalls on a black screen, check for
+   **Nexus - Cloud saves › Which save do you want to keep?** and review each
+   conflict. On BC-250, Shift+Tab twice, then Enter confirmed the focused
+   choice; record whether D-pad and A work. Play to a save point and
+   **Quit game** from the Guide.
+4. Relaunch and verify the save on another device before marking cloud upload
+   (B9) passed.
 5. Disconnect the network, restart Mudos (**Power › Restart**) and open
    the Library; reconnect.
 
-**Pass:** Sign-in, badge, silent download, direct launch, save persisted
-after quit + relaunch. Embedded sign-in offers an available non-passkey
+**Pass:** Sign-in, badge, silent download (with Blades header progress
+indicator), direct launch, and any **Nexus - Cloud saves** conflict dialog
+recorded with controller navigation notes; cloud save verified on another
+device. Embedded sign-in offers an available non-passkey
 method. Offline, the Game Pass games are still listed.
 **Fail:** Forced passkey prompt, store window appears, launch goes through
-a launcher UI, save lost.
+a launcher UI, save lost or not synced to another device.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
@@ -209,11 +219,16 @@ an expired/consumed saved login for the re-sign-in check. Record per-store resul
 4. Type email with the OSK, press its **Tab** and type password. Verify
    the password field is clicked and takes the characters, then complete
    sign-in.
-5. Install a game from each store, launch directly, quit. Find an EA Javelin
+5. Install a game from each store and quit after checking launch. Launch the
+   EA game once manually. If you see *Three starts in 20 minutes. EA may block
+   this game. Wait or press Play again.*, wait before retrying. If EA says
+   *EA has paused access to this game. Try again later.*, stop and retry later.
+   Keep automated EA launches on hold pending approval. Find an EA Javelin
    title (e.g. *skate.* or *Battlefield*) in **Ready to install**.
 
-**Pass:** Sign-ins complete; downloads show in **System › Files and downloads › Downloads** without launcher
-windows; games start. Battle.net receives typed text only while the OSK is
+**Pass:** Sign-ins complete; downloads show in **System › Files and downloads › Downloads** (and the Blades header indicator during download or setup) without launcher
+windows; games start, and any EA rate-limit or pause message matches the
+safeguard wording above. Battle.net receives typed text only while the OSK is
 up, with no underlying pad interactions. Stale Connect sign-in opens a
 working login form; email and password take text and Tab clicks the next
 field. The Javelin title shows an **Unsupported** badge with
@@ -348,11 +363,23 @@ game's folder; saves lost on uninstall.
 ### BC-30 — Themes, Guide overlays and Controls
 **Preconditions:** Home reached; a game installed.
 1. **System › Appearance and display › Appearance**: switch **Liquid** → **Blades** → **Liquid**.
-2. In a game, open the Guide. Check **Resume**, **Quick settings** (**Performance overlay**, **Frame generation** and **Downloads**), **Controls**
+   In **Blades**, open a game from Library and check that the Library blade and
+   colour persist. During a download or setup, check the header for a
+   percentage or `…` and a count of extra jobs (a move or uninstall alone shows
+   no indicator). Check that toasts sit at bottom centre and **Language and
+   region** fits at 1280×800.
+2. In both **Liquid** and **Blades**, open **Achievements** and **More… ›
+   Change artwork** for a game. Check that the headings read **Achievements**
+   and **Artwork**, with the game title underneath (on a title-only layout,
+   expect **Achievements, [game]** and **Artwork, [game]**).
+3. In a game, open the Guide. Check **Resume**, **Quick settings** (**Performance overlay**, **Frame generation** and **Downloads**), **Controls**
    (button map for the game), **Quit game**.
 
-**Pass:** Themes apply without restart and survive a reboot; Guide opens over
-every game in < 1 s, overlays readable, **Resume** returns focus.
+**Pass:** Themes apply without restart and survive a reboot; Blades keeps the
+parent blade/colour, shows the header job indicator only for queued or running
+jobs, and places toasts at bottom centre; **Achievements** and **Artwork**
+headings match the layout; **Language and region** fits at 1280×800; Guide
+opens over every game in < 1 s, overlays readable, **Resume** returns focus.
 **Fail:** Guide fails to show over a game; theme reverts.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
@@ -373,13 +400,23 @@ presses a tile.
 
 ### BC-32 — Pair a phone and a computer
 **Preconditions:** Phone and computer on the console's network; test files available.
-1. Open **System › Files and downloads › Files from phone or computer**. Scan the code on a phone. Send a ROM or image and check for **Received** followed by the file name.
-2. On a computer: open the address, enter the 6-character **Pairing code**,
-   send a file.
-3. Under **Paired devices**, select the phone. Choose **Remove**. Check that it has to pair again before it can send files.
+1. After upgrading, send a file from a previously paired browser without
+   pairing again (if none exists, pair a phone first via **System › Files and
+   downloads › Files from phone or computer** and scan the code; check for
+   **Received** followed by the file name).
+2. On a second device (e.g. a computer): open the address, enter the
+   6-character **Pairing code**, and send a file.
+3. Verify both stored token values in `companion.devices` have the `sha256:`
+   prefix and 64 hex digits.
+4. Under **Paired devices**, select one device and choose **Remove**. Confirm
+   only that device must pair again before it can send files.
 
-**Pass:** Both pair and transfer; removal revokes the phone.
-**Fail:** Transfer fails; removed device still works.
+**Pass:** Previously paired browser keeps working after upgrade; both devices
+pair and transfer; stored tokens use `sha256:` plus 64 hex digits; removal
+revokes only the removed device.
+**Fail:** Upgrade breaks an existing browser cookie; plaintext tokens remain
+stored; transfer fails; removed device still works or the other device is
+revoked.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 

@@ -19,7 +19,7 @@ Display orientation is set automatically by the handheld setup for the LCD and O
 
 ## Sleep and wake
 
-Press the Deck's power button briefly to sleep, or hold **Guide** and choose **Sleep** when offered. Press Power to wake. If a game fails to resume, return to the Guide and quit it normally if possible, then relaunch it. Use **Restart** or **Power off** from the power menu for a full restart or shutdown.
+Press the Deck's power button briefly to sleep, or hold **Guide** and choose **Sleep** when offered. Press Power to wake. If a game fails to resume, return to the Guide and quit it normally if possible, then relaunch it. Use **Restart** or **Turn off** from the power menu for a full restart or shutdown.
 
 !!! tip "Check how your game behaves on battery"
     Use the in-game performance overlay and adjust the game's own settings before increasing its power limit. A consistent framerate can be more comfortable than a higher fluctuating one.

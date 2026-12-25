@@ -16,13 +16,14 @@ ones passed (for example, store cases assume onboarding is done).
 
 | Item | Value |
 |---|---|
-| Release | `v2026.12.22-dev.8` (Dev channel pre-release) — record the exact tag you used |
-| Images | Fresh `mudos-pc-*.iso`, `mudos-handheld-*.iso`, `mudos-bc250-*.iso` built from `8918058` or newer |
-| Desktop | `mudos-desktop-v2026.12.22-dev.8` bundle, or `./desktop/install-desktop.sh --user` from the same commit |
-| Commit | `8918058` or newer. Check **System › Console › About this console › Version**. Match the build to the commit in the release notes. |
+| Release | `v2026.12.25-dev.12` (Dev channel pre-release) — record the exact tag you used |
+| Images | Fresh `mudos-pc-*.iso`, `mudos-handheld-*.iso`, `mudos-bc250-*.iso` built from `9cc8425e` or newer |
+| Desktop | `mudos-desktop-v2026.12.25-dev.12` bundle, or `./desktop/install-desktop.sh --user` from the same commit |
+| Commit | `9cc8425e` or newer. Check **System › Console › About this console › Version**. Match the build to the commit in the release notes. |
 
-Before starting, confirm the Desktop bundle and images used for bare-metal
-USB tests come from the same commit. Fresh ISOs from `8918058` or newer are
+For this pass, use `v2026.12.25-dev.12` (`9cc8425e`) or newer. Build Desktop and
+all fresh test ISOs from the same commit. Record the actual tag, commit and
+image. Fresh ISOs from `9cc8425e` or newer are
 required to exercise both encrypted account seed copying and the fixed on-disk
 Limine recovery reinstall. Updating an existing console leaves its captured
 recovery installer at the version of its original ISO. Update older
@@ -115,7 +116,7 @@ Copy this for every failure, and put its ID in the result line's Notes.
 
 ```
 ID:              (e.g. PC-07 / BUG-PC-3)
-Build:           v2026.12.22-dev.8 · commit <from the release notes> · image <desktop|pc|handheld|bc250>
+Build:           v2026.12.25-dev.12 · commit <from the release notes> · image <desktop|pc|handheld|bc250>
 Platform:        BC-250 | Steam Deck LCD/OLED | PC (CPU / GPU / board) | Desktop (distro)
 Test case:       <ID and title>
 Severity:        Blocker | Major | Minor | Cosmetic

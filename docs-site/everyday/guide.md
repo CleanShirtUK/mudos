@@ -32,7 +32,7 @@ Mudos draws extra frames between the ones your game makes. The game may look smo
 ## Choose controls for a game
 
 1. While playing, open **Guide › Controls**.
-2. Choose **Switch mode for this session** to try another mode. **Gamepad** uses normal controller buttons. **Keyboard and mouse** lets those buttons act as keys or mouse clicks.
+2. Choose **Switch controller type** to try another mode. The choice lasts **Until you close the game**. **Gamepad** uses normal controller buttons. **Keyboard and mouse** lets those buttons act as keys or mouse clicks.
 3. Check the button diagram. Select **Use this mode for this game** to save the choice.
 4. Choose **Edit keyboard and mouse mapping**. Select a button or stick, press **A** and choose an action. Select **Save**.
 5. Use **Use the recommended mode** in Controls to return to the automatic choice.
