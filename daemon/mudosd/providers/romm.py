@@ -307,20 +307,21 @@ class RommProvider(Provider):
             size = _parse_size(rom.get("fs_size_bytes"))
         folder = self._folder(system.id, rom["id"])
         installed = (folder / COMPLETE).is_file()
-        stem = rom.get("fs_name_no_ext") or Path(rom.get("fs_name", "")).stem
+        fs_name = rom.get("fs_name") if isinstance(rom.get("fs_name"), str) else ""
+        stem = _clean_name(rom.get("fs_name_no_ext"), fs_name)
         art = _thumbnails(system, stem)
         if str(rom.get("url_cover") or "").startswith("https://"):
             art = {**art, "cover": rom["url_cover"]}
         return {
             "key": str(rom["id"]),
-            "title": rom.get("name") or stem,
+            "title": _clean_name(rom.get("name"), fs_name) or stem,
             "platform": system.id,
             "installed": installed,
             "install_path": str(folder) if installed else "",
             "install_size": size if installed else 0,
             "download_size": size,
             "art": art,
-            "extra": {"system": system.id, "rom_id": rom["id"], "fs_name": rom.get("fs_name", ""),
+            "extra": {"system": system.id, "rom_id": rom["id"], "fs_name": fs_name,
                       "platform_id": rom.get("platform_id"),
                       # A folder on the server: RomM sends its one file, or a zip of several.
                       "folder": not rom.get("has_simple_single_file", True),
@@ -350,11 +351,16 @@ class RommProvider(Provider):
                 kept = json.loads(self._index_file.read_text())
             except (OSError, ValueError):
                 kept = []
-            self._index = [
-                r for r in kept
-                if isinstance(r, dict) and _plain(r.get("file"))
-                and isinstance(r.get("platform", ""), str)
-            ] if isinstance(kept, list) else []       # one from before names were checked
+            self._index = []
+            if isinstance(kept, list):
+                for r in kept:
+                    if not (isinstance(r, dict) and _plain(r.get("file"))
+                            and isinstance(r.get("platform", ""), str)):
+                        continue
+                    name = _clean_name(r.get("name"), r.get("file"))
+                    if not name:
+                        continue
+                    self._index.append({**r, "name": name})       # one from before names were checked
         return self._index
 
     async def fetch_rom(self, rom: dict, folder: Path, job, unpack: bool = True) -> list[Path]:
@@ -991,12 +997,25 @@ def _parse_size(value: Any) -> int:
     return size
 
 
+def _clean_name(value: Any, fallback: Any = "") -> str:
+    """Return a non-empty stripped string name, falling back to a filename stem."""
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    if isinstance(fallback, str) and fallback.strip():
+        return Path(fallback).stem.strip()
+    return ""
+
+
 def _index_entry(rom: dict, platform: str, size: int | None = None) -> dict:
     if not isinstance(platform, str):
         raise TypeError(f"invalid platform slug: {platform!r}")
     if size is None:
         size = _parse_size(rom.get("fs_size_bytes"))
-    return {"id": rom["id"], "name": rom.get("name") or "", "file": rom.get("fs_name") or "",
+    file_name = rom.get("fs_name") if isinstance(rom.get("fs_name"), str) else ""
+    name = _clean_name(rom.get("name"), file_name)
+    if not name:
+        raise ValueError("missing or invalid name")
+    return {"id": rom["id"], "name": name, "file": file_name,
             "platform": platform, "size": size,
             "folder": not rom.get("has_simple_single_file", True),
             **{k: str(rom.get(f"{k}_hash") or "").lower() for k in ("sha1", "md5", "crc")}}
