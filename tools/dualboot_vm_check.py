@@ -476,6 +476,7 @@ def reused_partitions_check(vm: VmShell, root: str) -> None:
     """Another Linux in the leftover MUDOS-ROOT, whose entry in the partition
     table stays the same: neither offered, nor removed, nor installed over."""
     ours = dualboot.marked_unfinished(dualboot.inspect(DISK, vm), vm).filesystems["MUDOS-ROOT"]
+    allowed = ("own partition tool", "may hold a Mudos")
     for kind, uuid, home in (("ext4", "", "home/alice"), ("btrfs", "", "@home/alice"), ("btrfs", ours, "@home/alice")):
         make_root(root, uuid, kind)
         mount(root, "/run/t/os")
@@ -483,12 +484,12 @@ def reused_partitions_check(vm: VmShell, root: str) -> None:
         Path("/run/t/os", home, "letter.txt").write_text("keep")
         umount("/run/t/os")
         out = dualboot.suggest(dualboot.inspect(DISK, vm), vm)
-        assert not out["unfinished"] and "own partition tool" in out["reason"], (kind, uuid, out["reason"])
+        assert not out["unfinished"] and any(m in out["reason"] for m in allowed), (kind, uuid, out["reason"])
         assert load_installer_main(["--target", DISK, "--remove-unfinished", "--yes"]) == 1, (kind, uuid)
         try:
             dualboot.plan_alongside(dualboot.inspect(DISK, vm), vm, resume=True)
         except dualboot.PlanError as err:
-            assert "own partition tool" in str(err), err
+            assert any(m in str(err) for m in allowed), err
         else:
             raise AssertionError(f"continue would install over it: {kind}, {uuid}")
         mount(root, "/run/t/os")

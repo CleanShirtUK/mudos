@@ -1294,3 +1294,56 @@ class RetargetBootEntriesTest(unittest.TestCase):
     def test_no_limine_conf_is_fine(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(self.mod.retarget_boot_entries(Path(tmp), "x"), 0)
+
+
+class DualbootVmCheckWording(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = load_script("dualboot_vm_check_test", REPO / "tools/dualboot_vm_check.py")
+
+    def run_check(self, reason: str, plan_err: str | None = None, unfinished=None):
+        import shutil
+        plan_msg = reason if plan_err is None else plan_err
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+
+            def fake_path(*parts):
+                if parts and parts[0] == "/run/t/os":
+                    return base.joinpath(*parts[1:])
+                return Path(*parts)
+
+            def fake_make_root(*_args):
+                for child in base.iterdir():
+                    shutil.rmtree(child) if child.is_dir() else child.unlink()
+
+            fake_marked = SimpleNamespace(filesystems={"MUDOS-ROOT": "ours-uuid"})
+            with patch.object(self.mod, "Path", fake_path), \
+                    patch.object(self.mod, "make_root", fake_make_root), \
+                    patch.object(self.mod, "mount"), \
+                    patch.object(self.mod, "umount"), \
+                    patch.object(self.mod, "load_installer_main", return_value=1), \
+                    patch.object(self.mod.dualboot, "inspect", return_value=object()), \
+                    patch.object(self.mod.dualboot, "marked_unfinished", return_value=fake_marked), \
+                    patch.object(self.mod.dualboot, "suggest", return_value={"unfinished": unfinished, "reason": reason}), \
+                    patch.object(self.mod.dualboot, "plan_alongside", side_effect=dualboot.PlanError(plan_msg)):
+                self.mod.reused_partitions_check(object(), "/dev/fake")
+
+    def test_accepts_reused_and_may_hold_mudos_wording(self):
+        self.run_check("If you do not need what is on them, remove them with your own partition tool, then try again.")
+        self.run_check(
+            "This drive may hold a Mudos with games and saves. Try to start it from the PC's boot menu first."
+        )
+
+    def test_rejects_unrelated_reason_and_unfinished_flag(self):
+        with self.assertRaises(AssertionError):
+            self.run_check("An earlier Mudos install on this drive did not finish. Erase the drive to start again.")
+        with self.assertRaises(AssertionError):
+            self.run_check(
+                "This drive may hold a Mudos with games and saves.",
+                unfinished={"size_gib": 64},
+            )
+        with self.assertRaises(AssertionError):
+            self.run_check(
+                "This drive may hold a Mudos with games and saves.",
+                plan_err="Some other error",
+            )
