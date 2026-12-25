@@ -28,6 +28,10 @@ UtmpMode=user
 # Bring tty1 to the front so logind makes this the active seat session
 # (which is what grants it the GPU and the controllers).
 ExecStartPre=+/usr/bin/chvt 1
+# From here on there can be new saves: an erase that was not finished before
+# this never goes on by itself again (mudos-reset, ASK), however the player
+# gets out of recovery.
+ExecStartPre=+/bin/sh -c 'cd /var/lib/mudos 2>/dev/null || exit 0; [ ! -e erase-started ] || { mv -fT erase-started erase-unfinished && sync -f .; }'
 ExecStart=/usr/lib/mudos/mudos-session
 Restart=no
 # The stop signal goes to mudos-session alone, which stops gamescope itself
