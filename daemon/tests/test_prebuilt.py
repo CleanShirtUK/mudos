@@ -170,6 +170,11 @@ class InstallUsesThemOnlyForTheirSourceTest(unittest.TestCase):
             self.assertEqual(used(now="{}", _new='{"commit": "a"}'), "1")
             self.assertEqual(used(now='{"commit": "a"}', _new='{"commit": "b"}'), "0")
 
+    def test_each_other_program_is_looked_at_too(self):
+        text = (ROOT / "install.sh").read_text()
+        for name in ("inputplumber", "mudos-inputd", "aurelia"):
+            self.assertIn(f'prebuilt.sh" loads "$SRC/prebuilt/{name}"', text)
+
     def retroarch(self, stamp: str) -> tuple[int, str]:
         """build.sh with that stamp and FFmpeg 63.5.100; 0 is "nothing to compile"."""
         with tempfile.TemporaryDirectory() as tmp:

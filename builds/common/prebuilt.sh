@@ -15,11 +15,22 @@
 #                               Other packages may be newer: exact versions of
 #                               all of them made an image a day old compile
 #                               everything on the player's PC.
+#   prebuilt.sh loads BIN       that last part for one program
 #   prebuilt.sh programs DIR    print the programs in DIR; fails if one is not
 #                               executable (install.sh would compile it again)
 # install.sh compiles as before whenever check fails.
 set -euo pipefail
-cmd=${1:?usage: $0 record BIN... | check FILE | programs DIR}; shift
+loads() {     # every library and symbol it wants is here
+    local links bad sdk
+    # The Discord helper's library is not installed yet: from the source.
+    sdk=$(bash "$(dirname "${BASH_SOURCE[0]}")/../../shell/discord/find-sdk")
+    links=$(LC_ALL=C LD_LIBRARY_PATH=${sdk:+$sdk/lib} ldd -r "$1" 2>&1) ||
+        { echo "prebuilt: ${1##*/} can't be loaded here" >&2; return 1; }
+    if bad=$(grep -m1 -E 'not found|undefined symbol|not defined in file' <<< "$links"); then
+        echo "prebuilt: ${1##*/}: $bad" >&2; return 1
+    fi
+}
+cmd=${1:?usage: $0 record BIN... | check FILE | loads BIN | programs DIR}; shift
 case $cmd in
 record)
     for bin in "$@"; do
@@ -43,17 +54,12 @@ check)
         [[ $pkg != qt6-* || $have == "$pkg $version" ]] || { echo "prebuilt: $pkg is not $version" >&2; exit 1; }
     done < "$file"
     dir=$(cd "$(dirname "$file")" && pwd)
-    # The Discord helper's library is not installed yet: from the source.
-    sdk=$(bash "$(dirname "${BASH_SOURCE[0]}")/../../shell/discord/find-sdk")
     for bin in mudos-shell retroarch-mudos mudos-discord; do
         [[ -e $dir/$bin ]] || { [[ $bin == mudos-discord ]] && continue; echo "prebuilt: no $bin" >&2; exit 1; }
-        links=$(LC_ALL=C LD_LIBRARY_PATH=${sdk:+$sdk/lib} ldd -r "$dir/$bin" 2>&1) ||
-            { echo "prebuilt: $bin can't be loaded here" >&2; exit 1; }
-        if bad=$(grep -m1 -E 'not found|undefined symbol|not defined in file' <<< "$links"); then
-            echo "prebuilt: $bin: $bad" >&2; exit 1
-        fi
+        loads "$dir/$bin" || exit 1
     done
     ;;
+loads) loads "${1:?}" ;;
 programs)
     dir=${1:?}
     for bin in "$dir"/*; do

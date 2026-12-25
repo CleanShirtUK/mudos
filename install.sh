@@ -233,7 +233,8 @@ fi
 # (or after a package update) mudos-inputplumber starts the package's own.
 inputplumber_have=$(pacman -Q inputplumber 2>/dev/null | cut -d' ' -f2 || true)
 if [[ -n $inputplumber_have && -x $SRC/prebuilt/inputplumber &&
-      "$(cat "$SRC/prebuilt/inputplumber.version" 2>/dev/null)" == "$inputplumber_have" ]]; then
+      "$(cat "$SRC/prebuilt/inputplumber.version" 2>/dev/null)" == "$inputplumber_have" ]] &&
+   bash "$SRC/builds/common/prebuilt.sh" loads "$SRC/prebuilt/inputplumber"; then
     log "using the InputPlumber compiled for this image"
     stage -Dm755 "$SRC/prebuilt/inputplumber" "$PREFIX/lib/mudos/bin/inputplumber"
     stage -Dm644 "$SRC/prebuilt/inputplumber.version" "$PREFIX/lib/mudos/bin/inputplumber.version"
@@ -255,7 +256,8 @@ stage -Dm644 "$SRC/system/systemd/system/inputplumber-mudos.conf" /etc/systemd/s
 
 # --- input engine -------------------------------------------------------------
 # mudos-inputd (inputd/, docs/input-engine.md): the image's copy, else compiled.
-if [[ $PREBUILT == 1 && -x $SRC/prebuilt/mudos-inputd ]]; then
+if [[ $PREBUILT == 1 && -x $SRC/prebuilt/mudos-inputd ]] &&
+   bash "$SRC/builds/common/prebuilt.sh" loads "$SRC/prebuilt/mudos-inputd"; then
     stage -Dm755 "$SRC/prebuilt/mudos-inputd" "$PREFIX/lib/mudos/bin/mudos-inputd"
 elif [[ $BUILD == 1 ]]; then
     log "building the input engine"
@@ -312,7 +314,8 @@ if ! pacman -Qo "$PREFIX/bin/aurelia" >/dev/null 2>&1; then
     aurelia_stamp=$(bash "$SRC/builds/common/aurelia/stamp")
     if [[ $(cat "$TOOLS_DIR/aurelia.version" 2>/dev/null) == "$aurelia_stamp" && -x $TOOLS_DIR/aurelia ]]; then
         :   # already Mudos's build of this release
-    elif [[ $PREBUILT == 1 && $(cat "$SRC/prebuilt/aurelia.version" 2>/dev/null) == "$aurelia_stamp" ]]; then
+    elif [[ $PREBUILT == 1 && $(cat "$SRC/prebuilt/aurelia.version" 2>/dev/null) == "$aurelia_stamp" ]] &&
+         bash "$SRC/builds/common/prebuilt.sh" loads "$SRC/prebuilt/aurelia"; then
         stage -Dm755 "$SRC/prebuilt/aurelia" "$TOOLS_DIR/aurelia"
         stage -Dm644 "$SRC/prebuilt/aurelia.version" "$TOOLS_DIR/aurelia.version"
     elif [[ $BUILD == 1 ]] && command -v cargo >/dev/null &&
