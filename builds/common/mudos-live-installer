@@ -531,6 +531,19 @@ def disarm_retry_boot(entry: str) -> None:
         subprocess.run(["efibootmgr", "--delete-bootnext"], capture_output=True, timeout=20, check=False)
 
 
+def keep_log() -> None:
+    """The log on the new system; also how the installer knows later that this
+    install was finished (dualboot.finished_install)."""
+    _log_line("install finished")
+    try:
+        saved = MOUNT_ROOT / "var/log/mudos-install.log"
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(LOG_FILE, saved)
+        saved.chmod(0o600)
+    except OSError:
+        pass
+
+
 def reinstall(disk: str, profile: str, source: tuple[str, str, Path]) -> None:
     boot, _version, bundle = source
     recovery.check_reinstall_target(disk, boot)
@@ -567,6 +580,7 @@ def reinstall(disk: str, profile: str, source: tuple[str, str, Path]) -> None:
              "/etc/pacman.conf", "/etc/pacman.d/gnupg"])
     run(["arch-chroot", str(MOUNT_ROOT), "limine-update"])
     retarget_boot_entries(MOUNT_ROOT / "boot", root_uuid)
+    keep_log()
     run(["sync"])
     disarm_retry_boot(retry_entry)
     emit("Reinstall complete", 1.0, "Restart to set up Mudos")
@@ -784,14 +798,7 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
     # Final bootloader sync
     emit("Finalizing boot entries & syncing disk…", 0.96, "limine-update")
     run(["arch-chroot", str(MOUNT_ROOT), "limine-update"], check=False)
-    _log_line("install finished")
-    try:
-        saved = MOUNT_ROOT / "var/log/mudos-install.log"
-        saved.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(LOG_FILE, saved)
-        saved.chmod(0o600)
-    except OSError:
-        pass
+    keep_log()
     if alongside:
         sh = InstallerShell()
         esp = dualboot.partition_by_uuid(disk, recovery.attr(efi_part, "PARTUUID"), sh)

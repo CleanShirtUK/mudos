@@ -287,7 +287,15 @@ class FreeSpacePlans(unittest.TestCase):
                 dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
         sh = cachyos(free_gib=100)
         sh.parts.append(FakePart(3, 480 * GiB, 10 * GiB, "btrfs", "MUDOS-ROOT"))
-        with self.assertRaisesRegex(dualboot.PlanError, "already has Mudos"):
+        for holds, word in (([], "did not finish"), (["@/usr/bin/mudos-shell", "@log/journal/0a1b/"], "did not finish"),
+                            (["@log/mudos-install.log"], "already has Mudos"),
+                            (["@log/journal/0a1b/system.journal"], "already has Mudos"),
+                            (["@home/mudos/.local/share/mudos/"], "already has Mudos")):
+            sh.holds["MUDOS-ROOT"] = holds
+            with self.subTest(holds), self.assertRaisesRegex(dualboot.PlanError, word):
+                dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+        with patch.object(sh, "mounted", side_effect=OSError("damaged")), \
+                self.assertRaisesRegex(dualboot.PlanError, "may be a Mudos"):
             dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
 
     def test_blank_disk_offers_only_erase(self):
@@ -745,6 +753,8 @@ class UnfinishedInstall(unittest.TestCase):
         plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
         dualboot.apply(plan, sh)
         dualboot.finish(plan, sh)
+        next(p for p in sh.parts if p.partlabel == "MUDOS-ROOT").fstype = "btrfs"
+        sh.holds["MUDOS-ROOT"] = ["@log/mudos-install.log"]
         self.assertEqual(len(sh.parts), 5)
         self.refused(sh)
         self.assertIn("already has Mudos on it", self.look(sh)["reason"])

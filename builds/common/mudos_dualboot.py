@@ -835,6 +835,22 @@ def has_mudos_data(unfinished: Unfinished, sh: Shell) -> bool:
         return False
 
 
+def finished_install(info: DiskInfo, sh: Shell) -> bool | None:
+    """Whether the Mudos on this drive was installed to the end: the installer
+    leaves its log there last of all, and one that was started has journals or
+    the player's folder. None when that can't be read."""
+    roots = [p for p in info.partitions if p.partlabel == ROOT_LABEL and p.fstype == "btrfs"]
+    try:
+        for root in roots:
+            with sh.mounted(root.path, "ro,rescue=nologreplay,subvolid=5") as top:
+                if (top / "@log/mudos-install.log").exists() or any((top / "@log/journal").glob("*/*.journal")) or \
+                        (top / "@home" / CONSOLE_USER / ".local/share/mudos").exists():
+                    return True
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return False
+
+
 def alongside_blocker(info: DiskInfo, sh: Shell) -> str:
     if not sh.is_uefi():
         return "Installing alongside another system needs the installer to be started in UEFI mode."
@@ -843,8 +859,13 @@ def alongside_blocker(info: DiskInfo, sh: Shell) -> str:
             "an MBR (DOS) partition table." if info.table == "msdos" else f"'{info.table}'.")
     if any(p.partlabel in (*MUDOS_LABELS, MARKER_LABEL) for p in info.partitions):
         # Never "delete them and try again": it may be a working Mudos.
-        return ("This drive already has Mudos on it. Start it from the PC's boot menu to use it. "
-                "Erasing the drive deletes it, its games and saves, and every other system on the drive.")
+        finished = finished_install(info, sh)
+        if finished is False:
+            return ("An earlier Mudos install on this drive did not finish. Erase the drive to start again. "
+                    "That deletes everything on it, every other system too.")
+        return (("This drive already has Mudos on it. Start it from the PC's boot menu to use it. " if finished else
+                 "There may be a Mudos on this drive. Try to start it from the PC's boot menu first. ")
+                + "Erasing the drive deletes it, its games and saves, and every other system on the drive.")
     if any(p.mounted for p in info.partitions):
         return "A partition on this drive is in use."
     return ""
