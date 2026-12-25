@@ -189,6 +189,7 @@ FocusScope {
                 event.accepted = true
             }
         }
+        MoreBelow { view: list; color: menu.ink; font.family: menu.font; font.pixelSize: 28 }
         delegate: Rectangle {
             // Never clipped (docs/themes/README.md): shown while all of it is in view.
             opacity: Ui.fits(y, height, list.contentY, list.height) ? 1 : 0

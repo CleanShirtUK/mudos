@@ -72,6 +72,22 @@ Item {
             Boot.reason = ""
         }
 
+        function find(item, wanted) {
+            if (wanted(item)) return item
+            for (const c of item.children) { const f = find(c, wanted); if (f) return f }
+            return null
+        }
+        function test_the_recovery_list_shows_that_it_goes_on() {
+            const menu = createTemporaryObject(recoveryMenu, root)
+            const arrow = find(menu, i => i.text === "\u25BE")
+            verify(arrow)
+            const list = arrow.view
+            tryVerify(() => list.contentHeight > list.height)
+            verify(arrow.visible)
+            list.positionViewAtEnd()
+            tryCompare(arrow, "visible", false)
+        }
+
         // ---- signing in -------------------------------------------------------
         function steam(signedIn) {
             return [{ id: "steam", name: "Steam", account: signedIn ? { name: "Player" } : null, client: { signedIn: false, qr: true } }]
