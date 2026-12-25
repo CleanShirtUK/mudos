@@ -369,6 +369,51 @@ class Server(unittest.IsolatedAsyncioTestCase):
             writer.close()
         self.assertEqual(data, b"")
 
+    async def test_remove_device_refreshes_database_backup(self):
+        code = self.c.rpc_start_pairing()["pairUrl"].split("code=")[1]
+        status, hdrs, _ = await request(self.port, "GET", f"/pair?code={code}")
+        self.assertEqual(status, 303)
+        device = self.c.rpc_status()["devices"][0]["id"]
+        # Simulate a start that wrote library.db.bak while the phone was still paired.
+        self.c.ctx.db.refresh_backup()
+        self.c.rpc_remove_device(device)
+        db_path = self.c.ctx.paths.database
+        self.c.ctx.db.conn.close()
+        # Corrupt library.db so startup recovers from library.db.bak.
+        db_path.write_bytes(b"corrupt" * 100)
+        recovered = Database(db_path)
+        self.c.ctx.db = recovered
+        self.addCleanup(recovered.conn.close)
+        self.assertEqual(recovered.setting("companion.devices", {}), {})
+        self.assertEqual(self.c.rpc_status()["devices"], [])
+
+    async def test_local_upload_duplicate_sanitized_names_kept_separate(self):
+        import json as _json
+        from mudosd.providers.local import LocalGameProvider
+
+        local = LocalGameProvider(self.c.ctx)
+        self.c.ctx.library.providers = {"local": local}
+        code = self.c.rpc_start_pairing()["pairUrl"].split("code=")[1]
+        _, hdrs, _ = await request(self.port, "GET", f"/pair?code={code}")
+        cookie = {"Cookie": hdrs["Set-Cookie"].split(";")[0]}
+        status, _, body = await request(self.port, "POST", "/api/local/session", headers=cookie)
+        self.assertEqual(status, 200)
+        session = _json.loads(body)["session"]
+
+        # Both raw filenames sanitize to "a_b.bin" and must not overwrite each other.
+        st1, _, b1 = await request(self.port, "PUT", f"/api/local/upload/a%3Ab.bin?session={session}",
+                                   body=b"first", headers=cookie)
+        st2, _, b2 = await request(self.port, "PUT", f"/api/local/upload/a%3Fb.bin?session={session}",
+                                   body=b"second", headers=cookie)
+        self.assertEqual((st1, st2), (201, 201))
+        name1 = _json.loads(b1)["name"]
+        name2 = _json.loads(b2)["name"]
+        self.assertEqual(name1, "a_b.bin")
+        self.assertEqual(name2, "a_b (2).bin")
+        up_dir = local.upload_dir(session)
+        self.assertEqual((up_dir / name1).read_bytes(), b"first")
+        self.assertEqual((up_dir / name2).read_bytes(), b"second")
+
 
 if __name__ == "__main__":
     unittest.main()

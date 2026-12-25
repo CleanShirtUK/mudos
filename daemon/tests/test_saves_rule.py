@@ -707,6 +707,116 @@ class RomM(Case):
         self.assertEqual(self.here(), "mine")
         self.assertEqual([p.name for p in self.save.parent.iterdir()], ["slot1.srm"])
 
+    def test_non_retroarch_save_kept_local_does_not_reprompt_until_new_save_id(self):
+        # Local save exists; RomM holds another emulator's .zip in autosave.
+        self.save.write_text("mine")
+        zip_row = self.romm.put("zip-v1", "autosave", "G.zip")
+        zip_id = zip_row["id"]
+        # First sync sees both sides changed -> conflict.
+        self.assertEqual(self.sync("down"), "conflict")
+        # Keep local (resolve -> up, force=True). Simulate RomM continuing to
+        # advertise the original non-RetroArch save_id on subsequent negotiates.
+        real_http = self.romm.http
+
+        def sticky_http(url, data=None, headers=None, method=None, raw=False, timeout=60):
+            if url.endswith("/api/sync/negotiate"):
+                body = real_http(url, data=data, headers=headers, method=method, raw=raw, timeout=timeout)
+                body["operations"] = [{
+                    "slot": "autosave",
+                    "save_id": zip_id,
+                    "file_name": "G.zip",
+                    "action": "download",
+                    "server_content_hash": zip_row["content_hash"],
+                    "server_updated_at": "",
+                }]
+                return body
+            return real_http(url, data=data, headers=headers, method=method, raw=raw, timeout=timeout)
+
+        with mock.patch("mudosd.saves._http", sticky_http):
+            self.assertEqual(self.sync("up", force=True), "synced")
+            agreed = self.state["saves:romm:1"]["rommAgreed"]["slots"]["autosave"]
+            self.assertEqual(agreed.get("ignored"), zip_id)
+            asked_before = self.asked()
+            # Subsequent sync with the same non-RetroArch save_id does not re-prompt.
+            self.assertEqual(self.sync("down"), "synced")
+            self.assertEqual(self.asked(), asked_before)
+            self.assertEqual(self.here(), "mine")
+            # Explicit download of RomM's non-RetroArch save still gives a clear error.
+            self.assertEqual(self.sync("down", force=True), "error")
+            self.assertIn("another emulator", self.state["saves:romm:1"]["message"])
+
+        # A NEW non-RetroArch save_id on RomM triggers again.
+        new_row = self.romm.put("zip-v2", "autosave", "G.zip")
+        self.assertNotEqual(new_row["id"], zip_id)
+        self.assertEqual(self.sync("down"), "error")
+        self.assertIn("another emulator", self.state["saves:romm:1"]["message"])
+
+    def test_romm_download_streams_in_chunks_and_stops_promptly(self):
+        from mudosd import saves as saves_mod
+
+        reads = []
+        stop = threading.Event()
+        chunks = [b"a" * 65536, b"b" * 65536, b"c" * 65536]
+
+        class FakeResp:
+            def __init__(self, data, stop_after=None):
+                self._chunks = list(data)
+                self._stop_after = stop_after
+                self.closed = False
+
+            def read(self, n=-1):
+                reads.append(n)
+                if not self._chunks:
+                    return b""
+                chunk = self._chunks.pop(0)
+                if self._stop_after is not None and len(reads) >= self._stop_after:
+                    stop.set()
+                return chunk
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                self.closed = True
+
+        tmp = self.dir / "live/slot1.srm.part"
+        tmp.parent.mkdir(parents=True, exist_ok=True)
+        resp_abort = FakeResp(chunks, stop_after=1)
+        with mock.patch.object(saves_mod, "_http", saves_mod._DEFAULT_HTTP), \
+             mock.patch("urllib.request.urlopen", return_value=resp_abort):
+            with self.assertRaisesRegex(ProviderError, "did not finish"):
+                self.saves._romm_download_to(7, tmp, stop)
+        self.assertEqual(reads, [65536])
+        self.assertTrue(resp_abort.closed)
+        self.assertFalse(tmp.exists())
+
+        reads.clear()
+        resp_full = FakeResp(chunks)
+        with mock.patch.object(saves_mod, "_http", saves_mod._DEFAULT_HTTP), \
+             mock.patch("urllib.request.urlopen", return_value=resp_full):
+            self.saves._romm_download_to(7, tmp, threading.Event())
+        self.assertEqual(reads, [65536, 65536, 65536, 65536])
+        self.assertEqual(tmp.read_bytes(), b"".join(chunks))
+
+    def test_romm_download_checks_stop_between_files(self):
+        self.romm.put("srm-data", "autosave", "G.srm")
+        self.romm.put("rtc-data", "autosave.rtc", "G.rtc")
+        stop = threading.Event()
+        fetched = []
+        real_http = self.romm.http
+
+        def http(url, *args, **kw):
+            if url.endswith("/content"):
+                fetched.append(url)
+                stop.set()
+            return real_http(url, *args, **kw)
+
+        with mock.patch("mudosd.saves._http", http):
+            with self.assertRaisesRegex(ProviderError, "did not finish"):
+                self.saves._romm_sync(self.game, "A", "down", True, {}, stop)
+        self.assertEqual(len(fetched), 1)
+        self.assertEqual(list(self.save.parent.iterdir()), [])
+
 
 if __name__ == "__main__":
     unittest.main()

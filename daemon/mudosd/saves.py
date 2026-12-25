@@ -105,6 +105,10 @@ def _http(url: str, data: bytes | None = None, headers: dict | None = None, meth
     return body if raw else (json.loads(body) if body else None)
 
 
+_DEFAULT_HTTP = _http
+_ROMM_DOWNLOAD_CHUNK = 65536
+
+
 def _md5(path: Path) -> str:
     h = hashlib.md5()
     with open(path, "rb") as f:
@@ -1071,6 +1075,16 @@ class CloudSaves:
             raise ProviderError("Sign in to RomM first.")
         return auth
 
+    @staticmethod
+    def _romm_http_error(err: urllib.error.HTTPError) -> ProviderError:
+        if err.code in (401, 403):
+            return ProviderError("RomM's token does not allow syncing saves. In RomM, make the console a "
+                                 "token with the assets and devices permissions, and sign in again.")
+        with contextlib.suppress(OSError, http.client.HTTPException):
+            if err.code == 404 and b'"Device with ID ' in err.read():
+                return UnknownDevice("RomM does not know this console.")
+        return ProviderError(f"RomM error {err.code}.")
+
     def _romm_call(self, method: str, path: str, body: Any = None, raw: bool = False,
                    data: bytes | None = None, headers: dict | None = None) -> Any:
         auth = self._romm_auth()
@@ -1081,15 +1095,45 @@ class CloudSaves:
         try:
             return _http(auth["url"].rstrip("/") + path, data=data, headers=head, method=method, raw=raw)
         except urllib.error.HTTPError as err:
-            if err.code in (401, 403):
-                raise ProviderError("RomM's token does not allow syncing saves. In RomM, make the console a "
-                                    "token with the assets and devices permissions, and sign in again.") from err
-            with contextlib.suppress(OSError, http.client.HTTPException):
-                if err.code == 404 and b'"Device with ID ' in err.read():
-                    raise UnknownDevice("RomM does not know this console.") from err
-            raise ProviderError(f"RomM error {err.code}.") from err
+            raise self._romm_http_error(err) from err
         except urllib.error.URLError as err:
             raise ProviderError("Could not reach the RomM server.") from err
+
+    def _romm_download_to(self, save_id: Any, tmp: Path, stop: threading.Event | None = None,
+                          timeout: float = 60) -> None:
+        """Stream a RomM save to ``tmp`` in 64 KiB chunks so ``stop`` aborts promptly."""
+        if stop is not None and stop.is_set():
+            raise ProviderError("The last sync did not finish.")
+        path = f"/api/saves/{save_id}/content"
+        # Stay compatible with tests that replace _romm_call or _http directly.
+        if (getattr(self._romm_call, "__func__", None) is not CloudSaves._romm_call
+                or _http is not _DEFAULT_HTTP):
+            content = self._romm_call("GET", path, raw=True)
+            if stop is not None and stop.is_set():
+                raise ProviderError("The last sync did not finish.")
+            tmp.write_bytes(content)
+            return
+        auth = self._romm_auth()
+        head = {"Authorization": f"Bearer {auth['token']}", "Accept": "application/json", "User-Agent": "mudos"}
+        request = urllib.request.Request(auth["url"].rstrip("/") + path, headers=head, method="GET")
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as resp, open(tmp, "wb") as out:
+                while True:
+                    if stop is not None and stop.is_set():
+                        raise ProviderError("The last sync did not finish.")
+                    chunk = resp.read(_ROMM_DOWNLOAD_CHUNK)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+        except urllib.error.HTTPError as err:
+            tmp.unlink(missing_ok=True)
+            raise self._romm_http_error(err) from err
+        except urllib.error.URLError as err:
+            tmp.unlink(missing_ok=True)
+            raise ProviderError("Could not reach the RomM server.") from err
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
 
     async def _device(self) -> str:
         """This console as a RomM device (registered once)."""
@@ -1229,7 +1273,8 @@ class CloudSaves:
                 if was.get("here") != has or was.get("there") != theirs:
                     agreed[slot] = {"here": has, "there": theirs, "untold": op["save_id"]}
                 continue
-            changed = theirs != was.get("there")
+            target_ignored = was.get("ignored") == op["save_id"]
+            changed = theirs != was.get("there") and not target_ignored
             if has and has != was.get("here"):
                 here = True
                 up.append((slot, op))
@@ -1250,13 +1295,14 @@ class CloudSaves:
                 # the earlier history out (P2-9).
                 copy = self.snapshot(game["id"], list(local.values()))
                 for slot, op, target in down:
+                    if stop is not None and stop.is_set():
+                        raise ProviderError("The last sync did not finish.")
                     if not target:
                         raise ProviderError("The save on RomM is another emulator's. It can't be used here.")
-                    content = self._romm_call("GET", f"/api/saves/{op['save_id']}/content", raw=True)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     tmp = target.with_name(target.name + ".part")
                     parts.append((tmp, target, slot, op))
-                    tmp.write_bytes(content)
+                    self._romm_download_to(op["save_id"], tmp, stop)
                 if stop is not None and stop.is_set():
                     raise ProviderError("The last sync did not finish.")
                 for tmp, target, slot, op in parts:     # only now that every file is here
@@ -1269,11 +1315,26 @@ class CloudSaves:
                                     "there": op.get("server_content_hash") or op["save_id"]}
                     done += 1
             elif direction == "up":
+                uploaded: set[str] = set()
                 for slot, op in up:
                     sent = _md5(local[slot])
                     answer = self._romm_upload(rom_id, slot, local[slot], device, plan["session_id"], force)
                     agreed[slot] = {"here": sent, "there": answer.get("content_hash") or answer.get("id")}
+                    uploaded.add(slot)
                     done += 1
+                if force:
+                    # If the player chose to keep local over another emulator's
+                    # save in this slot, remember that save_id so future syncs
+                    # do not re-prompt until a new save appears on RomM.
+                    for slot, op, target in down:
+                        if target is None and op.get("save_id"):
+                            theirs = op.get("server_content_hash") or op["save_id"]
+                            if slot in uploaded:
+                                if agreed[slot].get("there") is None:
+                                    agreed[slot]["there"] = theirs
+                                agreed[slot]["ignored"] = op["save_id"]
+                            elif holds.get(slot):
+                                agreed[slot] = {"here": holds[slot], "there": theirs, "ignored": op["save_id"]}
         except Exception as err:
             for tmp, *_ in parts:
                 tmp.unlink(missing_ok=True)

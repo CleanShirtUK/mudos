@@ -19,9 +19,11 @@ Plain HTTP on the local network only; the token is the only credential.
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import json
 import logging
+import os
 import re
 import secrets
 import shutil
@@ -375,6 +377,7 @@ class Companion:
                 except OSError as err:      # nothing removed: the player can try again
                     raise RpcError(f"The SSH keys could not be removed: {err.strerror}. The device is still paired.") from err
             self._save_devices(devices)
+            self.ctx.db.refresh_backup()
             if remote is not None:
                 remote.revoke_device(device_id)
             self._push()
@@ -705,6 +708,7 @@ class Companion:
             await _respond(writer, 507, "text/plain", b"Not enough space on the console")
             return
         target.parent.mkdir(parents=True, exist_ok=True)
+        target = _unique(target)
         partial = target.with_name(f".{target.name}.{secrets.token_hex(3)}.partial")
         if headers.get("expect", "").lower() == "100-continue":
             writer.write(b"HTTP/1.1 100 Continue\r\n\r\n")
@@ -718,10 +722,24 @@ class Companion:
                         raise ConnectionError("upload interrupted")
                     out.write(chunk)
                     received += len(chunk)
-            partial.rename(target)
+            for _ in range(1000):
+                try:
+                    os.link(partial, target)
+                    break
+                except FileExistsError:
+                    target = _unique(target)
+                except OSError as err:
+                    if err.errno not in (errno.EPERM, errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL):
+                        raise
+                    target = _unique(target)
+                    partial.rename(target)
+                    break
+            else:
+                raise ValueError("too many files with this name")
         finally:
             partial.unlink(missing_ok=True)
-        await _respond(writer, 201, "application/json", json.dumps({"name": rel}).encode())
+        actual_rel = target.relative_to(session_dir).as_posix()
+        await _respond(writer, 201, "application/json", json.dumps({"name": actual_rel}).encode())
 
     # ---- the player's files ------------------------------------------------------
     def _areas(self) -> dict[str, tuple[str, Path]]:

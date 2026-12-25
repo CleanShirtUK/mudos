@@ -569,6 +569,9 @@ class StorageManager:
                 if not cleared:
                     cleared = True
                     await self._clear_staging()
+                    self.recover_pending_moves()
+                elif self.ctx.db.setting("storage.pendingMove", []):
+                    self.recover_pending_moves()
                 self._snapshot_and_notify(force=False)
                 backoff = 1
                 await asyncio.sleep(WATCH_INTERVAL)
@@ -795,6 +798,173 @@ class StorageManager:
                     log.info("removing what an interrupted move left on %s", d["name"])
                     await asyncio.to_thread(shutil.rmtree, item, True)
 
+    def _pending_moves(self) -> list[dict[str, Any]]:
+        raw = self.ctx.db.setting("storage.pendingMove", [])
+        if isinstance(raw, dict):
+            return [raw]
+        return [e for e in (raw or []) if isinstance(e, dict)]
+
+    def _record_pending_move(self, entry: dict[str, Any]) -> None:
+        entries = [e for e in self._pending_moves() if e.get("gameId") != entry.get("gameId")]
+        entries.append(entry)
+        self.ctx.db.set_setting("storage.pendingMove", entries)
+
+    def _clear_pending_move(self, game_id: str) -> None:
+        remaining = [e for e in self._pending_moves() if e.get("gameId") != game_id]
+        self.ctx.db.set_setting("storage.pendingMove", remaining)
+
+    def recover_pending_moves(self) -> None:
+        """Clean up leftovers from moves interrupted by a power cut.
+
+        Uses ``storage.pendingMove`` together with the game's recorded
+        ``install_path`` to remove only the non-authoritative copy (abandoned
+        ``dst`` when the DB still points at ``src``, or leftover ``src`` when
+        the DB already moved to ``dst``), strictly inside validated move roots.
+        """
+        entries = self._pending_moves()
+        if not entries:
+            return
+        keep: list[dict[str, Any]] = []
+        changed = False
+        for entry in entries:
+            game_id = str(entry.get("gameId") or "").strip()
+            src_raw = str(entry.get("src") or "").strip()
+            dst_raw = str(entry.get("dst") or "").strip()
+            provider_id = str(entry.get("provider") or "").strip()
+            src_root = str(entry.get("srcRoot") or "").strip()
+            dst_root = str(entry.get("dstRoot") or "").strip()
+            target_sid = str(entry.get("targetStorageId") or "").strip()
+            source_sid = str(entry.get("sourceStorageId") or "").strip()
+            raw_extras = entry.get("extras") or []
+            if not (game_id and src_raw and dst_raw and provider_id):
+                changed = True
+                continue
+            game = self.ctx.db.game(game_id)
+            if not game:
+                changed = True
+                continue
+            jobs = getattr(self.ctx, "jobs", None)
+            if jobs is not None and any(
+                j.get("gameId") == game_id and j.get("kind") == "move"
+                and j.get("state") in ("queued", "running")
+                for j in jobs.active()
+            ):
+                keep.append(entry)
+                continue
+            cur_raw = str(game.get("install_path") or "").strip()
+            if not cur_raw or not Path(cur_raw).is_absolute():
+                changed = True
+                continue
+            cur_path = _resolved(Path(cur_raw))
+            src_path = _resolved(Path(src_raw))
+            dst_path = _resolved(Path(dst_raw))
+            extras: list[tuple[str, str]] = []
+            if isinstance(raw_extras, list):
+                for item in raw_extras:
+                    if (isinstance(item, (list, tuple)) and len(item) == 2
+                            and str(item[0]).strip() and str(item[1]).strip()):
+                        extras.append((str(item[0]).strip(), str(item[1]).strip()))
+
+            def _dest_base() -> Path | None:
+                root: Path | None = None
+                if dst_root:
+                    root = Path(dst_root)
+                elif target_sid:
+                    drive = self.drive(target_sid)
+                    if drive and drive.get("gamesRoot"):
+                        root = Path(drive["gamesRoot"])
+                if root is None or not root.exists():
+                    return None
+                return (root / "roms") if provider_id == "emulation" else (root / provider_id)
+
+            if cur_path == src_path:
+                # Move never committed to DB: src is authoritative; clean abandoned dst.
+                if target_sid and not self.is_mounted(target_sid):
+                    keep.append(entry)
+                    continue
+                if dst_root and not Path(dst_root).exists():
+                    keep.append(entry)
+                    continue
+                dest_base = _dest_base()
+                if dest_base is None:
+                    keep.append(entry)
+                    continue
+                move_roots = self._move_roots(provider_id)
+                protected = self._protected_roots()
+                try:
+                    src_checked = _check_move_source(src_raw, move_roots, protected, game.get("title") or game_id)
+                    _check_move_dest(Path(dst_raw), src_checked, dest_base, protected)
+                    extra_pairs: list[tuple[Path, Path]] = []
+                    for esrc_raw, edst_raw in extras:
+                        esrc_checked = _check_move_source(esrc_raw, move_roots, protected, game.get("title") or game_id)
+                        _check_move_dest(Path(edst_raw), esrc_checked, dest_base, protected)
+                        extra_pairs.append((esrc_checked, _resolved(Path(edst_raw))))
+                except RpcError as err:
+                    log.warning("skipping unsafe pending move recovery for %s: %s", game_id, err)
+                    changed = True
+                    continue
+                if not src_checked.exists():
+                    keep.append(entry)
+                    continue
+                for esrc_checked, edst_checked in extra_pairs:
+                    if esrc_checked.exists() and (edst_checked.exists() or edst_checked.is_symlink()):
+                        log.info("removing abandoned move copy %s for %s", edst_checked, game_id)
+                        _remove_path_safe(edst_checked)
+                dst_target = _resolved(Path(dst_raw))
+                if dst_target.exists() or dst_target.is_symlink():
+                    log.info("removing abandoned move copy %s for %s", dst_target, game_id)
+                    _remove_path_safe(dst_target)
+                changed = True
+            elif cur_path == dst_path:
+                # Move committed to DB: dst is authoritative; clean leftover src.
+                if source_sid and not self.is_mounted(source_sid):
+                    keep.append(entry)
+                    continue
+                if src_root and not Path(src_root).exists():
+                    keep.append(entry)
+                    continue
+                if target_sid and not self.is_mounted(target_sid):
+                    keep.append(entry)
+                    continue
+                dest_base = _dest_base()
+                if dest_base is None:
+                    keep.append(entry)
+                    continue
+                move_roots = self._move_roots(provider_id)
+                protected = self._protected_roots()
+                try:
+                    src_checked = _check_move_source(src_raw, move_roots, protected, game.get("title") or game_id)
+                    dst_checked = _check_move_source(dst_raw, move_roots, protected, game.get("title") or game_id)
+                    _check_move_dest(dst_checked, src_checked, dest_base, protected)
+                    extra_pairs = []
+                    for esrc_raw, edst_raw in extras:
+                        esrc_checked = _check_move_source(esrc_raw, move_roots, protected, game.get("title") or game_id)
+                        edst_checked = _check_move_source(edst_raw, move_roots, protected, game.get("title") or game_id)
+                        _check_move_dest(edst_checked, esrc_checked, dest_base, protected)
+                        extra_pairs.append((esrc_checked, edst_checked))
+                except RpcError as err:
+                    log.warning("skipping unsafe pending move recovery for %s: %s", game_id, err)
+                    changed = True
+                    continue
+                if not dst_checked.exists():
+                    keep.append(entry)
+                    continue
+                to_remove: list[Path] = []
+                if src_checked.exists() or src_checked.is_symlink():
+                    to_remove.append(src_checked)
+                for esrc_checked, edst_checked in extra_pairs:
+                    if edst_checked.exists() and (esrc_checked.exists() or esrc_checked.is_symlink()):
+                        to_remove.append(esrc_checked)
+                if to_remove:
+                    old_root = Path(src_root) if src_root and Path(src_root).is_dir() else src_checked.parent
+                    log.info("removing leftover source copy for %s after completed move", game_id)
+                    _remove_moved(to_remove, self._staging(old_root, src_checked.parent), threading.Event())
+                changed = True
+            else:
+                changed = True
+        if changed or len(keep) != len(entries):
+            self.ctx.db.set_setting("storage.pendingMove", keep)
+
     def _protected_roots(self) -> list[Path]:
         """Directories a move must never treat as one game's files."""
         prot: list[Path] = [Path("/"), self.ctx.paths.home, self.ctx.paths.games, self.ctx.paths.roms]
@@ -882,8 +1052,25 @@ class StorageManager:
             extras = _disc_members(src, dst) if provider_id == "emulation" and src.is_file() else []
             for esrc, edst in extras:
                 _check_move_dest(edst, esrc, dest_base, self._protected_roots())
-            await _to_the_end(_move_copy, src, dst, job, extras,
-                              self._staging(Path(target["gamesRoot"]), dest_base))
+            old_root = next((Path(d["gamesRoot"]) for d in self.drives() if d["id"] == current_sid
+                             and d.get("gamesRoot")), src.parent)
+            self._record_pending_move({
+                "gameId": game_id,
+                "src": str(src),
+                "dst": str(dst),
+                "extras": [[str(esrc), str(edst)] for esrc, edst in extras],
+                "provider": provider_id,
+                "srcRoot": str(old_root),
+                "dstRoot": str(target["gamesRoot"]),
+                "sourceStorageId": current_sid,
+                "targetStorageId": target_storage_id,
+            })
+            try:
+                await _to_the_end(_move_copy, src, dst, job, extras,
+                                  self._staging(Path(target["gamesRoot"]), dest_base))
+            except BaseException:
+                self._clear_pending_move(game_id)
+                raise
             # Update provider metadata where needed (e.g. legendary installed.json)
             if provider_id == "epic":
                 try:
@@ -891,14 +1078,14 @@ class StorageManager:
                                            game["extra"].get("appName", game["key"]), str(dst))
                 except (OSError, ValueError) as err:    # still played from where it was
                     await _to_the_end(lambda _stop: shutil.rmtree(dst, True))
+                    self._clear_pending_move(game_id)
                     raise RpcError(f"{game['title']} was not moved: its record could not be changed.") from err
             # The game is there from here on, whatever stops the clean-up.
             self.ctx.db.update_game(game_id, install_path=str(dst), storage_id=target_storage_id)
             self.ctx.library.touch(game_id)
             job.update(stage="Cleaning up old copy", progress=0.98, force=True)
-            old_root = next((Path(d["gamesRoot"]) for d in self.drives() if d["id"] == current_sid
-                             and d.get("gamesRoot")), src.parent)
             await _to_the_end(_remove_moved, [src, *(e for e, _ in extras)], self._staging(old_root, src.parent))
+            self._clear_pending_move(game_id)
             self.ctx.library.refresh(provider_id)
 
         return self.ctx.jobs.submit(game_id, game["title"], "move", work).public()
@@ -1115,6 +1302,13 @@ def _move_copy(src: Path, dst: Path, job: Job, extras: list[tuple[Path, Path]], 
     finally:
         shutil.rmtree(work, ignore_errors=True)
     job.update(progress=0.97, downloaded=total, total=total, force=True)
+
+
+def _remove_path_safe(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        path.unlink(missing_ok=True)
 
 
 def _remove_moved(paths: list[Path], staging: Path, _stop: threading.Event) -> None:

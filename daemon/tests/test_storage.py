@@ -485,6 +485,181 @@ class StorageTests(unittest.TestCase):
 
         asyncio.run(exercise())
 
+    def _setup_two_drive_game(self, tmp: Path):
+        ctx, prov = self._make_ctx(tmp)
+        self.addCleanup(ctx.db.conn.close)
+        sd_mount = tmp / "sd"
+        sd_root = sd_mount / "MudosLibrary"
+        sd_root.mkdir(parents=True)
+        src = ctx.paths.install_root("fake") / "game1"
+        src.mkdir(parents=True)
+        (src / "game.bin").write_bytes(b"payload")
+        entry = {
+            "key": "game1",
+            "title": "Game One",
+            "platform": "linux",
+            "installed": True,
+            "install_path": str(src),
+            "install_size": 7,
+            "art": {},
+            "extra": {},
+        }
+        prov.entries = [entry]
+        ctx.db.sync_provider("fake", [entry], mounted_storage_ids={"internal"})
+        drives = [
+            {
+                "id": "internal", "name": "Internal", "kind": "internal",
+                "mountPoint": str(ctx.paths.home), "gamesRoot": str(ctx.paths.games),
+                "total": 100 << 30, "free": 50 << 30, "used": 50 << 30,
+                "mounted": True, "ready": True, "removable": False,
+                "needsFormat": False, "needsMount": False, "fstype": "ext4",
+            },
+            {
+                "id": "sd-1", "name": "SD Card", "kind": "sdcard",
+                "mountPoint": str(sd_mount), "gamesRoot": str(sd_root),
+                "total": 100 << 30, "free": 50 << 30, "used": 50 << 30,
+                "mounted": True, "ready": True, "removable": True,
+                "needsFormat": False, "needsMount": False, "fstype": "ext4",
+            },
+        ]
+        dst = sd_root / "fake" / "game1"
+        return ctx, drives, src, dst, sd_root
+
+    def _run_move_job(self, ctx: Context, game_id: str, target_sid: str) -> None:
+        async def run():
+            ctx.jobs.start()
+            job = ctx.storage.rpc_move_game(game_id, target_sid)
+            for _ in range(100):
+                active = [j for j in ctx.jobs.active() if j["id"] == job["id"]]
+                if active and active[0]["state"] in ("done", "failed"):
+                    break
+                await asyncio.sleep(0.02)
+        asyncio.run(run())
+
+    def test_move_game_records_and_clears_pending_move(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx, drives, src, dst, sd_root = self._setup_two_drive_game(Path(td))
+            seen_pending = []
+            import json as _json
+            import sqlite3 as _sqlite3
+            from mudosd import storage as storage_mod
+            real_copy = storage_mod._move_copy
+
+            def spy_copy(*args):
+                with _sqlite3.connect(ctx.paths.database) as conn:
+                    row = conn.execute("SELECT value FROM settings WHERE key = 'storage.pendingMove'").fetchone()
+                    seen_pending.extend(_json.loads(row[0]) if row else [])
+                return real_copy(*args)
+
+            with patch.object(ctx.storage, "drives", return_value=drives), \
+                 patch.object(ctx.storage, "drive", side_effect=lambda sid: next((d for d in drives if d["id"] == sid), None)), \
+                 patch.object(ctx.storage, "is_mounted", return_value=True), \
+                 patch.object(ctx.library, "refresh"), \
+                 patch.object(storage_mod, "_move_copy", side_effect=spy_copy):
+                self._run_move_job(ctx, "fake:game1", "sd-1")
+            self.assertEqual(len(seen_pending), 1)
+            self.assertEqual(seen_pending[0]["gameId"], "fake:game1")
+            self.assertEqual(seen_pending[0]["src"], str(src))
+            self.assertEqual(seen_pending[0]["dst"], str(dst))
+            self.assertEqual(seen_pending[0]["provider"], "fake")
+            self.assertEqual(seen_pending[0]["dstRoot"], str(sd_root))
+            self.assertEqual(seen_pending[0]["targetStorageId"], "sd-1")
+            self.assertEqual(ctx.db.setting("storage.pendingMove", []), [])
+            self.assertFalse(src.exists())
+            self.assertTrue((dst / "game.bin").is_file())
+
+    def test_move_game_rollback_clears_pending_move(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx, drives, src, dst, _ = self._setup_two_drive_game(Path(td))
+            with patch.object(ctx.storage, "drives", return_value=drives), \
+                 patch.object(ctx.storage, "drive", side_effect=lambda sid: next((d for d in drives if d["id"] == sid), None)), \
+                 patch.object(ctx.storage, "is_mounted", return_value=True), \
+                 patch.object(ctx.library, "refresh"), \
+                 patch("mudosd.storage._move_copy", side_effect=OSError("disk full")):
+                self._run_move_job(ctx, "fake:game1", "sd-1")
+            self.assertEqual(ctx.db.setting("storage.pendingMove", []), [])
+            self.assertTrue((src / "game.bin").is_file())
+            self.assertFalse(dst.exists())
+
+    def test_recover_pending_moves_abandoned_dst_and_leftover_src(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            ctx, drives, src, dst, sd_root = self._setup_two_drive_game(tmp)
+            # Case A: DB still points at src -> remove abandoned dst, keep src.
+            dst.mkdir(parents=True)
+            (dst / "game.bin").write_bytes(b"half")
+            pending = [{
+                "gameId": "fake:game1",
+                "src": str(src),
+                "dst": str(dst),
+                "extras": [],
+                "provider": "fake",
+                "srcRoot": str(ctx.paths.games),
+                "dstRoot": str(sd_root),
+                "sourceStorageId": "internal",
+                "targetStorageId": "sd-1",
+            }]
+            ctx.db.set_setting("storage.pendingMove", pending)
+            with patch.object(ctx.storage, "drives", return_value=drives), \
+                 patch.object(ctx.storage, "drive", side_effect=lambda sid: next((d for d in drives if d["id"] == sid), None)), \
+                 patch.object(ctx.storage, "is_mounted", return_value=True):
+                ctx.storage.recover_pending_moves()
+            self.assertTrue((src / "game.bin").is_file())
+            self.assertFalse(dst.exists())
+            self.assertEqual(ctx.db.setting("storage.pendingMove", []), [])
+
+            # Case B: DB already moved to dst -> remove leftover src, keep dst.
+            dst.mkdir(parents=True)
+            (dst / "game.bin").write_bytes(b"payload")
+            ctx.db.update_game("fake:game1", install_path=str(dst), storage_id="sd-1")
+            ctx.db.set_setting("storage.pendingMove", pending)
+            with patch.object(ctx.storage, "drives", return_value=drives), \
+                 patch.object(ctx.storage, "drive", side_effect=lambda sid: next((d for d in drives if d["id"] == sid), None)), \
+                 patch.object(ctx.storage, "is_mounted", return_value=True):
+                ctx.storage.recover_pending_moves()
+            self.assertFalse(src.exists())
+            self.assertTrue((dst / "game.bin").is_file())
+            self.assertEqual(ctx.db.setting("storage.pendingMove", []), [])
+
+    def test_recover_pending_moves_skips_unmounted_and_refuses_outside_roots(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            ctx, drives, src, dst, sd_root = self._setup_two_drive_game(tmp)
+            dst.mkdir(parents=True)
+            (dst / "game.bin").write_bytes(b"half")
+            pending = [{
+                "gameId": "fake:game1",
+                "src": str(src),
+                "dst": str(dst),
+                "extras": [],
+                "provider": "fake",
+                "srcRoot": str(ctx.paths.games),
+                "dstRoot": str(sd_root),
+                "sourceStorageId": "internal",
+                "targetStorageId": "sd-1",
+            }]
+            ctx.db.set_setting("storage.pendingMove", pending)
+            # Unmounted target drive -> skip cleanly, keep entry and files.
+            with patch.object(ctx.storage, "drives", return_value=drives), \
+                 patch.object(ctx.storage, "is_mounted", side_effect=lambda sid: sid == "internal"):
+                ctx.storage.recover_pending_moves()
+            self.assertTrue(dst.exists())
+            self.assertEqual(len(ctx.db.setting("storage.pendingMove", [])), 1)
+
+            # Unsafe dst outside dest_base -> never delete it, drop bad entry.
+            outside = tmp / "outside_precious"
+            outside.mkdir()
+            (outside / "keep.txt").write_text("safe")
+            bad_pending = [{**pending[0], "dst": str(outside)}]
+            ctx.db.set_setting("storage.pendingMove", bad_pending)
+            with patch.object(ctx.storage, "drives", return_value=drives), \
+                 patch.object(ctx.storage, "drive", side_effect=lambda sid: next((d for d in drives if d["id"] == sid), None)), \
+                 patch.object(ctx.storage, "is_mounted", return_value=True):
+                ctx.storage.recover_pending_moves()
+            self.assertTrue((outside / "keep.txt").is_file())
+            self.assertTrue((src / "game.bin").is_file())
+            self.assertEqual(ctx.db.setting("storage.pendingMove", []), [])
+
 
 if __name__ == "__main__":
     unittest.main()

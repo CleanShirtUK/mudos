@@ -144,20 +144,46 @@ def _narrow(path: Path) -> None:
 
 @contextlib.contextmanager
 def _aside(path: Path) -> Iterator[Path]:
-    """A copy of a database with its log (-wal), in memory-backed storage:
-    reading in place writes beside it, or leaves the latest changes out."""
-    with tempfile.TemporaryDirectory(dir=os.environ.get("XDG_RUNTIME_DIR") or None,
-                                     ignore_cleanup_errors=True) as tmp:
-        copy = Path(tmp) / path.name
-        for end in ("", "-wal"):
-            if (part := path.with_name(path.name + end)).is_file():
-                shutil.copyfile(part, copy.with_name(copy.name + end))
+    """A copy of a database with its log (-wal), preferring memory-backed
+    storage and falling back to temp or beside the database if that is full."""
+    candidates: list[str | Path] = []
+    seen: set[str] = set()
+    for raw in (os.environ.get("XDG_RUNTIME_DIR"), tempfile.gettempdir(), path.parent):
+        if not raw:
+            continue
+        key = str(raw)
+        if key not in seen:
+            seen.add(key)
+            candidates.append(raw)
+    tmp: str | None = None
+    copy: Path | None = None
+    last_err: OSError | None = None
+    for base in candidates:
+        attempt: str | None = None
+        try:
+            attempt = tempfile.mkdtemp(dir=base)
+            target = Path(attempt) / path.name
+            for end in ("", "-wal"):
+                if (part := path.with_name(path.name + end)).is_file():
+                    shutil.copyfile(part, target.with_name(target.name + end))
+            tmp, copy = attempt, target
+            break
+        except OSError as err:
+            last_err = err
+            if attempt is not None:
+                shutil.rmtree(attempt, ignore_errors=True)
+    if copy is None or tmp is None:
+        raise last_err if last_err is not None else OSError("could not copy database aside")
+    try:
         yield copy
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 class Database:
     def __init__(self, path: Path) -> None:
         backup = path.with_name(path.name + ".bak")     # made at every good start
+        self._backup_path = backup
         self.unsaved = False        # working from memory: see _from_memory
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -276,6 +302,11 @@ class Database:
             self._open()
         self.unsaved = True
         log.error("the library cannot be written (%s): nothing changed now is kept", why)
+
+    def refresh_backup(self) -> None:
+        """Update the recovery copy after a change that must survive recovery."""
+        if not self.unsaved:
+            self._back_up(self._backup_path)
 
     def _back_up(self, backup: Path) -> None:
         """The copy _recover works from. Never made on a nearly full disk, nor
