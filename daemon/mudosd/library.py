@@ -1390,6 +1390,10 @@ class Library:
         return state
 
     def rpc_install(self, game_id: str, storage_id: str = "", platform: str = "") -> dict | Awaitable[dict]:
+        # Not in queue_install: the service the update restarts puts the paused
+        # downloads back with that.
+        if updates := getattr(self.ctx, "updates", None):
+            updates.check_not_running()
         game = self.game(game_id)
         if client_id := game["extra"].get("partnerLauncher"):
             if game["extra"].get("unsupported") and not rescued(game):
@@ -1408,8 +1412,6 @@ class Library:
         return self.queue_install(game_id, storage_id, platform)
 
     def queue_install(self, game_id: str, storage_id: str = "", platform: str = "") -> dict:
-        if updates := getattr(self.ctx, "updates", None):
-            updates.check_not_running()
         game = self.game(game_id)
         if client_id := game["extra"].get("partnerLauncher"):
             partner = self.providers.get(client_id)

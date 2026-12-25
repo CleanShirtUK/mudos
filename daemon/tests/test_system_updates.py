@@ -706,10 +706,15 @@ class ScopedApply(unittest.TestCase):
         me = SimpleNamespace(ctx=SimpleNamespace(updates=running), current=None, _check_cancelled=lambda _: None)
         for start in (lambda: Launcher.begin_starting(me, {"id": "a"}),
                       lambda: asyncio.run(Launcher.launch(me, {"id": "a"}, None)),
-                      lambda: Library.queue_install(me, "a")):
+                      lambda: Library.rpc_install(me, "a")):
             with self.assertRaisesRegex(RpcError, "The console is updating"):
                 start()
         self.assertIsNone(me.current)
+        # The restarted service puts a paused download back while the update
+        # still runs: refused there, it was gone for good.
+        me.game = mock.Mock(side_effect=LookupError)
+        with self.assertRaises(LookupError):
+            Library.queue_install(me, "a")
 
     def test_what_outlives_a_killed_updater_keeps_the_next_one_out(self):
         pid = os.fork()
