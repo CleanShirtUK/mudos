@@ -152,11 +152,16 @@ def _canonical_save_path(where: Path, name: str, suffix: str) -> Path:
     return where / (name + (suffix if is_vmu else suffix.lower()))
 
 
-def _same_file(a: Path, b: Path) -> bool:
+def _same_file(a: Path, b: Path) -> bool | None:
     try:
         return os.path.samefile(a, b)
     except OSError:
-        return False
+        return None
+
+
+def _can_safely_unlink_alias(alias: Path, kept: Path) -> bool:
+    """True only when ``alias`` and ``kept`` are proven distinct files."""
+    return alias.name != kept.name and alias.exists() and _same_file(alias, kept) is False
 
 
 def _normalize_case_variants(paths: list[Path], canonical: Path) -> Path:
@@ -181,7 +186,7 @@ def _normalize_case_variants(paths: list[Path], canonical: Path) -> Path:
         exact = canonical
         matching = [p for p in matching if p != source]
     for extra in matching:
-        if extra.name != canonical.name and extra.exists() and not _same_file(extra, exact):
+        if _can_safely_unlink_alias(extra, exact):
             extra.unlink()
     return exact
 
@@ -218,7 +223,7 @@ def _lift_core_sorted(where: Path, name: str) -> None:
                     "Rename or delete the one you don't use, then sync again."
                 )
             path.replace(dest)
-            if existing.name != dest.name and existing.exists() and not _same_file(existing, dest):
+            if _can_safely_unlink_alias(existing, dest):
                 existing.unlink()
             log.info("save moved out of RetroArch's core folder: %s", dest)
 
