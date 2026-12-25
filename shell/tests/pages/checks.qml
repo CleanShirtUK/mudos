@@ -282,6 +282,46 @@ Item {
             verify(!screen.btAvailable)
         }
 
+        // ---- the menu list ------------------------------------------------------
+        Component { id: tallList; MenuList { width: 700; backed: false; topMargin: 20; bottomMargin: 20 } }
+        function manyRows(n, heads) {
+            const out = []
+            for (let i = 0; i < n; i++) out.push(heads && i % 7 === 0 ? { heading: "H" + i } : { text: "Row " + i, action: () => {} })
+            return out
+        }
+        // Whatever the rows become and wherever the page then puts the
+        // selection, it ends in view: A never sets something unseen.
+        function test_a_lists_selection_is_always_in_view() {
+            const all = [], bad = []
+            for (const height of [560, 791]) for (const heads of [false, true])
+                for (const [n, from, m, to] of [[11, 7, 50, 0], [50, 0, 11, 9], [1, 0, 11, 8], [11, 9, 50, 49], [50, 49, 12, 2], [50, 30, 49, 25], [0, 0, 30, 17]]) {
+                    const list = createTemporaryObject(tallList, root, { height: height, items: manyRows(n, heads) })
+                    list.currentIndex = from
+                    all.push({ list: list, items: manyRows(m, heads), to: to, was: [height, heads, n, from, m, to].join(" ") })
+                    // Opened so, and only then given its place.
+                    const late = createTemporaryObject(tallList, root, { height: 0, items: manyRows(m, heads), currentIndex: to })
+                    all.push({ list: late, height: height, to: to, was: ["opened", height, heads, m, to].join(" ") })
+                }
+            const change = () => {
+                for (const c of all) {
+                    if (c.items) c.list.items = c.items
+                    if (c.height) c.list.height = c.height
+                    Qt.callLater(() => c.list.currentIndex = c.to)
+                }
+                wait(300)
+                const unseen = () => all.filter(c => { const row = c.list.currentItem; return !row || !row.shown || row.heading })
+                for (let i = 0; i < 40 && unseen().length; i++) wait(100)
+                bad.push(...unseen().map(c => c.was))
+            }
+            change()
+            // Again with the lists still moving from the last one.
+            for (const c of all) c.list.currentIndex = c.list.items.length - 1
+            wait(40)
+            for (const c of all) { c.items = manyRows(45, false); c.to = 3; c.was += ", moving" }
+            change()
+            compare(bad.length, 0, bad.length + ": " + bad.join(" | "))
+        }
+
         // ---- System -----------------------------------------------------------
         function test_fresh_news_ends_couldnt_check() {
             const tab = open("SystemTab.qml")
