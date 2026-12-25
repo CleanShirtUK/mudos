@@ -972,7 +972,12 @@ class XodusProvider(Provider):
         if exe_name and wine and wine.is_file():
             close = {"argv": [str(wine), "taskkill", "/IM", exe_name], "env": {"WINEPREFIX": str(prefix / "pfx")}}
         return LaunchSpec(argv=argv, env=env, cwd=str(install_path), quit_keeps=(Path(self.exe).name[:15],),
-                          close_request=close)
+                          close_request=close, pointer_windows=POINTER_WINDOWS)
+
+
+# Nexus Runtime's cloud save conflict modal blocks the game and cannot be
+# navigated with a gamepad alone.
+POINTER_WINDOWS = (r"^Nexus - Cloud saves$",)
 
 
 def _merge_entry_metadata(keep: dict[str, Any], drop: dict[str, Any]) -> None:
