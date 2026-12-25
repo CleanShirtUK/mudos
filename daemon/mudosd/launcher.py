@@ -379,6 +379,8 @@ class Launcher:
         asyncio.create_task(self._discover_units())
         if not desktop:
             asyncio.create_task(self._pass_setup_dialogs(game["id"]))
+            if spec.pointer_windows:
+                asyncio.create_task(self._watch_pointer_windows(game["id"], spec.pointer_windows))
         asyncio.create_task(self._watch_launch_progress(game["id"]))
         if spec.fatal_log:
             asyncio.create_task(self._watch_fatal(game["id"], *spec.fatal_log))
@@ -473,6 +475,42 @@ class Launcher:
                     if end:
                         await asyncio.sleep(2)
                         await asyncio.create_subprocess_exec("pkill", "-u", str(os.getuid()), "-f", end)
+
+    async def _watch_pointer_windows(self, game_id: str, patterns: tuple[str, ...]) -> None:
+        """While any modal matching ``patterns`` is visible during a launch,
+        switch to SETUP_POINTER (without hiding or auto-answering it), then
+        restore the game's gamepad profile once dismissed."""
+        if not patterns or not shutil.which("xdotool"):
+            return
+        env = {**os.environ, "DISPLAY": self.session_env.get("DISPLAY", "")}
+        handle = _LaunchHandle(self, game_id, self.session_env)
+        active = False
+        while self.current and self.current.get("gameId") == game_id:
+            visible = False
+            for pattern in patterns:
+                try:
+                    found = await procutil.run(
+                        ["xdotool", "search", "--onlyvisible", "--name", pattern],
+                        env=env, timeout=10,
+                    )
+                    if found.strip():
+                        visible = True
+                        break
+                except procutil.CommandError:
+                    continue  # xdotool fails when nothing matches
+            cur = self.current
+            if not cur or cur.get("gameId") != game_id:
+                return
+            if visible and not active:
+                if not cur.get("pointer"):
+                    handle.reveal_launcher(patterns)
+                    active = True
+                    log.info("%s: switched to SETUP_POINTER for modal window", game_id)
+            elif not visible and active:
+                handle.restore_gamepad()
+                active = False
+                log.info("%s: restored gamepad profile after modal window closed", game_id)
+            await asyncio.sleep(1.5)
 
     async def _watch_fatal(self, game_id: str, comm: str, pattern: str) -> None:
         """End a game whose emulator logged that it could not start, and say

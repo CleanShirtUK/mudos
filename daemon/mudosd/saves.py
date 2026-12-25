@@ -43,7 +43,6 @@ import zipfile
 import zlib
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from glob import escape as glob_escape
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -140,6 +139,13 @@ def windows_dirs(drive_c: Path) -> dict[str, Path]:
             "programdata": drive_c / "ProgramData"}
 
 
+def _save_suffix(filename: str, name: str) -> str | None:
+    """The ``.<ext>`` tail when ``filename`` is ``<name>.<ext>``, ignoring case."""
+    if len(filename) > len(name) and filename[len(name)] == "." and filename[:len(name)].lower() == name.lower():
+        return filename[len(name):]
+    return None
+
+
 def _lift_core_sorted(where: Path, name: str) -> None:
     """Saves RetroArch put in a core's folder (saves/<content>/<core>/<game>.srm:
     its sort-by-core setting, on by default in 1.22, before the console turned
@@ -148,7 +154,9 @@ def _lift_core_sorted(where: Path, name: str) -> None:
     if not where.is_dir():
         return
     for sub in (d for d in where.iterdir() if d.is_dir()):
-        for path in sub.glob(glob_escape(name) + ".*"):
+        for path in sub.iterdir():
+            if _save_suffix(path.name, name) is None:
+                continue
             if path.suffix.lower() not in RETRO_SAVES or not path.is_file():
                 continue
             dest = where / path.name
@@ -1044,8 +1052,9 @@ class CloudSaves:
         where = self.ctx.paths.games / "saves" / folder.name
         _lift_core_sorted(where, name)
         found = {}
-        for path in sorted(where.glob(glob_escape(name) + ".*")) if where.is_dir() else []:
-            slot = _retro_slot(path.name[len(name):])
+        for path in sorted(where.iterdir()) if where.is_dir() else []:
+            suffix = _save_suffix(path.name, name)
+            slot = _retro_slot(suffix) if suffix is not None else None
             if slot and path.is_file():
                 if _md5(found.setdefault(slot, path)) != _md5(path):
                     raise ProviderError(f"This game has two different saves here, {found[slot].name} and {path.name}. "

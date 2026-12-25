@@ -76,6 +76,11 @@ class LaunchSpec:
     # Extra window-title regexes kept behind Mudos's launch cover screen until
     # the real game window appears (e.g. Battle.net booting in the background).
     quiet_windows: tuple[str, ...] = ()
+    # Window-title regexes for interactive modals during launch that need
+    # pointer/keyboard input (e.g. Nexus Runtime's cloud save conflict dialog).
+    # While visible, Mudos switches to SETUP_POINTER without hiding or
+    # auto-answering the window, and restores the game's profile once closed.
+    pointer_windows: tuple[str, ...] = ()
     # Optional async helper started alongside the game scope (receives a control
     # handle with set_stage, reveal_launcher, stop, is_running) and cancelled on exit.
     background_task: Callable[[Any], Awaitable[Any]] | None = None

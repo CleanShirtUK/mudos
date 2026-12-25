@@ -602,13 +602,22 @@ class Mods:
         if _workshop_app(game):
             return
         folder = self._dir(game_id)
-        active = [folder / mod["id"] for mod in self._profile(game_id) if mod["enabled"]]
+        active = []
+        for mod in self._profile(game_id):
+            if not mod["enabled"]:
+                continue
+            path = folder / mod["id"]
+            if path.is_dir():
+                active.append(path)
+            else:
+                log.warning("Skipping missing mod folder for %s: %s (%s)",
+                            game_id, mod.get("name") or mod["id"], path)
         runtime = folder / "runtime"
         if not active and not runtime.is_dir():
             return
         bwrap = shutil.which("bwrap")
         install = Path(game["install_path"])
-        if not bwrap or not install.is_dir() or any(not path.is_dir() for path in active):
+        if not bwrap or not install.is_dir():
             raise RpcError("Could not apply this game's mod profile. Check the game files and bubblewrap.", code=412)
         # The writable layer retains any files the game creates in its own
         # installation directory. The game's original files remain the base.
@@ -643,7 +652,11 @@ class Mods:
                     raise RpcError(f"{mod.get('name') or 'A mod'} is missing its patch file. Remove it on the "
                                    "game's Mods page, then add it again.", code=412)
             elif mod.get("kind") in {"textures", "content"}:
-                overlays.append(directory)
+                if directory.is_dir():
+                    overlays.append(directory)
+                else:
+                    log.warning("Skipping missing mod folder for %s: %s (%s)",
+                                game_id, mod.get("name") or mod["id"], directory)
         return patch, overlays
 
 

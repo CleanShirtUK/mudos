@@ -108,6 +108,7 @@ class XodusTests(unittest.TestCase):
             self.assertEqual(spec.env["PROTONPATH"], str(xo_dir))
             self.assertIn("XODUS_SOCKET", spec.env)
             self.assertNotIn("WINEDLLOVERRIDES", spec.env)
+            self.assertEqual(spec.pointer_windows, (r"^Nexus - Cloud saves$",))
 
     def test_catalogue_hides_unsupported_by_default(self):
         with tempfile.TemporaryDirectory() as td:
