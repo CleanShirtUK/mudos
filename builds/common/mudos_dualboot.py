@@ -629,7 +629,9 @@ ESP_NAMES = {"efi", "amd-ucode.img", "intel-ucode.img"}
 EFI_FOLDERS = {"boot", "limine", "linux", "mudos"}
 # In the console user's home, beside copies of /etc/skel: the Flathub source,
 # and a development build's SSH key.
-HOME_WRITTEN = (".local/share/flatpak/", ".cache/flatpak/", ".ssh/authorized_keys")
+ROOT_WRITTEN = (".ssh/authorized_keys",)
+HOME_WRITTEN_DIRS = (".local/share/flatpak/", ".cache/flatpak/")
+HOME_WRITTEN_FILES = (".ssh/authorized_keys",)
 FS_TYPES = {ESP_LABEL: "vfat", ROOT_LABEL: "btrfs", RECOVERY_LABEL: "ext4"}
 
 
@@ -761,6 +763,48 @@ def _install_log_or_journal(top: Path) -> str:
     return ""
 
 
+def _open_regular(path: Path):
+    """Open path for reading without following symlinks."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        return os.fdopen(fd, "rb")
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def _is_readable_regular(path: Path) -> bool:
+    """True only if path is a regular file (never a symlink/device) and can be read."""
+    info = _lstat(path)
+    if info is None or not stat.S_ISREG(info.st_mode):
+        return False
+    with _open_regular(path) as fh:
+        fh.read(1)
+    return True
+
+
+def _matches_skel(home_entry: Path, skel_entry: Path) -> bool:
+    """True only if home_entry matches skel_entry in type and exact byte content."""
+    hinfo = _lstat(home_entry)
+    sinfo = _lstat(skel_entry)
+    if hinfo is None or sinfo is None:
+        return False
+    if stat.S_IFMT(hinfo.st_mode) != stat.S_IFMT(sinfo.st_mode):
+        return False
+    if not stat.S_ISREG(hinfo.st_mode):
+        return False
+    if hinfo.st_size != sinfo.st_size:
+        return False
+    with _open_regular(home_entry) as hf, _open_regular(skel_entry) as sf:
+        while True:
+            hc = hf.read(65536)
+            sc = sf.read(65536)
+            if hc != sc:
+                return False
+            if not hc:
+                return True
+
+
 def _other_on_root(top: Path) -> str:
     for folder, known in ((top, SUBVOLUMES), (top / "@", ROOT_FOLDERS), (top / "@home", {CONSOLE_USER})):
         if other := next((n for n in _names(folder) if n not in known), ""):
@@ -768,15 +812,26 @@ def _other_on_root(top: Path) -> str:
     for name in ("mnt", "srv", "home"):         # empty but for the packages' own folders
         for other in _files(top / "@" / name):
             return f"{name}/{other}"
-    if other := next((n for n in _names(top / "@/root") if not n.startswith(".")), ""):
+    root_dir = top / "@/root"
+    if other := next((n for n in _names(root_dir) if n != ".ssh"), ""):
         return f"root/{other}"
+    for name in _files(root_dir):
+        if name not in ROOT_WRITTEN or not _is_readable_regular(root_dir / name):
+            return f"root/{name}" if name else "root"
     if found := _install_log_or_journal(top):
         return found
     if _was_started(top):
         return "a Mudos that was started"       # even before it wrote a file there
     skel = top / "@/etc/skel"
-    for name in _files(top / "@home" / CONSOLE_USER):
-        if not name.startswith(HOME_WRITTEN) and not os.path.lexists(skel / name):
+    home_dir = top / "@home" / CONSOLE_USER
+    for name in _files(home_dir):
+        if not name:
+            return "home"
+        if name in HOME_WRITTEN_FILES or name.startswith(HOME_WRITTEN_DIRS):
+            if not _is_readable_regular(home_dir / name):
+                return f"home/{name}"
+            continue
+        if not _matches_skel(home_dir / name, skel / name):
             return f"home/{name}"
     return ""
 
@@ -911,12 +966,21 @@ def why_used(info: DiskInfo, found: Unfinished, sh: Shell) -> str:
     else in its place, or one that can't be read."""
     finished = finished_install(info, sh)
     try:
-        _used_since(found, sh)
+        reason = _used_since(found, sh)
     except (OSError, subprocess.SubprocessError):
         return mudos_there(finished or None)
     other = any(p.partlabel == ROOT_LABEL and p.fstype in ("ext4", "xfs", "f2fs", "ntfs", "vfat", "exfat", "swap")
                 for p in info.partitions)
-    return REUSED if finished is False or other else mudos_there(finished)
+    if other:
+        return REUSED
+    if finished is not False:
+        return mudos_there(finished)
+    if reason and any(p.partlabel == ROOT_LABEL and p.fstype == "btrfs"
+                      and p.uuid and p.uuid.lower() == found.filesystems.get(ROOT_LABEL, "").lower()
+                      and reason.startswith(f"{p.path} holds ")
+                      for p in found.parts):
+        return f"{mudos_there(finished)} ({reason}.)"
+    return REUSED if reason else mudos_there(finished)
 
 
 def _root_has_other_files(info: DiskInfo, sh: Shell) -> bool:

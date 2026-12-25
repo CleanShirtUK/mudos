@@ -95,6 +95,105 @@ class ReadyOnceTest(unittest.TestCase):
             self.assertEqual(p._configured_proton, "GE-Proton9-99")
             self.assertEqual([a[2] for a in runs if a[0] == "systemctl"], ["restart", "restart"])
 
+    def test_restart_failure_keeps_pending_flag_and_does_not_commit_proton(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = root / "aurelia" / "config.json"
+            cfg.parent.mkdir()
+            cfg.write_text(json.dumps({"steam_library_path": str(root / "Games/steam")}))
+            p = SteamProvider.__new__(SteamProvider)
+            p.exe = "/usr/bin/aurelia"
+            p._configured = False
+            p._configured_proton = ""
+            p._restart_pending = False
+            p.ctx = SimpleNamespace(
+                paths=SimpleNamespace(home=root, games=root / "Games",
+                                      install_root=lambda pid: root / "Games" / pid,
+                                      game_wrapper=root / "wrapper"),
+                launcher=SimpleNamespace(set_stage=lambda *a, **k: None),
+            )
+            proton = [None]
+            verbs = []
+            fail_restart = [False]
+
+            async def run(argv, **kw):
+                if argv[0] == "systemctl":
+                    verbs.append(argv[2])
+                    if fail_restart[0]:
+                        raise steam_mod.procutil.CommandError(argv, -1, "timed out")
+                return ""
+
+            async def go():
+                await p._ensure_ready()
+                self.assertTrue(p._configured)
+                self.assertEqual(p._configured_proton, "")
+                self.assertFalse(p._restart_pending)
+
+                # GE-Proton appears later; daemon restart times out after writing config.
+                proton[0] = root / "GE-Proton10-1"
+                fail_restart[0] = True
+                p._configured = False
+                await p._ensure_ready()
+                self.assertFalse(p._configured)
+                self.assertEqual(p._configured_proton, "")
+                self.assertTrue(p._restart_pending)
+                self.assertEqual(json.loads(cfg.read_text()).get("proton_version"), "GE-Proton10-1")
+
+                # Next attempt sees already-written config but MUST retry with restart.
+                fail_restart[0] = False
+                await p._ensure_ready()
+                self.assertTrue(p._configured)
+                self.assertEqual(p._configured_proton, "GE-Proton10-1")
+                self.assertFalse(p._restart_pending)
+
+            with mock.patch.object(steam_mod, "_aurelia_config_dir", lambda: cfg.parent), \
+                    mock.patch.object(steam_mod.windows, "proton_dir", lambda home: proton[0]), \
+                    mock.patch.object(steam_mod.procutil, "run", run):
+                asyncio.run(go())
+            self.assertEqual(verbs, ["restart", "restart", "restart"])
+
+    def test_unreadable_config_does_not_commit_configured_or_proton(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = root / "aurelia" / "config.json"
+            cfg.parent.mkdir()
+            cfg.write_text("{not valid json")
+            p = SteamProvider.__new__(SteamProvider)
+            p.exe = "/usr/bin/aurelia"
+            p._configured = False
+            p._configured_proton = ""
+            p._restart_pending = False
+            p.ctx = SimpleNamespace(
+                paths=SimpleNamespace(home=root, games=root / "Games",
+                                      install_root=lambda pid: root / "Games" / pid,
+                                      game_wrapper=root / "wrapper"),
+                launcher=SimpleNamespace(set_stage=lambda *a, **k: None),
+            )
+            verbs = []
+
+            async def run(argv, **kw):
+                if argv[0] == "systemctl":
+                    verbs.append(argv[2])
+                return ""
+
+            async def go():
+                await p._ensure_ready()
+                self.assertFalse(p._configured)
+                self.assertEqual(p._configured_proton, "")
+
+                # Once config becomes readable, next call configures and commits.
+                cfg.write_text(json.dumps({"steam_library_path": str(root / "Games/steam")}))
+                await p._ensure_ready()
+                self.assertTrue(p._configured)
+                self.assertEqual(p._configured_proton, "GE-Proton10-2")
+                self.assertFalse(p._restart_pending)
+
+            with mock.patch.object(steam_mod, "_aurelia_config_dir", lambda: cfg.parent), \
+                    mock.patch.object(steam_mod.windows, "proton_dir", lambda home: root / "GE-Proton10-2"), \
+                    mock.patch.object(steam_mod.procutil, "run", run):
+                asyncio.run(go())
+            self.assertEqual(verbs, ["start", "restart"])
+
 
 if __name__ == "__main__":
     unittest.main()

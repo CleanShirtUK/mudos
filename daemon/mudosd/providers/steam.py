@@ -90,6 +90,7 @@ class SteamProvider(Provider):
         self._login_task: asyncio.Task | None = None
         self._configured = False
         self._configured_proton: str = ""
+        self._restart_pending = False
         self._client_qr_task: asyncio.Task | None = None
         self._bootstrap_task: asyncio.Task | None = None
 
@@ -145,21 +146,27 @@ class SteamProvider(Provider):
         # emulation DRM checks need). Use only what is already installed here:
         # missing Proton is fetched by prefetch or on a Windows launch.
         proton = windows.proton_dir(self.ctx.paths.home)
-        self._configured_proton = proton.name if proton else ""
+        proton_name = proton.name if proton else ""
         if proton:
-            wanted["proton_version"] = proton.name
+            wanted["proton_version"] = proton_name
+        config_ok = isinstance(config, dict)
         changed = False
-        if isinstance(config, dict) and any(config.get(k) != v for k, v in wanted.items()):
+        if config_ok and any(config.get(k) != v for k, v in wanted.items()):
             config.update(wanted)
             write_private(path, (json.dumps(config, indent=2) + "\n").encode())
             changed = True
+            self._restart_pending = True
             log.info("Aurelia configured: %s", wanted)
-        verb = "restart" if changed else "start"
+        verb = "restart" if changed or getattr(self, "_restart_pending", False) else "start"
         try:
             await procutil.run(["systemctl", "--user", verb, DAEMON_UNIT], timeout=30)
         except procutil.CommandError as err:
             log.warning("could not %s %s: %s", verb, DAEMON_UNIT, err)
-        self._configured = True
+            return
+        self._restart_pending = False
+        if config_ok:
+            self._configured_proton = proton_name
+            self._configured = True
 
     async def _json(self, *args: str, timeout: float = 120, player: bool = False) -> Any:
         """Run an Aurelia command. Once Steam has turned this console's logon
