@@ -113,13 +113,20 @@ SubPage {
     aside: ({
         title: page.inSnapshot
                ? (page.bootRepairNeeded
-                  ? (page.bootRepairState === "reboot-pending" ? qsTr("Restart needed") : qsTr("Boot menu update needed"))
+                  ? (page.bootRepairState === "reboot-pending" ? qsTr("Restart needed")
+                     : page.bootRepairState === "restore-in-progress" ? qsTr("Keeping this version…")
+                     : page.bootRepairState === "invalid" ? qsTr("Restore status unavailable")
+                     : qsTr("Boot menu update needed"))
                   : qsTr("Earlier version running"))
                : qsTr("Updates"),
         about: page.inSnapshot
                ? (page.bootRepairNeeded
                   ? (page.bootRepairState === "reboot-pending"
                      ? qsTr("The earlier version was restored and the boot menu was updated, but the console could not restart. Do not restore it again; restart to finish.")
+                     : page.bootRepairState === "restore-in-progress"
+                     ? qsTr("A restore of this earlier version is already in progress. Do not restore it again.")
+                     : page.bootRepairState === "invalid"
+                     ? qsTr("A restore of this earlier version may have started, but its status could not be read. Do not restore it again.")
                      : qsTr("The earlier version was restored, so do not restore it again. Only the boot menu update failed. Retry updating the boot menu."))
                   : qsTr("Mudos keeps copies of the system from before updates, and the console started from one of them. Updates wait until you keep this version or go back to the latest one."))
                : page.running

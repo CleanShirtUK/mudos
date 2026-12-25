@@ -60,7 +60,12 @@ FocusScope {
               detail: Boot.bootRepairState === "reboot-pending"
                       ? qsTr("The earlier version is restored and the boot menu is updated; restart to finish")
                       : qsTr("The earlier version is already restored; do not restore it again"),
-              action: () => { Boot.repairBootConfig(); menu.say(qsTr("Working. The console restarts by itself.")) } },
+              action: () => {
+                  if (Boot.repairBootConfig())
+                      menu.say(qsTr("Working. The console restarts by itself."))
+                  else
+                      menu.say(qsTr("Restore status unavailable. Do not restore it again."))
+              } },
         ]) : [
             { text: qsTr("Keep this version"),
               detail: qsTr("The console restarts, and uses this version from then on"),
@@ -144,7 +149,12 @@ FocusScope {
             menu.pages = [menu.mainPage()]
             menu.open({ title: title, note: text, items: [
                 { text: qsTr("Retry boot menu update"),
-                  action: () => { Boot.repairBootConfig(); menu.say(qsTr("Working. The console restarts by itself.")) } },
+                  action: () => {
+                  if (Boot.repairBootConfig())
+                      menu.say(qsTr("Working. The console restarts by itself."))
+                  else
+                      menu.say(qsTr("Restore status unavailable. Do not restore it again."))
+              } },
                 { text: qsTr("Back"), action: () => menu.back() },
             ] })
         }

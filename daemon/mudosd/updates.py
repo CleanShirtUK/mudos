@@ -107,6 +107,7 @@ class Updates:
         self.snapshot = booted_snapshot(mountinfo)
         self._restoring = False
         self._repair_latch = ""
+        self._repair_latch_snapshot: int | None = None
         self._system: dict = {}
         self._games: dict[str, str] = {}      # game id -> title
         self._apps = 0
@@ -409,7 +410,11 @@ class Updates:
         for line in text.splitlines():
             if line.startswith("state="):
                 val = line.split("=", 1)[1].strip()
-                if val in ("restore-in-progress", "repair-pending", "reboot-pending"):
+                if val == "restore-in-progress":
+                    return val
+                if val in ("repair-pending", "reboot-pending"):
+                    if self.snapshot is None or self._repair_snapshot() != self.snapshot:
+                        return "invalid"
                     return val
                 return "invalid"
         return "invalid"
@@ -428,7 +433,15 @@ class Updates:
         return None
 
     def _active_repair_state(self) -> str:
-        return self._repair_state() or self._repair_latch
+        state = self._repair_state()
+        if state:
+            return state
+        if not self._repair_latch:
+            return ""
+        if self._repair_latch in ("repair-pending", "reboot-pending"):
+            if self.snapshot is None or self._repair_latch_snapshot != self.snapshot:
+                return "invalid"
+        return self._repair_latch
 
     @staticmethod
     def _repair_message(state: str) -> str:
@@ -480,6 +493,7 @@ class Updates:
                 else:
                     state = "repair-pending"
                 self._repair_latch = state
+                self._repair_latch_snapshot = self.snapshot
                 raise RpcError(self._repair_message(state), code=409,
                                data={"bootRepairNeeded": True, "bootRepairState": state}) from err
             raise RpcError("This version could not be kept. The console still runs it for now. Try again.") from err
@@ -514,11 +528,13 @@ class Updates:
                 state = self._repair_state() or (
                     "reboot-pending" if "could not reboot" in err.output else "repair-pending")
                 self._repair_latch = state
+                self._repair_latch_snapshot = self.snapshot
                 raise RpcError(self._repair_message(state), code=409,
                                data={"bootRepairNeeded": True, "bootRepairState": state}) from err
             raise RpcError("The boot menu could not be updated. Do not restore the earlier version again. Try updating the boot menu again.") from err
         else:
             self._repair_latch = ""
+            self._repair_latch_snapshot = None
         finally:
             self._restoring = False
             self._push()
