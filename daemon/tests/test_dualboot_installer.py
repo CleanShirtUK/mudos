@@ -1641,6 +1641,9 @@ class RootAndSkelSafetyTest(unittest.TestCase):
             "@/var/lib/mudos/state.json",
             "@/var/lib/games/save.dat",
             "@/var/lib/bluetooth/paired",
+            "@/var/lib/samba/home/save.dat",
+            "@/var/lib/machines/vm/disk.raw",
+            "@/var/lib/private/data",
             "@/var/lib/logrotate.status/nested",
         ):
             with self.subTest(entry=entry):

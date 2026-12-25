@@ -511,6 +511,43 @@ class Reset(unittest.TestCase):
         self.assertEqual(self.erase(mod, mode="resume"), 0)
         self.assertEqual((self.snapshot(), calls), (before, []))
 
+        # (d) EIO during marker lookup fails closed (exit 1) instead of returning success.
+        real_lstat = mod.os.lstat
+
+        def eio_lstat(path, *a, **k):
+            if Path(path) == live_started:
+                raise OSError(errno.EIO, "Input/output error")
+            return real_lstat(path, *a, **k)
+
+        with patch.object(mod.os, "lstat", side_effect=eio_lstat):
+            self.assertEqual(self.erase(mod, mode="resume", mountinfo=snap_with_live_rw), 1)
+        self.assertTrue(live_started.exists())
+
+        # (e) Failed umount after mounting live @ NEVER calls rmtree or deletes files, and fails closed (exit 1).
+        temp_mnt = Path(self.tmp.name + "-live-mnt")
+        temp_mnt.mkdir()
+        self.addCleanup(shutil.rmtree, temp_mnt, True)
+        sentinel = temp_mnt / "important-live-file"
+        sentinel.write_text("do not delete")
+
+        def fake_run(argv, **_k):
+            class Res:
+                def __init__(self, rc, err=""):
+                    self.returncode, self.stdout, self.stderr = rc, "", err
+            if argv[0] == "umount":
+                return Res(32, "target is busy")
+            return Res(0)
+
+        with patch.object(mod, "REAL", True), \
+                patch.object(mod.tempfile, "mkdtemp", return_value=str(temp_mnt)), \
+                patch.object(mod.subprocess, "run", side_effect=fake_run), \
+                patch.object(mod.shutil, "rmtree", side_effect=AssertionError("rmtree must not be called")):
+            self.assertEqual(self.erase(mod, mode="resume", mountinfo=(
+                "29 1 0:26 /@/.snapshots/1/snapshot / ro - btrfs /dev/nvme0n1p2 ro\n"
+            )), 1)
+        self.assertTrue(temp_mnt.exists())
+        self.assertEqual(sentinel.read_text(), "do not delete")
+
     def test_no_login_session_is_waited_for(self):
         """The start after a power cut stood still for two minutes: runuser
         asks logind for a session, and that waits for this script."""

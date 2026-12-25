@@ -502,22 +502,29 @@ storage_same_disk() {
         storage_error "$1 is not the drive you chose any more: choose the drive again"
 }
 
-# Optional device identity check for storage-mount:<dev>[:<serial_or_uuid>].
+# Optional device identity check for storage-mount:<dev>[:<uuid_or_partuuid_or_diskseq>].
+# Intentionally does NOT match parent disk SERIAL so swapped cards in the same
+# reader can never pass.
 storage_check_identity() {
     local partpath=$1 parentpath=$2 expect=$3
-    local p_uuid p_partuuid p_serial d_serial
+    local want_seq want_size d_seq p_size p_uuid p_partuuid
     [[ -n "$expect" ]] || return 0
+    if [[ "$expect" =~ ^diskseq-([1-9][0-9]*)-([1-9][0-9]*)$ ]]; then
+        want_seq=${BASH_REMATCH[1]}
+        want_size=${BASH_REMATCH[2]}
+        d_seq=$(lsblk -dn -o DISKSEQ -- "$parentpath" 2>/dev/null | head -n1 | tr -d '\r[:space:]') || true
+        [[ -n "$d_seq" ]] || d_seq=$(storage_disk_seq "$parentpath" | tr -d '\r[:space:]')
+        p_size=$(lsblk -dn -b -o SIZE -- "$partpath" 2>/dev/null | head -n1 | tr -d '\r[:space:]') || true
+        if [[ -n "$d_seq" && "$d_seq" == "$want_seq" && -n "$p_size" && "$p_size" == "$want_size" ]]; then
+            return 0
+        fi
+        storage_error "$partpath is not the drive you chose any more: choose the drive again"
+    fi
     p_partuuid=$(lsblk -dn -o PARTUUID -- "$partpath" 2>/dev/null | head -n1 | tr -d '\r') || true
     p_uuid=$(lsblk -dn -o UUID -- "$partpath" 2>/dev/null | head -n1 | tr -d '\r') || true
-    p_serial=$(lsblk -dn -o SERIAL -- "$partpath" 2>/dev/null | head -n1 | tr -d '\r') || true
-    d_serial=$(lsblk -dn -o SERIAL -- "$parentpath" 2>/dev/null | head -n1 | tr -d '\r') || true
     p_partuuid=${p_partuuid#"${p_partuuid%%[![:space:]]*}"}; p_partuuid=${p_partuuid%"${p_partuuid##*[![:space:]]}"}
     p_uuid=${p_uuid#"${p_uuid%%[![:space:]]*}"}; p_uuid=${p_uuid%"${p_uuid##*[![:space:]]}"}
-    p_serial=${p_serial#"${p_serial%%[![:space:]]*}"}; p_serial=${p_serial%"${p_serial##*[![:space:]]}"}
-    d_serial=${d_serial#"${d_serial%%[![:space:]]*}"}; d_serial=${d_serial%"${d_serial##*[![:space:]]}"}
-    if [[ ( -n "$p_serial" && "$p_serial" == "$expect" ) ||
-          ( -n "$d_serial" && "$d_serial" == "$expect" ) ||
-          ( -n "$p_uuid" && "${p_uuid,,}" == "${expect,,}" ) ||
+    if [[ ( -n "$p_uuid" && "${p_uuid,,}" == "${expect,,}" ) ||
           ( -n "$p_partuuid" && "${p_partuuid,,}" == "${expect,,}" ) ]]; then
         return 0
     fi

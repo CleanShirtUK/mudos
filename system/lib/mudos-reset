@@ -166,10 +166,19 @@ def _live_root_subvol(subvol: str) -> str:
     return m.group(1).lstrip("/") or "/"
 
 
+def _marker_exists(path: Path) -> bool:
+    """Whether path exists without following symlinks. Raises OSError on EIO/etc."""
+    try:
+        os.lstat(path)
+        return True
+    except FileNotFoundError:
+        return False
+
+
 def _downgrade_marker(base: Path) -> bool:
     """Replace erase-started with erase-unfinished under base. True if one existed."""
     started, ask = base / STARTED, base / ASK
-    if not os.path.lexists(started):
+    if not _marker_exists(started):
         return False
     os.replace(started, ask)
     folder = os.open(started.parent, os.O_RDONLY)
@@ -203,7 +212,7 @@ def _disarm_live_root() -> bool:
             base = Path(mp) / live_subvol
         else:
             continue
-        if not os.path.lexists(base / STARTED):
+        if not _marker_exists(base / STARTED):
             return False
         if "rw" not in opts:
             raise OSError(f"live system root at {mp} is mounted read-only")
@@ -213,26 +222,45 @@ def _disarm_live_root() -> bool:
         raise OSError("live system root is not mounted")
     if fstype != "btrfs" or not source.startswith("/dev/"):
         raise OSError(f"cannot locate live system root ({fstype} {source})")
-    with tempfile.TemporaryDirectory(prefix="mudos-live-root-") as tmp:
-        mounted = False
-        try:
-            r = subprocess.run(
-                ["mount", "-t", "btrfs", "-o", f"ro,noatime,subvol={live_subvol}", source, tmp],
-                check=False, capture_output=True, text=True,
-            )
-            if r.returncode != 0:
-                raise OSError(f"cannot mount live system root {source} (subvol={live_subvol}): {(r.stderr or r.stdout).strip()}")
-            mounted = True
-            base = Path(tmp)
-            if not os.path.lexists(base / STARTED):
-                return False
-            r = subprocess.run(["mount", "-o", "remount,rw", tmp], check=False, capture_output=True, text=True)
+    # Never use TemporaryDirectory here: if umount fails, its cleanup calls
+    # shutil.rmtree() and could wipe the live root.
+    mnt = tempfile.mkdtemp(prefix="mudos-reset-live-")
+    mounted = False
+    body_err: BaseException | None = None
+    umount_err: OSError | None = None
+    result = False
+    try:
+        r = subprocess.run(
+            ["mount", "-t", "btrfs", "-o", f"ro,noatime,subvol={live_subvol}", source, mnt],
+            check=False, capture_output=True, text=True,
+        )
+        if r.returncode != 0:
+            raise OSError(f"cannot mount live system root {source} (subvol={live_subvol}): {(r.stderr or r.stdout).strip()}")
+        mounted = True
+        base = Path(mnt)
+        if _marker_exists(base / STARTED):
+            r = subprocess.run(["mount", "-o", "remount,rw", mnt], check=False, capture_output=True, text=True)
             if r.returncode != 0:
                 raise OSError(f"cannot remount live system root read-write: {(r.stderr or r.stdout).strip()}")
-            return _downgrade_marker(base)
-        finally:
-            if mounted:
-                subprocess.run(["umount", tmp], check=False)
+            result = _downgrade_marker(base)
+    except BaseException as err:
+        body_err = err
+    finally:
+        if mounted:
+            ur = subprocess.run(["umount", mnt], check=False, capture_output=True, text=True)
+            if ur.returncode != 0:
+                umount_err = OSError(f"could not unmount live system root at {mnt}: {(ur.stderr or ur.stdout).strip()}")
+                log(str(umount_err))
+        if umount_err is None:
+            try:
+                os.rmdir(mnt)
+            except OSError as err:
+                log(f"could not remove temporary mountpoint {mnt}: {err}")
+    if body_err is not None:
+        raise body_err
+    if umount_err is not None:
+        raise umount_err
+    return result
 
 
 def resume_on_snapshot() -> int:
@@ -246,14 +274,14 @@ def resume_on_snapshot() -> int:
         live_disarmed = _disarm_live_root()
     except OSError as err:
         live_err = err
-    if os.path.lexists(ROOT / STARTED):
-        try:
+    try:
+        if _marker_exists(ROOT / STARTED):
             snap_disarmed = _downgrade_marker(ROOT)
-        except OSError as err:
-            if err.errno != errno.EROFS:
-                log(f"an earlier version of the system is running (could not mark snapshot erase unfinished: {err})")
-                if live_err is None:
-                    live_err = err
+    except OSError as err:
+        if err.errno != errno.EROFS:
+            log(f"an earlier version of the system is running (could not mark snapshot erase unfinished: {err})")
+            if live_err is None:
+                live_err = err
     if live_err is not None:
         log(f"an earlier version of the system is running (could not disarm live root erase marker: {live_err})")
         return 1

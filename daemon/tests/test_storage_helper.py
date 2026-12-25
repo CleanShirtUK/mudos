@@ -57,6 +57,8 @@ case "$*" in
     *PARTLABEL*) echo "$LABEL";;
     *PARTUUID*) echo "${PARTUUID:-}";;
     *"-o UUID"*) echo "${UUID:-}";;
+    *DISKSEQ*) echo "${DISKSEQ:-}";;
+    *"-b -o SIZE"*) echo "${PART_SIZE:-}";;
     *SERIAL*) if [[ "$*" == *"sdzzb1"* ]]; then echo "${PART_SERIAL:-}"; else echo "${SERIAL:-}"; fi;;
     *"-dnro MOUNTPOINTS"*) echo "$EXISTING";;
     *MOUNTPOINTS*) printf '%s\\n' "$MOUNTS";;
@@ -320,23 +322,27 @@ esac""")
         self.assertIn("mount -o remount,nosuid,nodev,noatime,exec", self.log.read_text())
 
     def test_mount_device_identity_verification(self):
-        # Matching parent serial, partition UUID, or PARTUUID (case-insensitive for UUIDs) succeeds.
+        # Matching UUID, PARTUUID (case-insensitive), or diskseq-<seq>-<size> succeeds.
         for action, env in (
-            ("storage-mount:sdzzb1:SN-12345", {"SERIAL": "SN-12345"}),
             ("storage-mount:sdzzb1:1A2B-3C4D", {"UUID": "1a2b-3c4d"}),
             ("storage-mount:sdzzb1:DEADBEEF-0102-0304-0506-0708090A0B0C",
              {"PARTUUID": "deadbeef-0102-0304-0506-0708090a0b0c"}),
-            ("storage-mount:sdzzb1", {"SERIAL": "SN-12345"}),
+            ("storage-mount:sdzzb1:diskseq-7-1048576", {"DISKSEQ": "7", "PART_SIZE": "1048576"}),
+            ("storage-mount:sdzzb1", {"UUID": "1a2b-3c4d"}),
         ):
             result = self.call(action, **env)
             self.assertEqual(result.returncode, 0, f"{action}: {result.stderr}")
             self.assertIn("mount -o nosuid,nodev,noatime,exec", self.log.read_text())
             self.log.unlink()
 
-        # Swapped/mismatched or missing identity is refused before any privileged op runs.
+        # Swapped/mismatched identity, missing identity, or shared reader SERIAL is refused.
         for action, env in (
-            ("storage-mount:sdzzb1:WRONG-SN", {"SERIAL": "SN-12345", "UUID": "1a2b-3c4d", "PARTUUID": "abcd-1234"}),
-            ("storage-mount:sdzzb1:SN-12345", {}),
+            ("storage-mount:sdzzb1:WRONG-UUID", {"UUID": "1a2b-3c4d", "PARTUUID": "abcd-1234"}),
+            ("storage-mount:sdzzb1:READER-SN", {"SERIAL": "READER-SN"}),
+            ("storage-mount:sdzzb1:diskseq-8-1048576", {"DISKSEQ": "7", "PART_SIZE": "1048576"}),
+            ("storage-mount:sdzzb1:diskseq-7-2097152", {"DISKSEQ": "7", "PART_SIZE": "1048576"}),
+            ("storage-mount:sdzzb1:diskseq-7-1048576", {"DISKSEQ": "7"}),
+            ("storage-mount:sdzzb1:1a2b-3c4d", {}),
         ):
             self.refused(action, "not the drive you chose", **env)
 
@@ -344,9 +350,9 @@ esac""")
         for action in ("storage-mount:sdzzb1:", "storage-mount:sdzzb1:bad;id", "storage-mount:sdzzb1:a:b"):
             self.refused(action, "invalid device identity")
 
-        # Disk/identity swapped during read-only inspection blocks the final rw mount and chown.
-        serial_file = self.root / "serial"
-        serial_file.write_text("SN-12345\n")
+        # Identity swapped during read-only inspection blocks the final rw mount and chown.
+        uuid_file = self.root / "uuid"
+        uuid_file.write_text("1a2b-3c4d\n")
         self.command("lsblk", f'''
 case "$*" in
     *RM,HOTPLUG*) echo "${{RMHP:-0 0}}";;
@@ -356,16 +362,17 @@ case "$*" in
     *PKNAME*) echo sdzzb;;
     *PARTLABEL*) echo "$LABEL";;
     *PARTUUID*) echo "${{PARTUUID:-}}";;
-    *"-o UUID"*) echo "${{UUID:-}}";;
-    *SERIAL*) if [[ "$*" == *"sdzzb1"* ]]; then echo ""; else cat "{serial_file}"; fi;;
+    *"-o UUID"*) cat "{uuid_file}";;
+    *DISKSEQ*) echo "${{DISKSEQ:-}}";;
+    *"-b -o SIZE"*) echo "${{PART_SIZE:-}}";;
     *"-dnro MOUNTPOINTS"*) echo "$EXISTING";;
     *MOUNTPOINTS*) printf '%s\\n' "$MOUNTS";;
     *LABEL*) echo GAMES;;
     *PATH*) printf '%s/sdzzb\\n%s/sdzzb1\\n' "$DEV" "$DEV";;
 esac
 ''')
-        self.command("umount", f'printf "%s %s\\n" "${{0##*/}}" "$*" >> "$LOG"; echo SWAPPED > "{serial_file}"')
-        result = self.call("storage-mount:sdzzb1:SN-12345")
+        self.command("umount", f'printf "%s %s\\n" "${{0##*/}}" "$*" >> "$LOG"; echo SWAPPED > "{uuid_file}"')
+        result = self.call("storage-mount:sdzzb1:1a2b-3c4d")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("not the drive you chose", result.stderr)
         log = self.log.read_text()

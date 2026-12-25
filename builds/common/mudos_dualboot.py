@@ -703,18 +703,20 @@ OPT_ENTRIES = frozenset({"mudos", "mudos-src", "kyty-ps5"})
 USR_LOCAL_FOLDERS = frozenset({"bin", "etc", "games", "include", "lib", "man", "sbin", "share", "src"})
 USR_LOCAL_BIN = frozenset({"bc250-fancurve", "bc250-fancurve.toolkit", "bc250-cu-live-manager"})
 VAR_LIB_FILES = frozenset({"logrotate.status"})
+# Strictly empty on a fresh cut-off install: any file or symlink inside marks it used.
 VAR_LIB_EMPTY_DIRS = frozenset({
-    "AccountsService", "NetworkManager", "bluetooth", "empty", "flatpak",
-    "games", "iwd", "libuuid", "limine", "lock", "machines", "misc",
-    "mudos", "os-prober", "portables", "power-profiles-daemon", "private",
-    "rpcbind", "sddm", "swtpm-localca", "udisks2", "upower",
-    "usb_modeswitch", "xfsprogs",
+    "AccountsService", "NetworkManager", "avahi", "bluetooth", "boltd", "btrfs",
+    "colord", "dhcpcd", "empty", "flatpak", "fonts", "fwupd", "games", "geoclue",
+    "gssproxy", "iwd", "krb5kdc", "lastlog", "libuuid", "limine", "lock",
+    "logrotate", "machines", "misc", "mudos", "nfs", "ntp", "os-prober",
+    "plocate", "plymouth", "portables", "power-profiles-daemon", "private",
+    "rpcbind", "samba", "sddm", "swtpm-localca", "udisks2", "upower",
+    "usb_modeswitch", "wtmpdb", "xfsprogs",
 })
+# Only genuine pacstrap/installer package-metadata dirs are exempt from empty checks.
 VAR_LIB_DIRS = VAR_LIB_EMPTY_DIRS | frozenset({
-    "alsa", "avahi", "boltd", "btrfs", "chwd", "colord", "dbus", "dhcpcd",
-    "dkms", "fonts", "fwupd", "geoclue", "gssproxy", "krb5kdc", "lastlog",
-    "logrotate", "nfs", "ntp", "pacman", "plocate", "plymouth", "polkit-1",
-    "samba", "snapper", "systemd", "tpm2-tss", "urandom", "wtmpdb", "xkb",
+    "alsa", "chwd", "dbus", "dkms", "ldconfig", "pacman", "polkit-1",
+    "snapper", "systemd", "tpm2-tss", "urandom", "xkb",
 })
 ESP_NAMES = {"efi", "amd-ucode.img", "intel-ucode.img"}
 EFI_FOLDERS = {"boot", "limine", "linux", "mudos"}
