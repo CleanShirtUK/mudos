@@ -202,7 +202,7 @@ class InstallUsesThemOnlyForTheirSourceTest(unittest.TestCase):
             for line in (ROOT / name).read_text().splitlines():
                 if "curl " in line and "--retry" in line:
                     self.assertIn("--retry-all-errors", line)
-                    self.assertIn("--speed-time", line)
+                    self.assertIn("--speed-time 60", line)     # GitHub may think for a while
         self.assertNotIn("curl -fsSL --retry 3 -o", (ROOT / "install.sh").read_text())
 
     def test_retroarch_links_no_jack(self):
