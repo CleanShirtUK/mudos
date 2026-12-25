@@ -357,6 +357,13 @@ class Reset(unittest.TestCase):
         self.assertIn(str(self.home / ".bashrc"), given)
         self.assertFalse([p for p in given if "SD card" in p or "other" in p])
 
+    def test_no_login_session_is_waited_for(self):
+        """The start after a power cut stood still for two minutes: runuser
+        asks logind for a session, and that waits for this script."""
+        code = "\n".join(ln.split("#")[0] for ln in SCRIPT.read_text().split('"""', 2)[2].splitlines())
+        for word in ('"runuser"', '"su"', '"sudo"', '"machinectl"', '"systemd-run"'):
+            self.assertNotIn(word, code)
+
     def test_a_home_that_leads_to_another_one_is_refused(self):
         other = self.root / "home/alice"
         self.home.rename(other)
@@ -428,7 +435,8 @@ class RootStaysOutOfTheHome(unittest.TestCase):
             self.assertEqual(self.mod.main(), 0)
         direct.assert_not_called()
         argv = run.call_args_list[0].args[0]
-        self.assertEqual(argv[:4], ["runuser", "-u", "mudos", "--"])
+        self.assertEqual(argv[:3], ["setpriv", "--reuid=mudos", "--regid=mudos"])
+        self.assertIn("--init-groups", argv)
         self.assertEqual(argv[-1], "settings-as-user")
 
     def test_home_must_be_below_home(self):

@@ -121,6 +121,13 @@ def run(argv: list[str]) -> None:
     subprocess.run(argv, check=False)
 
 
+def as_user(argv: list[str]) -> None:
+    """As the console user, without a login session (no PAM): at start-up
+    logind only answers once this script is done, and runuser waited two
+    minutes for that."""
+    run(["setpriv", f"--reuid={USER}", f"--regid={USER}", "--init-groups", "--reset-env", *argv])
+
+
 def kept(key: str) -> bool:
     return key in KEEP or key.startswith(KEEP_PREFIXES)
 
@@ -239,8 +246,10 @@ def factory(h: Path, resuming: bool = False) -> None:
         if REAL:
             give_to_user(h, keep)
             # From the package's own copy: there may be no network now.
-            run(["runuser", "-u", USER, "--", "flatpak", "remote-add", "--user", "--if-not-exists", "flathub",
-                 FLATHUB if Path(FLATHUB).is_file() else "https://dl.flathub.org/repo/flathub.flatpakrepo"])
+            # It is written at once; then flatpak looks for the internet, for
+            # over a minute where there is none.
+            as_user(["timeout", "15", "flatpak", "remote-add", "--user", "--if-not-exists", "flathub",
+                     FLATHUB if Path(FLATHUB).is_file() else "https://dl.flathub.org/repo/flathub.flatpakrepo"])
         log("console user's home emptied")
     for d in (ROOT / "etc/NetworkManager/system-connections", ROOT / "var/lib/iwd"):
         if d.is_dir():
@@ -315,8 +324,7 @@ def main() -> int:
     h = home()
     if mode == "settings":
         if REAL and os.geteuid() == 0:
-            run(["runuser", "-u", USER, "--", sys.executable, str(Path(__file__).resolve()),
-                 "settings-as-user"])
+            as_user([sys.executable, str(Path(__file__).resolve()), "settings-as-user"])
         else:
             reset_settings(h)
     else:
