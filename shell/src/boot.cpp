@@ -58,11 +58,28 @@ QString readBootRepairState() {
     for (const QByteArray &line : f.readAll().split('\n')) {
         if (line.startsWith("state=")) {
             const QString val = QString::fromUtf8(line.mid(6)).trimmed();
-            if (val == QLatin1String("repair-pending") || val == QLatin1String("reboot-pending"))
+            if (val == QLatin1String("restore-in-progress") ||
+                val == QLatin1String("repair-pending") ||
+                val == QLatin1String("reboot-pending"))
                 return val;
         }
     }
     return QStringLiteral("repair-pending");
+}
+
+int readBootRepairSnapshot() {
+    const QString path = qEnvironmentVariable("MUDOS_BOOT_REPAIR_MARKER",
+                                              QStringLiteral("/run/mudos-boot-repair-pending"));
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return -1;
+    for (const QByteArray &line : f.readAll().split('\n')) {
+        if (line.startsWith("snapshot=")) {
+            bool ok = false;
+            const int snap = QString::fromUtf8(line.mid(9)).trimmed().toInt(&ok);
+            if (ok && snap >= 0) return snap;
+        }
+    }
+    return -1;
 }
 
 // Where the session keeps its boot marker (see mudos-session).
@@ -255,10 +272,13 @@ void Boot::finished() {
     const QString selected = efiString(QStringLiteral("LoaderEntrySelected")).section(QChar(0), 0, 0);
     if (selected.isEmpty()) return;
     const QString trialId = hasTrial ? readTrimmed(trial) : QString();
-    if ((hasTrial && selected == trialId) || (hasRejected && rejectedContains(rejected, selected))) {
+    if (hasTrial && selected == trialId) {
         helper(QStringLiteral("trial-ok"));
         return;
     }
+    // Check intended fallback BEFORE historical rejection cleanup so an older
+    // rejection for the same loader ID (e.g. A1 rejected, A2 is fallback for B1)
+    // never preempts trial-fallback-ok.
     if (hasTrial && m_reason == QLatin1String("update") && m_bootedSnapshot < 0) {
         const QString fallbackId = readTrimmed(trial + QStringLiteral("-fallback"));
         if (!fallbackId.isEmpty() && selected == fallbackId && selected != trialId) {
@@ -269,6 +289,7 @@ void Boot::finished() {
             connect(start, &QProcess::errorOccurred, this, [this, start](QProcess::ProcessError error) {
                 if (error != QProcess::FailedToStart) return;
                 start->deleteLater();
+                m_trialFallbackError = true;
                 qWarning("mudos-helper trial-fallback-ok could not be started");
                 emit trialFallbackFailed(0);
             });
@@ -279,11 +300,16 @@ void Boot::finished() {
                 show.start("systemctl", {"show", "-p", "ExecMainStatus", "--value", unit});
                 show.waitForFinished(3000);
                 const int status = show.readAllStandardOutput().trimmed().toInt();
+                m_trialFallbackError = true;
                 qWarning("mudos-helper trial-fallback-ok failed (exit %d)", status);
                 emit trialFallbackFailed(status);
             });
             start->start("systemctl", {"start", unit});
+            return;
         }
+    }
+    if (hasRejected && rejectedContains(rejected, selected)) {
+        helper(QStringLiteral("trial-ok"));
     }
 }
 
@@ -318,6 +344,11 @@ void Boot::restoreSnapshot(int id) {
 }
 
 void Boot::repairBootConfig() {
+    if (m_bootedSnapshot < 0) return;
+    syncBootRepairState();
+    if (!m_bootRepairNeeded) return;
+    const int savedSnap = readBootRepairSnapshot();
+    if (savedSnap >= 0 && savedSnap != m_bootedSnapshot) return;
     ask(QStringLiteral("repair-boot-config"), QStringLiteral("keep"));
 }
 

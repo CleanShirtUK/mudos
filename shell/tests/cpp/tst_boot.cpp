@@ -168,16 +168,50 @@ private slots:
         qputenv("XDG_STATE_HOME", (dir.path() + "/state").toUtf8());
         qunsetenv("MUDOS_PREVIEW_SNAPSHOT");
 
-        // Trial fallback refusal is surfaced via trialFallbackFailed (not silently swallowed).
+        // Trial fallback refusal is surfaced via trialFallbackFailed and trialFallbackError.
         systemctl(1);
         writeSelected(efiDir, "Arch-Linux.linux-cachyos-lts");
         qputenv("MUDOS_RECOVERY", "update");
         Boot failedFallbackBoot(false);
+        QVERIFY(!failedFallbackBoot.trialFallbackError());
         QSignalSpy fbFailed(&failedFallbackBoot, &Boot::trialFallbackFailed);
         failedFallbackBoot.finished();
         QVERIFY(fbFailed.wait(5000));
         QCOMPARE(fbFailed.first(), (QList<QVariant>{1}));
+        QVERIFY(failedFallbackBoot.trialFallbackError());
         QVERIFY(asked().contains("trial\\x2dfallback\\x2dok.service"));
+
+        // Delta #2: reject A1, install A2 as fallback for B1, fail B1, boot A2.
+        // Older rejection for A's loader ID must NOT preempt trial-fallback-ok.
+        {
+            QFile fB(trial);
+            QVERIFY(fB.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            fB.write("Arch-Linux.linux-cachyos-lts\n");
+            fB.close();
+            QFile fbA(fallback);
+            QVERIFY(fbA.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            fbA.write("Arch-Linux.linux-cachyos\n");
+            fbA.close();
+            QFile rejA1(rejected);
+            QVERIFY(rejA1.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            rejA1.write("Arch-Linux.linux-cachyos\t6.13.4-1\n");
+            rejA1.close();
+            systemctl(0);
+            writeSelected(efiDir, "Arch-Linux.linux-cachyos");
+            qputenv("MUDOS_RECOVERY", "update");
+            Boot fallbackWithOldRej(false);
+            fallbackWithOldRej.finished();
+            QTRY_VERIFY(asked().contains("trial\\x2dfallback\\x2dok.service"));
+            QVERIFY(!asked().contains("trial\\x2dok.service"));
+            // Restore trial/fallback fixtures for remaining assertions.
+            QVERIFY(fB.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            fB.write("Arch-Linux.linux-cachyos\n");
+            fB.close();
+            QVERIFY(fbA.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            fbA.write("Arch-Linux.linux-cachyos-lts\n");
+            fbA.close();
+            QFile::remove(rejected);
+        }
 
         // Intended fallback selected during update recovery -> trial-fallback-ok.
         systemctl(0);

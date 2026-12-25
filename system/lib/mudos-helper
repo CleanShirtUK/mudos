@@ -88,6 +88,28 @@ selected_entry() {
     [[ -r $var ]] || return 0
     tail -c +5 "$var" 2>/dev/null | iconv -f utf-16le -t utf-8 | tr -d '\0' || true
 }
+# Whether path (or its Linux cmdline in conf) refers to a Snapper snapshot.
+is_snapshot_entry() {
+    local conf=$1 path=$2
+    case $path in
+        Snapshots|Snapshots/*|*/Snapshots|*/Snapshots/*) return 0 ;;
+    esac
+    awk -v target="$path" '
+        /^[ \t]*\/+[^\/]/ {
+            line = $0; sub(/^[ \t]*/, "", line); sub(/[ \t\r]+$/, "", line)
+            match(line, /^\/+/); d = RLENGTH; name = substr(line, d + 1)
+            sub(/^\+/, "", name)
+            p[d] = (d > 1 ? p[d - 1] "/" : "") name
+            cur = p[d]
+            next
+        }
+        cur == target && /^[ \t]*(cmdline|kernel_cmdline)[ \t]*:/ {
+            if ($0 ~ /(^|[\/,=])\.?snapshots\/[0-9]+\/snapshot([[:space:],]|$)/) { found = 1; exit 0 }
+            if ($0 ~ /rootflags=[^[:space:]]*subvol=[^[:space:]]*\/[0-9]+\/snapshot([[:space:],]|$)/) { found = 1; exit 0 }
+        }
+        END { exit !found }
+    ' "$conf"
+}
 # Resolve a default_entry value (1-based shown index or entry path) to the
 # path of a bootable, non-snapshot Linux kernel entry in limine.conf.
 resolve_default_entry() {
@@ -100,7 +122,8 @@ resolve_default_entry() {
             [[ $shown == 1 ]] || continue
             idx=$((idx + 1))
             if (( idx == val )); then
-                [[ $bootable == 1 && $proto == linux && $path != */Snapshots/* ]] || return 1
+                [[ $bootable == 1 && $proto == linux ]] || return 1
+                ! is_snapshot_entry "$conf" "$path" || return 1
                 printf '%s\n' "$path"
                 return 0
             fi
@@ -109,7 +132,8 @@ resolve_default_entry() {
     fi
     while IFS=$'\t' read -r shown bootable proto path; do
         if [[ $path == "$val" ]]; then
-            [[ $bootable == 1 && $proto == linux && $path != */Snapshots/* ]] || return 1
+            [[ $bootable == 1 && $proto == linux ]] || return 1
+            ! is_snapshot_entry "$conf" "$path" || return 1
             printf '%s\n' "$path"
             return 0
         fi
@@ -124,14 +148,14 @@ main_entry() {
     conf=$(limine_conf) || return 0
     # The comment first, by name: which of the two sorts first depends on the language.
     want=$(sed -nE "s/^$NORMAL[[:space:]]*\+?(.*[^[:space:]])[[:space:]]*$/\1/p" "$conf" | head -1)
-    [[ -n $want ]] || want=$(sed -nE 's/^default_entry:[[:space:]]*\+?(.*[^[:space:]])[[:space:]]*$/\1/p' "$conf" | head -1)
+    [[ -n $want ]] || want=$(sed -nE 's/^[[:space:]]*default_entry[[:space:]]*:[[:space:]]*\+?(.*[^[:space:]])[[:space:]]*$/\1/p' "$conf" | head -1)
     path=$(resolve_default_entry "$conf" "$want") || return 0
     printf '%s\n' "$path" | loader_id
 }
-# Require exactly one default_entry: line in limine.conf.
+# Require exactly one default_entry directive in limine.conf (allowing optional whitespace).
 has_single_default_entry() {
     local conf=$1
-    awk '/^default_entry:/ { n++ } END { exit (n != 1) }' "$conf"
+    awk '/^[[:space:]]*default_entry[[:space:]]*:/ { n++ } END { exit (n != 1) }' "$conf"
 }
 # The entry Limine will actually start next (default_entry:, ignoring any
 # saved #mudos-normal-entry: comment), as a loader id.
@@ -140,7 +164,7 @@ current_default_entry() {
     conf=$(limine_conf) || return 0
     [[ -r $conf ]] || return 0
     has_single_default_entry "$conf" || return 0
-    want=$(sed -nE 's/^default_entry:[[:space:]]*(.*)$/\1/p' "$conf" | head -1)
+    want=$(sed -nE 's/^[[:space:]]*default_entry[[:space:]]*:[[:space:]]*(.*)$/\1/p' "$conf" | head -1)
     path=$(resolve_default_entry "$conf" "$want") || return 0
     printf '%s\n' "$path" | loader_id
 }
@@ -226,11 +250,12 @@ start_by_default() {
     normal=$(sed -nE "s/^$NORMAL[[:space:]]*(.*)$/\1/p" "$conf" | head -1)
     if [[ -n $1 ]]; then
         while IFS=$'\t' read -r shown bootable proto entry_path; do
-            [[ $bootable == 1 && $proto == linux && $entry_path != */Snapshots/* ]] || continue
+            [[ $bootable == 1 && $proto == linux ]] || continue
+            ! is_snapshot_entry "$conf" "$entry_path" || continue
             [[ $(loader_id <<< "$entry_path") != "$1" ]] || { path=$entry_path; break; }
         done < <(limine_entries "$conf")
         [[ -n $path && $path != *[\\#]* ]] || return 1
-        [[ -n $normal ]] || normal=$(sed -nE 's/^default_entry:[[:space:]]*(.*)$/\1/p' "$conf" | head -1)
+        [[ -n $normal ]] || normal=$(sed -nE 's/^[[:space:]]*default_entry[[:space:]]*:[[:space:]]*(.*)$/\1/p' "$conf" | head -1)
         normal=$(resolve_default_entry "$conf" "$normal") || return 1
         [[ $normal != *[\\#]* ]] || return 1
     elif [[ -z $normal ]]; then
@@ -238,7 +263,7 @@ start_by_default() {
     elif path=$(resolve_default_entry "$conf" "$normal"); then
         :
     else
-        cur=$(sed -nE 's/^default_entry:[[:space:]]*(.*)$/\1/p' "$conf" | head -1)
+        cur=$(sed -nE 's/^[[:space:]]*default_entry[[:space:]]*:[[:space:]]*(.*)$/\1/p' "$conf" | head -1)
         if resolve_default_entry "$conf" "$cur" >/dev/null; then
             clear_normal_comment
             return $?
@@ -247,7 +272,7 @@ start_by_default() {
     fi
     MARK=$NORMAL VALUE=$path KEEP=${1:+$normal} awk '
         index($0, ENVIRON["MARK"]) == 1 { next }
-        /^default_entry:/ {
+        /^[[:space:]]*default_entry[[:space:]]*:/ {
             if (!done++) {
                 print "default_entry: " ENVIRON["VALUE"]
                 if (ENVIRON["KEEP"] != "") print ENVIRON["MARK"] " " ENVIRON["KEEP"]
@@ -296,7 +321,7 @@ repair_and_verify_limine() {
     [[ -r $conf ]] || return 1
     has_single_default_entry "$conf" || return 1
     ! grep -q "^$NORMAL" "$conf" || return 1
-    cur=$(sed -nE 's/^default_entry:[[:space:]]*(.*)$/\1/p' "$conf" | head -1)
+    cur=$(sed -nE 's/^[[:space:]]*default_entry[[:space:]]*:[[:space:]]*(.*)$/\1/p' "$conf" | head -1)
     resolved=$(resolve_default_entry "$conf" "$cur") || return 1
     if [[ -n $expected && $resolved != "$expected" ]]; then
         return 1
@@ -341,10 +366,13 @@ restore_snapshot() {
     if (( restored == 0 && timed_out == 0 )); then
         status=0
         wait "$pid" || status=$?
-        return "$status"
+        (( status == 0 )) && return 0
+        # "Restore complete." already appeared: completion is ambiguous (do not allow retry).
+        return 2
     fi
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
+    (( timed_out != 0 )) && return 2
     return 1
 }
 
@@ -655,6 +683,8 @@ trial-fallback-ok)
     [[ -f $TRIAL_VERSION ]] && trial_ver=$(cat "$TRIAL_VERSION")
     record_rejected_kernel "$trial_id" "$trial_ver" || exit 1
     clear_normal_comment || exit 1
+    # Clear only the exact fallback build proven to have booted cleanly.
+    clear_rejected_kernel "$selected" "$(kernel_version "$selected")" || exit 1
     rm -f "$TRIAL" "$TRIAL_FALLBACK" "$TRIAL_VERSION"
     ;;
 # ---- ASRock BC-250 allow-listed hardware tuning actions ----------------------
@@ -1000,6 +1030,8 @@ restore-snapshot:*)
         saved_id=$(read_repair_field snapshot)
         if [[ $repair_state == reboot-pending ]]; then
             echo "snapshot ${saved_id:-$id} was already restored and limine.conf was repaired; restart instead of restoring again" >&2
+        elif [[ $repair_state == restore-in-progress ]]; then
+            echo "restore of snapshot ${saved_id:-$id} is already in progress or incomplete; run repair-boot-config instead of restoring again" >&2
         else
             echo "snapshot ${saved_id:-$id} was already restored; run repair-boot-config instead of restoring again" >&2
         fi
@@ -1007,14 +1039,28 @@ restore-snapshot:*)
     fi
     command -v limine-snapper-restore >/dev/null \
         || { echo "limine-snapper-restore is not installed" >&2; exit 2; }
-    if ! restore_snapshot; then
+    # Reserve the blocking per-boot marker BEFORE starting the destructive restore;
+    # fail closed if /run cannot accept it so a repeat restore can never happen.
+    write_repair_marker restore-in-progress "$id" || {
+        echo "could not record post-restore marker; refusing to start restore" >&2
+        exit 5
+    }
+    restore_rc=0
+    restore_snapshot || restore_rc=$?
+    if (( restore_rc == 1 )); then
+        rm -f "$REPAIR_MARKER"
         echo "the restore of snapshot $id did not finish" >&2
         exit 1
+    fi
+    if (( restore_rc != 0 )); then
+        write_repair_marker repair-pending "$id" || true
+        echo "the restore of snapshot $id may have finished; do not restore it again" >&2
+        exit 5
     fi
     # Record completed restore immediately so a failed or interrupted boot-config
     # repair can never invite a second destructive snapshot restore.
     write_repair_marker repair-pending "$id" || {
-        echo "restored snapshot $id, but could not record post-restore marker" >&2
+        echo "restored snapshot $id, but could not update post-restore marker" >&2
         exit 5
     }
     # A kernel trial of the system that was replaced: its fallback would stay
@@ -1035,7 +1081,19 @@ restore-snapshot:*)
 repair-boot-config)
     # Retry only the post-restore Limine default-entry repair (without
     # rerunning limine-snapper-restore against an already replaced system).
+    booted=$(booted_snapshot)
+    [[ -n $booted ]] || { echo "not running from a snapshot; refusing boot-config repair" >&2; exit 2; }
+    [[ -f $REPAIR_MARKER ]] || { echo "no pending restore repair for snapshot $booted; refusing boot-config repair" >&2; exit 2; }
+    repair_state=$(read_repair_field state)
     saved_id=$(read_repair_field snapshot)
+    [[ -n $saved_id && $saved_id == "$booted" ]] || {
+        echo "pending restore marker does not match running snapshot $booted; refusing boot-config repair" >&2
+        exit 2
+    }
+    case "$repair_state" in
+        restore-in-progress|repair-pending|reboot-pending) ;;
+        *) echo "pending restore marker has invalid state; refusing boot-config repair" >&2; exit 2 ;;
+    esac
     if ! repair_and_verify_limine; then
         echo "could not repair limine.conf default entry" >&2
         exit 5

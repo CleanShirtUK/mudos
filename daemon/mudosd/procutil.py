@@ -108,6 +108,16 @@ async def run_helper(action: str, timeout: float = 60.0) -> str:
     try:
         return await run(argv, timeout=timeout)
     except CommandError as err:
+        # systemctl start --wait exits 1 for any failed job; fetch the unit's
+        # actual ExecMainStatus so callers can distinguish helper exit codes (e.g. 5).
+        unit_status = err.code
+        try:
+            status_out = await run(["systemctl", "show", "-p", "ExecMainStatus", "--value", unit], timeout=5)
+            parsed = int(status_out.strip())
+            if parsed > 0:
+                unit_status = parsed
+        except (CommandError, OSError, ValueError):
+            pass
         # systemctl only reports that the job failed. The helper's diagnosis
         # is in its system unit journal; scope it to this invocation.
         try:
@@ -117,7 +127,9 @@ async def run_helper(action: str, timeout: float = 60.0) -> str:
             journal = ""
         if journal.strip() and journal.strip() != "-- No entries --":
             output = f"{err.output.strip()}\n{journal.strip()}"
-            raise CommandError(argv, err.code, output, message_lines=24) from err
+            raise CommandError(argv, unit_status, output, message_lines=24) from err
+        if unit_status != err.code:
+            raise CommandError(argv, unit_status, err.output) from err
         raise
 
 

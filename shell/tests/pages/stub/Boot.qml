@@ -8,6 +8,8 @@ QtObject {
     property int bootedSnapshot: 0
     property bool bootRepairNeeded: false
     property string bootRepairState: ""
+    property bool trialFallbackError: false
+    signal trialFallbackFailed(int code)
     property string reason: ""
     property bool standalone: false
 }
