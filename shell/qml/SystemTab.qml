@@ -265,7 +265,8 @@ FocusScope {
         { id: "about", text: qsTr("About this console"), icon: "about",
           action: () => tab.open("AboutPage.qml"),
           panel: { title: qsTr("About this console"),
-                   facts: [{ label: qsTr("Version"), value: failed.updates ? unread : Format.release(tab.updates.installed) || qsTr("Not a release") }]
+                   facts: [{ label: qsTr("Version"), pending: !tab.known.updates,
+                             value: !tab.known.updates ? "" : failed.updates ? unread : Format.release(tab.updates.installed) || qsTr("Not a release") }]
                           .concat(Backend.connected ? [] : [{ label: qsTr("Mudos service"), value: qsTr("Not running"), tone: "bad" }]) } },
     ].filter(x => x)
 

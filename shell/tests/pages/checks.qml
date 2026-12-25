@@ -21,6 +21,7 @@ Item {
         function push(file, props) { return stack.push(file, props || {}) }
         function pop(expected) { if (stack.depth > 1 && (!expected || stack.currentItem === expected)) stack.pop() }
         function focusContent() {}
+        function perfLevelName(level) { return String(level) }
         StackView { id: stack; anchors.fill: parent }
     }
     Component { id: plain; Item {} }
@@ -330,6 +331,18 @@ Item {
         }
 
         // ---- System -----------------------------------------------------------
+        function test_the_version_is_not_guessed_before_it_is_known() {
+            const tab = open("SystemTab.qml")
+            const version = () => tab.items.find(r => r.id === "about").panel.facts[0]
+            tab.refresh()
+            verify(version().pending)
+            compare(version().value, "")
+            answer("updates.status", { installed: { tag: "v2026.12.25", commit: "4edbefae1" } })
+            verify(!version().pending)
+            compare(version().value, "v2026.12.25")
+            tab.updates = {}
+            compare(version().value, "Not a release")
+        }
         function test_fresh_news_ends_couldnt_check() {
             const tab = open("SystemTab.qml")
             tab.refresh()
