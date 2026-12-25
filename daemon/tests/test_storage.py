@@ -845,24 +845,24 @@ class StorageTests(unittest.TestCase):
                     "fstype": "ext4", "total": 100 << 30, "free": 0, "used": 0, "mountPoint": "",
                 },
                 {
-                    "id": "part:sdb1", "uuid": "", "partuuid": "pu-only-2", "serial": "READER-SERIAL",
+                    "id": "part:sdzzb1", "uuid": "", "partuuid": "pu-only-2", "serial": "READER-SERIAL",
                     "diskSeq": "4", "partSize": 50 << 30,
-                    "name": "MUDOS-PU", "kind": "usb", "partName": "sdb1",
+                    "name": "MUDOS-PU", "kind": "usb", "partName": "sdzzb1",
                     "needsMount": True, "mounted": False, "ready": False,
                     "fstype": "ext4", "total": 50 << 30, "free": 0, "used": 0, "mountPoint": "",
                 },
                 {
-                    "id": "part:sdc1", "uuid": "", "partuuid": "", "serial": "READER-SERIAL",
+                    "id": "part:sdzzc1", "uuid": "", "partuuid": "", "serial": "READER-SERIAL",
                     "diskSeq": "9", "partSize": 64000000000,
-                    "name": "MUDOS-SEQ", "kind": "usb", "partName": "sdc1",
+                    "name": "MUDOS-SEQ", "kind": "usb", "partName": "sdzzc1",
                     "needsMount": True, "mounted": False, "ready": False,
                     "fstype": "ext4", "total": 64000000000, "free": 0, "used": 0, "mountPoint": "",
                 },
                 {
                     # Only a shared card-reader serial (no UUID, PARTUUID, or diskseq) -> must refuse!
-                    "id": "part:sdd1", "uuid": "", "partuuid": "", "serial": "READER-SERIAL",
+                    "id": "part:sdzzd1", "uuid": "", "partuuid": "", "serial": "READER-SERIAL",
                     "diskSeq": "", "partSize": 0,
-                    "name": "MUDOS-BAD", "kind": "usb", "partName": "sdd1",
+                    "name": "MUDOS-BAD", "kind": "usb", "partName": "sdzzd1",
                     "needsMount": True, "mounted": False, "ready": False,
                     "fstype": "ext4", "total": 0, "free": 0, "used": 0, "mountPoint": "",
                 },
@@ -879,20 +879,20 @@ class StorageTests(unittest.TestCase):
                      patch("asyncio.sleep", AsyncMock()):
                     await ctx.storage._auto_mount_known()
                     await ctx.storage.rpc_mount("mmcblk0p1", "uuid:aaaa-1111")
-                    await ctx.storage.rpc_mount("sdb1", "part:sdb1")
-                    await ctx.storage.rpc_mount("sdc1", "part:sdc1")
+                    await ctx.storage.rpc_mount("sdzzb1", "part:sdzzb1")
+                    await ctx.storage.rpc_mount("sdzzc1", "part:sdzzc1")
                     with self.assertRaisesRegex(RpcError, "safely identify"):
-                        await ctx.storage.rpc_mount("sdd1", "part:sdd1")
+                        await ctx.storage.rpc_mount("sdzzd1", "part:sdzzd1")
 
             asyncio.run(run())
             calls = [c.args[0] for c in helper.await_args_list]
             self.assertEqual(calls, [
                 "storage_mount:mmcblk0p1:aaaa-1111",
-                "storage_mount:sdb1:pu-only-2",
-                "storage_mount:sdc1:diskseq-9-64000000000",
+                "storage_mount:sdzzb1:pu-only-2",
+                "storage_mount:sdzzc1:diskseq-9-64000000000",
                 "storage_mount:mmcblk0p1:aaaa-1111",
-                "storage_mount:sdb1:pu-only-2",
-                "storage_mount:sdc1:diskseq-9-64000000000",
+                "storage_mount:sdzzb1:pu-only-2",
+                "storage_mount:sdzzc1:diskseq-9-64000000000",
             ])
             for call in calls:
                 self.assertNotIn("READER-SERIAL", call)
