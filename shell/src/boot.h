@@ -74,8 +74,8 @@ public:
     // (mudos-helper restore-snapshot:N checks N against / again).
     Q_INVOKABLE void restoreSnapshot(int id);
     // Retry only the post-restore Limine default-entry repair (without
-    // rerunning limine-snapper-restore).
-    Q_INVOKABLE void repairBootConfig();
+    // rerunning limine-snapper-restore). Returns false if refused by guards.
+    Q_INVOKABLE bool repairBootConfig();
 
 signals:
     void onlineChanged();

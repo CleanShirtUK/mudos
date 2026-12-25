@@ -1326,6 +1326,9 @@ if "@CASE@" == "fails":
     print("ERROR: Not enough space on boot partition.")
     ask("Close the terminal when ready? [y/N]: ", lambda a: a == "y"); sys.exit(1)
 print("Success: mv \u2019/run/lss/@\u2019"); sys.stdout.flush()
+if "@CASE@" == "sigpipe_cleanup":
+    os.write(1, b"Cleanup 3 unused files? [y/N]: ")
+    sys.exit(0)
 ask("Cleanup 3 unused files? [y/N]: ")
 if "@CASE@" == "eof_after_cleanup":
     sys.exit(7)
@@ -1436,8 +1439,8 @@ class HelperRestoreSnapshot(unittest.TestCase):
                 self.assertEqual(calls[-1], last)
                 self.assertNotIn("systemctl reboot", calls)
                 self.assertIsNone(self._last_marker)
-        # Ambiguous completion ("Restore complete." or EOF/exit after mutation/cleanup) retains blocking marker.
-        for case, last in (("exit7", "Restore=n"), ("eof_after_cleanup", "Cleanup=n")):
+        # Ambiguous completion ("Restore complete.", EOF/exit after mutation/cleanup, or SIGPIPE during cleanup write) retains blocking marker.
+        for case, last in (("exit7", "Restore=n"), ("eof_after_cleanup", "Cleanup=n"), ("sigpipe_cleanup", "Description=Before going back")):
             with self.subTest(case=case):
                 code, err, calls, _ = self.run_helper("restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]", case)
                 self.assertEqual(code, 5)
@@ -2132,6 +2135,13 @@ class SnapshotFlow(unittest.IsolatedAsyncioTestCase):
                     await self.u.rpc_repair_boot_config()
                 self.assertEqual(cm.exception.code, 409)
                 helper.assert_not_awaited()
+                # Missing/mismatched/bogus markers must surface bootRepairNeeded=True with state='invalid'
+                # (except restore-in-progress, which keeps its own state).
+                if marker_text is not None:
+                    st = self.u.rpc_status()
+                    self.assertTrue(st["bootRepairNeeded"])
+                    want_state = "restore-in-progress" if "restore-in-progress" in marker_text else "invalid"
+                    self.assertEqual(st["bootRepairState"], want_state)
 
         # Normal boot (no snapshot) -> refused even if marker exists.
         self.repair_marker.write_text("state=repair-pending\nsnapshot=12\n")

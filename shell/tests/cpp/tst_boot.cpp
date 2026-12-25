@@ -314,22 +314,27 @@ private slots:
     void bootRepairRejectsInProgressOrInvalidMarker() {
         const QString marker = dir.path() + "/boot-repair-pending";
         qputenv("MUDOS_BOOT_REPAIR_MARKER", marker.toUtf8());
-        for (const QByteArray &content : {
-                 QByteArray("state=restore-in-progress\nsnapshot=12\n"),
-                 QByteArray("state=repair-pending\n"),
-                 QByteArray("state=bogus\nsnapshot=12\n"),
-                 QByteArray("state=repair-pending\nsnapshot=99\n"),
+        // restore-in-progress, missing snapshot, mismatched snapshot, and invalid state must
+        // refuse repairBootConfig (returning false) and report invalid state for bad markers.
+        for (const auto &tc : {
+                 std::pair<QByteArray, QString>("state=restore-in-progress\nsnapshot=12\n", QStringLiteral("restore-in-progress")),
+                 std::pair<QByteArray, QString>("state=repair-pending\n", QStringLiteral("invalid")),
+                 std::pair<QByteArray, QString>("state=bogus\nsnapshot=12\n", QStringLiteral("invalid")),
+                 std::pair<QByteArray, QString>("state=repair-pending\nsnapshot=99\n", QStringLiteral("invalid")),
+                 std::pair<QByteArray, QString>("state=reboot-pending\nsnapshot=99\n", QStringLiteral("invalid")),
              }) {
             QFile m(marker);
             QVERIFY(m.open(QIODevice::WriteOnly | QIODevice::Truncate));
-            m.write(content);
+            m.write(tc.first);
             m.close();
             systemctl(0);
             qputenv("MUDOS_READONLY", "1");
             qputenv("MUDOS_PREVIEW_SNAPSHOT", "12");
             Boot boot(true);
             qunsetenv("MUDOS_READONLY");
-            boot.repairBootConfig();
+            QVERIFY(boot.bootRepairNeeded());
+            QCOMPARE(boot.bootRepairState(), tc.second);
+            QVERIFY(!boot.repairBootConfig());
             QTest::qWait(150);
             QVERIFY(!asked().contains("repair\\x2dboot\\x2dconfig.service"));
         }

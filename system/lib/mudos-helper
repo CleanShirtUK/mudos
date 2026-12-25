@@ -336,6 +336,7 @@ repair_and_verify_limine() {
 restore_snapshot() {
     local out="" char pid answer said restored=1 timed_out=0 mutated=0 clean_abort=0 rc status
     local -A done=()
+    trap '' PIPE
     coproc RESTORE { LC_ALL=C TERM=dumb exec timeout -k 10 1200 limine-snapper-restore 2>&1; }
     pid=$RESTORE_PID
     exec {from}<&"${RESTORE[0]}" {to}>&"${RESTORE[1]}"
@@ -363,9 +364,10 @@ restore_snapshot() {
         out=""
         [[ -z ${done[$said]:-} ]] || continue                    # it only shows the question again
         done[$said]=1
-        printf '%s\n' "$answer" >&"$to" || break
+        printf '%s\n' "$answer" >&"$to" 2>/dev/null || break
     done
     exec {to}>&- {from}<&-
+    trap - PIPE
     if (( restored == 0 && timed_out == 0 )); then
         status=0
         wait "$pid" || status=$?

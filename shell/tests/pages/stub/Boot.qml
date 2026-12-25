@@ -10,6 +10,7 @@ QtObject {
     property string bootRepairState: ""
     property bool trialFallbackError: false
     signal trialFallbackFailed(int code)
+    function repairBootConfig() { return true }
     property string reason: ""
     property bool standalone: false
 }
