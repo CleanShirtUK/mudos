@@ -23,12 +23,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .providers import windows
+from .providers.base import ProviderError
 
 if TYPE_CHECKING:
     from .context import Context
@@ -48,6 +50,7 @@ STEAM_RUNTIMES = (
 REDISTS = {"d3dx9": "directx9", "vcrun2022": "vcrun2022", "d3dcompiler_47": "d3dcompiler_47"}
 REDIST_NAMES = {"d3dx9": "DirectX 9", "vcrun2022": "Visual C++ 2015-2022", "d3dcompiler_47": "d3dcompiler_47"}
 DOWNLOAD_HOST = "download.microsoft.com"
+PROTON_HOST = "github.com"
 ONLINE_WAIT = 180.0   # seconds a start-up prefetch waits for the network
 WINDOWS_STORES = ("epic", "gog", "steam", "xodus", "battlenet", "ubisoft", "ea")
 
@@ -67,7 +70,8 @@ async def wait_online(host: str = DOWNLOAD_HOST, timeout: float = ONLINE_WAIT) -
     """Whether the host resolves within timeout. At start-up the daemon runs
     before Wi-Fi is up, and the downloads failed at once (UAT 2026-12-21)."""
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
+    start = loop.time()
+    deadline = start + timeout
     while True:
         try:
             await loop.getaddrinfo(host, 443)
@@ -75,7 +79,8 @@ async def wait_online(host: str = DOWNLOAD_HOST, timeout: float = ONLINE_WAIT) -
         except OSError:
             if loop.time() >= deadline:
                 return False
-            await asyncio.sleep(5)
+            # A console can stay offline for days: ask less often then.
+            await asyncio.sleep(5 if loop.time() - start < ONLINE_WAIT else 30)
 
 
 class Prefetch:
@@ -101,22 +106,51 @@ class Prefetch:
 
     async def _queue(self) -> None:
         try:
-            jobs = self.ctx.jobs
-            steam = self.ctx.library.providers.get("steam")
-            if steam is not None and await self._signed_in("steam"):
-                apps = Path(getattr(steam, "library", "")) / "steamapps"
-                for app_id, title in STEAM_RUNTIMES:
-                    if not (apps / f"appmanifest_{app_id}.acf").exists():
-                        jobs.submit(f"steam:{app_id}", title, "setup", self._steam_app(app_id))
-            windows_games = [p for p in WINDOWS_STORES if await self._signed_in(p)]
-            if windows_games and windows.umu_run():
-                home = self.ctx.paths.home
-                if windows.proton_dir(home) is None:
-                    jobs.submit("umu:proton", "Proton for Windows games", "setup", self._proton)
-                if missing_redists():
-                    jobs.submit("umu:redistributables", "Windows game redistributables", "setup", self._redists)
+            if not (todo := await self._missing()):
+                return
+            # Offline is no failure to tell the player about (a console set up
+            # without internet): nothing is queued until there is a network.
+            if not await wait_online(PROTON_HOST, timeout=0):
+                log.info("prefetch: offline, waiting for the network")
+                await wait_online(PROTON_HOST, timeout=math.inf)
+                todo = await self._missing()        # a game may have fetched some
+            for item in todo:
+                self.ctx.jobs.submit(*item)
         except Exception:  # noqa: BLE001 - never in the way of anything else
             log.exception("prefetch: could not queue")
+
+    async def _missing(self) -> list[tuple]:
+        """The jobs still to do: (id, title, kind, work)."""
+        todo: list[tuple] = []
+        steam = self.ctx.library.providers.get("steam")
+        if steam is not None and await self._signed_in("steam"):
+            apps = Path(getattr(steam, "library", "")) / "steamapps"
+            for app_id, title in STEAM_RUNTIMES:
+                if not (apps / f"appmanifest_{app_id}.acf").exists():
+                    todo.append((f"steam:{app_id}", title, "setup", self._steam_app(app_id)))
+        windows_games = [p for p in WINDOWS_STORES if await self._signed_in(p)]
+        if windows_games and windows.umu_run():
+            home = self.ctx.paths.home
+            if windows.proton_dir(home) is None:
+                todo.append(("umu:proton", "Proton for Windows games", "setup", self._proton))
+            if missing_redists():
+                todo.append(("umu:redistributables", "Windows game redistributables", "setup", self._redists))
+        return todo
+
+    async def before_launch(self, game: dict) -> None:
+        """A Windows game started while Proton is still missing: fetch it now,
+        saying so, or say why the game cannot start."""
+        if (game.get("platform") != "windows" or not windows.umu_run()
+                or game.get("provider") == "steam" and self.ctx.mode == "desktop"    # Steam brings its own
+                or windows.proton_dir(self.ctx.paths.home) or self.ctx.runners.default_runner()):
+            return
+        if not await wait_online(PROTON_HOST, timeout=0):
+            raise ProviderError("Windows games need Proton, which is not downloaded yet. "
+                                "Connect to the internet, then try again.")
+        self.ctx.launcher.set_stage("Downloading Proton…", "Windows games need it. This happens only once.")
+        if await windows.ensure_proton(self.ctx.paths.home, self.ctx.paths.games) is None:
+            raise ProviderError("Windows games need Proton, and it could not be downloaded. "
+                                "Check the internet connection, then try again.")
 
     def _steam_app(self, app_id: str):
         async def work(job: "Job") -> None:
