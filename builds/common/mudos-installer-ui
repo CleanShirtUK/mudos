@@ -847,6 +847,15 @@ class InstallerWindow(Adw.ApplicationWindow):
         panel.append(icon)
         panel.append(self.confirm_title)
         panel.append(self.confirm_body)
+        # The rest of a plan. It scrolls if it must; what is erased or shrunk
+        # is in confirm_body and always there.
+        self.confirm_more = Gtk.Label(label="", wrap=True, xalign=0, valign=Gtk.Align.START)
+        self.confirm_more.add_css_class("mudos-hero-sub")
+        self.confirm_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, visible=False,
+                                                 propagate_natural_height=True, min_content_height=60,
+                                                 overlay_scrolling=False, child=self.confirm_more)
+        panel.append(self.confirm_scroll)
+        self.confirm_icon = icon
 
         self.btn_confirm_cancel = Gtk.Button(label="Cancel — Go Back")
         self.btn_confirm_cancel.add_css_class("mudos-btn")
@@ -864,10 +873,26 @@ class InstallerWindow(Adw.ApplicationWindow):
                                        wrap=True, justify=Gtk.Justification.CENTER, visible=False)
         self.confirm_power.add_css_class("warning")
         panel.append(self.confirm_power)
-        panel.append(self.btn_confirm_cancel)
-        panel.append(self.btn_confirm_go)
+        acts = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12, homogeneous=True)
+        acts.append(self.btn_confirm_cancel)
+        acts.append(self.btn_confirm_go)
+        panel.append(acts)
         GLib.timeout_add_seconds(2, self._check_power)
         return panel
+
+    def _set_more(self, text: str) -> None:
+        self.confirm_more.set_text(text)
+        self.confirm_scroll.set_visible(bool(text))
+        self.confirm_scroll.get_vadjustment().set_value(0)
+
+    def _scroll_plan(self, down: bool) -> bool:
+        """The D-pad moves a plan that is longer than the screen first."""
+        adj = self.confirm_scroll.get_vadjustment()
+        if not self.confirm_scroll.get_visible():
+            return False
+        was = adj.get_value()
+        adj.set_value(was + (60 if down else -60))      # kept inside its limits
+        return adj.get_value() != was
 
     def _set_confirm_go(self, allowed: bool) -> None:
         self._confirm_go_allowed = allowed
@@ -1087,6 +1112,8 @@ class InstallerWindow(Adw.ApplicationWindow):
         if screen == "wifi_osk":
             self.osk.handle_gamepad(action)
             return
+        if screen == "confirm" and action in ("up", "down") and self._scroll_plan(action == "down"):
+            return
         if action in ("up", "left") and self._focusables:
             self._focus_idx = (self._focus_idx - 1) % len(self._focusables)
             self._apply_focus()
@@ -1266,6 +1293,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.install_args = []
         if ON_DISK_RECOVERY:
             self._confirm_back = "disks"
+            self._set_more("")
             self._set_confirm_go(True)
             self.confirm_title.set_text("Erase this installation and reinstall Mudos?")
             self.confirm_body.set_text(
@@ -1370,7 +1398,10 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.install_args = ["--mode", "erase"]
         self._confirm_back = "mode"
         self.confirm_title.set_text(f"Erase {disk['name']} and install Mudos OS?")
+        self.confirm_icon.set_visible(True)
+        self._set_more("")
         self.confirm_body.set_justify(Gtk.Justification.CENTER)
+        self.confirm_body.set_xalign(0.5)
         self.confirm_body.set_text(
             f"ALL DATA on this drive will be permanently erased and replaced with Mudos OS, {ed_name}.\n"
             f"{disk['about']}"
@@ -1417,7 +1448,10 @@ class InstallerWindow(Adw.ApplicationWindow):
         removing = "--remove-unfinished" in args
         self.confirm_title.set_text("Remove the unfinished Mudos install?" if removing else
                                     "Install Mudos alongside the existing system?")
+        self.confirm_icon.set_visible(False)        # its room is for the plan
+        self._set_more("")
         self.confirm_body.set_justify(Gtk.Justification.LEFT)
+        self.confirm_body.set_xalign(0)
         self.confirm_body.set_text("Preparing the plan…")
         self.btn_confirm_go.set_label("Remove the Unfinished Install" if removing else "Install Mudos Alongside")
         self.btn_confirm_go.remove_css_class("mudos-btn-danger")
@@ -1443,16 +1477,17 @@ class InstallerWindow(Adw.ApplicationWindow):
         drive = (self.selected_disk or {}).get("name") or plan["disk"]
         lines = [f"{plan['slice_gib']} GiB becomes free again on {drive}." if plan.get("remove") else
                  f"{plan['slice_gib']} GiB for Mudos on {drive}."]
-        for title, key in (("Left untouched", "keep"), ("Removed", "remove"), ("Shrunk (filesystem first, then its partition)", "resize"),
-                           ("Created for Mudos", "create")):
+        for title, key in (("Removed", "remove"), ("Made smaller", "resize")):
             if plan.get(key):
-                lines.append("")
                 lines.append(title + ":")
                 lines.extend("   • " + item for item in plan[key])
-        if plan.get("notes"):
-            lines.append("")
-            lines.extend("ⓘ " + note for note in plan["notes"])
         self.confirm_body.set_text("\n".join(lines))
+        more = []
+        if plan.get("keep"):
+            more.append("Not touched: " + ", ".join(plan.get("keep_short") or plan["keep"]) + ".")
+        if plan.get("create"):
+            more.append("New, for Mudos: " + "; ".join(plan["create"]) + ".")
+        self._set_more("\n".join([*more, *(plan.get("notes") or [])]))
         if plan.get("layout"):      # what is agreed to is this plan, for these partitions
             self.install_args = [*self.install_args, "--expect-layout", plan["layout"]]
         self._set_confirm_go(True)

@@ -266,7 +266,7 @@ class FreeSpacePlans(unittest.TestCase):
         plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
         self.assertFalse(plan.recovery)
         self.assertEqual([n.label for n in plan.create], ["MUDOS-ESP", "MUDOS-ROOT"])
-        self.assertTrue(any("No on-disk recovery" in n for n in plan.summary()["notes"]))
+        self.assertTrue(any("No installer is kept" in n for n in plan.summary()["notes"]))
 
     def test_size_limit_inside_free_space(self):
         sh = cachyos(free_gib=200)

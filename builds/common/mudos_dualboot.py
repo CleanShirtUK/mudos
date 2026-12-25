@@ -205,6 +205,9 @@ class Partition:
     def is_esp(self) -> bool:
         return self.parttype.lower() == ESP_GUID
 
+    def short(self) -> str:
+        return f"{self.partlabel or self.label or self.fstype or 'partition'} ({gib(self.size)} GiB)"
+
     def describe(self) -> str:
         name = self.partlabel or self.label or self.fstype or "partition"
         return f"{self.path}, {name}, {self.fstype or 'unknown'}, {gib(self.size)} GiB"
@@ -504,12 +507,10 @@ class Plan:
         if self.mode == "alongside":
             if self.replaces:
                 notes.append("This starts the unfinished install again, in the space it already had.")
-            notes.append("Mudos gets its own EFI partition; the existing EFI partition and bootloader are not touched.")
-            notes.append("Mudos becomes the first UEFI boot entry; other entries stay. "
-                         "Pick the other system from the firmware boot menu.")
+            notes.append("What starts your other systems is not touched.")
+            notes.append("The PC will start Mudos first. Choose the other system in the PC's boot menu.")
             if not self.recovery:
-                notes.append(f"No on-disk recovery partition: the Mudos slice is under {RECOVERY_SLICE_GIB} GiB. "
-                             "System › Reset › Factory restore erases Mudos's data instead.")
+                notes.append(f"No installer is kept on the drive: the space for Mudos is under {RECOVERY_SLICE_GIB} GiB.")
             if self.shrink and self.shrink.partition.fstype == "ntfs":
                 notes.append("Windows will check its disk once on its next start.")
             # Any BitLocker volume on the drive, not only one being shrunk
@@ -521,6 +522,7 @@ class Plan:
             "disk": self.disk, "mode": self.mode, "strategy": self.strategy,
             "slice_gib": gib(self.slice_size), "recovery": self.recovery,
             "keep": [p.describe() for p in self.keep if not (self.shrink and p.path == self.shrink.partition.path)],
+            "keep_short": [p.short() for p in self.keep if not (self.shrink and p.path == self.shrink.partition.path)],
             "resize": resize,
             "create": [f"{n.label}, {gib(n.size)} GiB" for n in self.create],
             "notes": notes,
