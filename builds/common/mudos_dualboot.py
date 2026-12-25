@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import tempfile
 import time
@@ -639,53 +640,84 @@ def used_since(unfinished: Unfinished, sh: Shell) -> str:
     system the installer made, with nothing in it that is not the installer's.
     Whatever cannot be read counts as used."""
     try:
-        ours = ("", b"")        # the root first: it says which files on the ESP are its own
-        for p in sorted(unfinished.parts, key=lambda p: p.partlabel != ROOT_LABEL):
-            if not p.fstype:
-                if any(sh.read_bytes(p.path, 0, MiB)):
-                    return f"{p.path} is not blank"
-                continue
-            if p.fstype != FS_TYPES.get(p.partlabel) or not p.uuid or \
-                    p.uuid.lower() != unfinished.filesystems.get(p.partlabel, "").lower():
-                return f"{p.path} was formatted since"
-            options = {"btrfs": "ro,rescue=nologreplay,subvolid=5", "ext4": "ro,noload"}.get(p.fstype, "ro")
-            with sh.mounted(p.path, options) as top:
-                if p.partlabel == ROOT_LABEL:
-                    other, ours = _other_on_root(top), _boot_files(top / "@")
-                elif p.partlabel == ESP_LABEL:
-                    other = _other_on_esp(top, *ours)
-                else:
-                    other = _other_on_recovery(top)
-                if other:
-                    return f"{p.path} holds {other}"
+        return _used_since(unfinished, sh)
     except (OSError, subprocess.SubprocessError) as err:
-        return str(err)
+        return str(err) or "something that can't be read"
+
+
+def _used_since(unfinished: Unfinished, sh: Shell) -> str:
+    ours = ("", b"")        # the root first: it says which files on the ESP are its own
+    for p in sorted(unfinished.parts, key=lambda p: p.partlabel != ROOT_LABEL):
+        if not p.fstype:
+            if any(sh.read_bytes(p.path, 0, MiB)):
+                return f"{p.path} is not blank"
+            continue
+        if p.fstype != FS_TYPES.get(p.partlabel) or not p.uuid or \
+                p.uuid.lower() != unfinished.filesystems.get(p.partlabel, "").lower():
+            return f"{p.path} was formatted since"
+        options = {"btrfs": "ro,rescue=nologreplay,subvolid=5", "ext4": "ro,noload"}.get(p.fstype, "ro")
+        with sh.mounted(p.path, options) as top:
+            if p.partlabel == ROOT_LABEL:
+                other, ours = _other_on_root(top), _boot_files(top / "@")
+            elif p.partlabel == ESP_LABEL:
+                other = _other_on_esp(top, *ours)
+            else:
+                other = _other_on_recovery(top)
+            if other:
+                return f"{p.path} holds {other}"
     return ""
 
 
+def _lstat(path: Path) -> os.stat_result | None:
+    """None only when it is not there. exists() and is_dir() say the same of
+    what a damaged drive can't read; here that is an error."""
+    try:
+        return os.lstat(path)
+    except FileNotFoundError:
+        with contextlib.suppress(FileNotFoundError):
+            if path.name in os.listdir(path.parent):        # its name is there, it is not
+                raise OSError(f"{path.name} can't be read") from None
+        return None
+
+
 def _names(folder: Path) -> list[str]:
-    return sorted(os.listdir(folder)) if folder.is_dir() and not folder.is_symlink() else []
+    info = _lstat(folder)
+    return sorted(os.listdir(folder)) if info and stat.S_ISDIR(info.st_mode) else []
+
+
+def _was_started(top: Path) -> bool:
+    """The console's own folder in the player's home, even an empty one."""
+    folder = top / "@home"
+    for name in (CONSOLE_USER, ".local", "share", "mudos"):
+        if name not in _names(folder):
+            return False
+        folder /= name
+    return True
 
 
 def _files(folder: Path) -> Iterator[str]:
     """Every file below, links and devices too, as paths from the folder."""
     def stop(err: OSError) -> None:
         raise err
-    if folder.is_symlink():     # never the installer's, and leads off this drive
+    info = _lstat(folder)
+    if info is None:
+        return
+    if stat.S_ISLNK(info.st_mode):      # never the installer's, and leads off this drive
         yield ""
         return
-    if not folder.exists():
-        return
     for at, folders, files in os.walk(folder, onerror=stop):
-        for name in (*files, *(d for d in folders if os.path.islink(os.path.join(at, d)))):
-            yield os.path.relpath(os.path.join(at, name), folder)
+        for name in (*files, *folders):
+            path = Path(at, name)
+            if (info := _lstat(path)) is None or not stat.S_ISDIR(info.st_mode):
+                yield os.path.relpath(path, folder)
 
 
 def _boot_files(root: Path) -> tuple[str, bytes]:
     """What names that system's own files on the ESP: (its machine id, the
     boot loader copied to EFI/BOOT), empty where it has none yet."""
     def read(path: Path) -> bytes:
-        return path.read_bytes() if path.is_file() and not path.is_symlink() else b""
+        info = _lstat(path)
+        return path.read_bytes() if info and stat.S_ISREG(info.st_mode) else b""
     machine = read(root / "etc/machine-id").decode("ascii", "replace").strip()
     return machine if re.fullmatch(r"[0-9a-f]{32}", machine) else "", read(root / "usr/share/limine/BOOTX64.EFI")
 
@@ -724,7 +756,7 @@ def _other_on_root(top: Path) -> str:
             return f"{name}/{other}"
     if other := next((n for n in _names(top / "@/root") if not n.startswith(".")), ""):
         return f"root/{other}"
-    if (top / "@home" / CONSOLE_USER / ".local/share/mudos").exists():
+    if _was_started(top):
         return "a Mudos that was started"       # even before it wrote a file there
     skel = top / "@/etc/skel"
     for name in _files(top / "@home" / CONSOLE_USER):
@@ -739,7 +771,7 @@ def the_unfinished(info: DiskInfo, sh: Shell) -> Unfinished:
     if found is None:
         raise PlanError("There is no unfinished Mudos install on this drive.")
     if used_since(found, sh):
-        raise PlanError(REUSED)
+        raise PlanError(why_used(info, found, sh))
     return found
 
 
@@ -789,7 +821,7 @@ def suggest(info: DiskInfo, sh: Shell) -> dict:
         out["reason"] = UNFINISHED
         return out
     left = marked_unfinished(info, sh)
-    reason = REUSED if left and not has_mudos_data(left, sh) else alongside_blocker(info, sh)
+    reason = why_used(info, left, sh) if left else alongside_blocker(info, sh)
     if reason:
         out["reason"] = reason
         return out
@@ -824,19 +856,6 @@ REUSED = ("An earlier Mudos install on this drive did not finish, and its partit
           "partition tool, then try again.")
 
 
-def has_mudos_data(unfinished: Unfinished, sh: Shell) -> bool:
-    """That install works after all (the power went in the last second, after
-    its boot entry was made) and has been played on."""
-    root = next((p for p in unfinished.parts if p.partlabel == ROOT_LABEL and p.fstype == "btrfs"), None)
-    if root is None:
-        return False
-    try:
-        with sh.mounted(root.path, "ro,rescue=nologreplay,subvolid=5") as top:
-            return (top / "@home" / CONSOLE_USER / ".local/share/mudos").exists()
-    except (OSError, subprocess.SubprocessError):
-        return False
-
-
 def finished_install(info: DiskInfo, sh: Shell) -> bool | None:
     """Whether the Mudos on this drive was installed to the end: the installer
     leaves its log there last of all, and one that was started has journals or
@@ -849,22 +868,39 @@ def finished_install(info: DiskInfo, sh: Shell) -> bool | None:
     try:
         for root in roots:
             with sh.mounted(root.path, "ro,rescue=nologreplay,subvolid=5") as top:
-                logs, folder = os.listdir(top / "@log"), top / "@home"
+                logs = os.listdir(top / "@log")
                 if "mudos-install.log" in logs:
                     return True
                 journal = top / "@log/journal"
                 if "journal" in logs and any(name.endswith(".journal") for machine in os.listdir(journal)
                                              for name in os.listdir(journal / machine)):
                     return True
-                for name in (CONSOLE_USER, ".local", "share", "mudos"):
-                    if name not in os.listdir(folder):
-                        break
-                    folder /= name
-                else:
+                os.listdir(top / "@home")
+                if _was_started(top):
                     return True
     except (OSError, subprocess.SubprocessError):
         return None
     return False
+
+
+def mudos_there(finished: bool | None) -> str:
+    return (("This drive already has Mudos on it. Start it from the PC's boot menu to use it. " if finished else
+             "This drive may hold a Mudos with games and saves. Try to start it from the PC's boot menu first. ")
+            + "Erasing the drive deletes it, its games and saves, and every other system on the drive.")
+
+
+def why_used(info: DiskInfo, found: Unfinished, sh: Shell) -> str:
+    """Why an install with its marker is neither continued nor removed: a
+    Mudos that works after all (the power went in the last second), something
+    else in its place, or one that can't be read."""
+    finished = finished_install(info, sh)
+    try:
+        _used_since(found, sh)
+    except (OSError, subprocess.SubprocessError):
+        return mudos_there(finished or None)
+    other = any(p.partlabel == ROOT_LABEL and p.fstype in ("ext4", "xfs", "f2fs", "ntfs", "vfat", "exfat", "swap")
+                for p in info.partitions)
+    return REUSED if finished is False or other else mudos_there(finished)
 
 
 def alongside_blocker(info: DiskInfo, sh: Shell) -> str:
@@ -879,9 +915,7 @@ def alongside_blocker(info: DiskInfo, sh: Shell) -> str:
         if finished is False:
             return ("An earlier Mudos install on this drive did not finish. Erase the drive to start again. "
                     "That deletes everything on it: every other system, games and saves too.")
-        return (("This drive already has Mudos on it. Start it from the PC's boot menu to use it. " if finished else
-                 "This drive may hold a Mudos with games and saves. Try to start it from the PC's boot menu first. ")
-                + "Erasing the drive deletes it, its games and saves, and every other system on the drive.")
+        return mudos_there(finished)
     if any(p.mounted for p in info.partitions):
         return "A partition on this drive is in use."
     return ""
@@ -897,6 +931,8 @@ def plan_alongside(info: DiskInfo, sh: Shell, *, size_gib: int | None = None, sh
         return plan_resume(info, sh, the_unfinished(info, sh))
     if find_unfinished(info, sh):
         raise PlanError(UNFINISHED)
+    if left := marked_unfinished(info, sh):
+        raise PlanError(why_used(info, left, sh))
     if reason := alongside_blocker(info, sh):
         raise PlanError(reason)
     if size_gib is not None and size_gib < ALONGSIDE_MIN_GIB:

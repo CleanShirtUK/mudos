@@ -291,8 +291,8 @@ fi
 # each asset. Re-downloaded only when the pin changes.
 TOOLS_DIR=$PREFIX/lib/mudos/bin
 # A download cut in the middle is tried again, and one that stands still for
-# half a minute ends (it waited for ever), so that it can be.
-fetch() { curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1000 --speed-time 30 -o "$@"; }
+# a minute ends (it waited for ever), so that it can be.
+fetch() { curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1000 --speed-time 60 -o "$@"; }
 fetch_tool() {  # name url sha256
     local name=$1 url=$2 sum=$3 dest=$TOOLS_DIR/$1
     if [[ -x $dest ]] && echo "$sum  $dest" | sha256sum -c --status; then return; fi
