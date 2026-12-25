@@ -81,7 +81,7 @@ FocusScope {
             items: root.shell.managedLauncherRunning ? [
                 {text: qsTr("Launcher keyboard and mouse controls"), enabled: false}
             ] : [
-                {text: qsTr("Switch mode for this session"), action: () => root.shell.cycleGamepadMode()},
+                {text: qsTr("Switch controller type"), subtitle: qsTr("Until you close the game"), action: () => root.shell.cycleGamepadMode()},
                 {text: qsTr("Use this mode for this game"), enabled: !root.saving && !!root.profile,
                  busy: root.saving && root.savingMode !== "default" ? qsTr("Saving…") : "",
                  action: () => {

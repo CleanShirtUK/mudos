@@ -140,7 +140,7 @@ SubPage {
                 subtitle: qsTr("If it won't start, try another"),
                 detail: page.opts.proton || (eff ? eff.name : qsTr("Automatic")),
                 action: () => {
-                    const choices = [{ value: "", text: qsTr("Chosen by Mudos"), detail: eff ? eff.name : qsTr("Automatic") }]
+                    const choices = [{ value: "", text: qsTr("Default"), detail: eff ? eff.name : qsTr("Automatic") }]
                     for (const r of (page.opts.installed || []))
                         choices.push({ value: r.id, text: r.name, detail: r.source })
                     sheet.title = qsTr("Proton version")

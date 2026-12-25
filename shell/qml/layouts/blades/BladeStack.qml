@@ -212,22 +212,42 @@ FocusScope {
             }
             border.color: Qt.rgba(1, 1, 1, 0.22)
         }
-        Text {
+        Column {
+            readonly property var activeBlade: stack.blades[stack.current] || null
+            readonly property string sub: activeBlade && activeBlade.subtitle ? activeBlade.subtitle : ""
+            readonly property bool hasSub: sub !== ""
             x: 40
-            width: headerSide.x - 80   // clear of the status
-            height: stack.header
-            verticalAlignment: Text.AlignVCenter
-            fontSizeMode: Text.Fit
-            minimumPixelSize: Theme.textBody
-            wrapMode: Text.WordWrap
-            maximumLineCount: 2
-            elide: Text.ElideRight
-            text: stack.blades[stack.current] ? (stack.blades[stack.current].title || stack.blades[stack.current].name) : ""
-            textFormat: Text.PlainText
-            color: "white"
-            font.family: Theme.displayFont
-            font.pixelSize: stack.header * 0.38
-            style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.3)
+            width: Math.max(0, headerSide.x - 80)   // clear of the status
+            y: hasSub ? Math.round((stack.header - implicitHeight) / 2) : 0
+            height: hasSub ? implicitHeight : stack.header
+            spacing: 2
+            Text {
+                width: parent.width
+                height: parent.hasSub ? undefined : parent.height
+                verticalAlignment: parent.hasSub ? Text.AlignTop : Text.AlignVCenter
+                fontSizeMode: Text.Fit
+                minimumPixelSize: Theme.textBody
+                wrapMode: Text.WordWrap
+                maximumLineCount: parent.hasSub ? 1 : 2
+                elide: Text.ElideRight
+                text: parent.activeBlade ? (parent.activeBlade.title || parent.activeBlade.name) : ""
+                textFormat: Text.PlainText
+                color: "white"
+                font.family: Theme.displayFont
+                font.pixelSize: parent.hasSub ? Math.round(stack.header * 0.34) : stack.header * 0.38
+                style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.3)
+            }
+            Text {
+                visible: parent.hasSub
+                width: parent.width
+                elide: Text.ElideRight
+                text: parent.sub
+                textFormat: Text.PlainText
+                color: Qt.rgba(1, 1, 1, 0.85)
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+                style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.25)
+            }
         }
         Loader {
             id: headerSide

@@ -19,7 +19,7 @@ Item {
         headerRight: Component { BladesBrand {} }
         blades: [
             { name: frame.backName, color: frame.color },
-            { name: frame.page ? frame.page.title : "", color: frame.color },
+            { name: frame.page ? frame.page.title : "", subtitle: frame.page ? frame.page.subtitle : "", color: frame.color },
         ]
     }
     HintBar {

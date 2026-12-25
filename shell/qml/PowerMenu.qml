@@ -76,7 +76,7 @@ FocusScope {
                 items: [
                     root.shell && root.shell.canSuspend ? { text: qsTr("Sleep"), action: () => root.power("system.sleep") } : null,
                     { text: qsTr("Restart"), action: () => root.power("system.restart") },
-                    { text: qsTr("Power off"), action: () => root.power("system.powerOff") },
+                    { text: qsTr("Turn off"), action: () => root.power("system.powerOff") },
                     { text: qsTr("Cancel"), action: () => root.close() },
                 ].filter(x => x)
             }

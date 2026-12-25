@@ -30,7 +30,7 @@ SubPage {
     readonly property bool allInstalled: playable.length >= needs.filter(n => n.state === "owned").length
     title: game.title || ""
     subtitle: (page.port && page.port.subheading) || game.subheading || ""
-    hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+    hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
 
     function load() {
         Backend.call("ports.detail", { slug: page.port.slug || page.game.port.slug }, (r, err) => {
@@ -63,7 +63,7 @@ SubPage {
         target: Backend
         function onNotification(method, params) {
             if (method === "companion.fulfilled" && params.key === "port:" + page.port.slug) {
-                page.shell.toast("Received " + params.name, "good")
+                page.shell.toast(qsTr("Received %1").arg(params.name), "good")
                 page.request = null
                 page.load()
             } else if (method === "ports.changed" && params.slug === page.port.slug) {
@@ -74,39 +74,37 @@ SubPage {
 
     function stateText(n) {
         if (n.state === "owned")
-            return n.ready ? "Installed from " + n.source : "You own it on " + n.source + ": installed with the port"
-        return ({ console: "On the console", romm: "On your RomM server: fetched when you install",
-                  supplied: "Already on the console: the one its emulator uses",
-                  missing: "Not found yet: send it from your phone",
-                  unowned: "Not in your Steam, GOG or Epic library" })[n.state] || ""
+            return n.ready ? qsTr("Installed from %1").arg(n.source) : qsTr("You own it on %1: installed with the port").arg(n.source)
+        return ({ console: qsTr("On the console"), romm: qsTr("On your RomM server: fetched when you install"),
+                  supplied: qsTr("Already on the console: the one its emulator uses"),
+                  missing: qsTr("Not found yet: send it from your phone"),
+                  unowned: qsTr("Not in your Steam, GOG or Epic library") })[n.state] || ""
     }
 
     readonly property bool sendsFolder: (info || {}).how === "send"
     aside: page.info === null ? null : page.info.noBuild ? {
-        title: "Not for this console yet",
+        title: qsTr("Not for this console yet"),
         about: page.info.noBuild,
-        facts: [{ label: "Original", value: (page.port.consoles || []).join(", ") }]
+        facts: [{ label: qsTr("Original"), value: (page.port.consoles || []).join(", ") }]
     } : page.missing.length ? {
-        title: page.sendsFolder ? "Send the game's files" : "Send your copy",
+        title: page.sendsFolder ? qsTr("Send the game's files") : qsTr("Send your copy"),
         about: page.sendsFolder
-               ? "Scan with your phone, or open the link on a computer on the same network: the files are big. "
-                 + "Choose the game's folder, its image, or a zip. The console checks it before it is used."
-               : "Scan with your phone's camera and choose the file. Zipped is fine. "
-                 + "The console checks it is a copy this game can use before it is used.",
-        facts: page.missing.map(n => ({ label: "Needs", value: n.label }))
-               .concat(page.missing[0].versions.length ? [{ label: "Versions", value: page.missing[0].versions.join(", ") }] : [])
+               ? qsTr("Scan with your phone, or open the link on a computer on the same network: the files are big. Choose the game's folder, its image, or a zip. The console checks it before it is used.")
+               : qsTr("Scan with your phone's camera and choose the file. Zipped is fine. The console checks it is a copy this game can use before it is used."),
+        facts: page.missing.map(n => ({ label: qsTr("Needs"), value: n.label }))
+               .concat(page.missing[0].versions.length ? [{ label: qsTr("Versions"), value: page.missing[0].versions.join(", ") }] : [])
                .concat(page.info.rommSignedIn ? [{ label: qsTr("Or"), value: qsTr("Add it to your RomM server") }] : []),
         qr: page.request ? page.request.url : "",
         qrCaption: !page.request ? ""
-                   : page.sendsFolder ? "On a computer, open " + page.request.url + ". It works for 30 minutes, for this game only."
-                   : "The link works for 30 minutes, for this file only."
+                   : page.sendsFolder ? qsTr("On a computer, open %1. It works for 30 minutes, for this game only.").arg(page.request.url)
+                   : qsTr("The link works for 30 minutes, for this file only.")
     } : {
         title: page.port.designation ? (page.port.designation + (page.port.project ? ", " + page.port.project : "")) : (page.port.project || page.title),
         about: (page.port.subheading ? page.port.subheading + "\n\n" : "") + (page.info.description || ""),
-        facts: [{ label: "Original", value: (page.port.consoles || []).join(", ") }]
-               .concat(page.info.version ? [{ label: "Version", value: page.info.version }] : [])
-               .concat(page.info.developer ? [{ label: "Made by", value: page.info.developer }] : [])
-               .concat(page.info.reports ? [{ label: "Players", value: page.info.liked + " of " + page.info.reports + " say it runs well" }] : [])
+        facts: [{ label: qsTr("Original"), value: (page.port.consoles || []).join(", ") }]
+               .concat(page.info.version ? [{ label: qsTr("Version"), value: page.info.version }] : [])
+               .concat(page.info.developer ? [{ label: qsTr("Made by"), value: page.info.developer }] : [])
+               .concat(page.info.reports ? [{ label: qsTr("Players"), value: qsTr("%1 of %2 say it runs well").arg(Format.number(page.info.liked)).arg(Format.number(page.info.reports)) }] : [])
     }
     asideMinHeight: 640
 
@@ -140,34 +138,34 @@ SubPage {
             const list = []
             if (page.info === null) return list
             if (page.job)
-                list.push({ text: page.job.kind === "uninstall" ? "Removing…" : "Installing…",
-                            subtitle: page.job.stage || "", detail: page.job.progress >= 0 ? Math.round(page.job.progress * 100) + "%" : "",
+                list.push({ text: page.job.kind === "uninstall" ? qsTr("Removing…") : qsTr("Installing…"),
+                            subtitle: page.job.stage || "", detail: page.job.progress >= 0 ? qsTr("%1%").arg(Format.number(Math.round(page.job.progress * 100))) : "",
                             action: () => {} })
             else if (page.installed) {
                 for (const g of page.playable)
-                    list.push({ text: page.playable.length > 1 || page.pc ? "Play " + g.title : "Play",
+                    list.push({ text: page.playable.length > 1 || page.pc ? qsTr("Play %1").arg(g.title) : qsTr("Play"),
                                 action: () => page.shell.launch(g.id) })
                 if (!page.allInstalled)
-                    list.push({ text: "Install the rest", subtitle: "Every game it plays that you own",
+                    list.push({ text: qsTr("Install the rest"), subtitle: qsTr("Every game it plays that you own"),
                                 busy: Busy.text("port:" + page.port.slug), action: () => page.install() })
-                list.push({ text: "Open in the Library", subtitle: "Artwork, uninstall and more",
+                list.push({ text: qsTr("Open in the Library"), subtitle: qsTr("Artwork, uninstall and more"),
                             action: () => page.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: page.shell, gameId: page.playable[0].id }) })
             } else if (page.pc && !page.needs.some(n => n.state === "owned")) {
-                list.push({ text: "Not in your libraries", subtitle: "It plays " + page.needs.map(n => n.label).join(" or ")
-                                  + " from Steam, GOG or Epic", action: () => {} })
+                list.push({ text: qsTr("Not in your libraries"), subtitle: qsTr("It plays %1 from Steam, GOG or Epic").arg(page.needs.map(n => n.label).join(qsTr(" or "))),
+                            action: () => {} })
             } else if (page.info.noBuild) {
-                list.push({ text: "Not ready for this console yet", subtitle: page.info.noBuild, action: () => {} })
+                list.push({ text: qsTr("Not ready for this console yet"), subtitle: page.info.noBuild, action: () => {} })
             } else if (page.missing.length) {
-                list.push({ text: page.sendsFolder ? "Send it from a phone or computer" : "Send it from your phone",
-                            subtitle: "Scan the code beside this list, or open its link",
+                list.push({ text: page.sendsFolder ? qsTr("Send it from a phone or computer") : qsTr("Send it from your phone"),
+                            subtitle: qsTr("Scan the code beside this list, or open its link"),
                             busy: Busy.text("port-link:" + page.port.slug), action: () => page.askPhone() })
                 if (!page.sendsFolder && page.info.rommSignedIn)
-                    list.push({ text: "Check again", subtitle: "After adding it to RomM", busy: page.asking ? qsTr("Looking on your RomM server…") : "",
+                    list.push({ text: qsTr("Check again"), subtitle: qsTr("After adding it to RomM"), busy: page.asking ? qsTr("Looking on your RomM server…") : "",
                                 action: () => Busy.run("refresh:romm", "", "library.refresh", { provider: "romm" }) })
             } else
-                list.push({ text: "Install", subtitle: page.pc ? "One download: your game from its store if it is not installed yet, then the native version"
-                                                      : (page.info.how === "pick" ? "Downloads it; it asks for your game when it starts"
-                                                                                  : "Downloads it and adds your copy of the game"),
+                list.push({ text: qsTr("Install"), subtitle: page.pc ? qsTr("One download: your game from its store if it is not installed yet, then the native version")
+                                                      : (page.info.how === "pick" ? qsTr("Downloads it; it asks for your game when it starts")
+                                                                                  : qsTr("Downloads it and adds your copy of the game")),
                             busy: Busy.text("port:" + page.port.slug), action: () => page.install() })
             return list
         }
@@ -181,7 +179,7 @@ SubPage {
         spacing: 14
         visible: page.needs.length > 0
         Text {
-            text: page.pc ? "Plays your PC games, on their own files" : "Built on your copy of the original game"
+            text: page.pc ? qsTr("Plays your PC games, on their own files") : qsTr("Built on your copy of the original game")
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall

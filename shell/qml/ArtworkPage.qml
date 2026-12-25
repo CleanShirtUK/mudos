@@ -14,7 +14,8 @@ SubPage {
     property var options: []
     property bool fetching: false   // its own wait (not SubPage.loading: the tabs stay)
     property string error: ""
-    title: qsTr("Artwork: %1").arg(game.title || "")
+    title: qsTr("Artwork")
+    subtitle: game.title || ""
     hints: [{ button: "lt", text: "" }, { button: "rt", text: qsTr("Cover, background or logo") },
             { button: "a", text: qsTr("Use") }, { button: "y", text: qsTr("Original picture") }, { button: "b", text: qsTr("Back") }]
 

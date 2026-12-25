@@ -107,12 +107,12 @@ Item {
                 Text {
                     id: price
                     anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                    text: card.port ? (card.port.installed ? "Installed"
-                                       : card.port.rom === "missing" ? "Add game copy"
-                                       : card.port.rom === "unowned" ? "Needs PC game"
-                                       : card.port.rom === "owned" ? "Ready"
-                                       : card.port.rom === "romm" ? "Ready (RomM)" : "Ready")
-                        : card.owned ? "Owned" : card.best.price || ""
+                    text: card.port ? (card.port.installed ? qsTr("Installed")
+                                       : card.port.rom === "missing" ? qsTr("Add game copy")
+                                       : card.port.rom === "unowned" ? qsTr("Needs PC game")
+                                       : card.port.rom === "owned" ? qsTr("Ready")
+                                       : card.port.rom === "romm" ? qsTr("Ready (RomM)") : qsTr("Ready"))
+                        : card.owned ? qsTr("Owned") : card.best.price || ""
                     color: card.port ? (card.port.installed || (card.port.rom !== "missing" && card.port.rom !== "unowned") ? Theme.good : Theme.warn)
                         : card.owned ? Theme.good : card.best.free ? Theme.good : "white"
                     font.family: Theme.font
@@ -134,7 +134,7 @@ Item {
         Text {
             id: system
             anchors.centerIn: parent
-            text: card.port ? (card.port.designation || (card.port.consoles || []).join(", ") || "Port") : ""
+            text: card.port ? (card.port.designation || (card.port.consoles || []).join(", ") || qsTr("Port")) : ""
             color: Theme.on(parent.color)
             font.family: Theme.font
             font.pixelSize: Theme.textSmall - 2

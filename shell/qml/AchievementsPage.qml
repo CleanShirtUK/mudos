@@ -10,7 +10,8 @@ SubPage {
     property var info: null          // achievements.forGame
     property string show: "all"      // all, unlocked, locked
     readonly property var game: Backend.games.get(gameId)
-    title: game && game.title ? qsTr("Achievements: %1").arg(game.title) : qsTr("Achievements")
+    title: qsTr("Achievements")
+    subtitle: game && game.title ? game.title : ""
 
     function load(refresh) {
         Backend.call("achievements.forGame", { gameId: gameId, refresh: !!refresh }, (r, err) => {
@@ -41,12 +42,12 @@ SubPage {
     aside: selected ? {
         title: secret(selected) ? qsTr("Hidden achievement") : selected.name,
         about: secret(selected) ? qsTr("Keep playing to find out what it is.") : selected.description,
-        facts: [{ label: "Status", value: selected.unlocked ? (selected.unlockedAt ? "Unlocked " + day(selected.unlockedAt) : "Unlocked")
-                                                            : "Locked",
+        facts: [{ label: qsTr("Status"), value: selected.unlocked ? (selected.unlockedAt ? qsTr("Unlocked %1").arg(day(selected.unlockedAt)) : qsTr("Unlocked"))
+                                                            : qsTr("Locked"),
                   tone: selected.unlocked ? "good" : "" }]
                .concat(selected.rarity >= 0 ? [{ label: qsTr("Players who have it"), value: qsTr("%1%").arg(Format.number(selected.rarity, 1)) }] : [])
-               .concat(selected.points ? [{ label: page.info.source === "epic" ? "XP" : "Points", value: String(selected.points) }] : []),
-        note: page.info ? "From " + page.info.sourceName : ""
+               .concat(selected.points ? [{ label: page.info.source === "epic" ? qsTr("XP") : qsTr("Points"), value: Format.number(selected.points) }] : []),
+        note: page.info ? qsTr("From %1").arg(page.info.sourceName) : ""
     } : null
     asideMinHeight: area.height
 
@@ -64,10 +65,10 @@ SubPage {
             width: parent.width
             text: !page.info ? ""
                 : page.info.signIn || page.info.error
-                  || (page.info.total ? Format.spaced([page.info.unlocked + " of " + page.info.total + " unlocked",
-                                                         Math.floor(100 * page.info.unlocked / page.info.total) + "%",
-                                                         page.info.points ? page.info.points + (page.info.source === "epic" ? " XP" : " points") : ""])
-                                      : "This game has no achievements on " + page.info.sourceName + ".")
+                  || (page.info.total ? Format.spaced([qsTr("%1 of %2 unlocked").arg(Format.number(page.info.unlocked)).arg(Format.number(page.info.total)),
+                                                         qsTr("%1%").arg(Format.number(Math.floor(100 * page.info.unlocked / page.info.total))),
+                                                         page.info.points ? (page.info.source === "epic" ? qsTr("%1 XP").arg(Format.number(page.info.points)) : qsTr("%1 points").arg(Format.number(page.info.points))) : ""])
+                                      : qsTr("This game has no achievements on %1.").arg(page.info.sourceName))
             color: page.info && (page.info.signIn || page.info.error) ? Theme.warn : Theme.text
             font.family: Theme.font
             font.pixelSize: Theme.textBody
@@ -106,7 +107,7 @@ SubPage {
                 event.accepted = true
             } else if (event.key === Buttons.y) {
                 page.load(true)
-                shell.toast("Checking " + (page.info ? page.info.sourceName : "") + "…", "info")
+                shell.toast(qsTr("Checking %1…").arg(page.info ? page.info.sourceName : ""), "info")
                 event.accepted = true
             }
         }
