@@ -2,6 +2,7 @@
 // a refusal must come back, or the player sees a button that does nothing.
 #include "boot.h"
 
+#include <QDir>
 #include <QFile>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -52,6 +53,23 @@ private slots:
         QVERIFY(!asked().contains("factory"));
         QTest::qWait(300);
         QCOMPARE(failed.size(), 0);
+    }
+
+    // Recovery came back once more after "The normal start", and a kernel
+    // trial went on, though that start was a good one.
+    void anotherStartChosenLeavesNothingUnfinished() {
+        systemctl(0);
+        qputenv("XDG_STATE_HOME", (dir.path() + "/state").toUtf8());
+        QVERIFY(QDir().mkpath(dir.path() + "/state/mudos"));
+        const QString pending = dir.path() + "/state/mudos/boot-pending";
+        QFile f(pending);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.close();
+        Boot boot(true);
+        boot.startEntry("Arch-Linux.linux-cachyos");
+        QTRY_VERIFY(asked().contains("boot:"));
+        QVERIFY(!QFile::exists(pending));
+        qunsetenv("XDG_STATE_HOME");
     }
 
     static QStringList rows(const QStringList &ids, const QString &selected) {
