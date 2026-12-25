@@ -107,6 +107,8 @@ def _http(url: str, data: bytes | None = None, headers: dict | None = None, meth
 
 _DEFAULT_HTTP = _http
 _ROMM_DOWNLOAD_CHUNK = 65536
+_ROMM_READ_TIMEOUT = 15.0
+_ROMM_DOWNLOAD_DEADLINE = 120.0
 
 
 def _md5(path: Path) -> str:
@@ -1100,8 +1102,11 @@ class CloudSaves:
             raise ProviderError("Could not reach the RomM server.") from err
 
     def _romm_download_to(self, save_id: Any, tmp: Path, stop: threading.Event | None = None,
-                          timeout: float = 60) -> None:
-        """Stream a RomM save to ``tmp`` in 64 KiB chunks so ``stop`` aborts promptly."""
+                          expected_hash: str | None = None,
+                          timeout: float = _ROMM_READ_TIMEOUT,
+                          max_seconds: float = _ROMM_DOWNLOAD_DEADLINE) -> None:
+        """Stream a RomM save to ``tmp`` using ``read1()`` with bounded timeouts,
+        an overall deadline, Content-Length check, and optional MD5 check."""
         if stop is not None and stop.is_set():
             raise ProviderError("The last sync did not finish.")
         path = f"/api/saves/{save_id}/content"
@@ -1112,28 +1117,49 @@ class CloudSaves:
             if stop is not None and stop.is_set():
                 raise ProviderError("The last sync did not finish.")
             tmp.write_bytes(content)
-            return
-        auth = self._romm_auth()
-        head = {"Authorization": f"Bearer {auth['token']}", "Accept": "application/json", "User-Agent": "mudos"}
-        request = urllib.request.Request(auth["url"].rstrip("/") + path, headers=head, method="GET")
-        try:
-            with urllib.request.urlopen(request, timeout=timeout) as resp, open(tmp, "wb") as out:
-                while True:
-                    if stop is not None and stop.is_set():
-                        raise ProviderError("The last sync did not finish.")
-                    chunk = resp.read(_ROMM_DOWNLOAD_CHUNK)
-                    if not chunk:
-                        break
-                    out.write(chunk)
-        except urllib.error.HTTPError as err:
+        else:
+            auth = self._romm_auth()
+            head = {"Authorization": f"Bearer {auth['token']}", "Accept": "application/json", "User-Agent": "mudos"}
+            request = urllib.request.Request(auth["url"].rstrip("/") + path, headers=head, method="GET")
+            deadline = time.monotonic() + max_seconds
+            received = 0
+            expected_length: int | None = None
+            try:
+                with urllib.request.urlopen(request, timeout=timeout) as resp, open(tmp, "wb") as out:
+                    headers = getattr(resp, "headers", None)
+                    raw_length = headers.get("Content-Length") if headers is not None else None
+                    if raw_length is not None:
+                        with contextlib.suppress(ValueError, TypeError):
+                            parsed = int(str(raw_length).strip())
+                            if parsed >= 0:
+                                expected_length = parsed
+                    reader = getattr(resp, "read1", None) or resp.read
+                    while True:
+                        if stop is not None and stop.is_set():
+                            raise ProviderError("The last sync did not finish.")
+                        if time.monotonic() >= deadline:
+                            raise ProviderError("The RomM download took too long.")
+                        chunk = reader(_ROMM_DOWNLOAD_CHUNK)
+                        if stop is not None and stop.is_set():
+                            raise ProviderError("The last sync did not finish.")
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        received += len(chunk)
+                if expected_length is not None and received != expected_length:
+                    raise ProviderError("The download from RomM was incomplete.")
+            except urllib.error.HTTPError as err:
+                tmp.unlink(missing_ok=True)
+                raise self._romm_http_error(err) from err
+            except (urllib.error.URLError, TimeoutError) as err:
+                tmp.unlink(missing_ok=True)
+                raise ProviderError("Could not reach the RomM server.") from err
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
+        if expected_hash and _md5(tmp).lower() != str(expected_hash).lower():
             tmp.unlink(missing_ok=True)
-            raise self._romm_http_error(err) from err
-        except urllib.error.URLError as err:
-            tmp.unlink(missing_ok=True)
-            raise ProviderError("Could not reach the RomM server.") from err
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
+            raise ProviderError("The download from RomM did not match its checksum.")
 
     async def _device(self) -> str:
         """This console as a RomM device (registered once)."""
@@ -1302,7 +1328,7 @@ class CloudSaves:
                     target.parent.mkdir(parents=True, exist_ok=True)
                     tmp = target.with_name(target.name + ".part")
                     parts.append((tmp, target, slot, op))
-                    self._romm_download_to(op["save_id"], tmp, stop)
+                    self._romm_download_to(op["save_id"], tmp, stop, expected_hash=op.get("server_content_hash"))
                 if stop is not None and stop.is_set():
                     raise ProviderError("The last sync did not finish.")
                 for tmp, target, slot, op in parts:     # only now that every file is here

@@ -414,6 +414,52 @@ class Server(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((up_dir / name1).read_bytes(), b"first")
         self.assertEqual((up_dir / name2).read_bytes(), b"second")
 
+    async def test_remove_device_fails_if_revocation_cannot_be_persisted(self):
+        from mudosd.rpc import RpcError
+        code = self.c.rpc_start_pairing()["pairUrl"].split("code=")[1]
+        status, _, _ = await request(self.port, "GET", f"/pair?code={code}")
+        self.assertEqual(status, 303)
+        device = self.c.rpc_status()["devices"][0]["id"]
+        with mock.patch.object(self.c.ctx.db, "record_revoked_device", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaisesRegex(RpcError, "still paired"):
+                self.c.rpc_remove_device(device)
+        self.assertEqual([d["id"] for d in self.c.rpc_status()["devices"]], [device])
+
+    async def test_local_upload_no_hardlink_fallback_never_overwrites_competing_file(self):
+        import errno as _errno
+        import json as _json
+        import os as _os
+        from mudosd.providers.local import LocalGameProvider
+
+        local = LocalGameProvider(self.c.ctx)
+        self.c.ctx.library.providers = {"local": local}
+        code = self.c.rpc_start_pairing()["pairUrl"].split("code=")[1]
+        _, hdrs, _ = await request(self.port, "GET", f"/pair?code={code}")
+        cookie = {"Cookie": hdrs["Set-Cookie"].split(";")[0]}
+        status, _, body = await request(self.port, "POST", "/api/local/session", headers=cookie)
+        self.assertEqual(status, 200)
+        session = _json.loads(body)["session"]
+        up_dir = local.upload_dir(session)
+        raced = False
+        real_open = _os.open
+
+        def race_open(path, flags, mode=0o777):
+            nonlocal raced
+            if not raced and (flags & _os.O_EXCL) and Path(path) == up_dir / "race.bin":
+                raced = True
+                Path(path).write_bytes(b"competing")
+            return real_open(path, flags, mode)
+
+        with mock.patch("mudosd.companion.os.link", side_effect=OSError(_errno.EPERM, "no hardlinks")), \
+             mock.patch("mudosd.companion.os.open", side_effect=race_open):
+            st, _, payload = await request(self.port, "PUT", f"/api/local/upload/race.bin?session={session}",
+                                           body=b"mine", headers=cookie)
+        self.assertEqual(st, 201)
+        self.assertTrue(raced)
+        self.assertEqual(_json.loads(payload)["name"], "race (2).bin")
+        self.assertEqual((up_dir / "race.bin").read_bytes(), b"competing")
+        self.assertEqual((up_dir / "race (2).bin").read_bytes(), b"mine")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -438,7 +438,7 @@ class StorageTests(unittest.TestCase):
                             if "storage.changed" in notifications:
                                 break
                             await asyncio.sleep(0.01)
-                        self.assertEqual(calls, ["storage_mount:sdzzz1"])
+                        self.assertEqual(calls, ["storage_mount:sdzzz1:hotplug"])
                         self.assertIn("storage.changed", notifications)
                         self.assertTrue(manager.drive("uuid:hotplug")["ready"])
                         self.assertEqual(ctx.db.setting("storage", {})["knownDrives"]["uuid:hotplug"]["mountPoint"],
@@ -545,11 +545,11 @@ class StorageTests(unittest.TestCase):
             from mudosd import storage as storage_mod
             real_copy = storage_mod._move_copy
 
-            def spy_copy(*args):
+            def spy_copy(*args, **kwargs):
+                real_copy(*args, **kwargs)
                 with _sqlite3.connect(ctx.paths.database) as conn:
                     row = conn.execute("SELECT value FROM settings WHERE key = 'storage.pendingMove'").fetchone()
                     seen_pending.extend(_json.loads(row[0]) if row else [])
-                return real_copy(*args)
 
             with patch.object(ctx.storage, "drives", return_value=drives), \
                  patch.object(ctx.storage, "drive", side_effect=lambda sid: next((d for d in drives if d["id"] == sid), None)), \
@@ -564,6 +564,13 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(seen_pending[0]["provider"], "fake")
             self.assertEqual(seen_pending[0]["dstRoot"], str(sd_root))
             self.assertEqual(seen_pending[0]["targetStorageId"], "sd-1")
+            self.assertEqual(len(seen_pending[0]["published"]), 1)
+            pub = seen_pending[0]["published"][0]
+            self.assertEqual(pub["dst"], str(dst))
+            self.assertIsInstance(pub["dev"], int)
+            self.assertIsInstance(pub["ino"], int)
+            self.assertTrue(pub["isDir"])
+            self.assertTrue(pub["manifest"])
             self.assertEqual(ctx.db.setting("storage.pendingMove", []), [])
             self.assertFalse(src.exists())
             self.assertTrue((dst / "game.bin").is_file())
@@ -585,9 +592,10 @@ class StorageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
             ctx, drives, src, dst, sd_root = self._setup_two_drive_game(tmp)
-            # Case A: DB still points at src -> remove abandoned dst, keep src.
+            # Case A: DB still points at src -> remove abandoned dst matching journal identity, keep src.
             dst.mkdir(parents=True)
             (dst / "game.bin").write_bytes(b"half")
+            st = dst.lstat()
             pending = [{
                 "gameId": "fake:game1",
                 "src": str(src),
@@ -598,6 +606,14 @@ class StorageTests(unittest.TestCase):
                 "dstRoot": str(sd_root),
                 "sourceStorageId": "internal",
                 "targetStorageId": "sd-1",
+                "published": [{
+                    "src": str(src),
+                    "dst": str(dst),
+                    "dev": st.st_dev,
+                    "ino": st.st_ino,
+                    "isDir": True,
+                    "manifest": [{"rel": "game.bin", "type": "file", "size": 4}],
+                }],
             }]
             ctx.db.set_setting("storage.pendingMove", pending)
             with patch.object(ctx.storage, "drives", return_value=drives), \
@@ -608,9 +624,18 @@ class StorageTests(unittest.TestCase):
             self.assertFalse(dst.exists())
             self.assertEqual(ctx.db.setting("storage.pendingMove", []), [])
 
-            # Case B: DB already moved to dst -> remove leftover src, keep dst.
+            # Case B: DB already moved to dst with intact manifest -> remove leftover src, keep dst.
             dst.mkdir(parents=True)
             (dst / "game.bin").write_bytes(b"payload")
+            st = dst.lstat()
+            pending[0]["published"] = [{
+                "src": str(src),
+                "dst": str(dst),
+                "dev": st.st_dev,
+                "ino": st.st_ino,
+                "isDir": True,
+                "manifest": [{"rel": "game.bin", "type": "file", "size": 7}],
+            }]
             ctx.db.update_game("fake:game1", install_path=str(dst), storage_id="sd-1")
             ctx.db.set_setting("storage.pendingMove", pending)
             with patch.object(ctx.storage, "drives", return_value=drives), \
@@ -620,6 +645,207 @@ class StorageTests(unittest.TestCase):
             self.assertFalse(src.exists())
             self.assertTrue((dst / "game.bin").is_file())
             self.assertEqual(ctx.db.setting("storage.pendingMove", []), [])
+
+    def test_recover_pending_moves_preserves_preexisting_destination_on_collision(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            ctx, drives, src, dst, sd_root = self._setup_two_drive_game(tmp)
+            # Pre-existing game already sitting at dst.
+            dst.mkdir(parents=True)
+            (dst / "existing.bin").write_bytes(b"keep-me")
+            # 1) Power cut before collision check / without published identity -> must preserve dst.
+            pending_no_id = [{
+                "gameId": "fake:game1",
+                "src": str(src),
+                "dst": str(dst),
+                "extras": [],
+                "provider": "fake",
+                "srcRoot": str(ctx.paths.games),
+                "dstRoot": str(sd_root),
+                "sourceStorageId": "internal",
+                "targetStorageId": "sd-1",
+            }]
+            ctx.db.set_setting("storage.pendingMove", pending_no_id)
+            with patch.object(ctx.storage, "drives", return_value=drives), \
+                 patch.object(ctx.storage, "drive", side_effect=lambda sid: next((d for d in drives if d["id"] == sid), None)), \
+                 patch.object(ctx.storage, "is_mounted", return_value=True):
+                ctx.storage.recover_pending_moves()
+            self.assertTrue((dst / "existing.bin").is_file())
+            self.assertTrue((src / "game.bin").is_file())
+
+            # 2) Mismatched inode identity -> must preserve dst.
+            st = dst.lstat()
+            pending_wrong_ino = [{
+                **pending_no_id[0],
+                "published": [{
+                    "src": str(src),
+                    "dst": str(dst),
+                    "dev": st.st_dev,
+                    "ino": st.st_ino + 99999,
+                    "isDir": True,
+                    "manifest": [{"rel": "game.bin", "type": "file", "size": 7}],
+                }],
+            }]
+            ctx.db.set_setting("storage.pendingMove", pending_wrong_ino)
+            with patch.object(ctx.storage, "drives", return_value=drives), \
+                 patch.object(ctx.storage, "drive", side_effect=lambda sid: next((d for d in drives if d["id"] == sid), None)), \
+                 patch.object(ctx.storage, "is_mounted", return_value=True):
+                ctx.storage.recover_pending_moves()
+            self.assertTrue((dst / "existing.bin").is_file())
+
+            # 3) Path replaced by symlink -> must preserve symlink and target untouched.
+            real_target = tmp / "real_target"
+            real_target.mkdir()
+            (real_target / "safe.bin").write_bytes(b"safe")
+            link_dst = sd_root / "fake" / "game_link"
+            link_dst.symlink_to(real_target)
+            pending_link = [{
+                **pending_no_id[0],
+                "dst": str(link_dst),
+                "published": [{
+                    "src": str(src),
+                    "dst": str(link_dst),
+                    "dev": real_target.lstat().st_dev,
+                    "ino": real_target.lstat().st_ino,
+                    "isDir": True,
+                    "manifest": [{"rel": "safe.bin", "type": "file", "size": 4}],
+                }],
+            }]
+            ctx.db.set_setting("storage.pendingMove", pending_link)
+            with patch.object(ctx.storage, "drives", return_value=drives), \
+                 patch.object(ctx.storage, "drive", side_effect=lambda sid: next((d for d in drives if d["id"] == sid), None)), \
+                 patch.object(ctx.storage, "is_mounted", return_value=True):
+                ctx.storage.recover_pending_moves()
+            self.assertTrue(link_dst.is_symlink())
+            self.assertTrue((real_target / "safe.bin").is_file())
+
+    def test_recover_pending_moves_keeps_multidisc_source_when_track_missing(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            ctx, _ = self._make_ctx(tmp)
+            self.addCleanup(ctx.db.conn.close)
+            sd_mount = tmp / "sd"
+            sd_root = sd_mount / "MudosLibrary"
+            src_sys = ctx.paths.roms / "psx"
+            dst_sys = sd_root / "roms" / "psx"
+            src_sys.mkdir(parents=True)
+            dst_sys.mkdir(parents=True)
+            src_cue = src_sys / "game.cue"
+            src_bin = src_sys / "game.bin"
+            dst_cue = dst_sys / "game.cue"
+            dst_bin = dst_sys / "game.bin"
+            src_cue.write_text('FILE "game.bin" BINARY\n')
+            src_bin.write_bytes(b"track-data-1234")
+            # Simulate power cut leaving destination cue present, destination track MISSING.
+            dst_cue.write_text('FILE "game.bin" BINARY\n')
+            cue_st = dst_cue.lstat()
+            entry = {
+                "key": "game",
+                "title": "Disc Game",
+                "platform": "psx",
+                "installed": True,
+                "install_path": str(dst_cue),
+                "install_size": 40,
+                "art": {},
+                "extra": {},
+            }
+            ctx.db.sync_provider("emulation", [entry], mounted_storage_ids={"internal", "sd-1"})
+            drives = [
+                {
+                    "id": "internal", "name": "Internal", "kind": "internal",
+                    "mountPoint": str(ctx.paths.home), "gamesRoot": str(ctx.paths.games),
+                    "total": 100 << 30, "free": 50 << 30, "used": 50 << 30,
+                    "mounted": True, "ready": True, "removable": False,
+                    "needsFormat": False, "needsMount": False, "fstype": "ext4",
+                },
+                {
+                    "id": "sd-1", "name": "SD Card", "kind": "sdcard",
+                    "mountPoint": str(sd_mount), "gamesRoot": str(sd_root),
+                    "total": 100 << 30, "free": 50 << 30, "used": 50 << 30,
+                    "mounted": True, "ready": True, "removable": True,
+                    "needsFormat": False, "needsMount": False, "fstype": "ext4",
+                },
+            ]
+            pending = [{
+                "gameId": "emulation:game",
+                "src": str(src_cue),
+                "dst": str(dst_cue),
+                "extras": [[str(src_bin), str(dst_bin)]],
+                "provider": "emulation",
+                "srcRoot": str(ctx.paths.games),
+                "dstRoot": str(sd_root),
+                "sourceStorageId": "internal",
+                "targetStorageId": "sd-1",
+                "published": [
+                    {
+                        "src": str(src_bin),
+                        "dst": str(dst_bin),
+                        "dev": cue_st.st_dev,
+                        "ino": 123456,
+                        "isDir": False,
+                        "manifest": [{"rel": "", "type": "file", "size": 15}],
+                    },
+                    {
+                        "src": str(src_cue),
+                        "dst": str(dst_cue),
+                        "dev": cue_st.st_dev,
+                        "ino": cue_st.st_ino,
+                        "isDir": False,
+                        "manifest": [{"rel": "", "type": "file", "size": dst_cue.stat().st_size}],
+                    },
+                ],
+            }]
+            ctx.db.set_setting("storage.pendingMove", pending)
+            with patch.object(ctx.storage, "drives", return_value=drives), \
+                 patch.object(ctx.storage, "drive", side_effect=lambda sid: next((d for d in drives if d["id"] == sid), None)), \
+                 patch.object(ctx.storage, "is_mounted", return_value=True):
+                ctx.storage.recover_pending_moves()
+            # Both intact source files and the journal entry must be kept!
+            self.assertTrue(src_cue.is_file())
+            self.assertTrue(src_bin.is_file())
+            self.assertEqual(len(ctx.db.setting("storage.pendingMove", [])), 1)
+
+    def test_mount_passes_identity_token_to_helper(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx, _ = self._make_ctx(Path(td))
+            self.addCleanup(ctx.db.conn.close)
+            ctx.mode = "console"
+            drives = [
+                {
+                    "id": "uuid:aaaa-1111", "uuid": "aaaa-1111", "partuuid": "pu-1", "serial": "SER1",
+                    "name": "MUDOS-SD", "kind": "sdcard", "partName": "mmcblk0p1",
+                    "needsMount": True, "mounted": False, "ready": False,
+                    "fstype": "ext4", "total": 100 << 30, "free": 0, "used": 0, "mountPoint": "",
+                },
+                {
+                    "id": "part:sdb1", "uuid": "", "partuuid": "", "serial": "SER-USB2",
+                    "name": "MUDOS-USB", "kind": "usb", "partName": "sdb1",
+                    "needsMount": True, "mounted": False, "ready": False,
+                    "fstype": "ext4", "total": 100 << 30, "free": 0, "used": 0, "mountPoint": "",
+                },
+            ]
+            ctx.storage._drives_cache = drives
+            ctx.storage._cache_ts = 1e12
+            helper = AsyncMock(return_value="")
+
+            async def run():
+                with patch.object(ctx.storage, "_run_helper", helper), \
+                     patch.object(ctx.storage, "_refresh_drives", AsyncMock(return_value=drives)), \
+                     patch.object(ctx.storage, "drives", return_value=drives), \
+                     patch.object(ctx.storage, "_still_there", side_effect=lambda sid: next(d for d in drives if d["id"] == sid)), \
+                     patch("asyncio.sleep", AsyncMock()):
+                    await ctx.storage._auto_mount_known()
+                    await ctx.storage.rpc_mount("mmcblk0p1", "uuid:aaaa-1111")
+                    await ctx.storage.rpc_mount("sdb1", "part:sdb1")
+
+            asyncio.run(run())
+            calls = [c.args[0] for c in helper.await_args_list]
+            self.assertEqual(calls, [
+                "storage_mount:mmcblk0p1:aaaa-1111",
+                "storage_mount:sdb1:SER-USB2",
+                "storage_mount:mmcblk0p1:aaaa-1111",
+                "storage_mount:sdb1:SER-USB2",
+            ])
 
     def test_recover_pending_moves_skips_unmounted_and_refuses_outside_roots(self):
         with tempfile.TemporaryDirectory() as td:

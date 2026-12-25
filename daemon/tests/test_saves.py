@@ -204,7 +204,7 @@ class RetroSavePathTest(unittest.TestCase):
                             "save_id": 99,
                             "action": "download",
                             "file_name": "APOTRIS.srm",
-                            "server_content_hash": "serverhash",
+                            "server_content_hash": __import__("hashlib").md5(b"from-cloud").hexdigest(),
                             "server_updated_at": "2026-01-01T00:00:00+00:00",
                         }],
                     }

@@ -121,6 +121,31 @@ class DatabaseBackupAndAsideTests(unittest.TestCase):
                 self.addCleanup(recovered.conn.close)
             self.assertEqual(recovered.setting("kept"), "yes")
 
+    def test_revoked_device_not_resurrected_when_backup_fails(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "library.db"
+            db = Database(path)
+            tok_hash = "sha256:" + hashlib.sha256(b"secret-token-1").hexdigest()
+            db.set_setting("companion.devices", {
+                "dev-old": {"name": "Old Phone", "token": tok_hash},
+                "dev-keep": {"name": "New Phone", "token": "sha256:" + hashlib.sha256(b"secret-token-2").hexdigest()},
+            })
+            # Backup captures BOTH devices (simulating refresh_backup failing later on removal).
+            db.refresh_backup()
+            db.record_revoked_device("dev-old", tok_hash)
+            # File must be private (0600).
+            self.assertEqual(db._revoked_path.stat().st_mode & 0o777, 0o600)
+            db.conn.close()
+
+            # Corrupt library.db so startup recovers from the stale .bak.
+            path.write_bytes(b"corrupt" * 100)
+            recovered = Database(path)
+            self.addCleanup(recovered.conn.close)
+            devices = recovered.setting("companion.devices", {})
+            self.assertNotIn("dev-old", devices)
+            self.assertIn("dev-keep", devices)
+
 
 if __name__ == "__main__":
     unittest.main()
