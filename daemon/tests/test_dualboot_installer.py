@@ -824,6 +824,28 @@ class UnfinishedInstall(unittest.TestCase):
         self.assertIn("already has Mudos on it", self.look(sh)["reason"])
         self.assertNotIn("delete the partitions", self.look(sh)["reason"])
 
+    def test_marker_kept_after_finished_install_or_journal_is_never_removed(self):
+        for marker_file in ("@log/mudos-install.log", "@log/journal/abcd1234/system.journal"):
+            with self.subTest(marker_file=marker_file):
+                sh = self.installed()
+                sh.holds["MUDOS-ROOT"].append(marker_file)
+                out = self.look(sh)
+                self.assertIsNone(out["unfinished"])
+                self.assertIn("already has Mudos on it", out["reason"])
+                self.refused(sh)
+
+    def test_player_files_without_marker_or_logs_warn_instead_of_saying_unfinished(self):
+        sh = cachyos(free_gib=100)
+        plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+        dualboot.apply(plan, sh)
+        dualboot.finish(plan, sh)
+        next(p for p in sh.parts if p.partlabel == "MUDOS-ROOT").fstype = "btrfs"
+        sh.holds["MUDOS-ROOT"] = ["@home/mudos/Games/save.dat"]
+        out = self.look(sh)
+        self.assertIsNone(out["unfinished"])
+        self.assertIn("may hold a Mudos with games and saves", out["reason"])
+        self.assertNotIn("did not finish. Erase the drive", out["reason"])
+
 
 class BootEntry(unittest.TestCase):
     def test_mudos_entry_goes_first_and_others_stay(self):

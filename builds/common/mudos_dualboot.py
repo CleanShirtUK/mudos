@@ -747,6 +747,20 @@ def _other_on_recovery(top: Path) -> str:
         "lost+found", "versions", "current", "installation.json", "installation.json.new")), "")
 
 
+def _install_log_or_journal(top: Path) -> str:
+    """Markers left by a finished or booted Mudos install inside @log."""
+    logs = _names(top / "@log")
+    if "mudos-install.log" in logs:
+        return "a finished Mudos install"
+    if "journal" in logs and any(
+        name.endswith(".journal")
+        for machine in _names(top / "@log/journal")
+        for name in _names(top / "@log/journal" / machine)
+    ):
+        return "a Mudos that was started"
+    return ""
+
+
 def _other_on_root(top: Path) -> str:
     for folder, known in ((top, SUBVOLUMES), (top / "@", ROOT_FOLDERS), (top / "@home", {CONSOLE_USER})):
         if other := next((n for n in _names(folder) if n not in known), ""):
@@ -756,6 +770,8 @@ def _other_on_root(top: Path) -> str:
             return f"{name}/{other}"
     if other := next((n for n in _names(top / "@/root") if not n.startswith(".")), ""):
         return f"root/{other}"
+    if found := _install_log_or_journal(top):
+        return found
     if _was_started(top):
         return "a Mudos that was started"       # even before it wrote a file there
     skel = top / "@/etc/skel"
@@ -903,6 +919,21 @@ def why_used(info: DiskInfo, found: Unfinished, sh: Shell) -> str:
     return REUSED if finished is False or other else mudos_there(finished)
 
 
+def _root_has_other_files(info: DiskInfo, sh: Shell) -> bool:
+    """Whether any MUDOS-ROOT partition holds unexpected/player files, or cannot be checked."""
+    roots = [p for p in info.partitions if p.partlabel == ROOT_LABEL]
+    if not roots or any(p.fstype != "btrfs" for p in roots):
+        return True
+    try:
+        for root in roots:
+            with sh.mounted(root.path, "ro,rescue=nologreplay,subvolid=5") as top:
+                if _other_on_root(top):
+                    return True
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return False
+
+
 def alongside_blocker(info: DiskInfo, sh: Shell) -> str:
     if not sh.is_uefi():
         return "Installing alongside another system needs the installer to be started in UEFI mode."
@@ -912,7 +943,7 @@ def alongside_blocker(info: DiskInfo, sh: Shell) -> str:
     if any(p.partlabel in (*MUDOS_LABELS, MARKER_LABEL) for p in info.partitions):
         # Never "delete them and try again": it may be a working Mudos.
         finished = finished_install(info, sh)
-        if finished is False:
+        if finished is False and not _root_has_other_files(info, sh):
             return ("An earlier Mudos install on this drive did not finish. Erase the drive to start again. "
                     "That deletes everything on it: every other system, games and saves too.")
         return mudos_there(finished)
