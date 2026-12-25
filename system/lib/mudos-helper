@@ -60,8 +60,9 @@ NORMAL='#mudos-normal-entry:'
 main_entry() {
     local conf want
     conf=$(limine_conf) || return 0
-    want=$(sed -nE "s/^($NORMAL|default_entry:)[[:space:]]*\+?(.*[^[:space:]])[[:space:]]*$/\1 \2/p" "$conf" | sort | head -1)
-    want=${want#*: }                    # "#" sorts before "d"
+    # The comment first, by name: which of the two sorts first depends on the language.
+    want=$(sed -nE "s/^$NORMAL[[:space:]]*\+?(.*[^[:space:]])[[:space:]]*$/\1/p" "$conf" | head -1)
+    [[ -n $want ]] || want=$(sed -nE 's/^default_entry:[[:space:]]*\+?(.*[^[:space:]])[[:space:]]*$/\1/p' "$conf" | head -1)
     if [[ $want =~ ^[0-9]+$ ]]; then want=$(limine_paths "$conf" | sed -n 's/^1 //p' | sed -n "${want}p"); fi
     printf '%s\n' "$want" | loader_id
 }

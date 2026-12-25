@@ -1411,6 +1411,7 @@ class HelperKernelTrial(unittest.TestCase):
     """mudos-helper arm-trial and trial-ok, with what both kinds of install really have."""
     PC = ["Arch-Linux.linux-cachyos", "Arch-Linux.linux-cachyos-lts", "Arch-Linux.Snapshots.1-----2026-12-25-05-21-50.linux-cachyos",
           "Arch-Linux.Snapshots.1-----2026-12-25-05-21-50.linux-cachyos-lts", "EFI-fallback"]
+    lang = "C"
     BC250 = ["CachyOS.linux-cachyos", "CachyOS.linux-cachyos-bc250", "CachyOS.Snapshots.1-----2026-12-25-05-21-50.linux-cachyos-bc250"]
 
     def setUp(self):
@@ -1431,7 +1432,7 @@ class HelperKernelTrial(unittest.TestCase):
         (self.d / f"{name}-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f").write_bytes(b"\6\0\0\0" + "".join(v + "\0" for v in values).encode("utf-16le"))
 
     def helper(self, action):
-        env = {"PATH": disk_guard.safe_path(self.d), "MUDOS_LIMINE_CONF": str(self.conf)}
+        env = {"PATH": disk_guard.safe_path(self.d), "MUDOS_LIMINE_CONF": str(self.conf), "LC_ALL": self.lang}
         run = subprocess.run(["bash", str(self.d / "helper"), action], capture_output=True, text=True, env=env, check=False, timeout=30)
         self.assertEqual(run.returncode, 0, run.stderr)
         return run.stderr
@@ -1460,6 +1461,15 @@ class HelperKernelTrial(unittest.TestCase):
                 self.helper("trial-ok")
                 self.assertEqual(self.conf.read_text(), conf)
                 self.assertFalse((self.d / "trial").exists())
+
+    def test_the_same_in_the_language_of_an_installed_console(self):
+        """Its services run in en_US.UTF-8, where "d" sorts before "#": the
+        second update made the new kernel the default, not the proven one."""
+        langs = subprocess.run(["locale", "-a"], capture_output=True, text=True, check=False).stdout.split()
+        self.lang = next((n for n in langs if n.lower() in ("en_us.utf8", "en_us.utf-8")), "")
+        if not self.lang:
+            self.skipTest("en_US.UTF-8 is not installed here")
+        self.test_the_other_kernel_starts_if_the_new_one_does_not()
 
     def test_no_trial_leaves_everything_as_it_is(self):
         one = LIMINE_PC.replace("  //linux-cachyos-lts\n", "")
