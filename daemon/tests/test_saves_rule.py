@@ -446,6 +446,31 @@ class EpicCloud(Case):
             self.sync("down")
         self.assertEqual(self.here(), "1h")
 
+    def test_no_saves_sync_does_not_cause_later_prompt(self):
+        # First sync finds no saves anywhere: must not record a truthy empty agreed state.
+        self.sync("down")
+        self.assertFalse(self.state["saves:epic:1"]["epicAgreed"])
+
+        # Later both sides hold the same save and legendary prints its date and "up to date".
+        real = self.legendary
+
+        async def with_date(*args, timeout, said):
+            if "--skip-upload" in args and "--skip-download" in args:
+                said.append("- Cloud save date: 1970-01-01 00:16:40\n")
+                said.append("Save game is up to date, skipping...")
+                return
+            await real(*args, timeout=timeout, said=said)
+
+        self.library.providers["epic"]._run = with_date
+        for prior in ({}, {"holds": "", "cloud": 0}):
+            with self.subTest(prior=prior):
+                self.state["saves:epic:1"] = {"epicAgreed": prior}
+                self.here("5h here", 1000)
+                self.cloud = ("5h here", 1000)
+                self.sync("down")
+                self.assertEqual(self.here(), "5h here")
+                self.assertTrue(self.state["saves:epic:1"]["epicAgreed"]["holds"])
+
 
 class GogCloud(Case):
     provider = "gog"

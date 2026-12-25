@@ -750,7 +750,7 @@ class CloudSaves:
             same = "is up to date" in "".join(said)
             cloud = re.search(r"Cloud save date: (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)", "".join(said))
             there = bool(cloud) and (not holds or abs(_when(cloud[1] + "+00:00") - agreed.get("cloud", 0)) >= 60)
-            if same and not agreed:
+            if same and not agreed.get("holds"):
                 here = False
             if here and there:
                 raise SyncConflict("Saves changed both on this console and in Epic's cloud.")
@@ -770,7 +770,7 @@ class CloudSaves:
         self._set_state(game["id"], epicAgreed={
             "holds": await asyncio.to_thread(_fingerprint, [path]),
             # The date legendary gives the cloud's copy, both ways.
-            "cloud": max((f.stat().st_mtime for f in files), default=0)})
+            "cloud": max((f.stat().st_mtime for f in files), default=0)} if files else {})
         return len(files)
 
     # ---- GOG ---------------------------------------------------------------------------------------
