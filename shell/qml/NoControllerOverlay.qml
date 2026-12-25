@@ -112,7 +112,7 @@ FocusScope {
     PanelSurface {
         anchors.centerIn: parent
         width: 1220
-        height: 620
+        height: Math.max(620, words.height + 2 * 56)   // the text decides, in any language
         radius: Theme.radiusLarge
         solid: true
 
@@ -121,6 +121,7 @@ FocusScope {
             spacing: 64
 
             Column {
+                id: words
                 width: parent.width - (root.qrUrl ? 380 + 64 : 0)
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 24

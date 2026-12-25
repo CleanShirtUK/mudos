@@ -192,6 +192,19 @@ Item {
             all[2].answer({ active: false, error: "Bluetooth is unavailable." }, "")
             verify(!page.pairing)
         }
+        Component { id: noController; NoControllerOverlay { width: 1920; height: 1080; shell: shell } }
+        function test_the_no_controller_text_stays_inside_its_card() {
+            const o = createTemporaryObject(noController, root)
+            o.active = true
+            answer("companion.controllerPairLink", { url: "http://192.168.1.5/x" })
+            o.statusText = "Couldn't connect to Controller. Turn on pairing on it again, or plug it in with a cable. ".repeat(3)   // a wordy language
+            const last = find(o, i => (i.text || "").startsWith("Xbox: hold")), head = find(o, i => i.text === "No controller connected")
+            const card = find(o, i => i.width === 1220)
+            tryVerify(() => head.height > 0 && head.parent.height > 400)
+            wait(100)       // laid out
+            const top = head.mapToItem(card, 0, 0).y, end = last.mapToItem(card, 0, last.height).y
+            verify(top >= 50 && end <= card.height - 50, top + " to " + end + " of " + card.height)
+        }
         function test_the_no_controller_screen_too() {
             const screen = open("NoControllerOverlay.qml", { visible: false })
             screen.visible = true; screen.visible = false; screen.visible = true
