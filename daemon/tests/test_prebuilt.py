@@ -198,12 +198,52 @@ class InstallUsesThemOnlyForTheirSourceTest(unittest.TestCase):
             self.assertNotEqual(self.retroarch(other)[0], 0, other)
 
     def test_no_download_can_stand_still_for_ever(self):
-        for name in ("install.sh", "builds/common/retroarch/build.sh"):
+        for name in ("install.sh", "builds/common/retroarch/build.sh", "desktop/install-desktop.sh"):
             for line in (ROOT / name).read_text().splitlines():
                 if "curl " in line and "--retry" in line:
                     self.assertIn("--retry-all-errors", line)
+                    self.assertIn("--connect-timeout 30", line)
+                    self.assertIn("--speed-limit 1000", line)
                     self.assertIn("--speed-time 60", line)     # GitHub may think for a while
-        self.assertNotIn("curl -fsSL --retry 3 -o", (ROOT / "install.sh").read_text())
+            self.assertNotIn("curl -fsSL --retry 3 -o", (ROOT / name).read_text())
+
+    def test_native_emulator_download_sets_stall_timeouts(self):
+        import asyncio
+        import hashlib
+        import sys
+        from types import SimpleNamespace
+        from unittest import mock
+
+        sys.path.insert(0, str(ROOT / "daemon"))
+        from mudosd import native_emulators
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data = b"\x7fELF\x02\x01\x01\x00AI\x02\x00" + b"\x00" * 16
+            digest = hashlib.sha256(data).hexdigest()
+            system = SimpleNamespace(
+                id="demo", title="Demo",
+                emulator={"native": {
+                    "url": "https://github.com/example/emu/releases/download/v1.0/emu.AppImage",
+                    "sha256": digest,
+                }},
+            )
+            paths = SimpleNamespace(data=Path(tmp))
+            job = SimpleNamespace(update=lambda **_kw: None)
+            seen: list[list[str]] = []
+
+            async def fake_run(cmd, timeout=None):
+                seen.append(list(cmd))
+                out = Path(cmd[cmd.index("--output") + 1])
+                out.write_bytes(data)
+
+            with mock.patch.object(native_emulators.procutil, "run", fake_run):
+                asyncio.run(native_emulators.install(paths, system, job))
+
+        self.assertEqual(len(seen), 1)
+        cmd = seen[0]
+        self.assertIn("--connect-timeout", cmd)
+        self.assertIn("--speed-limit", cmd)
+        self.assertIn("--speed-time", cmd)
 
     def test_retroarch_links_no_jack(self):
         self.assertIn("--disable-jack", (ROOT / "builds/common/retroarch/build.sh").read_text())

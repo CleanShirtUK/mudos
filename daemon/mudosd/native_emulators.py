@@ -41,6 +41,7 @@ async def install(paths, system, job):
         try:
             await procutil.run(["curl", "--user-agent", "mudos", "--fail", "--silent", "--show-error",
                                 "--location", "--proto", "=https", "--proto-redir", "=https",
+                                "--connect-timeout", "30", "--speed-limit", "1000", "--speed-time", "60",
                                 "--max-filesize", "536870912", "--output", str(downloaded), package["url"]],
                                timeout=900)
             await asyncio.to_thread(publish, downloaded, target, package)

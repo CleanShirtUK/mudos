@@ -99,7 +99,7 @@ fetch_tool() { # dest_dir name url sha256
     fi
     echo "==> Fetching $name"
     local tmp; tmp=$(mktemp)
-    curl -fsSL --retry 3 -o "$tmp" "$url"
+    curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1000 --speed-time 60 -o "$tmp" "$url"
     if ! echo "$sum  $tmp" | sha256sum -c --status; then
         rm -f "$tmp"
         echo "error: $name checksum mismatch; not installed" >&2
@@ -135,7 +135,7 @@ install_store_tools() { # lib_dir
     if ! { [[ -x "$ludusavi" ]] && "$ludusavi" --version 2>/dev/null | grep -q "0.31.0"; }; then
         echo "==> Fetching ludusavi"
         local tmp; tmp=$(mktemp -d)
-        curl -fsSL --retry 3 -o "$tmp/l.tgz" https://github.com/mtkennerly/ludusavi/releases/download/v0.31.0/ludusavi-v0.31.0-linux.tar.gz
+        curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1000 --speed-time 60 -o "$tmp/l.tgz" https://github.com/mtkennerly/ludusavi/releases/download/v0.31.0/ludusavi-v0.31.0-linux.tar.gz
         if echo "7322ff45d41eae7ae064a80d8c9ecccc5b8fb6fc090a603a66369cd4b054068d  $tmp/l.tgz" | sha256sum -c --status; then
             tar -xzf "$tmp/l.tgz" -C "$tmp" ludusavi && install -Dm755 "$tmp/ludusavi" "$ludusavi"
         else
@@ -148,7 +148,7 @@ install_store_tools() { # lib_dir
     if [[ ! -f "$galaxy" ]]; then
         echo "==> Fetching comet Galaxy service"
         local tmp; tmp=$(mktemp -d)
-        curl -fsSL --retry 3 -o "$tmp/d.zip" https://github.com/imLinguin/comet/releases/download/v0.4.1/dummy-service.zip
+        curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1000 --speed-time 60 -o "$tmp/d.zip" https://github.com/imLinguin/comet/releases/download/v0.4.1/dummy-service.zip
         if echo "e89e837fb33d11e4757fe4ff46255ea35d95e1ed32750ef804a28bee8ef7de53  $tmp/d.zip" | sha256sum -c --status; then
             bsdtar -xf "$tmp/d.zip" -C "$tmp" GalaxyCommunication.exe && install -Dm644 "$tmp/GalaxyCommunication.exe" "$galaxy"
         else
@@ -161,7 +161,7 @@ install_store_tools() { # lib_dir
     if [[ ! -x "$xcli" || ! -x "$xsvc" ]]; then
         echo "==> Fetching xodus-cli & xodus-service (nexus-backend 0.2.16)"
         local tmp; tmp=$(mktemp -d)
-        curl -fsSL --retry 3 -o "$tmp/x.txz" https://github.com/domsvoboda/nexus-backend/releases/download/backend-v0.2.16/xodus-nexus-backend-0.2.16-linux-x86_64.tar.xz
+        curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1000 --speed-time 60 -o "$tmp/x.txz" https://github.com/domsvoboda/nexus-backend/releases/download/backend-v0.2.16/xodus-nexus-backend-0.2.16-linux-x86_64.tar.xz
         if echo "6010c0ffbc3b56768119981a39485af9aa6932e0837e0140f4ce754467f6eecaa09907efeaa8142be1d405108319b14cb8d4d80f67b2b43ee0126feda9a21473  $tmp/x.txz" | sha512sum -c --status; then
             tar -xf "$tmp/x.txz" -C "$tmp" \
                 && install -Dm755 "$tmp/xodus-nexus-backend-0.2.16-linux-x86_64/xodus-cli" "$xcli" \
