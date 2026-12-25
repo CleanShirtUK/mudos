@@ -178,6 +178,50 @@ class Scan(unittest.IsolatedAsyncioTestCase):
         self.patch_nmcli(nmcli)
         self.assertEqual(await self.service.rpc_scan(rescan=True), [])
 
+    async def test_scan_connect_forget_preserve_leading_and_trailing_spaces(self):
+        calls = []
+        spaced = " My WiFi "
+
+        async def nmcli(*args, timeout=20.0):
+            calls.append(args)
+            if args[:4] == ("-t", "-f", "SSID,SIGNAL,SECURITY,ACTIVE", "dev"):
+                return 0, f"{spaced}:80:WPA2:no\nMy WiFi:60:WPA2:no\n   :90:Open:no\n", ""
+            if args[:4] == ("-t", "-f", "NAME,TYPE", "con"):
+                return 0, f"{spaced}:802-11-wireless\n", ""
+            if args[:1] == ("radio",):
+                return 0, "enabled\n", ""
+            if "DEVICE,TYPE,STATE,CONNECTION" in args:
+                return 0, f"wlan0:wifi:connected:{spaced}\n", ""
+            if "IP4.ADDRESS" in args:
+                return 0, "192.168.1.5/24\n", ""
+            if "ACTIVE,SIGNAL" in args:
+                return 0, "yes:80\n", ""
+            if "CONNECTIVITY" in args:
+                return 0, "full\n", ""
+            return 0, "", ""
+
+        self.patch_nmcli(nmcli)
+        found = await self.service.rpc_scan(rescan=False)
+        by_ssid = {n["ssid"]: n for n in found}
+        self.assertEqual(set(by_ssid), {spaced, "My WiFi"})
+        self.assertTrue(by_ssid[spaced]["saved"])
+        self.assertFalse(by_ssid["My WiFi"]["saved"])
+
+        await self.service.rpc_connect(spaced)
+        self.assertIn(("con", "up", spaced), calls)
+
+        await self.service.rpc_connect(spaced, password="secret")
+        self.assertIn(("dev", "wifi", "connect", spaced, "password", "secret"), calls)
+
+        await self.service.rpc_forget(spaced)
+        self.assertIn(("con", "delete", spaced), calls)
+
+        for bad in ("", "   ", "bad\x00ssid", "bad\nssid", "bad\rssid"):
+            with self.assertRaises(RpcError):
+                await self.service.rpc_connect(bad)
+            with self.assertRaises(RpcError):
+                await self.service.rpc_forget(bad)
+
 
 if __name__ == "__main__":
     unittest.main()

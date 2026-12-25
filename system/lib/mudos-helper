@@ -502,6 +502,28 @@ storage_same_disk() {
         storage_error "$1 is not the drive you chose any more: choose the drive again"
 }
 
+# Optional device identity check for storage-mount:<dev>[:<serial_or_uuid>].
+storage_check_identity() {
+    local partpath=$1 parentpath=$2 expect=$3
+    local p_uuid p_partuuid p_serial d_serial
+    [[ -n "$expect" ]] || return 0
+    p_partuuid=$(lsblk -dn -o PARTUUID -- "$partpath" 2>/dev/null | head -n1 | tr -d '\r') || true
+    p_uuid=$(lsblk -dn -o UUID -- "$partpath" 2>/dev/null | head -n1 | tr -d '\r') || true
+    p_serial=$(lsblk -dn -o SERIAL -- "$partpath" 2>/dev/null | head -n1 | tr -d '\r') || true
+    d_serial=$(lsblk -dn -o SERIAL -- "$parentpath" 2>/dev/null | head -n1 | tr -d '\r') || true
+    p_partuuid=${p_partuuid#"${p_partuuid%%[![:space:]]*}"}; p_partuuid=${p_partuuid%"${p_partuuid##*[![:space:]]}"}
+    p_uuid=${p_uuid#"${p_uuid%%[![:space:]]*}"}; p_uuid=${p_uuid%"${p_uuid##*[![:space:]]}"}
+    p_serial=${p_serial#"${p_serial%%[![:space:]]*}"}; p_serial=${p_serial%"${p_serial##*[![:space:]]}"}
+    d_serial=${d_serial#"${d_serial%%[![:space:]]*}"}; d_serial=${d_serial%"${d_serial##*[![:space:]]}"}
+    if [[ ( -n "$p_serial" && "$p_serial" == "$expect" ) ||
+          ( -n "$d_serial" && "$d_serial" == "$expect" ) ||
+          ( -n "$p_uuid" && "${p_uuid,,}" == "${expect,,}" ) ||
+          ( -n "$p_partuuid" && "${p_partuuid,,}" == "${expect,,}" ) ]]; then
+        return 0
+    fi
+    storage_error "$partpath is not the drive you chose any more: choose the drive again"
+}
+
 # A fixed disk that holds another operating system (an EFI system, Microsoft
 # reserved or recovery partition, NTFS, BitLocker, APFS/HFS+) is never
 # formatted (v1 review P1-9). Removable drives (SD cards, USB) are the
@@ -570,28 +592,34 @@ storage_free_target() {
 }
 
 storage_mount_library() {
-    local partpath=$1 label=$2 existing=$3 disk=$4 seq=$5
+    local partpath=$1 label=$2 existing=$3 disk=$4 seq=$5 expect=${6:-}
     storage_base
     storage_check_target
     if [[ -n "$existing" ]]; then
         mountpoint -q -- "$mnt" || storage_error "not a mountpoint: $mnt"
         storage_refuse_other_system "$partpath" ""
+        storage_same_disk "$disk" "$seq"
+        storage_check_identity "$partpath" "$disk" "$expect"
         mount -o remount,nosuid,nodev,noatime,exec "$partpath" "$mnt"
     else
         mkdir -p -- "$mnt"
         if mountpoint -q -- "$mnt"; then
             storage_error "storage mountpoint already occupied: $mnt"
         fi
+        storage_same_disk "$disk" "$seq"
+        storage_check_identity "$partpath" "$disk" "$expect"
         mount -o "$(storage_look_options "$partpath")" "$partpath" "$mnt"
         storage_refuse_other_system "$partpath" unmount
         umount -- "$mnt"
         storage_same_disk "$disk" "$seq"
+        storage_check_identity "$partpath" "$disk" "$expect"
         mount -o nosuid,nodev,noatime,exec "$partpath" "$mnt"
     fi
     storage_check_target
     findmnt -rn -M "$mnt" -S "$partpath" >/dev/null ||
         storage_error "partition is not mounted at $mnt"
     storage_same_disk "$disk" "$seq"
+    storage_check_identity "$partpath" "$disk" "$expect"
     chown -h mudos:mudos -- "$mnt"
     # All operations inside the drive run without root privilege, including
     # existing trees that can contain arbitrary links and files.
@@ -919,6 +947,7 @@ storage_format:*|storage-format:*)
     storage_same_disk "$devpath" "$seq" "$size"
     # Held open to the end: its name cannot pass to another disk meanwhile.
     exec 8< "$devpath"
+    storage_same_disk "$devpath" "$seq" "$size"
     storage_check_disk "$devpath"
     storage_check_format_disk "$devpath"
     storage_base
@@ -962,7 +991,16 @@ storage_format:*|storage-format:*)
     storage_mount_library "$part" "$label" "" "$devpath" "$seq"
     ;;
 storage_mount:*|storage-mount:*)
-    part=${action#*:}
+    spec=${action#*:}
+    if [[ "$spec" == *:* ]]; then
+        part=${spec%%:*}
+        expect=${spec#*:}
+        [[ -n "$expect" && "$expect" =~ ^[A-Za-z0-9._-]+$ ]] ||
+            storage_error "invalid device identity: $expect"
+    else
+        part=$spec
+        expect=""
+    fi
     [[ "$part" =~ ^(mmcblk[0-9]+p[0-9]+|sd[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+)$ ]] || { echo "invalid partition: $part" >&2; exit 2; }
     partpath="/dev/$part"
     [[ -b "$partpath" ]] || { echo "partition not found: $partpath" >&2; exit 2; }
@@ -973,13 +1011,15 @@ storage_mount:*|storage-mount:*)
         storage_error "cannot identify parent disk: $partpath"
     seq=$(storage_disk_seq "/dev/$parent")
     exec 8< "/dev/$parent"
+    storage_same_disk "/dev/$parent" "$seq"
+    storage_check_identity "$partpath" "/dev/$parent" "$expect"
     storage_check_disk "/dev/$parent"
     existing=$(lsblk -dnro MOUNTPOINTS "$partpath")
     lbl=$(lsblk -dnro LABEL "$partpath" | tr -cd 'A-Za-z0-9_-')
     [[ -n "$lbl" ]] || lbl="$part"
     storage_free_target "$partpath" "$lbl"
     mnt=${existing:-$mnt}
-    storage_mount_library "$partpath" "$lbl" "$existing" "/dev/$parent" "$seq"
+    storage_mount_library "$partpath" "$lbl" "$existing" "/dev/$parent" "$seq" "$expect"
     ;;
 storage_eject:*|storage-eject:*)
     dev=${action#*:}
