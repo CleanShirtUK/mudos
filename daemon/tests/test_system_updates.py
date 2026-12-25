@@ -1277,8 +1277,20 @@ class GraphicsGuard(unittest.TestCase):
         after = {"libdisplay-info": "0.4.0-1.1"}
         with (mock.patch.object(tool, "find_missing_shared_libs", return_value={str(self.lib): ["libdisplay-info.so.3"]}),
               mock.patch.object(tool, "run") as mock_run,
-              self.assertRaisesRegex(RuntimeError, "pre-update snapshot")):
-            tool.verify_graphics_runtime(self.status, before, after, icd_dir=self.icd_dir, cache_dir=self.cache)
+              self.assertRaisesRegex(RuntimeError, "Roll back to the pre-update snapshot from Recovery")):
+            tool.verify_graphics_runtime(
+                self.status, before, after, icd_dir=self.icd_dir, cache_dir=self.cache, snapshot_created=True,
+            )
+        mock_run.assert_not_called()
+
+        with (mock.patch.object(tool, "find_missing_shared_libs", return_value={str(self.lib): ["libdisplay-info.so.3"]}),
+              mock.patch.object(tool, "run") as mock_run,
+              self.assertRaises(RuntimeError) as cm):
+            tool.verify_graphics_runtime(
+                self.status, before, after, icd_dir=self.icd_dir, cache_dir=self.cache, snapshot_created=False,
+            )
+        self.assertIn("No pre-update snapshot was available", str(cm.exception))
+        self.assertNotIn("Roll back to the pre-update snapshot", str(cm.exception))
         mock_run.assert_not_called()
 
 

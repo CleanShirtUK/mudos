@@ -477,7 +477,8 @@ def cached_packages_for(versions: dict[str, str],
 
 def verify_graphics_runtime(status: Status, before: dict[str, str], after: dict[str, str],
                             icd_dir: Path = Path("/usr/share/vulkan/icd.d"),
-                            cache_dir: Path = Path("/var/cache/pacman/pkg")) -> None:
+                            cache_dir: Path = Path("/var/cache/pacman/pkg"),
+                            snapshot_created: bool = False) -> None:
     """Abort (and revert upgraded packages if cached) if Vulkan/compositor libs broke."""
     targets = graphics_binaries(icd_dir=icd_dir)
     missing = find_missing_shared_libs(targets)
@@ -496,10 +497,15 @@ def verify_graphics_runtime(status: Status, before: dict[str, str], after: dict[
             f"{len(old_pkgs)} package(s) to their previous versions. Try updating "
             "again once your package mirror finishes syncing."
         )
+    recovery_hint = (
+        "Roll back to the pre-update snapshot from Recovery."
+        if snapshot_created
+        else "No pre-update snapshot was available; reinstall the previous graphics packages from Recovery or a console."
+    )
     raise RuntimeError(
         f"System update broke graphics libraries ({summary}); automatic revert "
         f"was unavailable ({len(uncached)} package(s) missing from cache). "
-        "Roll back to the pre-update snapshot from Recovery."
+        f"{recovery_hint}"
     )
 
 
@@ -738,7 +744,7 @@ def _apply(scope: str) -> int:
             status.set(stage="Updating system packages", progress=0.15)
             run_pacman(status, "-Syu", "--noconfirm")
             status.set(stage="Checking graphics libraries", progress=0.55)
-            verify_graphics_runtime(status, before, installed_versions())
+            verify_graphics_runtime(status, before, installed_versions(), snapshot_created=snapshot_created)
         if scope in ("mudos", "all") and rel:
             status.set(progress=0.3 if scope == "mudos" else 0.6)
             update_mudos(status, rel, snapshot_created=snapshot_created)
