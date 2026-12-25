@@ -630,5 +630,12 @@ def _extract_archive(archive: Path, dest_root: Path) -> None:
             except OSError:
                 if not target.is_dir():
                     raise       # else another install put it there just now
+            else:
+                # Stamp install time so newly extracted proton-xo builds sort
+                # ahead of older installs regardless of archive mtimes.
+                try:
+                    os.utime(target, None)
+                except OSError:
+                    pass
     finally:
         shutil.rmtree(staging, ignore_errors=True)

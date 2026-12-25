@@ -27,6 +27,7 @@ Verifies Windows PE32/PE32+ Authenticode signatures without weakening checks:
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import hmac
 import re
@@ -551,6 +552,23 @@ def _intermediate_allows_codesign(cert: x509.Certificate) -> bool:
     )
 
 
+@functools.lru_cache(maxsize=4)
+def _openssl_verify_purpose(openssl: str) -> str:
+    """Return 'codesign' when OpenSSL supports it (3.2+), else 'any' (3.0/3.1)."""
+    try:
+        proc = subprocess.run(
+            [openssl, "verify", "-help"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        help_text = f"{proc.stdout}\n{proc.stderr}"
+    except (OSError, subprocess.SubprocessError):
+        return "any"
+    return "codesign" if re.search(r"^\s*codesign\b", help_text, re.MULTILINE) else "any"
+
+
 def _verify_cert_chain(
     leaf: x509.Certificate,
     all_certs: Sequence[x509.Certificate],
@@ -561,11 +579,12 @@ def _verify_cert_chain(
     if not openssl:
         return "openssl is required to verify certificate chains"
 
+    purpose = _openssl_verify_purpose(openssl)
     with tempfile.TemporaryDirectory() as temp:
         td = Path(temp)
         leaf_pem = td / "leaf.pem"
         leaf_pem.write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
-        cmd = [openssl, "verify", "-purpose", "codesign"]
+        cmd = [openssl, "verify", "-purpose", purpose]
         if ca_file is not None:
             cmd += ["-no-CAfile", "-no-CApath", "-CAfile", str(ca_file)]
         intermediates = [

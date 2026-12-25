@@ -589,6 +589,58 @@ class AuthenticodeTests(unittest.TestCase):
         self.assertFalse(res.ok)
         self.assertIn("untrusted", res.reason)
 
+    def test_openssl_without_codesign_purpose_falls_back_to_any_and_keeps_inter_eku_check(self):
+        real_run = subprocess.run
+        seen_cmds: list[list[str]] = []
+
+        def fake_run(cmd, *args, **kwargs):
+            seen_cmds.append(list(cmd))
+            if cmd and Path(cmd[0]).name == "openssl" and "-help" in cmd:
+                return subprocess.CompletedProcess(
+                    cmd, 0, "Recognized certificate chain purposes:\n  sslclient\n  any\n", ""
+                )
+            return real_run(cmd, *args, **kwargs)
+
+        good_exe = self._write_signed_pe("openssl30_good.exe")
+        inter_cert, inter_key = _make_signer(
+            self.ca_cert,
+            self.ca_key,
+            org="Restricted Intermediate",
+            is_ca=True,
+            ekus=[ExtendedKeyUsageOID.SERVER_AUTH],
+        )
+        bad_leaf, bad_leaf_key = _make_signer(
+            inter_cert, inter_key, org="Blizzard Entertainment, Inc."
+        )
+        raw = _build_unsigned_pe()
+        pe_d = _pe_hash_for_signing(bytes(raw), "sha256")
+        bad_pkcs7 = _build_pkcs7_authenticode(
+            pe_d, "sha256", bad_leaf, bad_leaf_key, extra_certs=(inter_cert,)
+        )
+        bad_exe = self.dir / "openssl30_bad_inter.exe"
+        bad_exe.write_bytes(_attach_signature(raw, bad_pkcs7))
+
+        authenticode._openssl_verify_purpose.cache_clear()
+        self.addCleanup(authenticode._openssl_verify_purpose.cache_clear)
+        with patch.object(authenticode.subprocess, "run", side_effect=fake_run):
+            ok_res = authenticode.verify_pe_signature(
+                good_exe,
+                expected_publishers=authenticode.EXPECTED_PUBLISHERS["battlenet"],
+                ca_file=self.ca_file,
+            )
+            bad_res = authenticode.verify_pe_signature(
+                bad_exe,
+                expected_publishers=authenticode.EXPECTED_PUBLISHERS["battlenet"],
+                ca_file=self.ca_file,
+            )
+
+        self.assertTrue(ok_res.ok, ok_res.reason)
+        self.assertFalse(bad_res.ok)
+        self.assertIn("untrusted", bad_res.reason)
+        verify_cmds = [c for c in seen_cmds if "verify" in c and "-purpose" in c]
+        self.assertTrue(verify_cmds)
+        self.assertTrue(all(c[c.index("-purpose") + 1] == "any" for c in verify_cmds))
+
     def test_missing_signed_attrs_rejected_and_falls_back_to_valid_nested(self):
         raw = _build_unsigned_pe()
         pe_d = _pe_hash_for_signing(bytes(raw), "sha256")

@@ -79,6 +79,30 @@ class RunnersTests(unittest.TestCase):
                 ],
             )
 
+    def test_extract_archive_stamps_install_mtime(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            archive = tmp / "runner.tar.gz"
+            dest = tmp / "compat"
+            old_mtime = 1_000_000_000
+            with tarfile.open(archive, "w:gz") as tf:
+                dinfo = tarfile.TarInfo("nexus-runtime-11.0-experimental-g00000001")
+                dinfo.type = tarfile.DIRTYPE
+                dinfo.mode = 0o755
+                dinfo.mtime = old_mtime
+                tf.addfile(dinfo)
+                data = b"#!/bin/sh\n"
+                finfo = tarfile.TarInfo("nexus-runtime-11.0-experimental-g00000001/proton")
+                finfo.size = len(data)
+                finfo.mode = 0o755
+                finfo.mtime = old_mtime
+                tf.addfile(finfo, io.BytesIO(data))
+
+            _extract_archive(archive, dest)
+            installed = dest / "nexus-runtime-11.0-experimental-g00000001"
+            self.assertTrue(installed.is_dir())
+            self.assertGreater(installed.stat().st_mtime, old_mtime + 1_000_000)
+
     def test_apply_proton_env_and_command_wrapper_to_spec(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)

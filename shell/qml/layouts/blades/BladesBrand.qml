@@ -8,7 +8,8 @@ Row {
     Row {
         readonly property var active: Backend.jobs.filter(j =>
             (j.state === "running" || j.state === "queued")
-            && (j.kind === "install" || j.kind === "update" || j.kind === "download" || j.kind === "runner" || j.kind === "mod"))
+            && (j.kind === "install" || j.kind === "update" || j.kind === "download"
+                || j.kind === "runner" || j.kind === "mod" || j.kind === "setup"))
         visible: active.length > 0
         anchors.verticalCenter: parent.verticalCenter
         spacing: 8
