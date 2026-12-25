@@ -494,6 +494,52 @@ class RomM(Case):
         self.assertEqual(self.play("A 2h"), "same")
         self.assertEqual((self.romm.text(), self.asked()), ("A 2h", 0))
 
+    def test_romm_installed_anew_registers_once_and_asks(self):
+        self.play("A 5h")
+        self.romm.install_anew("A2")
+        self.romm.put("B 9h")
+        self.assertEqual((self.sync("down"), self.here(), self.romm.text()), ("conflict", "A 5h", "B 9h"))
+        self.assertEqual(self.sync("up", force=True), "synced")
+        self.assertEqual((self.play("A 6h"), self.romm.text()), ("A 5h", "A 6h"))
+        # The choice was made about the old server's save.
+        self.romm.install_anew("A3")
+        self.romm.put("B 10h")
+        self.assertEqual((self.sync("up", force=True), self.romm.text()), ("conflict", "B 10h"))
+        self.romm.log.clear()
+        self.romm.http = self.never_known(self.romm.http)
+        with self.assertLogs("mudosd.saves", "WARNING"):
+            self.assertEqual(self.sync("down"), "error")
+        self.assertEqual(self.romm.log.count("devices"), 1)
+
+    def never_known(self, real):
+        def http(*args, **kw):
+            self.romm.known.clear()
+            return real(*args, **kw)
+        return http
+
+    def test_another_404_keeps_the_registration(self):
+        self.play("A 5h")
+        self.romm.log.clear()
+        self.romm.fails["negotiate"] = 404
+        with self.assertLogs("mudosd.saves", "WARNING"):
+            self.assertEqual(self.sync("down"), "error")
+        self.assertEqual((self.state["romm.device"], self.romm.log.count("devices")), ("A", 0))
+
+    def test_a_save_turned_off_and_on_again_asks(self):
+        self.play("A 5h")
+        off = ("A", self.romm.put("B 6h")["id"])
+        self.romm.untracked.add(off)
+        self.assertEqual(self.play("A 20h"), "A 5h")
+        self.assertEqual((self.romm.text(), self.asked()), ("B 6h", 0))
+        self.romm.untracked.clear()
+        self.assertEqual((self.sync("down"), self.here(), self.romm.text()), ("conflict", "A 20h", "B 6h"))
+
+    def test_a_save_deleted_on_romm_stays_here(self):
+        self.play("A 5h")
+        self.romm.delete()
+        self.assertEqual((self.play(None), self.romm.text(), self.asked()), ("A 5h", None, 0))
+        self.assertEqual((self.play("A 6h"), self.romm.text()), ("A 5h", "A 6h"))
+
     def test_unconfirmed_download_stays_and_is_told_later(self):
         self.play("A 1h")
         self.romm.put("B 2h")

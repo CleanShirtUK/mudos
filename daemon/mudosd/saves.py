@@ -81,6 +81,10 @@ SERVICE_NAMES = {"steam": "Steam Cloud", "epic": "Epic Games", "gog": "GOG", "ro
                  "home": "your home server"}
 
 
+class UnknownDevice(ProviderError):
+    """RomM does not know this console: installed anew, or another server."""
+
+
 class NoCloud(ProviderError):
     """The game has no cloud saves with its store: nothing to sync, nothing to say."""
 
@@ -988,6 +992,9 @@ class CloudSaves:
             if err.code in (401, 403):
                 raise ProviderError("RomM's token does not allow syncing saves. In RomM, make the console a "
                                     "token with the assets and devices permissions, and sign in again.") from err
+            with contextlib.suppress(OSError, http.client.HTTPException):
+                if err.code == 404 and b'"Device with ID ' in err.read():
+                    raise UnknownDevice("RomM does not know this console.") from err
             raise ProviderError(f"RomM error {err.code}.") from err
         except urllib.error.URLError as err:
             raise ProviderError("Could not reach the RomM server.") from err
@@ -1054,6 +1061,15 @@ class CloudSaves:
 
     async def _romm(self, game: dict, direction: str, force: bool) -> int | None:
         device = await self._device()
+        try:
+            return await self._romm_as(device, game, direction, force)
+        except UnknownDevice:
+            if self.ctx.db.setting("romm.device", "") == device:
+                self.ctx.db.set_setting("romm.device", "")
+            # Once. Not forced: what the player chose was about other saves.
+            return await self._romm_as(await self._device(), game, direction, False)
+
+    async def _romm_as(self, device: str, game: dict, direction: str, force: bool) -> int | None:
         known = self._state(game["id"]).get("rommAgreed") or {}
         slots = known.get("slots", {}) if known.get("device") == device else {}
         stop = threading.Event()
@@ -1099,12 +1115,12 @@ class CloudSaves:
                     here = here or has != was.get("here")
                     up.append((slot, op))
                 continue
+            if "untracked" in (op.get("reason") or ""):     # the player turned it off for this console
+                continue
             theirs = op.get("server_content_hash") or op["save_id"]
             if has and (has == theirs or (op["action"] == "no_op" and not op.get("server_content_hash"))):
                 if was.get("here") != has or was.get("there") != theirs:
                     agreed[slot] = {"here": has, "there": theirs, "untold": op["save_id"]}
-                continue
-            if "untracked" in (op.get("reason") or ""):     # the player turned it off for this console
                 continue
             changed = theirs != was.get("there")
             if has and has != was.get("here"):

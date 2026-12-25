@@ -2,6 +2,7 @@
 endpoints/sync, handler/sync/comparison.py): stands in for saves._http, and
 refuses what FastAPI refuses, a value in the wrong place or missing (422)."""
 import hashlib
+import io
 import json
 import re
 import urllib.error
@@ -28,6 +29,8 @@ class RomM:
     def __init__(self):
         self.rows, self.syncs, self.now, self.log = [], {}, 1_700_000_000.0, []
         self.fails = {}         # {part of a path: HTTP error}
+        self.device, self.known = "A", {"A", "B"}
+        self.untracked, self.removed = set(), {}        # {(device, save id)}, {slot: {hash: when}}
 
     # What another console, or the player on RomM's own page, does.
     def put(self, text, slot="autosave", name="G.srm", device="B", at=None):
@@ -38,6 +41,16 @@ class RomM:
         self.rows.append(row)
         self.syncs[device, row["id"]] = (row["at"], row["content_hash"], row["content_hash"])
         return row
+
+    def delete(self, slot="autosave"):
+        self.now += 60
+        for row in [r for r in self.rows if r["slot"] == slot]:
+            self.removed.setdefault(slot, {})[row["content_hash"]] = self.now
+            row["slot"] = None          # its id is never used again
+
+    def install_anew(self, device):
+        """The same address, nothing in it; ``device`` is what it will name this console."""
+        self.rows, self.syncs, self.known, self.device = [], {}, {"B"}, device
 
     def head(self, slot="autosave"):
         return max((r for r in self.rows if r["slot"] == slot), key=lambda r: r["at"], default=None)
@@ -50,7 +63,7 @@ class RomM:
         query = dict(urllib.parse.parse_qsl(parts.query))
 
         def refuse(code, why):
-            raise urllib.error.HTTPError(url, code, why, {}, None)
+            raise urllib.error.HTTPError(url, code, why, {}, io.BytesIO(json.dumps({"detail": why}).encode()))
         for verb, pattern, in_address, in_body in CALLS:
             match = re.fullmatch(pattern, parts.path)
             if verb == method and match:
@@ -69,14 +82,21 @@ class RomM:
         what = parts.path.rsplit("/", 1)[1]
         self.log.append(what)
         if what == "devices":
-            return {"device_id": "A"}
+            self.known.add(self.device)
+            return {"device_id": self.device}
+        device = body.get("device_id") or query.get("device_id")
+        if what in ("negotiate", "saves") and device not in self.known:
+            refuse(404, f"Device with ID {device} not found")
         if what == "negotiate":
             return {"session_id": 1, "operations": self.negotiate(body)}
         if what == "complete":
             return {}
         if what == "saves":
             return self.upload(query, data, refuse)
-        row = next((r for r in self.rows if r["id"] == int(match[1])), None) or refuse(404, "no such save")
+        row = next((r for r in self.rows if r["id"] == int(match[1])), None) or \
+            refuse(404, f"Save with ID {match[1]} not found")
+        if device and device not in self.known:
+            refuse(404, f"Device with ID {device} not found")
         if what == "content":
             return row["data"]
         same = body.get("content_hash") == row["content_hash"]
@@ -98,15 +118,26 @@ class RomM:
         for mine in body["saves"]:
             listed.add(mine["slot"])
             row = self.head(mine["slot"])
+            at = datetime.fromisoformat(mine["updated_at"]).timestamp()
+            # An unplayed copy of a version since deleted on RomM.
+            old = at <= self.removed.get(mine["slot"], {}).get(mine["content_hash"], 0)
             if not row:
-                ops.append({"action": "upload", "save_id": None, "slot": mine["slot"], "file_name": mine["file_name"]})
+                ops.append({"action": "delete" if old else "upload", "save_id": None, "slot": mine["slot"], "file_name": mine["file_name"]})
                 continue
             seen = self.syncs.get((body["device_id"], row["id"]))
-            action, reason = self.compare(mine["content_hash"], datetime.fromisoformat(mine["updated_at"]).timestamp(),
-                                          row, seen)
+            if (body["device_id"], row["id"]) in self.untracked:
+                # Without RomM's hash or date, whether the save is the same or not.
+                ops.append({"action": "no_op", "save_id": row["id"], "slot": row["slot"],
+                            "file_name": row["file_name"], "reason": "Save is untracked on this device"})
+                continue
+            action, reason = self.compare(mine["content_hash"], at, row, seen)
+            if old and action != "no_op":
+                action, reason = "download", "Client holds a version removed on the server"
             ops.append(self.op(row, action, reason))
-        for slot in {r["slot"] for r in self.rows} - listed:
+        for slot in {r["slot"] for r in self.rows if r["slot"]} - listed:
             row = self.head(slot)
+            if (body["device_id"], row["id"]) in self.untracked:
+                continue
             seen = self.syncs.get((body["device_id"], row["id"]))
             if not seen or row["at"] > seen[0] or body.get("restore_unlisted"):
                 ops.append(self.op(row, "download", "Save exists on server but not on client"))
