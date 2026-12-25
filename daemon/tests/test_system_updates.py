@@ -1,5 +1,6 @@
 """System › Updates: the root updater's choices, and the daemon's one flow."""
 
+import asyncio
 import importlib.machinery
 import importlib.util
 import json
@@ -698,6 +699,18 @@ class ScopedApply(unittest.TestCase):
         data = json.loads(self.status_path.read_text()) if self.status_path.is_file() else {}
         return rc, data, calls, mock_offered, mock_snap, mock_verify, mock_update_mudos
 
+    def refuses_to_start_anything(self, running):
+        """An update restarts the service: under a game that just started."""
+        from mudosd.launcher import Launcher
+        from mudosd.library import Library
+        me = SimpleNamespace(ctx=SimpleNamespace(updates=running), current=None, _check_cancelled=lambda _: None)
+        for start in (lambda: Launcher.begin_starting(me, {"id": "a"}),
+                      lambda: asyncio.run(Launcher.launch(me, {"id": "a"}, None)),
+                      lambda: Library.queue_install(me, "a")):
+            with self.assertRaisesRegex(RpcError, "The console is updating"):
+                start()
+        self.assertIsNone(me.current)
+
     def test_what_outlives_a_killed_updater_keeps_the_next_one_out(self):
         pid = os.fork()
         if pid == 0:
@@ -716,6 +729,7 @@ class ScopedApply(unittest.TestCase):
             real = updates.Updates(SimpleNamespace(), status_file=self.status_path)
             self.status_path.write_text('{"state": "running"}')
             self.assertTrue(real.running())
+            self.refuses_to_start_anything(real)
             self.status_path.write_text('{"state": "done"}')
             self.assertFalse(real.running())
             os.kill(int((self.d / "pid").read_text()), signal.SIGKILL)

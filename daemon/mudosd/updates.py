@@ -297,6 +297,12 @@ class Updates:
         """An update is being installed: no game should start now."""
         return self._run_state().get("state") == "running" and self._locked()
 
+    def check_not_running(self) -> None:
+        """Before a game or an install starts: the update restarts the service
+        under it."""
+        if self.running():
+            raise RpcError("The console is updating. Try again when that is done.", code=409)
+
     async def _still_running(self) -> bool:
         """Whether the update that says "running" is: one that was killed
         (out of memory) said so until the next restart, and none could start."""

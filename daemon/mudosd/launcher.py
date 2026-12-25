@@ -246,6 +246,8 @@ class Launcher:
         shows verbose progress (saves, prefixes, shaders) before exec."""
         if self.current and self.current.get("gameId") != game["id"]:
             raise RpcError(f"{self.current['gameId']} is already running", code=409)
+        if updates := getattr(self.ctx, "updates", None):
+            updates.check_not_running()
         self._cancelled_start = ""
         self.current = {
             "gameId": game["id"], "unit": unit_name(game["id"]), "started": time.time(),
@@ -286,6 +288,8 @@ class Launcher:
         self._check_cancelled(game["id"])
         if self.current and not (self.current.get("gameId") == game["id"] and self.current.get("state") == "starting"):
             raise RpcError(f"{self.current['gameId']} is already running", code=409)
+        if updates := getattr(self.ctx, "updates", None):
+            updates.check_not_running()
         desktop = getattr(self.ctx, "mode", "console") == "desktop"
         if not desktop and not self.session_env.get("DISPLAY"):
             raise RpcError("the console display is not ready")
