@@ -246,11 +246,6 @@ Item {
                                         friends: [{ key: "gog:1", id: "1", network: "gog", name: "A", state: "offline" }] })
             compare(view.rows.map(r => r.kind).join(), "friend")
         }
-        function find(item, wanted) {
-            if (wanted(item)) return item
-            for (const child of item.children) { const found = find(child, wanted); if (found) return found }
-            return null
-        }
 
         // ---- controllers ------------------------------------------------------
         function test_an_older_search_refused_does_not_end_the_new_one() {
