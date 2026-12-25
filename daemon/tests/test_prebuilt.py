@@ -141,6 +141,9 @@ class ImageKeepsTheModesTest(unittest.TestCase):
         for tool in ("aurelia", "inputplumber"):
             text = (ROOT / f"builds/common/{tool}/build.sh").read_text()
             self.assertIn("git -c advice.detachedHead=false clone", text)
+            self.assertIn('exec 9>"$cache/.$tag.lock"', text)
+            self.assertIn("flock 9", text)
+            self.assertIn('mv -T "$tmp" "$src"', text)
 
     def test_broken_clone_is_replaced_atomically_with_stall_timeouts(self):
         for tool, env_extra in (
