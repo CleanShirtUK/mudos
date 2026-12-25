@@ -241,6 +241,41 @@ class HomeServer(Case):
             self.saves.put_aside("epic:1", saves)       # another drive: copied, the uninstall deletes it
         self.assertEqual(self.copies(), ["80h"])
 
+    def test_uninstall_cut_off_is_put_back_at_the_start(self):
+        folder = self.save.parent
+        self.game = {**self.game, "install_path": str(folder)}
+        saves = [folder / "slot1", folder / "slot2", folder / "more", folder / "slot4"]
+        for path in saves[:2]:
+            path.write_text("80h")
+        saves[2].mkdir()
+        (saves[2] / "a").write_text("80h")
+        saves[3].write_text("80h")
+        real = os.rename
+
+        def rename(source, target):
+            if source == saves[3]:
+                raise KeyboardInterrupt         # the power goes
+            real(source, target)
+        with mock.patch("mudosd.saves.os.rename", rename), self.assertRaises(KeyboardInterrupt):
+            self.saves.put_aside("epic:1", saves)
+        self.assertEqual([p.exists() for p in saves], [False, False, False, True])
+        saves[1].write_text("81h")
+        self.saves.put_back()
+        self.assertEqual([p.read_text() for p in (saves[0], saves[1], saves[2] / "a", saves[3])],
+                         ["80h", "81h", "80h", "80h"])
+        self.assertEqual([p.read_text() for p in (self.dir / "Games").rglob("*slot2")], ["80h"])
+        for installed in (True, False):         # an uninstall that ended leaves them aside
+            self.here("90h")
+            self.saves.put_aside("epic:1", [self.save])
+            if installed:
+                self.saves.aside_done("epic:1")
+            self.game["installed"] = installed
+            self.saves.put_back()
+            self.assertIsNone(self.here())
+        self.game["installed"] = True           # installed again since
+        self.saves.put_back()
+        self.assertIsNone(self.here())
+
     def test_no_room_for_saves_from_another_drive(self):
         self.here("80h")
         real = Path.stat

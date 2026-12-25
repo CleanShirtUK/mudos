@@ -1513,11 +1513,14 @@ class Library:
             except BaseException:       # still there: with its saves
                 if copy:
                     await asyncio.to_thread(saves._undo, copy)
+                    saves.aside_done(game_id)
                 raise
             if hasattr(self.ctx, "saves"):
                 await self.ctx.saves.after_uninstall(game)
             self._gen[provider.id] = self._gen.get(provider.id, 0) + 1
             self.ctx.db.update_game(game_id, installed=False)
+            if saves:
+                saves.aside_done(game_id)
             self.touch(game_id)
             self.refresh(provider.id)
 

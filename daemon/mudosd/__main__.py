@@ -209,6 +209,7 @@ async def main_async(args: argparse.Namespace) -> None:
     from .saves import CloudSaves
     ctx.saves = CloudSaves(ctx)
     ctx.rpc.register_object("saves", ctx.saves)
+    ctx.saves.put_back()
     companion = None
     streaming = None
     if mode == "console":

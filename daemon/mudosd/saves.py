@@ -434,6 +434,43 @@ class CloudSaves:
             raise RpcError("Its saves could not be moved somewhere safe, so it was not uninstalled. "
                            "Free some space, then try again.") from err
 
+    def _aside(self) -> list[tuple[Path, str]]:
+        root = self.ctx.paths.games / "saves/snapshots"
+        return [(mark, mark.read_text()) for mark in root.glob("*/*/uninstalling")]
+
+    def aside_done(self, game_id: str) -> None:
+        """Its uninstall ended, or its saves are back in it."""
+        with contextlib.suppress(OSError):
+            for mark, owner in self._aside():
+                if owner == game_id:
+                    mark.unlink()
+
+    def put_back(self) -> None:
+        """At the start: an uninstall cut off had moved saves out of a game
+        that is still here. They go back, never over one that is there."""
+        try:
+            for mark, game_id in self._aside():
+                game, left = self.ctx.db.game(game_id), True
+                if game and game["installed"] and game["install_path"] and Path(game["install_path"]).is_dir():
+                    left = False
+                    for i, where in enumerate(json.loads((mark.parent / "where.json").read_text())):
+                        source = mark.parent / f"{i}-{Path(where).name}"
+                        for file in [source] if source.is_file() else sorted(source.rglob("*")):
+                            target = Path(where) / file.relative_to(source)
+                            if file.is_dir() and not file.is_symlink():
+                                continue
+                            if os.path.lexists(target):
+                                left = True
+                                continue
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            os.rename(file, target)
+                    log.info("%s: its uninstall was cut off, its saves are back in it", game_id)
+                mark.unlink()
+                if not left:            # an empty copy must not push out whole ones
+                    shutil.rmtree(mark.parent, ignore_errors=True)
+        except (OSError, ValueError) as err:        # the mark stays: again at the next start
+            log.warning("saves of an uninstall that was cut off are still aside: %s", err)
+
     async def after_uninstall(self, game: dict) -> str:
         """A Windows game's Wine prefix (its saves are in it) and Home Saves'
         local copy go with the game once its saves are safe elsewhere: the
@@ -617,6 +654,8 @@ class CloudSaves:
             if far and _size(far) > shutil.disk_usage(root).free:
                 raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
             (dest / "where.json").write_text(json.dumps([str(f) for f in present]))
+            if move and not far:
+                (dest / "uninstalling").write_text(game_id)     # until aside_done; see put_back
             for i, folder in enumerate(present):
                 target = dest / f"{i}-{folder.name}"
                 if move:
