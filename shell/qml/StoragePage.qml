@@ -294,23 +294,30 @@ SubPage {
                 enabled: !!page.formatId(d),
                 subtitle: page.formatId(d) ? "" : qsTr("Mudos can't tell which drive this is. Take it out and put it back in."),
                 action: () => {
-                    page.asked = d
-                    confirm.ask(
-                        qsTr("Erase %1?").arg(d.name),
-                        qsTr("Everything on this drive (%1, %2) is erased and cannot be brought back.").arg(Format.bytes(d.total || 0)).arg(page.whichDrive(d))
-                        + page.contentsText(d),
-                        qsTr("Erase the drive"),
-                        () => {
-                            page.asked = null
-                            if (!page.drives.some(x => page.same(x, d))) { page.gone(); return }
-                            // A big, slow drive takes many minutes; what it did is read again if so.
-                            Busy.run("format:" + d.devName, qsTr("Erasing %1…").arg(d.name), "storage.format", { device: d.devName, id: page.formatId(d), total: d.total, label: "MUDOS_GAMES" }, () => {
-                                page.shell.toast(qsTr("%1 is ready for games").arg(d.name), "good")
-                                page.refresh()
-                            }, { limit: 1200000, failed: err => page.shell.notice(qsTr("The drive could not be prepared"), err),
-                                 recheck: finish => { page.refresh(); finish(false) } })
+                    const fmtId = page.formatId(d)
+                    Backend.call("storage.prepareFormat", { device: d.devName, id: fmtId, total: d.total }, (prep, prepErr) => {
+                        if (prepErr || !prep || !prep.confirmToken) {
+                            page.shell.notice(qsTr("The drive could not be prepared"), String(prepErr || qsTr("Confirmation failed.")))
+                            return
                         }
-                    )
+                        page.asked = d
+                        confirm.ask(
+                            qsTr("Erase %1?").arg(d.name),
+                            qsTr("Everything on this drive (%1, %2) is erased and cannot be brought back.").arg(Format.bytes(d.total || 0)).arg(page.whichDrive(d))
+                            + page.contentsText(d),
+                            qsTr("Erase the drive"),
+                            () => {
+                                page.asked = null
+                                if (!page.drives.some(x => page.same(x, d))) { page.gone(); return }
+                                // A big, slow drive takes many minutes; what it did is read again if so.
+                                Busy.run("format:" + d.devName, qsTr("Erasing %1…").arg(d.name), "storage.format", { device: d.devName, id: page.formatId(d), total: d.total, label: "MUDOS_GAMES", confirmToken: prep.confirmToken }, () => {
+                                    page.shell.toast(qsTr("%1 is ready for games").arg(d.name), "good")
+                                    page.refresh()
+                                }, { limit: 1200000, failed: err => page.shell.notice(qsTr("The drive could not be prepared"), err),
+                                     recheck: finish => { page.refresh(); finish(false) } })
+                            }
+                        )
+                    })
                 }
             })
             return items

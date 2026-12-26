@@ -687,17 +687,15 @@ class StorageManager:
             raise RpcError("That drive was taken out or changed. Choose it again.", code=409)
         return d
 
-    async def rpc_format(self, device: str = "", id: str = "", total: int = 0,  # noqa: A002
-                         label: str = "MUDOS_GAMES") -> dict[str, Any]:
-        """Erase the drive the player was asked about: `id` and `total` are
-        the formatId and total the list had for it. The helper checks its size
-        and number once more, right before it erases."""
+    def _format_token_key(self, device: str, id: str, total: int) -> tuple[int, str, str, int]:
+        from .rpc import current_peer
+        peer = current_peer.get()
+        return (peer.pid if peer else 0, device, id, total)
+
+    def _validate_format_target(self, device: str, id: str, total: int) -> tuple[str, str, dict[str, Any]]:
         dev = Path(device).name if device.startswith("/dev/") else device.strip()
         if not DEV_RE.fullmatch(dev):
             raise RpcError(f"Unsupported block device: {device}")
-        clean_label = re.sub(r"[^A-Za-z0-9_]", "_", (label or "MUDOS_GAMES"))[:16].strip("_") or "MUDOS_GAMES"
-        if not LABEL_RE.fullmatch(clean_label):
-            clean_label = "MUDOS_GAMES"
         d = next((d for d in self.drives(force=True) if d.get("devName") == dev), None)
         if not d or not id or d["formatId"] != id or not total or d["total"] != total:
             raise RpcError("Nothing was erased: that drive was taken out or changed. Choose it again.", code=409)
@@ -705,6 +703,39 @@ class StorageManager:
             raise RpcError(f"/dev/{dev} holds {d['osDisk']}: Mudos won't format it.", code=412)
         if not d["needsFormat"] or not d["diskSeq"]:
             raise RpcError("Nothing was erased: Mudos can't format this drive.", code=412)
+        return dev, id, d
+
+    def rpc_prepare_format(self, device: str = "", id: str = "", total: int = 0) -> dict[str, Any]:  # noqa: A002
+        """Issue a single-use 60s confirmation token bound to the caller and drive."""
+        import secrets
+        dev, fmt_id, d = self._validate_format_target(device, id, total)
+        now = time.monotonic()
+        tokens = getattr(self, "_format_tokens", None)
+        if tokens is None:
+            tokens = self._format_tokens = {}
+        for k, (exp, *_rest) in list(tokens.items()):
+            if exp <= now:
+                tokens.pop(k, None)
+        token = secrets.token_urlsafe(24)
+        tokens[token] = (now + 60.0, *self._format_token_key(dev, fmt_id, d["total"]))
+        return {"confirmToken": token, "expiresIn": 60}
+
+    async def rpc_format(self, device: str = "", id: str = "", total: int = 0,  # noqa: A002
+                         label: str = "MUDOS_GAMES", confirm_token: str = "") -> dict[str, Any]:
+        """Erase the drive the player was asked about: `id` and `total` are
+        the formatId and total the list had for it. The helper checks its size
+        and number once more, right before it erases."""
+        clean_label = re.sub(r"[^A-Za-z0-9_]", "_", (label or "MUDOS_GAMES"))[:16].strip("_") or "MUDOS_GAMES"
+        if not LABEL_RE.fullmatch(clean_label):
+            clean_label = "MUDOS_GAMES"
+        dev, fmt_id, d = self._validate_format_target(device, id, total)
+        if getattr(self.ctx.rpc, "require_confirm_tokens", False):
+            tokens = getattr(self, "_format_tokens", None) or {}
+            entry = tokens.pop(confirm_token, None) if confirm_token else None
+            now = time.monotonic()
+            want = self._format_token_key(dev, fmt_id, d["total"])
+            if not entry or entry[0] <= now or entry[1:] != want:
+                raise RpcError("Confirmation required from the console before formatting.", code=403)
         log.info("formatting /dev/%s as %s for Mudos", dev, clean_label)
         await self._run_helper(f"storage_format:{dev}:{clean_label}:{d['total']}:{d['diskSeq']}")
         await asyncio.sleep(1.0)

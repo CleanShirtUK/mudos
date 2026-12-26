@@ -143,7 +143,20 @@ async def main_async(args: argparse.Namespace) -> None:
     profile = getattr(args, "profile", "") or ("desktop" if mode == "desktop" else "pc")
     default_sock = paths.runtime / ("mudos-desktop.sock" if mode == "desktop" else "mudos.sock")
     sock_path = Path(args.socket) if args.socket else default_sock
-    ctx = Context(paths=paths, db=Database(paths.database), rpc=RpcServer(sock_path),
+    shell_only_methods = frozenset({
+        "storage.prepareFormat",
+        "storage.format",
+        "remote.prepareEnable",
+        "remote.approveKey",
+        "updates.restoreSnapshot",
+    })
+    shell_only_predicates = {
+        "remote.setEnabled": lambda params: bool(params.get("enabled")),
+    }
+    ctx = Context(paths=paths, db=Database(paths.database),
+                  rpc=RpcServer(sock_path, console_shell_only=(mode == "console"),
+                                shell_only_methods=shell_only_methods,
+                                shell_only_predicates=shell_only_predicates),
                   mode=mode, profile=profile)
     ctx.jobs = JobQueue(ctx)
     ctx.launcher = Launcher(ctx)

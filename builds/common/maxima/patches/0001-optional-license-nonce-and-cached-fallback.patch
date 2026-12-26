@@ -1,0 +1,174 @@
+diff --git a/maxima-lib/src/ooa/mod.rs b/maxima-lib/src/ooa/mod.rs
+index c61cf76..a547264 100644
+--- a/maxima-lib/src/ooa/mod.rs
++++ b/maxima-lib/src/ooa/mod.rs
+@@ -56,7 +56,8 @@ pub struct License {
+     pub game_token: Option<String>,
+     pub grant_time: String,
+     pub start_time: String,
+-    pub nonce: String,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub nonce: Option<String>,
+ }
+ 
+ #[derive(PartialEq, Clone, Copy)]
+@@ -172,28 +173,70 @@ pub enum LicenseAuth {
+     Direct(String, String),
+ }
+ 
+-pub async fn needs_license_update(content_id: &str) -> Result<bool, LicenseError> {
+-    let path = get_license_dir()?.join(format!("{}.dlf", content_id));
+-    if !path.exists() {
+-        return Ok(true);
+-    }
++const SIGNATURE_SIZE: usize = 65;
+ 
+-    let bytes = tokio::fs::read(path).await;
+-    if bytes.is_err() {
+-        return Ok(true);
++fn license_payload<'a>(bytes: &'a [u8], source: &str) -> Option<&'a [u8]> {
++    let Some(payload) = bytes.get(SIGNATURE_SIZE..).filter(|data| !data.is_empty()) else {
++        warn!("Rejected {source} game license: short file");
++        return None;
++    };
++    if bytes[..SIGNATURE_SIZE].iter().all(|&byte| byte == 0) {
++        warn!("Rejected {source} game license: missing signature");
++        return None;
+     }
++    Some(payload)
++}
+ 
+-    let license = decrypt_license(&bytes?[65..]);
+-    if license.is_err() {
+-        warn!("Failed to decrypt game license when checking for update");
+-        return Ok(true);
+-    }
++fn read_license_bytes(bytes: &[u8], source: &str) -> Option<License> {
++    let payload = license_payload(bytes, source)?;
++    decrypt_license(payload)
++        .map_err(|error| {
++            let reason = match error {
++                LicenseError::Unpad(_) => "decrypt failed",
++                LicenseError::Utf8(_) => "invalid UTF-8 text",
++                LicenseError::DeError(_) => "invalid XML",
++                _ => "unknown format",
++            };
++            warn!("Rejected {source} game license: {reason}");
++        })
++        .ok()
++}
++
++async fn check_license_files(
++    dir: PathBuf,
++    content_id: &str,
++    now: DateTime<Utc>,
++) -> Result<bool, LicenseError> {
++    let primary = fs::read(dir.join(format!("{content_id}.dlf"))).await.ok();
++    let license = if let Some(ref bytes) = primary {
++        read_license_bytes(bytes, "primary")
++    } else {
++        None
++    };
+ 
+-    let license = license?;
++    let license = if let Some(lic) = license {
++        lic
++    } else {
++        // Games such as It Takes Two rewrite <id>.dlf at runtime. If the primary
++        // copy is missing or unreadable, check Maxima's <id>_cached.dlf backup.
++        let Ok(cached) = fs::read(dir.join(format!("{content_id}_cached.dlf"))).await else {
++            warn!("Game license missing or unreadable");
++            return Ok(true);
++        };
++        let Some(lic) = read_license_bytes(&cached, "cached") else {
++            return Ok(true);
++        };
++        log::info!("Using cached game license for update check");
++        lic
++    };
+ 
+     // Not actually sure how long licenses last, two weeks is a guesstimate
+     let date: DateTime<Utc> = license.start_time.parse()?;
+-    Ok(Utc::now() - date > Duration::weeks(2))
++    Ok(date > now || now - date > Duration::weeks(2))
++}
++
++pub async fn needs_license_update(content_id: &str) -> Result<bool, LicenseError> {
++    check_license_files(get_license_dir()?, content_id, Utc::now()).await
+ }
+ 
+ pub async fn request_and_save_license(
+@@ -378,3 +421,73 @@ pub fn get_license_dir() -> Result<PathBuf, NativeError> {
+ 
+     Ok(PathBuf::from(path))
+ }
++
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::time::{SystemTime, UNIX_EPOCH};
++
++    fn wrap_blob(xml: &str, sig: &[u8]) -> Vec<u8> {
++        let enc = encrypt_license(xml).expect("encrypt");
++        let mut blob = Vec::with_capacity(SIGNATURE_SIZE + enc.len());
++        blob.extend_from_slice(sig);
++        blob.resize(SIGNATURE_SIZE, 0);
++        blob.extend_from_slice(&enc);
++        blob
++    }
++
++    fn xml_doc(extra: &str, start_time: &str) -> String {
++        format!(
++            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><License xmlns=\"http://www.ea.com/ooa\"><CipherKey>abc</CipherKey><MachineHash>0123456789012345678901234567890123456789</MachineHash><ContentId>16050355</ContentId><UserId>1000</UserId><GrantTime>{start_time}</GrantTime><StartTime>{start_time}</StartTime>{extra}</License>"
++        )
++    }
++
++    fn temp_dir(label: &str) -> PathBuf {
++        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
++        let dir = std::env::temp_dir().join(format!("maxima-ooa-{label}-{nanos}"));
++        std::fs::create_dir_all(&dir).unwrap();
++        dir
++    }
++
++    #[test]
++    fn parses_game_rewritten_license_without_nonce_with_endtime() {
++        let now = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
++        let rewritten = xml_doc(&format!("<EndTime>{now}</EndTime>"), &now);
++        let enc = encrypt_license(&rewritten).unwrap();
++        let parsed = decrypt_license(&enc).expect("rewritten license without Nonce must parse");
++        assert_eq!(parsed.nonce, None);
++        assert_eq!(parsed.content_id, "16050355");
++    }
++
++    #[tokio::test]
++    async fn rewritten_primary_is_current_and_corrupt_primary_falls_back_to_cached() {
++        let now = Utc::now();
++        let stamp = (now - Duration::hours(1)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
++        let old_stamp = (now - Duration::weeks(3)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
++
++        // Game-rewritten primary (no Nonce, has EndTime) counts as current.
++        let dir = temp_dir("rewritten");
++        let rewritten = wrap_blob(&xml_doc(&format!("<EndTime>{stamp}</EndTime>"), &stamp), b"sig");
++        std::fs::write(dir.join("16050355.dlf"), rewritten).unwrap();
++        assert!(!check_license_files(dir.clone(), "16050355", now).await.unwrap());
++        let _ = std::fs::remove_dir_all(&dir);
++
++        // Corrupt primary falls back to valid cached backup.
++        let dir = temp_dir("fallback");
++        std::fs::write(dir.join("16050355.dlf"), b"corrupt").unwrap();
++        let cached = wrap_blob(&xml_doc("<Nonce>12345678</Nonce>", &stamp), b"sig");
++        std::fs::write(dir.join("16050355_cached.dlf"), cached).unwrap();
++        assert!(!check_license_files(dir.clone(), "16050355", now).await.unwrap());
++        let _ = std::fs::remove_dir_all(&dir);
++
++        // Expired valid primary does NOT fall back to a fresh cached backup.
++        let dir = temp_dir("expired");
++        let expired = wrap_blob(&xml_doc(&format!("<EndTime>{old_stamp}</EndTime>"), &old_stamp), b"sig");
++        let fresh_cached = wrap_blob(&xml_doc("<Nonce>12345678</Nonce>", &stamp), b"sig");
++        std::fs::write(dir.join("16050355.dlf"), expired).unwrap();
++        std::fs::write(dir.join("16050355_cached.dlf"), fresh_cached).unwrap();
++        assert!(check_license_files(dir.clone(), "16050355", now).await.unwrap());
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++}

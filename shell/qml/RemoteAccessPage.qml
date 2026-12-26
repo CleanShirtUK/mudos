@@ -22,10 +22,28 @@ SubPage {
     }
 
     function setEnabled(on) {
-        Busy.run("remote", on ? qsTr("Turning remote access on…") : qsTr("Turning remote access off…"), "remote.setEnabled", { enabled: on }, r => {
-            page.status = r
-            page.shell.toast(on ? qsTr("Remote access is on") : qsTr("Remote access is off"), "good")
-        }, { limit: 60000 })
+        if (!on) {
+            Busy.run("remote", qsTr("Turning remote access off…"), "remote.setEnabled", { enabled: false }, r => {
+                page.status = r
+                page.shell.toast(qsTr("Remote access is off"), "good")
+            }, { limit: 60000 })
+            return
+        }
+        Backend.call("remote.prepareEnable", {}, (prep, prepErr) => {
+            if (prepErr || !prep || !prep.confirmToken) {
+                page.shell.notice(qsTr("Could not turn remote access on"), String(prepErr || qsTr("Confirmation failed.")))
+                return
+            }
+            confirm.ask(
+                qsTr("Turn on remote access?"),
+                qsTr("Computers on your home network that you approve here will be able to control this console with SSH."),
+                qsTr("Turn on"),
+                () => Busy.run("remote", qsTr("Turning remote access on…"), "remote.setEnabled", { enabled: true, confirmToken: prep.confirmToken }, r => {
+                    page.status = r
+                    page.shell.toast(qsTr("Remote access is on"), "good")
+                }, { limit: 60000 })
+            )
+        })
     }
     function saveLogs() {
         Busy.run("logs", qsTr("Saving logs…"), "remote.exportLogs", {}, r => {

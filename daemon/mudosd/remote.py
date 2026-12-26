@@ -314,8 +314,31 @@ class RemoteAccess:
         self.ctx.rpc.notify("remote.changed", status)
         return status
 
-    async def rpc_set_enabled(self, enabled: bool) -> dict:
+    def rpc_prepare_enable(self) -> dict:
+        """Issue a single-use 60s confirmation token bound to the caller before enabling SSH."""
+        from .rpc import current_peer
+        now = time.monotonic()
+        tokens = getattr(self, "_enable_tokens", None)
+        if tokens is None:
+            tokens = self._enable_tokens = {}
+        for k, (exp, _pid) in list(tokens.items()):
+            if exp <= now:
+                tokens.pop(k, None)
+        peer = current_peer.get()
+        token = secrets.token_urlsafe(24)
+        tokens[token] = (now + 60.0, peer.pid if peer else 0)
+        return {"confirmToken": token, "expiresIn": 60}
+
+    async def rpc_set_enabled(self, enabled: bool, confirm_token: str = "") -> dict:
         async with self._lock:
+            if enabled and getattr(self.ctx.rpc, "require_confirm_tokens", False):
+                from .rpc import current_peer
+                tokens = getattr(self, "_enable_tokens", None) or {}
+                entry = tokens.pop(confirm_token, None) if confirm_token else None
+                peer = current_peer.get()
+                peer_pid = peer.pid if peer else 0
+                if not entry or entry[0] <= time.monotonic() or entry[1] != peer_pid:
+                    raise RpcError("Confirmation required from the console before turning remote access on.", code=403)
             try:
                 await procutil.run_helper("remote-on" if enabled else "remote-off", timeout=60)
             except procutil.CommandError as err:

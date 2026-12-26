@@ -62,6 +62,7 @@ struct Engine {
     next_id: u32,
     server: shell::Server,
     available: bool,
+    plumber_owner: Option<String>,
     last_scan: Instant,
     /// The shared virtual keyboard and mouse, and what they hold.
     keyboard: Option<uinput::Device>,
@@ -111,6 +112,7 @@ fn main() {
         next_id: 1,
         server,
         available: false,
+        plumber_owner: None,
         last_scan: Instant::now() - RESCAN,
         keyboard: None,
         keys_shown: HashSet::new(),
@@ -244,9 +246,19 @@ impl Engine {
 
     /// Find composites to pair, and forget ones that went away.
     fn scan(&mut self) {
-        let up = plumber::running();
-        if up != self.available {
+        let owner = plumber::owner();
+        let up = owner.is_some();
+        if owner != self.plumber_owner {
+            let restarted = self.plumber_owner.is_some() && up;
+            self.plumber_owner = owner;
             self.available = up;
+            self.released.clear();
+            self.seen.clear();
+            if restarted {
+                eprintln!("mudos-inputd: InputPlumber restarted; re-claiming controllers");
+                self.pairing = None;
+                self.players.clear();
+            }
             if up {
                 if let Err(e) = plumber::manage_all(true) {
                     eprintln!("mudos-inputd: InputPlumber refused to manage every pad: {e}");
@@ -258,6 +270,11 @@ impl Engine {
             return;
         }
         let present: HashSet<String> = plumber::composites().into_iter().collect();
+        if self.players.is_empty() && present.is_empty() && plumber::manage_all_enabled() == Some(false) {
+            if let Err(e) = plumber::manage_all(true) {
+                eprintln!("mudos-inputd: InputPlumber refused to re-enable ManageAllDevices: {e}");
+            }
+        }
         let now = Instant::now();
         self.released.retain(|c, _| present.contains(c));
         self.seen.retain(|c, _| present.contains(c));

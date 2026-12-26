@@ -349,9 +349,28 @@ fetch_tool optima-cli \
     https://github.com/Starkka15/Optima/releases/download/v0.4.0/optima-cli-linux-x86_64 \
     76b9ccbd15d47a7e4337723c86e9c04fa5e389d9ae51b94d9ac843e9c08aa952
 # Maxima: headless EA app / EA Play CLI (OAuth, CDN downloads, LSX game launch).
-fetch_tool maxima-cli \
-    https://github.com/Starkka15/Maxima/releases/download/v0.14.4/maxima-cli-linux-x86_64 \
-    46a467cd0ad4d01eb401ec7c6e6ef159865f396c9e631b1388233ed8090e2aaf
+# Prefer Mudos's patched build (B51: optional <Nonce> + _cached.dlf fallback);
+# fall back to the pinned upstream v0.14.4 release if unavailable.
+maxima_stamp=$(bash "$SRC/builds/common/maxima/stamp")
+if [[ $PREBUILT == 1 && -x $SRC/prebuilt/maxima-cli &&
+      "$(cat "$SRC/prebuilt/maxima-cli.version" 2>/dev/null)" == "$maxima_stamp" ]] &&
+   bash "$SRC/builds/common/prebuilt.sh" loads "$SRC/prebuilt/maxima-cli"; then
+    log "using the Maxima compiled for this image"
+    stage -Dm755 "$SRC/prebuilt/maxima-cli" "$TOOLS_DIR/maxima-cli"
+    stage -Dm644 "$SRC/prebuilt/maxima-cli.version" "$TOOLS_DIR/maxima-cli.version"
+elif [[ $BUILD == 1 ]] && command -v cargo >/dev/null &&
+     maxima_out=$(sudo -u "${SUDO_USER:-root}" mktemp -d) &&
+     log "building Maxima $maxima_stamp with Mudos's patches" &&
+     sudo -u "${SUDO_USER:-root}" bash "$SRC/builds/common/maxima/build.sh" "$maxima_out"; then
+    stage -Dm755 "$maxima_out/maxima-cli" "$TOOLS_DIR/maxima-cli"
+    stage -Dm644 "$maxima_out/maxima-cli.version" "$TOOLS_DIR/maxima-cli.version"
+    rm -rf "$maxima_out"
+else
+    rm -f "$TOOLS_DIR/maxima-cli.version"
+    fetch_tool maxima-cli \
+        https://github.com/Starkka15/Maxima/releases/download/v0.14.4/maxima-cli-linux-x86_64 \
+        46a467cd0ad4d01eb401ec7c6e6ef159865f396c9e631b1388233ed8090e2aaf
+fi
 stage -Dm755 "$SRC/system/lib/mudos-maxima-bootstrap" "$TOOLS_DIR/maxima-bootstrap"
 stage -Dm755 "$SRC/system/lib/mudos-maxima-umu-run" "$TOOLS_DIR/maxima-umu-run"
 # Ludusavi: where PC games keep their saves (PCGamingWiki's manifest), for
@@ -600,12 +619,32 @@ if systemctl list-unit-files inputplumber.service >/dev/null 2>&1; then
     systemctl enable inputplumber.service >/dev/null 2>&1 || true
     [[ -d /run/systemd/system ]] && { systemctl restart inputplumber.service 2>/dev/null || true; }
 fi
-# The input engine takes the pads from InputPlumber. A running one is left for
-# the next boot to replace: restarting it would take the pads from a game.
+# Kernel security defaults (2d: restrict ptrace between same-user processes).
+if [[ -f $SRC/system/sysctl.d/90-mudos-security.conf ]]; then
+    stage -Dm644 "$SRC/system/sysctl.d/90-mudos-security.conf" /etc/sysctl.d/90-mudos-security.conf
+    [[ -d /run/systemd/system ]] && { sysctl -q -p /etc/sysctl.d/90-mudos-security.conf 2>/dev/null || true; }
+fi
+# The input engine takes the pads from InputPlumber. Restart it after an
+# InputPlumber restart so it immediately re-claims controllers — unless a game
+# is running, in which case leave it for the next boot.
 if [[ -x $PREFIX/lib/mudos/bin/mudos-inputd ]]; then
     systemctl enable mudos-inputd.service >/dev/null 2>&1 || true
     [[ -d /run/systemd/system ]] && udevadm control --reload 2>/dev/null && udevadm trigger -s hidraw -s misc 2>/dev/null
-    [[ -d /run/systemd/system ]] && { systemctl start mudos-inputd.service 2>/dev/null || true; }
+    if [[ -d /run/systemd/system ]]; then
+        if systemctl is-active --quiet mudos-inputd.service; then
+            game_running=0
+            console_uid=$(id -u "$CONSOLE_USER" 2>/dev/null || true)
+            if [[ -n $console_uid ]] && sudo -u "$CONSOLE_USER" env XDG_RUNTIME_DIR="/run/user/$console_uid" \
+                systemctl --user list-units --no-legend --state=active 'mudos-game-*.scope' 2>/dev/null | grep -q .; then
+                game_running=1
+            fi
+            if [[ $game_running -eq 0 ]]; then
+                systemctl restart mudos-inputd.service 2>/dev/null || true
+            fi
+        else
+            systemctl start mudos-inputd.service 2>/dev/null || true
+        fi
+    fi
 else
     systemctl disable mudos-inputd.service >/dev/null 2>&1 || true
 fi

@@ -28,8 +28,42 @@ fn busctl(args: &[&str]) -> Result<String, String> {
     }
 }
 
-pub fn running() -> bool {
-    busctl(&["status", SERVICE]).is_ok()
+/// The D-Bus unique name currently owning InputPlumber, so a restart between
+/// scan ticks is detected even when the well-known name is already back.
+pub fn owner() -> Option<String> {
+    let out = busctl(&[
+        "--json=short",
+        "call",
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "GetNameOwner",
+        "s",
+        SERVICE,
+    ]).ok()?;
+    parse_owner_json(&out)
+}
+
+pub fn manage_all_enabled() -> Option<bool> {
+    let out = busctl(&[
+        "--json=short",
+        "get-property",
+        SERVICE,
+        MANAGER,
+        "org.shadowblip.InputManager",
+        "ManageAllDevices",
+    ]).ok()?;
+    parse_bool_json(&out)
+}
+
+fn parse_owner_json(out: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(out.trim()).ok()?;
+    v.get("data")?.as_array()?.first()?.as_str().filter(|s| !s.is_empty()).map(str::to_owned)
+}
+
+fn parse_bool_json(out: &str) -> Option<bool> {
+    let v: serde_json::Value = serde_json::from_str(out.trim()).ok()?;
+    v.get("data")?.as_bool()
 }
 
 pub fn manage_all(on: bool) -> Result<(), String> {
@@ -136,5 +170,15 @@ mod tests {
         assert_eq!(sdl_type((0x054c, 0x0ce6)), Some("PS5"));
         assert_eq!(sdl_type((0x054c, 0x09cc)), Some("PS4"));
         assert_eq!(sdl_type((0x28de, 0x1205)), None);
+    }
+
+    #[test]
+    fn parses_dbus_owner_and_manage_all() {
+        assert_eq!(parse_owner_json(r#"{"type":"s","data":[":1.42"]}"#).as_deref(), Some(":1.42"));
+        assert_eq!(parse_owner_json(r#"{"type":"s","data":[""]}"#), None);
+        assert_eq!(parse_owner_json("not json"), None);
+        assert_eq!(parse_bool_json(r#"{"type":"b","data":true}"#), Some(true));
+        assert_eq!(parse_bool_json(r#"{"type":"b","data":false}"#), Some(false));
+        assert_eq!(parse_bool_json(r#"{"type":"s","data":"true"}"#), None);
     }
 }

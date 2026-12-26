@@ -406,6 +406,15 @@ prebuild() {
             echo "warning: no patched Aurelia in this image: no Steam Community layouts" >&2
     fi
     [[ -x $aurelia/aurelia ]] && cp -a "$aurelia/aurelia" "$aurelia/aurelia.version" "$out/"
+    local maxima_stamp maxima=$home/.cache/mudos/prebuilt/maxima-
+    maxima_stamp=$(bash "$SRC/builds/common/maxima/stamp")
+    maxima+=$maxima_stamp
+    if [[ ! -x $maxima/maxima-cli ]]; then
+        log "compiling Maxima $maxima_stamp"
+        sudo -u "$user" bash "$SRC/builds/common/maxima/build.sh" "$maxima" "$home/.cache/mudos/maxima-source" ||
+            echo "warning: no patched Maxima in this image: consoles will compile or use upstream" >&2
+    fi
+    [[ -x $maxima/maxima-cli ]] && cp -a "$maxima/maxima-cli" "$maxima/maxima-cli.version" "$out/"
     log "compiling the input engine"
     local inputd=$home/.cache/mudos/inputd-target
     sudo -u "$user" cargo build --quiet --release --locked --manifest-path "$SRC/inputd/Cargo.toml" \
