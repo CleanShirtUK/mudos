@@ -317,7 +317,7 @@ ListView {
         Column {
             visible: !row.heading
             anchors { left: parent.left; leftMargin: 28 + row.shift
-                      right: detailText.left; rightMargin: 20; verticalCenter: parent.verticalCenter }
+                      right: swatchDot.visible ? swatchDot.left : detailText.left; rightMargin: 20; verticalCenter: parent.verticalCenter }
             Text {
                 width: parent.width
                 text: row.modelData.busy || row.modelData.text || ""
@@ -359,6 +359,15 @@ ListView {
             anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
             transformOrigin: Item.Right
             scale: 0.6
+        }
+        Rectangle {   // optional colour swatch dot ({swatch: "#rrggbb"}) left of detail text
+            id: swatchDot
+            visible: !row.heading && !row.modelData.pending && !row.modelData.busy && !!row.modelData.swatch
+            anchors { right: detailText.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
+            width: 18; height: 18; radius: 9
+            color: row.modelData.swatch || "transparent"
+            border.width: 1.5
+            border.color: list.onBlade ? "#50000000" : Theme.fade(Theme.text, 0.35)
         }
         Text {
             id: detailText

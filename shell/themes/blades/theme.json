@@ -10,10 +10,7 @@
         "ink": "#2a3138"
     },
     "flavours": [
-        { "id": "lime", "name": "Lime", "color": "#7cc62d" },
-        { "id": "sky", "name": "Sky", "color": "#26a6dc" },
-        { "id": "amber", "name": "Amber", "color": "#f29a1c" },
-        { "id": "violet", "name": "Violet", "color": "#9160d6" }
+        { "id": "lime", "name": "Lime", "color": "#7cc62d" }
     ],
     "defaultFlavour": "lime",
     "colors": {

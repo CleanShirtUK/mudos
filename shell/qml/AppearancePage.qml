@@ -1,352 +1,466 @@
 import QtQuick
-import QtQuick.Effects
 import Mudos
 
-// Theme and colour, across the whole width. Themes are cards drawn in their own
-// colours (a little picture of each, not just a name); A puts one on. Colours
-// change as you move across them: highlights, outlines and the light behind
-// everything follow at once, and the choice is kept for next time.
-// A theme is a folder in "Themes" (manage files from your phone); new ones
-// appear here as soon as they arrive.
+// Single-view Appearance page matching Mudos's settings layout: a MenuList on
+// the left (Theme + Style rows) and a live contextual Glass preview panel on
+// the right showing the theme screenshot, clean colour swatch grid, or concise
+// help for motion and sounds.
 SubPage {
     id: page
     title: qsTr("Appearance")
-    hints: themes.activeFocus
-           ? (themes.focusedId === Themes.current ? [] : [{ button: "a", text: qsTr("Use theme") }]).concat([{ button: "b", text: qsTr("Done") }])
-           : (feel.activeFocus ? [{ button: "a", text: qsTr("Change") }] : []).concat([{ button: "b", text: qsTr("Done") }])
+    hints: {
+        const sel = menu.selected
+        const done = { button: "b", text: qsTr("Done") }
+        if (!sel) return [done]
+        if (sel.kind === "theme")
+            return sel.themeData && sel.themeData.id === Themes.current
+                ? [done]
+                : [{ button: "a", text: qsTr("Use theme") }, done]
+        if (sel.kind === "colour")
+            return [{ button: "lr", text: qsTr("Change colour") }, done]
+        if (sel.kind === "soundLevel" && Sounds.enabled)
+            return [{ button: "lr", text: qsTr("Adjust") }, done]
+        return [{ button: "a", text: qsTr("Change") }, done]
+    }
 
-    readonly property int cardW: 256
-    readonly property int cardH: 160
+    readonly property var levels: [0.25, 0.4, 0.6, 0.8, 1.0]
+    readonly property int flavourIndex: Math.max(0, Theme.flavours.findIndex(f => f.id === Theme.currentFlavour.id))
+    readonly property var activeTheme: Themes.available.find(t => t.id === Themes.current) || ({})
+    readonly property var shownTheme: menu.selected && menu.selected.kind === "theme" && menu.selected.themeData
+        ? menu.selected.themeData
+        : page.activeTheme
+    readonly property bool shownInUse: !!(shownTheme && shownTheme.id && shownTheme.id === Themes.current)
+    readonly property string selectedKind: menu.selected ? (menu.selected.kind || "") : "theme"
 
-    component Heading: Column {
-        width: parent ? parent.width : 0
-        property alias text: head.text
-        property alias note: sub.text
-        spacing: 4
-        Text {
-            id: head
-            color: Theme.text
-            font.family: Theme.displayFont
-            font.pixelSize: Theme.textLarge
-            font.weight: Font.DemiBold
+    function stepFlavour(dir) {
+        const list = Theme.flavours
+        if (!list || list.length <= 1) return
+        const next = (page.flavourIndex + dir + list.length) % list.length
+        Theme.flavour = list[next].id
+    }
+    function stepSoundLevel(dir) {
+        if (!Sounds.enabled) return
+        let idx = page.levels.findIndex(l => l >= Sounds.level - 0.001)
+        if (idx < 0) idx = page.levels.length - 1
+        const next = Math.max(0, Math.min(page.levels.length - 1, idx + dir))
+        Sounds.level = page.levels[next]
+    }
+    function cycleSoundLevel() {
+        if (!Sounds.enabled) return
+        const i = page.levels.findIndex(l => l >= Sounds.level - 0.001)
+        Sounds.level = page.levels[(i + 1) % page.levels.length]
+    }
+
+    MenuList {
+        id: menu
+        focus: true
+        anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+        width: Theme.hubListWidth
+        items: {
+            const rows = [{ heading: qsTr("Theme") }]
+            for (let i = 0; i < Themes.available.length; i++) {
+                const t = Themes.available[i]
+                rows.push({
+                    kind: "theme",
+                    themeData: t,
+                    text: t.name,
+                    detail: t.id === Themes.current ? qsTr("In use") : "",
+                    action: () => { Themes.current = t.id }
+                })
+            }
+            rows.push({ heading: qsTr("Style") })
+            if (Theme.flavours.length > 1) {
+                rows.push({
+                    kind: "colour",
+                    text: qsTr("Accent colour"),
+                    detail: Theme.currentFlavour.name,
+                    swatch: Theme.currentFlavour.color,
+                    adjust: dir => page.stepFlavour(dir),
+                    action: () => page.stepFlavour(1)
+                })
+            }
+            rows.push({
+                kind: "motion",
+                text: qsTr("Motion"),
+                detail: Motion.reduced ? qsTr("Reduced") : qsTr("Full"),
+                adjust: _ => { Motion.reduced = !Motion.reduced },
+                action: () => { Motion.reduced = !Motion.reduced }
+            })
+            rows.push({
+                kind: "sounds",
+                text: qsTr("Sounds"),
+                detail: Sounds.enabled ? qsTr("On") : qsTr("Off"),
+                adjust: _ => { Sounds.enabled = !Sounds.enabled },
+                action: () => { Sounds.enabled = !Sounds.enabled }
+            })
+            rows.push({
+                kind: "soundLevel",
+                text: qsTr("Sound level"),
+                enabled: Sounds.enabled,
+                detail: qsTr("%1%").arg(Format.number(Math.round(Sounds.level * 100))),
+                level: Sounds.level,
+                adjust: dir => page.stepSoundLevel(dir),
+                action: () => page.cycleSoundLevel()
+            })
+            return rows
         }
-        Text {
-            id: sub
-            width: parent.width
-            wrapMode: Text.WordWrap
-            visible: text.length > 0
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall
+        Component.onCompleted: {
+            const idx = items.findIndex(r => r.kind === "theme" && r.themeData && r.themeData.id === Themes.current)
+            if (idx >= 0) currentIndex = idx
         }
     }
 
-    // Inset, so the panel's edge is in line with the title and the hints.
-    Backing { target: choices; padding: page.inset }
-    readonly property int inset: Theme.bareWallpaper ? 28 : 0
-    Column {
-        id: choices
-        x: page.inset; y: page.inset
-        width: parent.width - 2 * page.inset
-        spacing: 22
+    // Contextual live preview card matching DetailPanel's geometry and material.
+    Glass {
+        id: previewCard
+        light: true
+        x: Theme.hubListWidth + 48
+        y: 0
+        width: Math.max(0, parent.width - x)
+        height: Math.min(parent.height, previewCol.height + 64)
+        Behavior on height {
+            enabled: Motion.full && previewCard.visible
+            NumberAnimation { id: cardSizing; duration: Motion.ms(260); easing.type: Easing.OutCubic }
+        }
+        clip: cardSizing.running
 
-        Heading {
-            text: qsTr("Theme")
+        property real contentOpacity: 1
+        property string shownKey: ""
+        readonly property string nextKey: (page.shownTheme.id || "") + "|" + page.selectedKind
+        onNextKeyChanged: {
+            if (shownKey !== "" && Motion.full) contentFade.restart()
+            shownKey = nextKey
+        }
+        NumberAnimation {
+            id: contentFade
+            target: previewCard
+            property: "contentOpacity"
+            from: 0.25
+            to: 1
+            duration: Motion.ms(200)
+            easing.type: Easing.OutCubic
         }
 
-        ListView {
-            id: themes
-            focus: true
-            width: parent.width
-            height: page.cardH + 64
-            orientation: ListView.Horizontal
-            spacing: 28
-            clip: false
-            interactive: false
-            keyNavigationEnabled: true
-            highlightMoveDuration: Theme.fast
-            highlightRangeMode: ListView.ApplyRange
-            preferredHighlightBegin: 0
-            preferredHighlightEnd: width - page.cardW
-            model: Themes.available
-            readonly property var focused: Themes.available[currentIndex] || ({})
-            readonly property string focusedId: focused.id || ""
-            Component.onCompleted: currentIndex = Math.max(0, Themes.available.findIndex(t => t.id === Themes.current))
-            KeyNavigation.down: swatches.visible ? swatches : feel
-            Keys.onPressed: (event) => {
-                Sounds.step(themes, event, "across")
-                if (Buttons.is(event, Buttons.a) && themes.focusedId) {
-                    Themes.current = themes.focusedId
-                    event.accepted = true
-                }
-            }
+        Column {
+            id: previewCol
+            x: 32
+            y: 32
+            width: Math.max(0, parent.width - 64)
+            spacing: 24
+            opacity: previewCard.contentOpacity
 
-            delegate: Item {
-                id: card
-                required property var modelData
-                required property int index
-                readonly property bool current: ListView.isCurrentItem && themes.activeFocus
-                readonly property bool inUse: modelData.id === Themes.current
-                readonly property color bg: modelData.background || "#101418"
-                readonly property color raised: modelData.surface || Qt.lighter(bg, 1.6)
-                readonly property color accent: inUse ? Theme.accent : (modelData.accent || Theme.accent)
-                readonly property bool light: bg.hslLightness > 0.6
-                readonly property bool hasShot: shot.status === Image.Ready
-                width: page.cardW
-                height: themes.height
-                scale: current ? 1.04 : 1
-                Behavior on scale { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
+            // 16:10 hero theme screenshot with subtle rim and active badge.
+            Item {
+                id: shotFrame
+                width: previewCol.width
+                height: Math.min(Math.round(width * 10 / 16), Math.round(page.area.height * 0.48))
+                readonly property color bg: page.shownTheme.background || "#101418"
+                readonly property color raised: page.shownTheme.surface || Qt.lighter(bg, 1.6)
+                readonly property color accent: page.shownInUse ? Theme.accent : (page.shownTheme.accent || Theme.accent)
+                readonly property bool isLight: bg.hslLightness > 0.6
+                readonly property bool hasShot: shotImg.status === Image.Ready
 
-                // The picture: the theme's own background, its colour glowing
-                // in a corner, a tab bar and three tiles.
-                Rectangle {
-                    id: pic
-                    width: page.cardW
-                    height: page.cardH
-                    radius: 18
-                    clip: true
-                    gradient: Gradient {
-                        GradientStop { position: 0; color: card.bg }
-                        GradientStop { position: 1; color: card.light ? Qt.darker(card.bg, 1.12) : Qt.darker(card.bg, 1.6) }
-                    }
-                    // The theme's real screenshot, rounded like the card; the
-                    // drawn picture below stays for themes without one.
-                    Image {
-                        id: shot
+                Rounded {
+                    anchors.fill: parent
+                    radius: Math.max(10, Theme.radius)
+
+                    Rectangle {
                         anchors.fill: parent
-                        source: card.modelData.preview || ""
-                        fillMode: Image.PreserveAspectCrop
-                        sourceSize: Qt.size(page.cardW * 2, page.cardH * 2)
-                        asynchronous: true
-                        visible: false
-                    }
-                    Rectangle { id: shotMask; anchors.fill: parent; radius: pic.radius; visible: false; layer.enabled: true }
-                    MultiEffect {
-                        anchors.fill: parent
-                        source: shot
-                        visible: card.hasShot
-                        maskEnabled: true
-                        maskSource: shotMask
-                        z: 1
-                    }
-                    Repeater {
-                        model: card.hasShot ? 0 : 4
-                        Rectangle {
-                            required property int index
-                            width: 150 + index * 50
-                            height: width
-                            radius: width / 2
-                            x: pic.width - width / 2 - 10
-                            y: pic.height - width / 2 + 10
-                            color: card.accent
-                            opacity: 0.22 - index * 0.045
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: shotFrame.bg }
+                            GradientStop { position: 1; color: shotFrame.isLight ? Qt.darker(shotFrame.bg, 1.12) : Qt.darker(shotFrame.bg, 1.55) }
                         }
                     }
+                    // Schematic fallback for custom themes without preview.jpg.
                     Row {
-                        visible: !card.hasShot
-                        x: 14; y: 14
-                        spacing: 6
+                        visible: !shotFrame.hasShot
+                        x: 24; y: 24; spacing: 10
                         Repeater {
                             model: 4
                             Rectangle {
                                 required property int index
-                                width: index === 0 ? 34 : 26
-                                height: 10
-                                radius: 5
-                                color: index === 0 ? card.accent : (card.light ? "#30000000" : "#40ffffff")
+                                width: index === 0 ? 52 : 40; height: 14; radius: 7
+                                color: index === 0 ? shotFrame.accent : (shotFrame.isLight ? "#30000000" : "#40ffffff")
                             }
                         }
                     }
                     Row {
-                        visible: !card.hasShot
-                        x: 14; y: 44
-                        spacing: 10
+                        visible: !shotFrame.hasShot
+                        x: 24; y: 68; spacing: 16
                         Repeater {
                             model: 3
                             Rectangle {
                                 required property int index
-                                width: 52; height: 70
-                                radius: 8
-                                color: card.raised
+                                width: Math.min(130, Math.floor((shotFrame.width - 80) / 3))
+                                height: Math.max(80, shotFrame.height - 96)
+                                radius: 10
+                                color: shotFrame.raised
                                 border.width: index === 0 ? 3 : 0
-                                border.color: card.accent
+                                border.color: shotFrame.accent
                             }
                         }
                     }
-                    // In use: a tick in the corner.
-                    Rectangle {
-                        z: 2
-                        visible: card.inUse
-                        anchors { top: parent.top; right: parent.right; margins: 10 }
-                        width: 34; height: 34; radius: 17
-                        color: Theme.good
+                    Image {
+                        id: shotImg
+                        anchors.fill: parent
+                        source: page.shownTheme.preview || ""
+                        fillMode: Image.PreserveAspectCrop
+                        sourceSize: Qt.size(960, 600)
+                        asynchronous: true
+                        cache: true
+                    }
+                }
+                // Crisp outer hairline around the screenshot.
+                Rectangle {
+                    anchors.fill: parent
+                    radius: Math.max(10, Theme.radius)
+                    color: "transparent"
+                    border.width: 1
+                    border.color: shotFrame.isLight ? "#30000000" : "#35ffffff"
+                }
+                // Active badge in the top-right corner when viewing the theme in use.
+                Rectangle {
+                    visible: page.shownInUse
+                    anchors { top: parent.top; right: parent.right; margins: 14 }
+                    width: inUseLabel.implicitWidth + 24
+                    height: 32
+                    radius: 16
+                    color: Theme.fade(Theme.scrim, 0.72)
+                    border.width: 1
+                    border.color: Theme.fade(Theme.good, 0.65)
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: 7
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 8; height: 8; radius: 4
+                            color: Theme.good
+                        }
                         Text {
-                            anchors.centerIn: parent
-                            text: "✓"
+                            id: inUseLabel
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("In use")
                             color: "white"
-                            font.pixelSize: 20
-                            font.weight: Font.Bold
+                            font.family: Theme.font
+                            font.pixelSize: Math.round(Theme.textSmall * 0.85)
+                            font.weight: Font.DemiBold
                         }
                     }
-                    border.width: 1
-                    border.color: card.light ? "#30000000" : "#30ffffff"
                 }
-                FocusRing {
-                    anchors.fill: pic
-                    radius: pic.radius
-                    visible: card.current
+            }
+
+            // Contextual body: Theme details
+            Column {
+                visible: page.selectedKind === "theme"
+                width: previewCol.width
+                spacing: 12
+
+                Text {
+                    width: parent.width
+                    text: page.shownTheme.name || ""
+                    color: Theme.text
+                    font.family: Theme.displayFont
+                    font.pixelSize: Theme.textLarge
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
                 }
                 Text {
-                    anchors { top: pic.bottom; topMargin: 14; left: pic.left; right: pic.right }
-                    text: card.modelData.name + (card.inUse ? qsTr(", in use") : "")
-                    fontSizeMode: Text.HorizontalFit
-                    minimumPixelSize: Math.round(Theme.textSmall * 0.8)
-                    elide: Text.ElideRight
-                    horizontalAlignment: Text.AlignHCenter
-                    color: card.current ? Theme.text : Theme.textDim
+                    visible: !!(page.shownTheme.author && page.shownTheme.author !== "Mudos")
+                    width: parent.width
+                    text: page.shownTheme.author ? qsTr("By %1").arg(page.shownTheme.author) : ""
+                    color: Theme.textDim
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSmall
+                }
+                Text {
+                    visible: !!(page.shownTheme.description)
+                    width: parent.width
+                    text: page.shownTheme.description || ""
+                    color: Theme.textDim
                     font.family: Theme.font
                     font.pixelSize: Theme.textBody
-                    font.weight: card.current || card.inUse ? Font.DemiBold : Font.Normal
+                    wrapMode: Text.WordWrap
+                    lineHeight: 1.18
                 }
-                TapHandler {
-                    onTapped: {
-                        Ui.touchMode = true
-                        themes.currentIndex = card.index
-                        themes.forceActiveFocus()
-                        Themes.current = card.modelData.id
-                    }
-                }
-            }
-        }
-
-        // What the focused theme is, in full (no cut-off lines).
-        Text {
-            width: Math.min(parent.width, 1500)
-            height: Theme.textBody * 2 + 16
-            wrapMode: Text.WordWrap
-            maximumLineCount: 2
-            fontSizeMode: Text.HorizontalFit
-            minimumPixelSize: Math.round(Theme.textSmall * 0.8)
-            elide: Text.ElideRight
-            text: {
-                const t = themes.focused
-                if (!t.id) return ""
-                return [t.author && t.author !== "Mudos" ? qsTr("By %1.").arg(t.author) : "", t.description || ""].filter(x => x).join(" ")
-            }
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textBody
-        }
-        Text {
-            visible: Themes.problems.length > 0
-            width: Math.min(parent.width, 1500)
-            wrapMode: Text.WordWrap
-            text: qsTr("Some of this theme could not be used: %1").arg(Themes.problems.join("; "))
-            color: Theme.warn
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall
-        }
-
-        // Colour at the left, motion and sound beside it: all of it on one screen.
-        Row {
-            width: parent.width
-            spacing: 48
-            Column {
-                id: colourCol
-                width: swatches.visible ? Math.min(parent.width * 0.58, Theme.flavours.length * 170) : 0
-                visible: swatches.visible
-                spacing: 22
-                Heading {
-                    visible: swatches.visible
-                    text: qsTr("Colour")
-                }
-
-                ListView {
-                    id: swatches
-                    visible: Theme.flavours.length > 1
-                    readonly property int itemW: Math.min(220, Math.floor(parent.width / Math.max(1, Theme.flavours.length)))
-                    readonly property int drop: Math.min(132, itemW - 28)
-                    width: parent.width
-                    height: drop + 70
-                    orientation: ListView.Horizontal
-                    spacing: 0
-                    interactive: false
-                    keyNavigationEnabled: true
-                    model: Theme.flavours
-                    // Match by id: each read of Theme.flavours is a fresh copy, so
-                    // indexOf never finds the current one (the highlight snapped back
-                    // to the first colour while the colour itself had changed).
-                    readonly property int chosen: Math.max(0, Theme.flavours.findIndex(f => f.id === Theme.currentFlavour.id))
-                    currentIndex: chosen
-                    onActiveFocusChanged: if (activeFocus) currentIndex = chosen
-                    onCurrentIndexChanged: {
-                        const f = Theme.flavours[currentIndex]
-                        if (activeFocus && f && f.id !== Theme.currentFlavour.id) Theme.flavour = f.id
-                    }
-                    KeyNavigation.up: themes
-                    KeyNavigation.down: feel
-                    Keys.onPressed: (event) => Sounds.step(swatches, event, "across")
-
-                    delegate: Item {
-                        id: sw
-                        required property var modelData
-                        required property int index
-                        readonly property bool current: ListView.isCurrentItem && swatches.activeFocus
-                        readonly property bool chosen: index === swatches.chosen
-                        width: swatches.itemW
-                        height: swatches.height
-                        Gel {
-                            id: drop
-                            anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 8 }
-                            width: swatches.drop; height: swatches.drop
-                            tint: sw.modelData.color
-                            material: "gel"      // a colour swatch, whatever the theme's material
-                            chamfer: false
-                            FocusRing { anchors.fill: parent; radius: drop.radius; tint: sw.modelData.color; visible: sw.current }
+                Row {
+                    visible: !!(page.shownTheme.colours && page.shownTheme.colours.length > 1)
+                    spacing: 12
+                    topPadding: 4
+                    Row {
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 8
+                        Repeater {
+                            model: (page.shownTheme.colours || []).slice(0, 12)
+                            Rectangle {
+                                required property string modelData
+                                width: 14; height: 14; radius: 7
+                                color: modelData
+                                border.width: 1
+                                border.color: Theme.fade(Theme.text, 0.25)
+                            }
                         }
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("%1 accent colours").arg(Format.number((page.shownTheme.colours || []).length))
+                        color: Theme.textDim
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textSmall
+                    }
+                }
+                Text {
+                    visible: page.shownInUse && Themes.problems.length > 0
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: qsTr("Some of this theme could not be used: %1").arg(Themes.problems.join("; "))
+                    color: Theme.warn
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSmall
+                }
+            }
+
+            // Contextual body: Redesigned clean accent colour selector
+            Column {
+                visible: page.selectedKind === "colour" && Theme.flavours.length > 1
+                width: previewCol.width
+                spacing: 18
+
+                Item {
+                    width: parent.width
+                    height: Math.max(colTitle.implicitHeight, colMeta.implicitHeight)
+                    Text {
+                        id: colTitle
+                        anchors { left: parent.left; verticalCenter: parent.verticalCenter }
+                        text: qsTr("Accent colour")
+                        color: Theme.text
+                        font.family: Theme.displayFont
+                        font.pixelSize: Theme.textLarge
+                        font.weight: Font.DemiBold
+                    }
+                    Row {
+                        id: colMeta
+                        anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                        spacing: 10
                         Text {
-                            anchors { horizontalCenter: parent.horizontalCenter; top: drop.bottom; topMargin: 16 }
-                            text: (sw.chosen ? "✓ " : "") + sw.modelData.name
-                            color: sw.current || sw.chosen ? Theme.text : Theme.textDim
+                            text: Theme.currentFlavour.name || ""
+                            color: Theme.accentText
                             font.family: Theme.font
                             font.pixelSize: Theme.textBody
-                            font.weight: sw.current || sw.chosen ? Font.DemiBold : Font.Normal
+                            font.weight: Font.DemiBold
                         }
-                        TapHandler {
-                            onTapped: {
-                                Ui.touchMode = true
-                                swatches.forceActiveFocus()
-                                swatches.currentIndex = sw.index
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("%1 / %2").arg(Format.number(page.flavourIndex + 1)).arg(Format.number(Theme.flavours.length))
+                            color: Theme.textDim
+                            font.family: Theme.font
+                            font.pixelSize: Theme.textSmall
+                        }
+                    }
+                }
+
+                // Clean matte/satin circular swatch grid (no oversized Gel blobs).
+                Flow {
+                    width: parent.width
+                    spacing: 14
+                    Repeater {
+                        model: Theme.flavours
+                        Item {
+                            id: swItem
+                            required property var modelData
+                            readonly property bool chosen: modelData.id === Theme.currentFlavour.id
+                            width: 48; height: 48
+                            // Outer selection ring with clean gap.
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: width / 2
+                                color: "transparent"
+                                border.width: swItem.chosen ? 2.5 : 0
+                                border.color: Theme.text
+                                opacity: swItem.chosen ? 1 : 0
+                                Behavior on opacity { NumberAnimation { duration: Theme.fast } }
+                            }
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: swItem.chosen ? 36 : 42
+                                height: width
+                                radius: width / 2
+                                color: swItem.modelData.color
+                                border.width: 1
+                                border.color: Theme.fade(Theme.text, 0.22)
+                                Behavior on width { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
+                                Text {
+                                    anchors.centerIn: parent
+                                    visible: swItem.chosen
+                                    text: "✓"
+                                    color: Theme.on(swItem.modelData.color)
+                                    font.pixelSize: 20
+                                    font.weight: Font.Bold
+                                }
+                            }
+                            TapHandler {
+                                onTapped: {
+                                    Ui.touchMode = true
+                                    Theme.flavour = swItem.modelData.id
+                                    Sounds.play("slider")
+                                }
                             }
                         }
                     }
                 }
-            }
-            Column {
-                width: parent.width - (colourCol.visible ? colourCol.width + parent.spacing : 0)
-                spacing: 22
-                Heading {
-                    text: qsTr("Motion and sound")
+
+                // Subtle live accent gradient strip + navigation hint.
+                Column {
+                    width: parent.width
+                    spacing: 10
+                    Rectangle {
+                        width: parent.width
+                        height: 8
+                        radius: 4
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0; color: Theme.accent }
+                            GradientStop { position: 1; color: Theme.accent2 }
+                        }
+                    }
+                    Text {
+                        width: parent.width
+                        text: qsTr("Use left and right to preview live across highlights, borders and ambient light.")
+                        color: Theme.textDim
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textSmall
+                        wrapMode: Text.WordWrap
+                    }
                 }
-                MenuList {
-                    id: feel
-                    width: Math.min(parent.width, 900)
-                    height: rowHeight * items.length + spacing * (items.length - 1) + topMargin + bottomMargin
-                    backed: false
-                    KeyNavigation.up: swatches.visible ? swatches : themes
-                    readonly property var levels: [0.25, 0.4, 0.6, 0.8, 1.0]
-                    items: [
-                        { text: qsTr("Motion"), detail: Motion.reduced ? qsTr("Reduced") : qsTr("Full"),
-                          action: () => { Motion.reduced = !Motion.reduced } },
-                        { text: qsTr("Sounds"), detail: Sounds.enabled ? qsTr("On") : qsTr("Off"),
-                          action: () => { Sounds.enabled = !Sounds.enabled } },
-                        { text: qsTr("Sound level"), enabled: Sounds.enabled,
-                          detail: qsTr("%1%").arg(Format.number(Math.round(Sounds.level * 100))),
-                          action: () => {
-                              const i = feel.levels.findIndex(l => l >= Sounds.level - 0.001)
-                              Sounds.level = feel.levels[(i + 1) % feel.levels.length]
-                          } },
-                    ]
+            }
+
+            // Contextual body: Motion / Sounds / Sound level
+            Column {
+                visible: page.selectedKind === "motion" || page.selectedKind === "sounds" || page.selectedKind === "soundLevel"
+                width: previewCol.width
+                spacing: 12
+
+                Text {
+                    width: parent.width
+                    text: page.selectedKind === "motion" ? qsTr("Motion")
+                        : page.selectedKind === "sounds" ? qsTr("Sounds")
+                        : qsTr("Sound level")
+                    color: Theme.text
+                    font.family: Theme.displayFont
+                    font.pixelSize: Theme.textLarge
+                    font.weight: Font.DemiBold
+                }
+                Text {
+                    width: parent.width
+                    text: page.selectedKind === "motion"
+                        ? qsTr("Full motion uses animated transitions, flowing highlights and ambient movement. Reduced keeps changes quick and still.")
+                        : page.selectedKind === "sounds"
+                        ? qsTr("Short interface cues when moving, selecting, backing out or hitting the edge of a list.")
+                        : qsTr("Sets the loudness of Mudos interface sounds without changing game volume.")
+                    color: Theme.textDim
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textBody
+                    wrapMode: Text.WordWrap
+                    lineHeight: 1.18
                 }
             }
         }
