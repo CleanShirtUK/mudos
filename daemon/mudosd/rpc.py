@@ -190,6 +190,27 @@ class RpcServer:
     def has_clients(self) -> bool:
         return bool(self._clients)
 
+    def _refresh_peer(self, writer: asyncio.StreamWriter) -> tuple[bool, PeerInfo | None]:
+        """Re-check a connected peer's cgroup, closing the writer on failure."""
+        peer = self._peers.get(writer)
+        if peer is not None and peer.pid > 0:
+            fresh_cgroup = _read_cgroup(peer.pid)
+            if (self.console_shell_only and not fresh_cgroup) or is_isolated_cgroup(fresh_cgroup):
+                log.warning("closing rpc connection after cgroup change or read failure (pid=%s)", peer.pid)
+                self._clients.discard(writer)
+                self._peers.pop(writer, None)
+                writer.close()
+                return False, None
+            peer = PeerInfo(peer.pid, peer.uid, peer.gid, fresh_cgroup, peer.exe)
+            self._peers[writer] = peer
+            return True, peer
+        if self.console_shell_only:
+            self._clients.discard(writer)
+            self._peers.pop(writer, None)
+            writer.close()
+            return False, None
+        return True, peer
+
     def notify(self, method: str, params: Any = None) -> None:
         """Push a notification to every connected client. Never blocks.
         Safe from worker threads (a download reporting progress): the write
@@ -209,6 +230,10 @@ class RpcServer:
         for writer in list(self._clients):
             if writer.is_closing():
                 self._clients.discard(writer)
+                self._peers.pop(writer, None)
+                continue
+            ok, _peer = self._refresh_peer(writer)
+            if not ok:
                 continue
             writer.write(line)
 
@@ -268,21 +293,8 @@ class RpcServer:
         request_id = message.get("id")
         method = message.get("method")
         handler = self._methods.get(method) if isinstance(method, str) else None
-        peer = self._peers.get(writer)
-        if peer is not None and peer.pid > 0:
-            fresh_cgroup = _read_cgroup(peer.pid)
-            if (self.console_shell_only and not fresh_cgroup) or is_isolated_cgroup(fresh_cgroup):
-                log.warning("closing rpc connection after cgroup change or read failure (pid=%s)", peer.pid)
-                self._clients.discard(writer)
-                self._peers.pop(writer, None)
-                writer.close()
-                return
-            peer = PeerInfo(peer.pid, peer.uid, peer.gid, fresh_cgroup, peer.exe)
-            self._peers[writer] = peer
-        elif self.console_shell_only:
-            self._clients.discard(writer)
-            self._peers.pop(writer, None)
-            writer.close()
+        ok, peer = self._refresh_peer(writer)
+        if not ok:
             return
         if handler is None:
             reply = _error(request_id, -32601, f"unknown method: {method}")

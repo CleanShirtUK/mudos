@@ -123,6 +123,34 @@ class RpcGatingAndTokenTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(writer, srv._clients)
         self.assertEqual(writer.messages, [])
 
+    async def test_notify_rechecks_peer_cgroup_and_closes_idle_client(self) -> None:
+        for fresh_cg in (
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/mudos-game-foo.scope\n",
+            "",
+        ):
+            srv = self._make_server()
+            writer = _FakeWriter()
+            srv._clients.add(writer)
+            srv._peers[writer] = rpc.PeerInfo(202, 1000, 1000, "0::/system.slice/mudos-session.service\n", "/usr/bin/mudos-shell")
+            with mock.patch("mudosd.rpc._read_cgroup", return_value=fresh_cg):
+                srv.notify("library.changed", {"count": 1})
+            self.assertTrue(writer.closed)
+            self.assertNotIn(writer, srv._clients)
+            self.assertNotIn(writer, srv._peers)
+            self.assertEqual(writer.messages, [])
+
+        # Valid idle peer still receives notifications.
+        srv = self._make_server()
+        writer = _FakeWriter()
+        ok_cg = "0::/system.slice/mudos-session.service\n"
+        srv._clients.add(writer)
+        srv._peers[writer] = rpc.PeerInfo(203, 1000, 1000, ok_cg, "/usr/bin/mudos-shell")
+        with mock.patch("mudosd.rpc._read_cgroup", return_value=ok_cg):
+            srv.notify("library.changed", {"count": 2})
+        self.assertFalse(writer.closed)
+        self.assertEqual(len(writer.messages), 1)
+        self.assertEqual(writer.messages[0]["method"], "library.changed")
+
     async def test_non_shell_peer_denied_on_gated_methods(self) -> None:
         srv = self._make_server()
         calls: list[str] = []
