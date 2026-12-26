@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Mudos Primary Mark (Arctic Cobalt)</title>
+  <defs>
+    <linearGradient id="mm-body" gradientUnits="userSpaceOnUse" x1="140" y1="180" x2="884" y2="840">
+      <stop offset="0%" stop-color="#93ddfd"/>
+      <stop offset="32%" stop-color="#38bdf8"/>
+      <stop offset="72%" stop-color="#2f7bff"/>
+      <stop offset="100%" stop-color="#225ee0"/>
+    </linearGradient>
+    <linearGradient id="mm-spec" gradientUnits="userSpaceOnUse" x1="160" y1="180" x2="820" y2="760">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#e0f2fe" stop-opacity="0.03"/>
+    </linearGradient>
+    <linearGradient id="mm-ring-spec" gradientUnits="userSpaceOnUse" x1="0" y1="220" x2="0" y2="840">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#e0f2fe" stop-opacity="0.04"/>
+    </linearGradient>
+  </defs>
+  <g id="mm-cobalt-body">
+    <line x1="176.00" y1="388.50" x2="176.00" y2="686.50" stroke="url(#mm-body)" stroke-width="78.0" stroke-linecap="round"/>
+    <path d="M 270.47 244.45 A 168.00 168.00 0 0 1 464.00 277.92" fill="none" stroke="url(#mm-body)" stroke-width="78.0" stroke-linecap="round"/>
+    <line x1="512.00" y1="472.06" x2="512.00" y2="686.50" stroke="url(#mm-body)" stroke-width="78.0" stroke-linecap="round"/>
+    <path d="M 560.00 277.92 A 168.00 168.00 0 0 1 848.00 395.50 V 686.50" fill="none" stroke="url(#mm-body)" stroke-width="78.0" stroke-linecap="round"/>
+    <circle cx="176.00" cy="285.50" r="32.0" fill="none" stroke="url(#mm-body)" stroke-width="28.0"/>
+    <circle cx="512.00" cy="369.06" r="32.0" fill="none" stroke="url(#mm-body)" stroke-width="28.0"/>
+    <circle cx="176.00" cy="789.50" r="32.0" fill="none" stroke="url(#mm-body)" stroke-width="28.0"/>
+    <circle cx="512.00" cy="789.50" r="32.0" fill="none" stroke="url(#mm-body)" stroke-width="28.0"/>
+    <circle cx="848.00" cy="789.50" r="32.0" fill="none" stroke="url(#mm-body)" stroke-width="28.0"/>
+  </g>
+  <g id="mm-subtle-catchlight">
+    <line x1="158.00" y1="406.00" x2="158.00" y2="664.00" stroke="url(#mm-spec)" stroke-width="7" stroke-linecap="round"/>
+    <path d="M 278.00 225.00 A 168.00 168.00 0 0 1 444.00 246.00" fill="none" stroke="url(#mm-spec)" stroke-width="7" stroke-linecap="round"/>
+    <line x1="494.00" y1="488.00" x2="494.00" y2="664.00" stroke="url(#mm-spec)" stroke-width="7" stroke-linecap="round"/>
+    <path d="M 566.00 259.00 A 168.00 168.00 0 0 1 830.00 390.00 V 664.00" fill="none" stroke="url(#mm-spec)" stroke-width="7" stroke-linecap="round"/>
+    <path d="M 151.00 267.00 A 32.00 32.00 0 0 1 198.00 261.00" fill="none" stroke="url(#mm-ring-spec)" stroke-width="4" stroke-linecap="round"/>
+    <path d="M 487.00 350.56 A 32.00 32.00 0 0 1 534.00 344.56" fill="none" stroke="url(#mm-ring-spec)" stroke-width="4" stroke-linecap="round"/>
+    <path d="M 151.00 771.00 A 32.00 32.00 0 0 1 198.00 765.00" fill="none" stroke="url(#mm-ring-spec)" stroke-width="4" stroke-linecap="round"/>
+    <path d="M 487.00 771.00 A 32.00 32.00 0 0 1 534.00 765.00" fill="none" stroke="url(#mm-ring-spec)" stroke-width="4" stroke-linecap="round"/>
+    <path d="M 823.00 771.00 A 32.00 32.00 0 0 1 870.00 765.00" fill="none" stroke="url(#mm-ring-spec)" stroke-width="4" stroke-linecap="round"/>
+  </g>
+</svg>

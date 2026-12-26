@@ -130,12 +130,25 @@ FocusScope {
         room: status.x - Theme.margin - 40
         opacity: Ui.sheetsOpen > 0 ? 0 : 1
     }
-    StatusRow {
+    Row {
         id: status
         anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 70 }
+        spacing: 22
         Choreo { id: statusEnter; target: status; kinds: ["boot"]; bootDelay: 1250; distance: 40 }
         transform: [statusEnter.shift]
         opacity: Ui.sheetsOpen > 0 ? 0 : statusEnter.fade
+        StatusRow {
+            anchors.verticalCenter: parent.verticalCenter
+        }
+        Image {
+            anchors.verticalCenter: parent.verticalCenter
+            width: 30; height: 30
+            source: "qrc:/qt/qml/Mudos/assets/mudos-mark-white.svg"
+            sourceSize: Qt.size(60, 60)
+            fillMode: Image.PreserveAspectFit
+            opacity: 0.78
+            smooth: true
+        }
     }
     // Hidden behind the boot splash while it waits; the finish brings it in.
     // While a space warms (above) it is drawn, at an opacity nobody can see

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <title>Mudos Favicon</title>
+  <defs>
+    <linearGradient id="fv" gradientUnits="userSpaceOnUse" x1="140" y1="180" x2="884" y2="840">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(-1.671,-1.671) scale(0.026702)">
+    <line x1="176.00" y1="388.50" x2="176.00" y2="686.50" stroke="url(#fv)" stroke-width="86.0" stroke-linecap="round"/>
+    <path d="M 270.47 244.45 A 168.00 168.00 0 0 1 464.00 277.92" fill="none" stroke="url(#fv)" stroke-width="86.0" stroke-linecap="round"/>
+    <line x1="512.00" y1="472.06" x2="512.00" y2="686.50" stroke="url(#fv)" stroke-width="86.0" stroke-linecap="round"/>
+    <path d="M 560.00 277.92 A 168.00 168.00 0 0 1 848.00 395.50 V 686.50" fill="none" stroke="url(#fv)" stroke-width="86.0" stroke-linecap="round"/>
+    <circle cx="176.00" cy="285.50" r="36.0" fill="none" stroke="url(#fv)" stroke-width="32.0"/>
+    <circle cx="512.00" cy="369.06" r="36.0" fill="none" stroke="url(#fv)" stroke-width="32.0"/>
+    <circle cx="176.00" cy="789.50" r="36.0" fill="none" stroke="url(#fv)" stroke-width="32.0"/>
+    <circle cx="512.00" cy="789.50" r="36.0" fill="none" stroke="url(#fv)" stroke-width="32.0"/>
+    <circle cx="848.00" cy="789.50" r="36.0" fill="none" stroke="url(#fv)" stroke-width="32.0"/>
+  </g>
+</svg>

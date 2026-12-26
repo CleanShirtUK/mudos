@@ -156,6 +156,19 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         self.set_child(page)
 
         # ---- 1. Build Selection -------------------------------------------
+        usb_asset = Path(__file__).resolve().parents[1] / "assets" / "usb-creator-mark.svg"
+        if usb_asset.is_file():
+            intro_grp = Adw.PreferencesGroup()
+            intro_row = Adw.ActionRow(
+                title="Mudos OS USB Stick Creator",
+                subtitle="Choose an OS build, optionally pre-seed Wi-Fi and accounts, and write to a USB stick.",
+            )
+            usb_img = Gtk.Image.new_from_file(str(usb_asset))
+            usb_img.set_pixel_size(36)
+            intro_row.add_prefix(usb_img)
+            intro_grp.add(intro_row)
+            page.add(intro_grp)
+
         build_grp = Adw.PreferencesGroup(
             title="1. Choose Mudos OS Build",
             description="Select the hardware target for the bootable CachyOS-based Mudos installer USB.",

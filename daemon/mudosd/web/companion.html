@@ -4,12 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mudos: Console files</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
  :root{--bg:#12141a;--card:#1b1f29;--line:#2a3040;--text:#eef0f5;--dim:#9aa1b2;--accent:#5aa0ff;--bad:#ff7a7a;--good:#6fd08c}
  *{box-sizing:border-box}
  body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:0 16px 48px;max-width:760px;margin:auto}
  header{position:sticky;top:0;background:var(--bg);padding:16px 0 8px;z-index:2}
- h1{font-size:20px;margin:0 0 12px} h2{font-size:17px;margin:24px 0 8px} p{color:var(--dim);line-height:1.5;margin:8px 0}
+ h1{font-size:20px;margin:0 0 12px;display:flex;align-items:center;gap:10px} h1 img{display:block;flex:0 0 auto} h2{font-size:17px;margin:24px 0 8px} p{color:var(--dim);line-height:1.5;margin:8px 0}
  nav{display:flex;gap:8px} nav button{flex:1}
  button,select,input,textarea{font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:inherit}
  button{cursor:pointer} button.on{background:var(--text);color:var(--bg);border-color:var(--text)} button.danger{color:var(--bad)}
@@ -32,7 +35,7 @@
 </head>
 <body>
 <header>
- <h1>Your console</h1>
+ <h1><img src="/header-mark.svg" alt="" width="26" height="26">Your console</h1>
  <nav><button data-tab="send" class="on">Send files</button><button data-tab="files">Files</button><button data-tab="addgame">Add game</button><button data-tab="keys">Keys</button><button data-tab="remote">Remote access</button></nav>
 </header>
 

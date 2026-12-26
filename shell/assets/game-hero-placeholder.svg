@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <title>Mudos Missing Game Hero Placeholder</title>
+  <g opacity="0.09" fill="none" stroke="#ffffff" stroke-width="2">
+    <circle cx="1380" cy="460" r="280"/>
+    <circle cx="1380" cy="460" r="390" stroke-dasharray="8 14"/>
+  </g>
+  <g opacity="0.15" transform="translate(1152.15,232.15) scale(0.445026)">
+    <line x1="176.00" y1="388.50" x2="176.00" y2="686.50" stroke="#ffffff" stroke-width="78.0" stroke-linecap="round"/>
+    <path d="M 270.47 244.45 A 168.00 168.00 0 0 1 464.00 277.92" fill="none" stroke="#ffffff" stroke-width="78.0" stroke-linecap="round"/>
+    <line x1="512.00" y1="472.06" x2="512.00" y2="686.50" stroke="#ffffff" stroke-width="78.0" stroke-linecap="round"/>
+    <path d="M 560.00 277.92 A 168.00 168.00 0 0 1 848.00 395.50 V 686.50" fill="none" stroke="#ffffff" stroke-width="78.0" stroke-linecap="round"/>
+    <circle cx="176.00" cy="285.50" r="32.0" fill="none" stroke="#ffffff" stroke-width="28.0"/>
+    <circle cx="512.00" cy="369.06" r="32.0" fill="none" stroke="#ffffff" stroke-width="28.0"/>
+    <circle cx="176.00" cy="789.50" r="32.0" fill="none" stroke="#ffffff" stroke-width="28.0"/>
+    <circle cx="512.00" cy="789.50" r="32.0" fill="none" stroke="#ffffff" stroke-width="28.0"/>
+    <circle cx="848.00" cy="789.50" r="32.0" fill="none" stroke="#ffffff" stroke-width="28.0"/>
+  </g>
+</svg>

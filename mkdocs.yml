@@ -10,19 +10,19 @@ exclude_docs: |
 strict: true
 theme:
   name: material
-  logo: null
-  icon:
-    logo: material/gamepad-variant
+  custom_dir: docs-theme/overrides
+  logo: assets/branding/logo.svg
+  favicon: assets/branding/favicon.svg
   palette:
     - scheme: slate
-      primary: teal
-      accent: teal
+      primary: blue
+      accent: light blue
       toggle:
         icon: material/weather-sunny
         name: Switch to light mode
     - scheme: default
-      primary: teal
-      accent: teal
+      primary: blue
+      accent: light blue
       toggle:
         icon: material/weather-night
         name: Switch to dark mode

@@ -284,6 +284,15 @@ FocusScope {
             x: body.inset; y: body.inset
             width: Theme.hubListWidth - 2 * body.inset
             spacing: 28
+            Image {
+                visible: page.at === "welcome"
+                source: "qrc:/qt/qml/Mudos/assets/mudos-lockup-color-on-dark.svg"
+                height: 52
+                width: Math.round(height * 1452 / 480)
+                sourceSize: Qt.size(315, 104)
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+            }
             Text {
                 text: qsTr("Step %1").arg(Format.number(page.step + 1))   // no total: a PIN or Steam step can still join
                 color: Theme.textDim

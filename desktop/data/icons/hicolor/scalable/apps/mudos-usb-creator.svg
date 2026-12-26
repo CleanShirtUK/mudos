@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Mudos USB Creator Icon (Flat Arctic Cobalt)</title>
+  <defs>
+    <linearGradient id="ui-body" gradientUnits="userSpaceOnUse" x1="140" y1="180" x2="884" y2="840">
+      <stop offset="0%" stop-color="#93ddfd"/>
+      <stop offset="32%" stop-color="#38bdf8"/>
+      <stop offset="72%" stop-color="#2f7bff"/>
+      <stop offset="100%" stop-color="#225ee0"/>
+    </linearGradient>
+    <linearGradient id="ui-spec" gradientUnits="userSpaceOnUse" x1="160" y1="180" x2="820" y2="760">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#e0f2fe" stop-opacity="0.03"/>
+    </linearGradient>
+    <linearGradient id="ui-ring-spec" gradientUnits="userSpaceOnUse" x1="0" y1="220" x2="0" y2="840">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#e0f2fe" stop-opacity="0.04"/>
+    </linearGradient>
+  </defs>
+  <g id="usb-plug-flat">
+    <path d="M 344 304 V 148 A 44 44 0 0 1 388 104 H 636 A 44 44 0 0 1 680 148 V 304 Z" fill="#cbd5e1"/>
+    <rect x="344" y="286" width="336" height="14" fill="#94a3b8"/>
+    <rect x="414" y="168" width="66" height="72" rx="14" fill="#0b101b"/>
+    <rect x="544" y="168" width="66" height="72" rx="14" fill="#0b101b"/>
+  </g>
+  <g id="usb-casing-flat">
+    <rect x="218" y="296" width="588" height="624" rx="98" fill="#0d1422"/>
+    <rect x="220" y="298" width="584" height="620" rx="96" fill="none" stroke="#22324d" stroke-width="4"/>
+  </g>
+  <g id="usb-mark-cobalt" transform="translate(238.58,336.58) scale(0.534031)">
+  <g id="ui-cobalt-body">
+    <line x1="176.00" y1="388.50" x2="176.00" y2="686.50" stroke="url(#ui-body)" stroke-width="84.0" stroke-linecap="round"/>
+    <path d="M 270.47 244.45 A 168.00 168.00 0 0 1 464.00 277.92" fill="none" stroke="url(#ui-body)" stroke-width="84.0" stroke-linecap="round"/>
+    <line x1="512.00" y1="472.06" x2="512.00" y2="686.50" stroke="url(#ui-body)" stroke-width="84.0" stroke-linecap="round"/>
+    <path d="M 560.00 277.92 A 168.00 168.00 0 0 1 848.00 395.50 V 686.50" fill="none" stroke="url(#ui-body)" stroke-width="84.0" stroke-linecap="round"/>
+    <circle cx="176.00" cy="285.50" r="34.0" fill="none" stroke="url(#ui-body)" stroke-width="30.0"/>
+    <circle cx="512.00" cy="369.06" r="34.0" fill="none" stroke="url(#ui-body)" stroke-width="30.0"/>
+    <circle cx="176.00" cy="789.50" r="34.0" fill="none" stroke="url(#ui-body)" stroke-width="30.0"/>
+    <circle cx="512.00" cy="789.50" r="34.0" fill="none" stroke="url(#ui-body)" stroke-width="30.0"/>
+    <circle cx="848.00" cy="789.50" r="34.0" fill="none" stroke="url(#ui-body)" stroke-width="30.0"/>
+  </g>
+  </g>
+</svg>

@@ -437,6 +437,13 @@ class Companion:
         if method not in ("GET", "HEAD") and not _same_origin(headers):
             await _respond(writer, 403, "text/plain; charset=utf-8", b"Open the console's own page to do this.")
             return
+        if method in ("GET", "HEAD") and path in _BRAND_ASSETS:
+            filename, content_type = _BRAND_ASSETS[path]
+            asset = (WEB / filename)
+            if asset.is_file():
+                body = b"" if method == "HEAD" else asset.read_bytes()
+                await _respond(writer, 200, content_type, body, {"Cache-Control": "public, max-age=86400"})
+                return
         if path == "/pair" and method in ("GET", "POST"):
             await self._pair(method, query, headers, reader, writer)
             return
@@ -1069,8 +1076,18 @@ async def _respond(writer, status: int, content_type: str, body: bytes,
         pass
 
 
+_BRAND_ASSETS: dict[str, tuple[str, str]] = {
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+    "/favicon.ico": ("favicon.ico", "image/x-icon"),
+    "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
+    "/header-mark.svg": ("header-mark.svg", "image/svg+xml"),
+}
+
 _STYLE = """
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
  body{font-family:system-ui,sans-serif;background:#12141a;color:#eef0f5;margin:0;padding:24px;max-width:640px}
  h1{font-size:22px;margin:0 0 4px} p{color:#9aa1b2;line-height:1.5}

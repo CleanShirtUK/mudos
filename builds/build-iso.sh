@@ -281,6 +281,10 @@ install -Dm644 "$SRC/builds/common/mudos_recovery_media.py" "$STAGED/airootfs/us
 install -Dm644 "$SRC/builds/common/mudos_dualboot.py" "$STAGED/airootfs/usr/lib/mudos/mudos_dualboot.py"
 install -Dm755 "$SRC/builds/common/mudos-live-installer" "$STAGED/airootfs/usr/local/bin/mudos-live-installer"
 install -Dm755 "$SRC/builds/common/mudos-installer-ui" "$STAGED/airootfs/usr/lib/mudos/mudos-installer-ui"
+if [[ -d "$SRC/builds/common/assets" ]]; then
+    install -d "$STAGED/airootfs/usr/lib/mudos/assets"
+    install -m644 "$SRC/builds/common/assets/"*.svg "$STAGED/airootfs/usr/lib/mudos/assets/"
+fi
 install -Dm644 "$SRC/builds/common/mudos-installer-gamepad.py" "$STAGED/airootfs/usr/lib/mudos/mudos-installer-gamepad.py"
 install -Dm755 "$SRC/builds/common/mudos-installer-session" "$STAGED/airootfs/usr/lib/mudos/mudos-installer-session"
 install -Dm644 "$SRC/builds/common/mudos-live-installer.service" \
@@ -305,6 +309,7 @@ rsync -a \
     --exclude='dist' \
     --exclude='docs-site' \
     --exclude='docs/uat-screens' \
+    --exclude='branding' \
     --exclude='__pycache__' \
     --exclude='*.pyc' \
     "$SRC/" "$STAGED/airootfs/opt/mudos-src/"

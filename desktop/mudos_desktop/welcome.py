@@ -2,9 +2,23 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Callable
 
 from gi.repository import Adw, Gtk
+
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+
+
+def _brand_icon(filename: str, fallback: str, size: int) -> Gtk.Image:
+    path = ASSETS_DIR / filename
+    if path.is_file():
+        img = Gtk.Image.new_from_file(str(path))
+    else:
+        img = Gtk.Image.new_from_icon_name(fallback)
+        img.add_css_class("accent")
+    img.set_pixel_size(size)
+    return img
 
 
 class WelcomeWindow(Adw.ApplicationWindow):
@@ -24,9 +38,7 @@ class WelcomeWindow(Adw.ApplicationWindow):
                       margin_top=16, margin_bottom=36, margin_start=24, margin_end=24)
 
         hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        icon = Gtk.Image.new_from_icon_name("input-gaming-symbolic")
-        icon.set_pixel_size(64)
-        icon.add_css_class("accent")
+        icon = _brand_icon("welcome-mark.svg", "input-gaming-symbolic", 72)
         title = Gtk.Label(label="Welcome to Mudos")
         title.add_css_class("title-1")
         subtitle = Gtk.Label(
@@ -48,7 +60,7 @@ class WelcomeWindow(Adw.ApplicationWindow):
                      "(includes USB Stick Creator inside Tools).",
             activatable=True,
         )
-        row_launcher.add_prefix(Gtk.Image.new_from_icon_name("applications-games-symbolic"))
+        row_launcher.add_prefix(_brand_icon("welcome-mark.svg", "applications-games-symbolic", 28))
         row_launcher.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
         row_launcher.connect("activated", lambda *_: self._pick("launcher"))
         group.add(row_launcher)
@@ -59,7 +71,7 @@ class WelcomeWindow(Adw.ApplicationWindow):
                      "entering optional setup keys, and flashing a bootable USB drive.",
             activatable=True,
         )
-        row_usb.add_prefix(Gtk.Image.new_from_icon_name("drive-removable-media-symbolic"))
+        row_usb.add_prefix(_brand_icon("usb-creator-mark.svg", "drive-removable-media-symbolic", 28))
         row_usb.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
         row_usb.connect("activated", lambda *_: self._pick("usb-only"))
         group.add(row_usb)

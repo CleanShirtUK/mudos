@@ -41,6 +41,12 @@ ON_DISK_RECOVERY = any(option.startswith("mudos.recovery=")
 INSTALLER_BIN = Path("/usr/local/bin/mudos-live-installer")
 
 
+def _asset_file(name: str) -> Path | None:
+    """Resolve a bundled installer branding asset next to this script."""
+    path = Path(__file__).resolve().parent / "assets" / name
+    return path if path.is_file() else None
+
+
 def needs_charger() -> bool:
     """The backend's own check (mudos_recovery_media), shared so the two agree (P14)."""
     for folder in ("/usr/lib/mudos", str(Path(__file__).resolve().parent)):
@@ -590,11 +596,22 @@ class InstallerWindow(Adw.ApplicationWindow):
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         root.add_css_class("mudos-root")
 
-        # Top header bar with Mudos edition & step progress
-        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16,
+        # Top header bar with Mudos brand mark & step progress
+        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12,
                       margin_top=22, margin_bottom=14, margin_start=36, margin_end=36)
-        brand = Gtk.Label(label="MUDOS OS INSTALLER", xalign=0)
-        brand.add_css_class("mudos-row-title")
+        hdr_asset = _asset_file("installer-header.svg")
+        if hdr_asset:
+            # Keep natural 3.025:1 lockup ratio cleanly at 30px height
+            hdr_pic = Gtk.Picture.new_for_filename(str(hdr_asset))
+            hdr_pic.set_size_request(92, 30)
+            hdr_pic.set_content_fit(Gtk.ContentFit.CONTAIN)
+            hdr_pic.set_can_shrink(True)
+            top.append(hdr_pic)
+            brand = Gtk.Label(label="OS INSTALLER", xalign=0, valign=Gtk.Align.CENTER)
+            brand.add_css_class("mudos-row-sub")
+        else:
+            brand = Gtk.Label(label="MUDOS OS INSTALLER", xalign=0)
+            brand.add_css_class("mudos-row-title")
         self.step_pill = Gtk.Label(label="Step 1 of 4: Welcome", xalign=1, hexpand=True)
         self.step_pill.add_css_class("mudos-row-sub")
         top.append(brand)
@@ -651,9 +668,14 @@ class InstallerWindow(Adw.ApplicationWindow):
         panel.add_css_class("mudos-panel")
 
         ed_name, ed_desc = PROFILE_META.get(self.profile, PROFILE_META["pc"])
-        icon = Gtk.Image.new_from_icon_name("input-gaming-symbolic")
-        icon.set_pixel_size(72)
-        icon.add_css_class("accent")
+        welcome_asset = _asset_file("installer-welcome.svg")
+        if welcome_asset:
+            icon = Gtk.Image.new_from_file(str(welcome_asset))
+            icon.set_pixel_size(72)
+        else:
+            icon = Gtk.Image.new_from_icon_name("input-gaming-symbolic")
+            icon.set_pixel_size(72)
+            icon.add_css_class("accent")
         title = Gtk.Label(label="Reinstall Mudos OS" if ON_DISK_RECOVERY else "Welcome to Mudos OS")
         title.add_css_class("mudos-hero-title")
         sub = Gtk.Label(label=f"{ed_name}\n{ed_desc}", wrap=True, justify=Gtk.Justification.CENTER)

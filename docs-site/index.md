@@ -1,5 +1,8 @@
 # Welcome to Mudos
 
+![Mudos — Controller-first Linux console OS](assets/branding/readme-hero-dark.png#only-dark){ .mudos-hero }
+![Mudos — Controller-first Linux console OS](assets/branding/readme-hero-light.png#only-light){ .mudos-hero }
+
 Mudos OS turns your gaming PC into a controller-first console. Bring your existing PC games, emulation library and native ports together in one place, then play from the sofa, a handheld or another screen in your home.
 
 !!! warning "Before you connect your accounts"

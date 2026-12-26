@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Mudos Default Avatar Silhouette</title>
+  <g fill="none" stroke="#ffffff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="128" cy="96" r="34"/>
+    <path d="M 64 202 C 64 160 92 146 128 146 C 164 146 192 160 192 202"/>
+  </g>
+</svg>

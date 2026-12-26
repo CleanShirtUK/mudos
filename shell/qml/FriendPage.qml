@@ -121,6 +121,16 @@ SubPage {
             radius: Theme.pill(96)
             color: page.friend.network === "discord" ? "#5865F2" : Theme.providerColor(page.friend.network)
             clip: true
+            Image {
+                anchors.fill: parent
+                anchors.margins: 10
+                visible: pic.status !== Image.Ready
+                source: "qrc:/qt/qml/Mudos/assets/avatar-placeholder.svg"
+                sourceSize: Qt.size(128, 128)
+                fillMode: Image.PreserveAspectFit
+                opacity: 0.22
+                smooth: true
+            }
             Text {
                 anchors.centerIn: parent
                 visible: pic.status !== Image.Ready

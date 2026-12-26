@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs-site/assets/branding/readme-hero-dark.png">
+  <img alt="Mudos" src="docs-site/assets/branding/readme-hero-light.png">
+</picture>
+
 # Mudos
 
 Mudos is a controller-first Linux console OS and desktop companion. It combines owned PC games, Game Pass, emulation, native ports and community clients in a shared library, with installation, saves, controls, streaming and system recovery built around the gaming experience.

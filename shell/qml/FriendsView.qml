@@ -229,6 +229,16 @@ FocusScope {
                     radius: Theme.pill(64)
                     color: view.networkColor(row.f ? row.f.network : row.modelData.network.id)
                     clip: true
+                    Image {
+                        anchors.fill: parent
+                        anchors.margins: 6
+                        visible: pic.status !== Image.Ready
+                        source: "qrc:/qt/qml/Mudos/assets/avatar-placeholder.svg"
+                        sourceSize: Qt.size(96, 96)
+                        fillMode: Image.PreserveAspectFit
+                        opacity: 0.22
+                        smooth: true
+                    }
                     Text {
                         anchors.centerIn: parent
                         visible: pic.status !== Image.Ready

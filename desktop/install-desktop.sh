@@ -41,6 +41,14 @@ install_entries() { # prefix
 # under their pre-P2-41 names they do not share its desktop-file ids, so the
 # launcher listed Mudos twice. Same-named user entries with Hidden=true mask
 # them (XDG: the first data dir holding an id wins). --uninstall removes these.
+install_icons() { # prefix
+    local prefix=$1 dst="$1/share/icons/hicolor"
+    [[ -d "$SRC/desktop/data/icons/hicolor" ]] || return 0
+    mkdir -p "$dst"
+    cp -r "$SRC/desktop/data/icons/hicolor/." "$dst/"
+    command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -f -t "$dst" >/dev/null 2>&1 || true
+}
+
 mask_legacy_system_entries() { # user apps dir
     local apps=$1 dir name found=0
     IFS=: read -ra dirs <<< "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
@@ -68,6 +76,10 @@ uninstall() { # prefix
     rm -f "$lib/mudos-usb-writer" "$lib/mudos-game-wrapper" "$lib/mudos-with-comet" \
           "$lib/bin/maxima-bootstrap" "$lib/bin/maxima-umu-run" "$lib/libdiscord_partner_sdk.so"
     [[ $prefix == /usr ]] && rm -f "$prefix/share/polkit-1/actions/org.mudos.usbwriter.policy"
+    if [[ -d "$prefix/share/icons/hicolor" ]]; then
+        find "$prefix/share/icons/hicolor" \( -name "$APP_ID*" -o -name "mudos-usb-creator*" \) -delete
+        command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -f -t "$prefix/share/icons/hicolor" >/dev/null 2>&1 || true
+    fi
     echo "==> Removed Mudos Desktop from $prefix"
     echo "    Kept: the store tools in $lib/bin, and your settings and sign-ins"
     echo "    (~/.config/mudos, ~/.local/share/mudos). Delete those yourself to remove them too."
@@ -223,6 +235,7 @@ if [[ $USER_MODE -eq 1 ]]; then
     install -Dm755 "$SRC/system/lib/mudos-maxima-bootstrap" "$LIB/bin/maxima-bootstrap"   # maxima-cli's launch shim
     install -Dm755 "$SRC/system/lib/mudos-maxima-umu-run" "$LIB/bin/maxima-umu-run"   # its umu-run, without repeat registry imports
     install_entries "$PREFIX"
+    install_icons "$PREFIX"
     mask_legacy_system_entries "$PREFIX/share/applications"
     [[ $TOOLS -eq 1 ]] && install_store_tools "$LIB"
     install_discord "$PREFIX"
@@ -247,6 +260,7 @@ install -Dm755 "$SRC/system/lib/mudos-with-comet" "$LIB/mudos-with-comet"
 install -Dm755 "$SRC/system/lib/mudos-maxima-bootstrap" "$LIB/bin/maxima-bootstrap"   # maxima-cli's launch shim
 install -Dm755 "$SRC/system/lib/mudos-maxima-umu-run" "$LIB/bin/maxima-umu-run"   # its umu-run, without repeat registry imports
 install_entries "$PREFIX"
+install_icons "$PREFIX"
 install -Dm644 "$SRC/desktop/data/org.mudos.usbwriter.policy" "$PREFIX/share/polkit-1/actions/org.mudos.usbwriter.policy"
 [[ $TOOLS -eq 1 ]] && install_store_tools "$LIB"
 install_discord "$PREFIX"

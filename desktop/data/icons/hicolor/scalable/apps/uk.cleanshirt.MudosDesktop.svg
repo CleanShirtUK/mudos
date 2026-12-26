@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Mudos Desktop App Icon (Flat Arctic Cobalt)</title>
+  <defs>
+    <linearGradient id="di-body" gradientUnits="userSpaceOnUse" x1="140" y1="180" x2="884" y2="840">
+      <stop offset="0%" stop-color="#93ddfd"/>
+      <stop offset="32%" stop-color="#38bdf8"/>
+      <stop offset="72%" stop-color="#2f7bff"/>
+      <stop offset="100%" stop-color="#225ee0"/>
+    </linearGradient>
+    <linearGradient id="di-spec" gradientUnits="userSpaceOnUse" x1="160" y1="180" x2="820" y2="760">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#e0f2fe" stop-opacity="0.03"/>
+    </linearGradient>
+    <linearGradient id="di-ring-spec" gradientUnits="userSpaceOnUse" x1="0" y1="220" x2="0" y2="840">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#e0f2fe" stop-opacity="0.04"/>
+    </linearGradient>
+  </defs>
+  <g id="desktop-icon-tile">
+    <rect x="64" y="64" width="896" height="896" rx="208" fill="#0d1422"/>
+    <rect x="66" y="66" width="892" height="892" rx="206" fill="none" stroke="#22324d" stroke-width="4"/>
+  </g>
+  <g id="desktop-icon-mark" transform="translate(123.31,123.31) scale(0.759162)">
+  <g id="di-cobalt-body">
+    <line x1="176.00" y1="388.50" x2="176.00" y2="686.50" stroke="url(#di-body)" stroke-width="82.0" stroke-linecap="round"/>
+    <path d="M 270.47 244.45 A 168.00 168.00 0 0 1 464.00 277.92" fill="none" stroke="url(#di-body)" stroke-width="82.0" stroke-linecap="round"/>
+    <line x1="512.00" y1="472.06" x2="512.00" y2="686.50" stroke="url(#di-body)" stroke-width="82.0" stroke-linecap="round"/>
+    <path d="M 560.00 277.92 A 168.00 168.00 0 0 1 848.00 395.50 V 686.50" fill="none" stroke="url(#di-body)" stroke-width="82.0" stroke-linecap="round"/>
+    <circle cx="176.00" cy="285.50" r="33.0" fill="none" stroke="url(#di-body)" stroke-width="29.0"/>
+    <circle cx="512.00" cy="369.06" r="33.0" fill="none" stroke="url(#di-body)" stroke-width="29.0"/>
+    <circle cx="176.00" cy="789.50" r="33.0" fill="none" stroke="url(#di-body)" stroke-width="29.0"/>
+    <circle cx="512.00" cy="789.50" r="33.0" fill="none" stroke="url(#di-body)" stroke-width="29.0"/>
+    <circle cx="848.00" cy="789.50" r="33.0" fill="none" stroke="url(#di-body)" stroke-width="29.0"/>
+  </g>
+  </g>
+</svg>

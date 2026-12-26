@@ -51,6 +51,17 @@ Item {
             }
         }
         Image {
+            anchors.fill: parent
+            visible: icon.status !== Image.Ready
+            source: root.kind === "hero"
+                ? "qrc:/qt/qml/Mudos/assets/game-hero-placeholder.svg"
+                : "qrc:/qt/qml/Mudos/assets/game-cover-placeholder.svg"
+            sourceSize: root.kind === "hero" ? Qt.size(960, 540) : Qt.size(300, 450)
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            smooth: true
+        }
+        Image {
             id: icon
             readonly property bool hero: root.kind === "hero"
             anchors.centerIn: parent

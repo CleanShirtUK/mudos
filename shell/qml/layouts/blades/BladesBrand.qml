@@ -50,26 +50,26 @@ Row {
             GradientStop { position: 1; color: "#6e787f" }
         }
         border.color: Qt.rgba(0, 0, 0, 0.25)
-        Rectangle {
+        Image {
             anchors.centerIn: parent
-            width: 38; height: 38; radius: 19
-            color: "transparent"
-            border.color: Qt.lighter(Theme.accent, 1.4)
-            border.width: 5
-            opacity: 0.9
+            width: 34; height: 34
+            source: "qrc:/qt/qml/Mudos/assets/mudos-mark-white.svg"
+            sourceSize: Qt.size(68, 68)
+            fillMode: Image.PreserveAspectFit
+            smooth: true
         }
         Rectangle {
-            x: 12; y: 6; width: 30; height: 16; radius: 8
-            color: Qt.rgba(1, 1, 1, 0.55)
+            x: 12; y: 6; width: 30; height: 14; radius: 7
+            color: Qt.rgba(1, 1, 1, 0.35)
         }
     }
-    Text {
+    Image {
         anchors.verticalCenter: parent.verticalCenter
-        text: "mudos"
-        color: Qt.rgba(1, 1, 1, 0.92)
-        font.family: Theme.displayFont
-        font.pixelSize: 48
-        font.weight: Font.DemiBold
-        style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.25)
+        height: 40
+        width: Math.round(height * 4.0)
+        source: "qrc:/qt/qml/Mudos/assets/mudos-wordmark-on-dark.svg"
+        sourceSize: Qt.size(320, 80)
+        fillMode: Image.PreserveAspectFit
+        smooth: true
     }
 }

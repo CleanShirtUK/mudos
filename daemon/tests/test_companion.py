@@ -73,6 +73,22 @@ class Server(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.c.close()
 
+    async def test_brand_assets_public_and_allowlisted(self):
+        expected = {
+            "/favicon.svg": "image/svg+xml",
+            "/favicon.ico": "image/x-icon",
+            "/apple-touch-icon.png": "image/png",
+            "/header-mark.svg": "image/svg+xml",
+        }
+        for path, ctype in expected.items():
+            status, hdrs, body = await request(self.port, "GET", path)
+            self.assertEqual(status, 200, path)
+            self.assertEqual(hdrs.get("Content-Type"), ctype, path)
+            self.assertTrue(len(body) > 0, path)
+        for blocked in ("/companion.html", "/../companion.py"):
+            status, _, _ = await request(self.port, "GET", blocked)
+            self.assertEqual(status, 403, blocked)
+
     async def test_phone_can_search_for_controllers(self):
         # The page's "Scan for devices" passed an argument the scan doesn't
         # have, so it never searched. The real signature, not a loose mock.
