@@ -18,8 +18,8 @@ SubPage {
                 : [{ button: "a", text: qsTr("Use theme") }, done]
         if (sel.kind === "colour")
             return [{ button: "lr", text: qsTr("Change colour") }, done]
-        if (sel.kind === "soundLevel" && Sounds.enabled)
-            return [{ button: "lr", text: qsTr("Adjust") }, done]
+        if (sel.kind === "soundLevel")
+            return Sounds.enabled ? [{ button: "lr", text: qsTr("Adjust") }, done] : [done]
         return [{ button: "a", text: qsTr("Change") }, done]
     }
 
@@ -122,7 +122,7 @@ SubPage {
             enabled: Motion.full && previewCard.visible
             NumberAnimation { id: cardSizing; duration: Motion.ms(260); easing.type: Easing.OutCubic }
         }
-        clip: cardSizing.running
+        clip: cardSizing.running || previewCol.height + 64 > previewCard.height
 
         property real contentOpacity: 1
         property string shownKey: ""
@@ -149,11 +149,12 @@ SubPage {
             spacing: 24
             opacity: previewCard.contentOpacity
 
-            // 16:10 hero theme screenshot with subtle rim and active badge.
+            // 16:10 hero theme screenshot kept at exact aspect so the full nav bar shows.
             Item {
                 id: shotFrame
-                width: previewCol.width
-                height: Math.min(Math.round(width * 10 / 16), Math.round(page.area.height * 0.48))
+                anchors.horizontalCenter: parent.horizontalCenter
+                height: Math.min(Math.round(previewCol.width * 10 / 16), Math.max(180, Math.round(page.area.height * 0.60)))
+                width: Math.min(previewCol.width, Math.round(height * 16 / 10))
                 readonly property color bg: page.shownTheme.background || "#101418"
                 readonly property color raised: page.shownTheme.surface || Qt.lighter(bg, 1.6)
                 readonly property color accent: page.shownInUse ? Theme.accent : (page.shownTheme.accent || Theme.accent)
@@ -312,6 +313,8 @@ SubPage {
                     visible: page.shownInUse && Themes.problems.length > 0
                     width: parent.width
                     wrapMode: Text.WordWrap
+                    maximumLineCount: 3
+                    elide: Text.ElideRight
                     text: qsTr("Some of this theme could not be used: %1").arg(Themes.problems.join("; "))
                     color: Theme.warn
                     font.family: Theme.font
@@ -380,6 +383,7 @@ SubPage {
                                 Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                             }
                             Rectangle {
+                                id: swatchDisc
                                 anchors.centerIn: parent
                                 width: swItem.chosen ? 36 : 42
                                 height: width
@@ -392,7 +396,7 @@ SubPage {
                                     anchors.centerIn: parent
                                     visible: swItem.chosen
                                     text: "✓"
-                                    color: Theme.on(swItem.modelData.color)
+                                    color: Theme.on(swatchDisc.color)
                                     font.pixelSize: 20
                                     font.weight: Font.Bold
                                 }
