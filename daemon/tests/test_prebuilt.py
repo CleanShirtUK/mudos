@@ -107,8 +107,8 @@ class ImageKeepsTheModesTest(unittest.TestCase):
                 if path.is_file():
                     path.chmod(0o644)
                     if path.suffix == ".sh":        # its folders on this PC: the stand-in's
-                        path.write_text(re.sub(r"(?<![\w}$.])/(etc|usr|boot)/", rf"{top}/\1/", path.read_text()))
-            for name in ("etc/default", "etc/pacman.d/gnupg", "etc/modules-load.d", "etc/systemd/system", "usr/lib/mudos", "boot"):
+                        path.write_text(re.sub(r"(?<![\w}$.])/(etc|usr|boot|var)/", rf"{top}/\1/", path.read_text()))
+            for name in ("etc/default", "etc/pacman.d/gnupg", "etc/modules-load.d", "etc/systemd/system", "usr/lib/mudos", "boot", "var/lib/mudos"):
                 (top / name).mkdir(parents=True)
             (top / "etc/pacman.conf").write_text("[core]\nServer = x\n")
             (top / "etc/default/limine").write_text('KERNEL_CMDLINE[default]="quiet"\n')

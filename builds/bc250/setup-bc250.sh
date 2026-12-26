@@ -15,7 +15,9 @@ cleanup_temps() {
     done
     CLEANUP_FILES=()
 }
-trap cleanup_temps EXIT INT TERM
+trap cleanup_temps EXIT
+trap 'cleanup_temps; exit 130' INT
+trap 'cleanup_temps; exit 143' TERM
 
 track_temp() {
     CLEANUP_FILES+=("$1")
@@ -88,13 +90,12 @@ commit_temp_atomic() {
 }
 
 # Atomically swap a staged directory into place using renameat2(RENAME_EXCHANGE)
-# so the live service path is never absent for even a moment (falling back to
-# a reversible old-dir rename if the filesystem lacks RENAME_EXCHANGE).
+# so the live service path is never absent for even a moment. If the filesystem
+# lacks RENAME_EXCHANGE, fail closed before touching the live directory.
 swap_dir_atomic() {
-    local newdir=$1 dest=$2
-    local olddir="${dest}.old" parent
+    local newdir=$1 dest=$2 parent
     parent=$(dirname "$dest")
-    sync "$newdir"
+    find "$newdir" -depth -print0 | xargs -0 sync --
     if [[ -e "$dest" && ! -L "$dest" && -d "$dest" ]]; then
         local rc=0
         python3 - "$newdir" "$dest" <<'PY' || rc=$?
@@ -117,21 +118,11 @@ PY
             rm -rf -- "$newdir"
             sync "$parent"
             return 0
-        elif (( rc != 10 )); then
-            return "$rc"
-        fi
-        # Fallback for filesystems without RENAME_EXCHANGE: keep .old until live is moved and synced.
-        rm -rf -- "$olddir"
-        mv -T -- "$dest" "$olddir"
-        if ! mv -T -- "$newdir" "$dest"; then
-            mv -T -- "$olddir" "$dest" || true
-            sync "$parent"
+        elif (( rc == 10 )); then
+            echo "atomic directory exchange unsupported on $dest" >&2
             return 1
         fi
-        sync "$parent"
-        rm -rf -- "$olddir"
-        sync "$parent"
-        return 0
+        return "$rc"
     fi
     mv -fT -- "$newdir" "$dest"
     sync "$parent"
@@ -280,6 +271,11 @@ install_atomic 644 "$HERE/bc250-trial-check.service" /etc/systemd/system/bc250-t
 # processor overclock (bc250_smu_oc, vendored: MIT, bc250-collective).
 install_atomic 755 "$HERE/bc250-cu-apply" /usr/lib/mudos/bc250-cu-apply
 install_atomic 644 "$HERE/bc250-cu-apply.service" /etc/systemd/system/bc250-cu-apply.service
+# Recover an interrupted legacy swap before cleaning up stale staging directories.
+if [[ ! -e /usr/lib/bc250-smu-oc && -d /usr/lib/bc250-smu-oc.old ]]; then
+    mv -T -- /usr/lib/bc250-smu-oc.old /usr/lib/bc250-smu-oc
+    sync /usr/lib
+fi
 # Whole beside the old one first, exchanged atomically so the service path is never absent.
 rm -rf -- /usr/lib/bc250-smu-oc.new /usr/lib/bc250-smu-oc.old
 install -d /usr/lib/bc250-smu-oc.new

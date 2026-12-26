@@ -135,6 +135,107 @@ class Bc250SetupAtomicTests(unittest.TestCase):
             self.assertFalse(staged.exists())
             self.assertFalse((root / "smu-oc.old").exists())
 
+    def test_sigterm_exits_and_cleans_up_temp(self) -> None:
+        snippet = _helpers_snippet()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            tmpfile = root / ".mudos-tmp.termtest"
+            tmpfile.write_text("partial")
+            marker = root / "continued"
+            run = subprocess.run(
+                [
+                    "bash", "-euo", "pipefail", "-c",
+                    f"{snippet}\ntrack_temp '{tmpfile}'\nkill -TERM $$\ntouch '{marker}'\n",
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(run.returncode, 143)
+            self.assertFalse(tmpfile.exists(), "SIGTERM did not clean up tracked temp file")
+            self.assertFalse(marker.exists(), "execution continued after SIGTERM")
+
+    def test_swap_syncs_files_and_recovers_old_ordering(self) -> None:
+        text = SCRIPT.read_text(encoding="utf-8")
+        recover_idx = text.index("if [[ ! -e /usr/lib/bc250-smu-oc && -d /usr/lib/bc250-smu-oc.old ]]; then")
+        rm_idx = text.index("rm -rf -- /usr/lib/bc250-smu-oc.new /usr/lib/bc250-smu-oc.old")
+        self.assertLess(recover_idx, rm_idx)
+        self.assertIn("atomic directory exchange unsupported on $dest", text)
+
+        snippet = _helpers_snippet()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            tools = root / "tools"
+            tools.mkdir()
+            sync_log = root / "sync.log"
+            sync_shim = tools / "sync"
+            sync_shim.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{sync_log}'\n")
+            sync_shim.chmod(0o755)
+            live = root / "smu-oc"
+            live.mkdir()
+            (live / "old.py").write_text("v1")
+            staged = root / "smu-oc.new"
+            (staged / "sub").mkdir(parents=True)
+            (staged / "sub/mod.py").write_text("v2")
+            env = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"}
+            run = subprocess.run(
+                [
+                    "bash", "-euo", "pipefail", "-c",
+                    f"{snippet}\nswap_dir_atomic '{staged}' '{live}'\n",
+                ],
+                capture_output=True, text=True, check=False, env=env,
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            logged = sync_log.read_text().splitlines()
+            self.assertIn(str(staged / "sub/mod.py"), logged)
+            self.assertIn(str(staged / "sub"), logged)
+            self.assertIn(str(staged), logged)
+
+            # Unsupported RENAME_EXCHANGE (exit 10) fails closed without moving live dir.
+            py_shim = tools / "python3"
+            py_shim.write_text("#!/bin/sh\nexit 10\n")
+            py_shim.chmod(0o755)
+            staged2 = root / "smu-oc.new2"
+            staged2.mkdir()
+            (staged2 / "bad.py").write_text("v3")
+            run = subprocess.run(
+                [
+                    "bash", "-euo", "pipefail", "-c",
+                    f"{snippet}\nswap_dir_atomic '{staged2}' '{live}'\n",
+                ],
+                capture_output=True, text=True, check=False, env=env,
+            )
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn("atomic directory exchange unsupported", run.stderr)
+            self.assertTrue((live / "sub/mod.py").is_file())
+            self.assertFalse((live / "bad.py").exists())
+            self.assertTrue(staged2.is_dir())
+
+    def test_swap_fails_on_sync_failure_before_rename(self) -> None:
+        snippet = _helpers_snippet()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            tools = root / "tools"
+            tools.mkdir()
+            sync_shim = tools / "sync"
+            sync_shim.write_text("#!/bin/sh\nexit 1\n")
+            sync_shim.chmod(0o755)
+            live = root / "smu-oc"
+            live.mkdir()
+            (live / "old.py").write_text("v1")
+            staged = root / "smu-oc.new"
+            staged.mkdir()
+            (staged / "new.py").write_text("v2")
+            env = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"}
+            run = subprocess.run(
+                [
+                    "bash", "-euo", "pipefail", "-c",
+                    f"{snippet}\nswap_dir_atomic '{staged}' '{live}'\n",
+                ],
+                capture_output=True, text=True, check=False, env=env,
+            )
+            self.assertNotEqual(run.returncode, 0)
+            self.assertTrue((live / "old.py").is_file())
+            self.assertFalse((live / "new.py").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
