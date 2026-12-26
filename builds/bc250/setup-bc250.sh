@@ -6,36 +6,135 @@ set -euo pipefail
 
 log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 
+# Track temporary files in the owning shell so errors or signals clean them up.
+CLEANUP_FILES=()
+cleanup_temps() {
+    local f
+    for f in "${CLEANUP_FILES[@]:-}"; do
+        [[ -n "$f" ]] && rm -f -- "$f"
+    done
+    CLEANUP_FILES=()
+}
+trap cleanup_temps EXIT INT TERM
+
+track_temp() {
+    CLEANUP_FILES+=("$1")
+}
+
+untrack_temp() {
+    local drop=$1 f next=()
+    for f in "${CLEANUP_FILES[@]:-}"; do
+        [[ "$f" == "$drop" ]] || next+=("$f")
+    done
+    CLEANUP_FILES=("${next[@]}")
+}
+
 # Atomic file helpers so a power cut cannot leave a truncated config/unit/binary.
 write_atomic() {
     local mode=$1 dest=$2 dir tmp
+    [[ ! -d "$dest" ]] || { echo "refusing to overwrite directory: $dest" >&2; return 1; }
     dir=$(dirname "$dest")
     mkdir -p "$dir"
     tmp=$(mktemp "$dir/.mudos-tmp.XXXXXX")
-    if ! (cat > "$tmp" && chmod "$mode" "$tmp" && sync "$tmp" && mv -f "$tmp" "$dest" && sync "$dir"); then
-        rm -f -- "$tmp"
-        return 1
-    fi
+    track_temp "$tmp"
+    cat > "$tmp"
+    chmod "$mode" "$tmp"
+    sync "$tmp"
+    mv -fT -- "$tmp" "$dest"
+    untrack_temp "$tmp"
+    sync "$dir"
 }
 
 install_atomic() {
     local mode=$1 src=$2 dest=$3 dir tmp
+    [[ ! -d "$dest" ]] || { echo "refusing to overwrite directory: $dest" >&2; return 1; }
     dir=$(dirname "$dest")
     mkdir -p "$dir"
     tmp=$(mktemp "$dir/.mudos-tmp.XXXXXX")
-    if ! (cp -- "$src" "$tmp" && chmod "$mode" "$tmp" && sync "$tmp" && mv -f "$tmp" "$dest" && sync "$dir"); then
-        rm -f -- "$tmp"
-        return 1
-    fi
+    track_temp "$tmp"
+    cp -- "$src" "$tmp"
+    chmod "$mode" "$tmp"
+    sync "$tmp"
+    mv -fT -- "$tmp" "$dest"
+    untrack_temp "$tmp"
+    sync "$dir"
+}
+
+stage_copy_atomic() {
+    local dest=$1 real dir tmp
+    real=$(readlink -f -- "$dest")
+    [[ -f "$real" && ! -d "$real" ]] || { echo "cannot stage non-regular file: $dest" >&2; return 1; }
+    dir=$(dirname "$real")
+    tmp=$(mktemp "$dir/.mudos-tmp.XXXXXX")
+    track_temp "$tmp"
+    cp -p -- "$real" "$tmp"
+    STAGED_REAL=$real
+    STAGED_TMP=$tmp
 }
 
 commit_temp_atomic() {
-    local tmp=$1 dest=$2 dir
-    dir=$(dirname "$dest")
-    if ! (chmod --reference="$dest" "$tmp" && sync "$tmp" && mv -f "$tmp" "$dest" && sync "$dir"); then
-        rm -f -- "$tmp"
-        return 1
+    local tmp=$1 dest=$2 real dir
+    real=$(readlink -f -- "$dest")
+    [[ -e "$real" && ! -d "$real" ]] || { echo "refusing to overwrite directory or missing target: $dest" >&2; return 1; }
+    dir=$(dirname "$real")
+    if (( $(id -u) == 0 )); then
+        chown --reference="$real" "$tmp"
     fi
+    chmod --reference="$real" "$tmp"
+    sync "$tmp"
+    mv -fT -- "$tmp" "$real"
+    untrack_temp "$tmp"
+    sync "$dir"
+}
+
+# Atomically swap a staged directory into place using renameat2(RENAME_EXCHANGE)
+# so the live service path is never absent for even a moment (falling back to
+# a reversible old-dir rename if the filesystem lacks RENAME_EXCHANGE).
+swap_dir_atomic() {
+    local newdir=$1 dest=$2
+    local olddir="${dest}.old" parent
+    parent=$(dirname "$dest")
+    sync "$newdir"
+    if [[ -e "$dest" && ! -L "$dest" && -d "$dest" ]]; then
+        local rc=0
+        python3 - "$newdir" "$dest" <<'PY' || rc=$?
+import ctypes, errno, os, sys
+newdir, dest = sys.argv[1].encode(), sys.argv[2].encode()
+RENAME_EXCHANGE = 2
+AT_FDCWD = -100
+libc = ctypes.CDLL("libc.so.6", use_errno=True)
+if hasattr(libc, "renameat2"):
+    rc = libc.renameat2(AT_FDCWD, newdir, AT_FDCWD, dest, RENAME_EXCHANGE)
+    if rc == 0:
+        raise SystemExit(0)
+    err = ctypes.get_errno()
+    if err not in (errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP):
+        raise OSError(err, os.strerror(err))
+raise SystemExit(10)
+PY
+        if (( rc == 0 )); then
+            sync "$parent"
+            rm -rf -- "$newdir"
+            sync "$parent"
+            return 0
+        elif (( rc != 10 )); then
+            return "$rc"
+        fi
+        # Fallback for filesystems without RENAME_EXCHANGE: keep .old until live is moved and synced.
+        rm -rf -- "$olddir"
+        mv -T -- "$dest" "$olddir"
+        if ! mv -T -- "$newdir" "$dest"; then
+            mv -T -- "$olddir" "$dest" || true
+            sync "$parent"
+            return 1
+        fi
+        sync "$parent"
+        rm -rf -- "$olddir"
+        sync "$parent"
+        return 0
+    fi
+    mv -fT -- "$newdir" "$dest"
+    sync "$parent"
 }
 
 # 0. [mudos-bc250]: images carry it from the start; consoles installed before
@@ -43,8 +142,9 @@ commit_temp_atomic() {
 HERE_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -f /etc/pacman.conf ]]; then
     pacman_changed=0
-    pacman_tmp=$(mktemp "/etc/.mudos-tmp.XXXXXX")
-    cp -p -- /etc/pacman.conf "$pacman_tmp"
+    stage_copy_atomic /etc/pacman.conf
+    pacman_real=$STAGED_REAL
+    pacman_tmp=$STAGED_TMP
     if ! grep -q '^\[mudos-bc250\]' "$pacman_tmp"; then
         log "adding the [mudos-bc250] package repository"
         printf '\n' >> "$pacman_tmp"
@@ -58,9 +158,10 @@ if [[ -f /etc/pacman.conf ]]; then
         pacman_changed=1
     fi
     if (( pacman_changed == 1 )); then
-        commit_temp_atomic "$pacman_tmp" /etc/pacman.conf
+        commit_temp_atomic "$pacman_tmp" "$pacman_real"
     else
         rm -f -- "$pacman_tmp"
+        untrack_temp "$pacman_tmp"
     fi
 fi
 # With bash: the image's copy of the source has no executable files.
@@ -84,7 +185,7 @@ systemctl enable bc250-ksoftirqd-rt.service kyty-lodhw.service 2>/dev/null || tr
 # 0b. The fan/sensor chip (NCT6686D) has no ACPI or PCI id, so nothing loads
 #     its driver: without nct6687 (linux-cachyos-bc250) there is no "nct6686"
 #     hwmon, bc250-fancurve cannot start and the fans stay on the board's default.
-printf 'nct6687\n' | write_atomic 644 /etc/modules-load.d/bc250-fan.conf
+write_atomic 644 /etc/modules-load.d/bc250-fan.conf <<<'nct6687'
 modprobe nct6687 2>/dev/null || true
 
 # 1. Default hardware configs (only created if not already tuned). Stock
@@ -108,19 +209,22 @@ EMERGENCY_TEMP=88
 EOF
 fi
 
-# 2. Ensure BC-250 kernel cmdline flags in /etc/default/limine when present
+# 2. Ensure BC-250 kernel cmdline flags in /etc/default/limine when present.
+#    Persist a pending marker before committing /etc/default/limine so a retry
+#    always runs limine-update even if the flags are already written.
+LIMINE_PENDING=/var/lib/mudos/bc250-limine-pending
 if [[ -f /etc/default/limine ]]; then
     limine_changed=0
-    limine_tmp=$(mktemp "/etc/default/.mudos-tmp.XXXXXX")
-    cp -p -- /etc/default/limine "$limine_tmp"
+    stage_copy_atomic /etc/default/limine
+    limine_real=$STAGED_REAL
+    limine_tmp=$STAGED_TMP
     if ! grep -q 'ttm\.pages_limit=' "$limine_tmp"; then
         log "appending zswap/ttm parameters to /etc/default/limine"
-        limine_sed=$(mktemp "/etc/default/.mudos-tmp.XXXXXX")
-        if ! sed -E 's|^(KERNEL_CMDLINE\[default\]="[^"]*)"|\1 systemd.zram=0 zswap.enabled=1 zswap.max_pool_percent=25 zswap.compressor=lz4 ttm.pages_limit=3670016"|' "$limine_tmp" > "$limine_sed"; then
-            rm -f -- "$limine_sed" "$limine_tmp"
-            exit 1
-        fi
-        mv -f "$limine_sed" "$limine_tmp"
+        limine_sed=$(mktemp "$(dirname "$limine_real")/.mudos-tmp.XXXXXX")
+        track_temp "$limine_sed"
+        sed -E 's|^(KERNEL_CMDLINE\[default\]="[^"]*)"|\1 systemd.zram=0 zswap.enabled=1 zswap.max_pool_percent=25 zswap.compressor=lz4 ttm.pages_limit=3670016"|' "$limine_tmp" > "$limine_sed"
+        mv -fT -- "$limine_sed" "$limine_tmp"
+        untrack_temp "$limine_sed"
         limine_changed=1
     fi
     if ! grep -q 'amdgpu\.bc250_cc_write_mode' "$limine_tmp"; then
@@ -136,12 +240,21 @@ if [[ -f /etc/default/limine ]]; then
         limine_changed=1
     fi
     if (( limine_changed == 1 )); then
-        commit_temp_atomic "$limine_tmp" /etc/default/limine
-        if command -v limine-update >/dev/null 2>&1; then
-            limine-update || true
-        fi
+        write_atomic 644 "$LIMINE_PENDING" <<<'limine-update'
+        commit_temp_atomic "$limine_tmp" "$limine_real"
     else
         rm -f -- "$limine_tmp"
+        untrack_temp "$limine_tmp"
+    fi
+    if [[ -f "$LIMINE_PENDING" ]]; then
+        if command -v limine-update >/dev/null 2>&1; then
+            limine-update
+            rm -f -- "$LIMINE_PENDING"
+            sync "$(dirname "$LIMINE_PENDING")"
+        else
+            echo "limine-update is required to apply BC-250 kernel parameters" >&2
+            exit 1
+        fi
     fi
 fi
 
@@ -167,14 +280,12 @@ install_atomic 644 "$HERE/bc250-trial-check.service" /etc/systemd/system/bc250-t
 # processor overclock (bc250_smu_oc, vendored: MIT, bc250-collective).
 install_atomic 755 "$HERE/bc250-cu-apply" /usr/lib/mudos/bc250-cu-apply
 install_atomic 644 "$HERE/bc250-cu-apply.service" /etc/systemd/system/bc250-cu-apply.service
-# Whole beside the old one first: a power cut must not leave it empty.
-rm -rf /usr/lib/bc250-smu-oc.new
+# Whole beside the old one first, exchanged atomically so the service path is never absent.
+rm -rf -- /usr/lib/bc250-smu-oc.new /usr/lib/bc250-smu-oc.old
 install -d /usr/lib/bc250-smu-oc.new
 cp -r "$HERE/vendor/bc250_smu_oc/." /usr/lib/bc250-smu-oc.new/
 find /usr/lib/bc250-smu-oc.new -type f -exec chmod 644 {} +
-sync
-rm -rf /usr/lib/bc250-smu-oc
-mv /usr/lib/bc250-smu-oc.new /usr/lib/bc250-smu-oc
+swap_dir_atomic /usr/lib/bc250-smu-oc.new /usr/lib/bc250-smu-oc
 install_atomic 644 "$HERE/bc250-smu-oc.service" /etc/systemd/system/bc250-smu-oc.service
 # The two spare CPU cores (BC-250 Hardware › Processor cores): the EFI program
 # that turns them on before the bootloader, and its Linux side. Nothing is put
@@ -205,16 +316,16 @@ systemctl enable bc250-cores-confirm.timer >/dev/null 2>&1 || true
 # as GPU_THROTTLE_C in daemon/mudosd/hardware/bc250.py.
 gov_conf=/etc/cyan-skillfish-governor-smu/config.toml
 if [[ -f "$gov_conf" ]]; then
-    gov_dir=$(dirname "$gov_conf")
+    gov_real=$(readlink -f -- "$gov_conf")
+    gov_dir=$(dirname "$gov_real")
     gov_tmp=$(mktemp "$gov_dir/.mudos-tmp.XXXXXX")
-    if ! sed -E -e '/^\[temperature\]/,/^\[/{s|^throttling[[:space:]]*=.*|throttling = 83|; s|^throttling_recovery[[:space:]]*=.*|throttling_recovery = 78|}' "$gov_conf" > "$gov_tmp"; then
-        rm -f -- "$gov_tmp"
-        exit 1
-    fi
-    if ! cmp -s "$gov_conf" "$gov_tmp"; then
-        commit_temp_atomic "$gov_tmp" "$gov_conf"
+    track_temp "$gov_tmp"
+    sed -E -e '/^\[temperature\]/,/^\[/{s|^throttling[[:space:]]*=.*|throttling = 83|; s|^throttling_recovery[[:space:]]*=.*|throttling_recovery = 78|}' "$gov_real" > "$gov_tmp"
+    if ! cmp -s "$gov_real" "$gov_tmp"; then
+        commit_temp_atomic "$gov_tmp" "$gov_real"
     else
         rm -f -- "$gov_tmp"
+        untrack_temp "$gov_tmp"
     fi
 fi
 

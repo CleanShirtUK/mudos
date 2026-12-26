@@ -55,8 +55,30 @@ for name, value in (
     if count != 1:
         raise SystemExit(f"Expected one {name} in the [mudos-bc250] section.")
 next_text = text[:begin] + section + text[end:]
-with tempfile.NamedTemporaryFile("w", dir=conf.parent, delete=False) as tmp:
-    tmp.write(next_text)
-    os.fchmod(tmp.fileno(), stat.S_IMODE(conf.stat().st_mode))
-os.replace(tmp.name, conf)
+conf = Path(sys.argv[1]).resolve()
+st = conf.stat()
+next_text = text[:begin] + section + text[end:]
+tmp_path = None
+try:
+    with tempfile.NamedTemporaryFile("w", dir=conf.parent, prefix=".mudos-tmp.", delete=False) as tmp:
+        tmp_path = tmp.name
+        tmp.write(next_text)
+        tmp.flush()
+        os.fchmod(tmp.fileno(), stat.S_IMODE(st.st_mode))
+        if os.geteuid() == 0:
+            os.fchown(tmp.fileno(), st.st_uid, st.st_gid)
+        os.fsync(tmp.fileno())
+    os.replace(tmp_path, conf)
+    tmp_path = None
+    dir_fd = os.open(conf.parent, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+finally:
+    if tmp_path is not None:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
 PY
