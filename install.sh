@@ -349,10 +349,12 @@ fetch_tool optima-cli \
     https://github.com/Starkka15/Optima/releases/download/v0.4.0/optima-cli-linux-x86_64 \
     76b9ccbd15d47a7e4337723c86e9c04fa5e389d9ae51b94d9ac843e9c08aa952
 # Maxima: headless EA app / EA Play CLI (OAuth, CDN downloads, LSX game launch).
-# Prefer Mudos's patched build (B51: optional <Nonce> + _cached.dlf fallback);
-# fall back to the pinned upstream v0.14.4 release if unavailable.
+# Keep an already-installed patched binary matching the stamp; otherwise prefer
+# prebuilt, then local build, then pinned upstream v0.14.4 release.
 maxima_stamp=$(bash "$SRC/builds/common/maxima/stamp")
-if [[ $PREBUILT == 1 && -x $SRC/prebuilt/maxima-cli &&
+if [[ $(cat "$TOOLS_DIR/maxima-cli.version" 2>/dev/null) == "$maxima_stamp" && -x $TOOLS_DIR/maxima-cli ]]; then
+    :
+elif [[ $PREBUILT == 1 && -x $SRC/prebuilt/maxima-cli &&
       "$(cat "$SRC/prebuilt/maxima-cli.version" 2>/dev/null)" == "$maxima_stamp" ]] &&
    bash "$SRC/builds/common/prebuilt.sh" loads "$SRC/prebuilt/maxima-cli"; then
     log "using the Maxima compiled for this image"
@@ -523,6 +525,9 @@ stage -Dm644 "$SRC/system/pam.d/mudos-session" /etc/pam.d/mudos-session
 stage -Dm644 -t /etc/polkit-1/rules.d "$SRC"/system/polkit-1/rules.d/*.rules
 stage -Dm644 -t /etc/udev/rules.d "$SRC"/system/udev/rules.d/*.rules
 stage -Dm644 -t /etc/modprobe.d "$SRC"/system/modprobe.d/*.conf
+# Kernel security defaults (2d: restrict ptrace between same-user processes).
+[[ -f $SRC/system/sysctl.d/90-mudos-security.conf ]] && \
+    stage -Dm644 "$SRC/system/sysctl.d/90-mudos-security.conf" /etc/sysctl.d/90-mudos-security.conf
 # lsfg-vk's own manifest names its library without a path, which the Steam
 # Linux Runtime cannot resolve; this one (same layer name, found first) can.
 stage -Dm644 -t /etc/vulkan/implicit_layer.d "$SRC"/system/vulkan/implicit_layer.d/*.json
@@ -612,37 +617,48 @@ if [[ -d /run/systemd/system ]]; then
     udevadm control --reload || true
     udevadm trigger --subsystem-match=hidraw --action=change || true
 fi
+# Apply kernel security defaults once staged files have been committed.
+if [[ -d /run/systemd/system && -f /etc/sysctl.d/90-mudos-security.conf ]]; then
+    sysctl -q -p /etc/sysctl.d/90-mudos-security.conf 2>/dev/null || true
+fi
 # InputPlumber owns every controller on every console build, so nothing but
 # Mudos reads a pad directly (an app reading it natively while the on-screen
 # keyboard is open gets the same presses). Started through mudos-inputplumber.
+# Check for active games BEFORE restarting either InputPlumber or mudos-inputd;
+# if the user manager query fails while a session socket exists, defer restarts.
+input_game_running=0
+if [[ -d /run/systemd/system ]]; then
+    console_uid=$(id -u "$CONSOLE_USER" 2>/dev/null || true)
+    if [[ -n $console_uid && -S "/run/user/$console_uid/systemd/private" ]]; then
+        if units_out=$(sudo -u "$CONSOLE_USER" env XDG_RUNTIME_DIR="/run/user/$console_uid" \
+                systemctl --user list-units --no-legend --state=active 'mudos-game-*.scope' 2>/dev/null); then
+            [[ -n $units_out ]] && input_game_running=1
+        else
+            input_game_running=1
+        fi
+    fi
+fi
 if systemctl list-unit-files inputplumber.service >/dev/null 2>&1; then
     systemctl enable inputplumber.service >/dev/null 2>&1 || true
-    [[ -d /run/systemd/system ]] && { systemctl restart inputplumber.service 2>/dev/null || true; }
-fi
-# Kernel security defaults (2d: restrict ptrace between same-user processes).
-if [[ -f $SRC/system/sysctl.d/90-mudos-security.conf ]]; then
-    stage -Dm644 "$SRC/system/sysctl.d/90-mudos-security.conf" /etc/sysctl.d/90-mudos-security.conf
-    [[ -d /run/systemd/system ]] && { sysctl -q -p /etc/sysctl.d/90-mudos-security.conf 2>/dev/null || true; }
+    if [[ -d /run/systemd/system ]]; then
+        if ! systemctl is-active --quiet inputplumber.service; then
+            systemctl start inputplumber.service 2>/dev/null || true
+        elif [[ $input_game_running -eq 0 ]]; then
+            systemctl restart inputplumber.service 2>/dev/null || true
+        fi
+    fi
 fi
 # The input engine takes the pads from InputPlumber. Restart it after an
 # InputPlumber restart so it immediately re-claims controllers — unless a game
-# is running, in which case leave it for the next boot.
+# is running (or could not be checked), in which case leave it for next boot.
 if [[ -x $PREFIX/lib/mudos/bin/mudos-inputd ]]; then
     systemctl enable mudos-inputd.service >/dev/null 2>&1 || true
     [[ -d /run/systemd/system ]] && udevadm control --reload 2>/dev/null && udevadm trigger -s hidraw -s misc 2>/dev/null
     if [[ -d /run/systemd/system ]]; then
-        if systemctl is-active --quiet mudos-inputd.service; then
-            game_running=0
-            console_uid=$(id -u "$CONSOLE_USER" 2>/dev/null || true)
-            if [[ -n $console_uid ]] && sudo -u "$CONSOLE_USER" env XDG_RUNTIME_DIR="/run/user/$console_uid" \
-                systemctl --user list-units --no-legend --state=active 'mudos-game-*.scope' 2>/dev/null | grep -q .; then
-                game_running=1
-            fi
-            if [[ $game_running -eq 0 ]]; then
-                systemctl restart mudos-inputd.service 2>/dev/null || true
-            fi
-        else
+        if ! systemctl is-active --quiet mudos-inputd.service; then
             systemctl start mudos-inputd.service 2>/dev/null || true
+        elif [[ $input_game_running -eq 0 ]]; then
+            systemctl restart mudos-inputd.service 2>/dev/null || true
         fi
     fi
 else

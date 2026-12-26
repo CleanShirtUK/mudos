@@ -338,7 +338,7 @@ class RemoteAccess:
                 peer = current_peer.get()
                 peer_pid = peer.pid if peer else 0
                 if not entry or entry[0] <= time.monotonic() or entry[1] != peer_pid:
-                    raise RpcError("Confirmation required from the console before turning remote access on.", code=403)
+                    raise RpcError("Confirmation required from the console before turning remote access on. If Mudos just updated, restart the console session and try again.", code=403)
             try:
                 await procutil.run_helper("remote-on" if enabled else "remote-off", timeout=60)
             except procutil.CommandError as err:

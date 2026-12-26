@@ -14,18 +14,23 @@ out=${1:?usage: build.sh OUT_DIR [SOURCE_CACHE]}
 cache=${2:-${XDG_CACHE_HOME:-$HOME/.cache}/mudos/maxima-source}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 tag=$(<"$here/version")
+want_commit=ba49e440f333d6c9dc3d5b503654eeb5efd4a83e
 src=$cache/$tag
 
 mkdir -p "$cache"
 exec 9>"$cache/.$tag.lock"
 flock 9
 
-if ! { [[ -d $src/.git ]] && GIT_CEILING_DIRECTORIES="$cache" git -C "$src" rev-parse --verify HEAD >/dev/null 2>&1; }; then
+if ! { [[ -d $src/.git ]] && [[ "$(GIT_CEILING_DIRECTORIES="$cache" git -C "$src" rev-parse --verify HEAD 2>/dev/null)" == "$want_commit" ]]; }; then
     rm -rf "$src"
     tmp=$(mktemp -d "$cache/.clone.XXXXXX")
     trap 'rm -rf -- "$tmp"' EXIT
     git -c advice.detachedHead=false clone -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 -q --depth 1 --branch "$tag" https://github.com/Starkka15/Maxima.git "$tmp"
-    GIT_CEILING_DIRECTORIES="$cache" git -C "$tmp" rev-parse --verify HEAD >/dev/null 2>&1
+    got_commit=$(GIT_CEILING_DIRECTORIES="$cache" git -C "$tmp" rev-parse --verify HEAD)
+    if [[ $got_commit != "$want_commit" ]]; then
+        echo "maxima: expected commit $want_commit for $tag, got $got_commit" >&2
+        exit 1
+    fi
     mv -T "$tmp" "$src"
     trap - EXIT
 fi

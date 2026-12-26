@@ -735,7 +735,7 @@ class StorageManager:
             now = time.monotonic()
             want = self._format_token_key(dev, fmt_id, d["total"])
             if not entry or entry[0] <= now or entry[1:] != want:
-                raise RpcError("Confirmation required from the console before formatting.", code=403)
+                raise RpcError("Confirmation required from the console before formatting. If Mudos just updated, restart the console session and try again.", code=403)
         log.info("formatting /dev/%s as %s for Mudos", dev, clean_label)
         await self._run_helper(f"storage_format:{dev}:{clean_label}:{d['total']}:{d['diskSeq']}")
         await asyncio.sleep(1.0)

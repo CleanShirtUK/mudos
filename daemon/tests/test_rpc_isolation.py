@@ -48,6 +48,7 @@ class CgroupAndPeerIsolationTests(unittest.TestCase):
             "0::/user.slice/user-1000.slice/user@1000.service/mudos-aurelia.service\n",
             "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-steam-123.scope\n",
             "0::/user.slice/user-1000.slice/user@1000.service/sunshine.service\n",
+            "0::/user.slice/user-1000.slice/user@1000.service/mudos-sunshine.service\n",
         ):
             self.assertTrue(rpc.is_isolated_cgroup(cg), cg)
         for cg in (
@@ -101,6 +102,27 @@ class RpcGatingAndTokenTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(writer.closed)
         self.assertNotIn(writer, srv._clients)
 
+        # Missing peer credentials or empty cgroup fail closed in console mode.
+        for empty in (None, rpc.PeerInfo(999, 1000, 1000, "", "/usr/bin/mudos-shell")):
+            w = _FakeWriter()
+            with mock.patch("mudosd.rpc._read_peer", return_value=empty):
+                await srv._serve(_FakeReader(), w)
+            self.assertTrue(w.closed)
+            self.assertNotIn(w, srv._clients)
+
+    async def test_client_moving_into_isolated_cgroup_closed_on_dispatch(self) -> None:
+        srv = self._make_server()
+        srv.register("library.list", lambda: [])
+        writer = _FakeWriter()
+        srv._clients.add(writer)
+        srv._peers[writer] = rpc.PeerInfo(201, 1000, 1000, "0::/system.slice/mudos-session.service\n", "/usr/bin/mudos-shell")
+        moved_cg = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/mudos-game-foo.scope\n"
+        with mock.patch("mudosd.rpc._read_cgroup", return_value=moved_cg):
+            await srv._dispatch({"jsonrpc": "2.0", "id": 1, "method": "library.list", "params": {}}, writer)
+        self.assertTrue(writer.closed)
+        self.assertNotIn(writer, srv._clients)
+        self.assertEqual(writer.messages, [])
+
     async def test_non_shell_peer_denied_on_gated_methods(self) -> None:
         srv = self._make_server()
         calls: list[str] = []
@@ -108,8 +130,10 @@ class RpcGatingAndTokenTests(unittest.IsolatedAsyncioTestCase):
             srv.register(name, lambda _n=name, **kw: (calls.append(_n) or {"ok": True}))
 
         writer = _FakeWriter()
-        srv._peers[writer] = rpc.PeerInfo(200, 1000, 1000, "0::/user.slice/user-1000.slice/session-9.scope\n", "/usr/bin/bash")
-        with mock.patch("mudosd.rpc.is_console_shell_peer", return_value=False):
+        peer_cg = "0::/user.slice/user-1000.slice/session-9.scope\n"
+        srv._peers[writer] = rpc.PeerInfo(200, 1000, 1000, peer_cg, "/usr/bin/bash")
+        with mock.patch("mudosd.rpc._read_cgroup", return_value=peer_cg), \
+                mock.patch("mudosd.rpc.is_console_shell_peer", return_value=False):
             for idx, (m, p) in enumerate([
                 ("storage.prepareFormat", {}),
                 ("storage.format", {"device": "sdzza"}),

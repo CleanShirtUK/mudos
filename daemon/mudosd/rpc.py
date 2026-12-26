@@ -30,7 +30,7 @@ CONSOLE_SHELL_EXES = frozenset({
 })
 CONSOLE_UNITS = ("mudos-session.service", "mudos-recovery.service")
 _ISOLATED_CGROUP_RE = re.compile(
-    r"/(?:mudos-game-[^/]+\.scope|app-flatpak-[^/]+\.scope|mudos-aurelia\.service|app-steam[^/]*\.scope|sunshine[^/]*\.service)(?:/|$)"
+    r"/(?:mudos-game-[^/]+\.scope|app-flatpak-[^/]+\.scope|mudos-aurelia\.service|app-steam[^/]*\.scope|(?:mudos-)?sunshine[^/]*\.service)(?:/|$)"
 )
 
 
@@ -102,6 +102,13 @@ def is_console_shell_peer(peer: PeerInfo | None) -> bool:
     return is_console_session_cgroup(peer.cgroup, peer.uid)
 
 
+def _read_cgroup(pid: int) -> str:
+    try:
+        return Path(f"/proc/{pid}/cgroup").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
 def _read_peer(writer: asyncio.StreamWriter) -> PeerInfo | None:
     sock = writer.get_extra_info("socket")
     if sock is None:
@@ -113,10 +120,7 @@ def _read_peer(writer: asyncio.StreamWriter) -> PeerInfo | None:
         return None
     if pid <= 0:
         return PeerInfo(pid=pid, uid=uid, gid=gid, cgroup="", exe="")
-    try:
-        cgroup = Path(f"/proc/{pid}/cgroup").read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        cgroup = ""
+    cgroup = _read_cgroup(pid)
     try:
         exe = os.readlink(f"/proc/{pid}/exe")
     except OSError:
@@ -220,6 +224,14 @@ class RpcServer:
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = _read_peer(writer)
+        if self.console_shell_only and (peer is None or peer.pid <= 0 or not peer.cgroup):
+            log.warning("rejected rpc connection with missing peer credentials or cgroup")
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except OSError:
+                pass
+            return
         if peer is not None and is_isolated_cgroup(peer.cgroup):
             log.warning("rejected rpc connection from isolated cgroup (pid=%s)", peer.pid)
             writer.close()
@@ -257,6 +269,21 @@ class RpcServer:
         method = message.get("method")
         handler = self._methods.get(method) if isinstance(method, str) else None
         peer = self._peers.get(writer)
+        if peer is not None and peer.pid > 0:
+            fresh_cgroup = _read_cgroup(peer.pid)
+            if (self.console_shell_only and not fresh_cgroup) or is_isolated_cgroup(fresh_cgroup):
+                log.warning("closing rpc connection after cgroup change or read failure (pid=%s)", peer.pid)
+                self._clients.discard(writer)
+                self._peers.pop(writer, None)
+                writer.close()
+                return
+            peer = PeerInfo(peer.pid, peer.uid, peer.gid, fresh_cgroup, peer.exe)
+            self._peers[writer] = peer
+        elif self.console_shell_only:
+            self._clients.discard(writer)
+            self._peers.pop(writer, None)
+            writer.close()
+            return
         if handler is None:
             reply = _error(request_id, -32601, f"unknown method: {method}")
         else:
