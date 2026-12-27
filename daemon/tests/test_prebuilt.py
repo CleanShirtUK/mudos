@@ -326,6 +326,43 @@ class InstallUsesThemOnlyForTheirSourceTest(unittest.TestCase):
     def test_retroarch_links_no_jack(self):
         self.assertIn("--disable-jack", (ROOT / "builds/common/retroarch/build.sh").read_text())
 
+    def test_check_bin_validates_qt_and_loader(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            links = d / "links"
+            links.write_text("libc.so.6 => /usr/lib/libc.so.6 (0x1)\n")
+            (d / "pacman").write_text('#!/bin/sh\ncase "$2" in qt6-base) echo "qt6-base 6.12.1-2";; *) exit 1;; esac\n')
+            (d / "pacman").chmod(0o755)
+            (d / "ldd").write_text(f'#!/bin/sh\ncat "{links}"\n')
+            (d / "ldd").chmod(0o755)
+            bin_path = d / "mudos-shell"
+            bin_path.write_bytes(b"\x7fELF")
+            bin_path.chmod(0o755)
+            deps = d / "shell.deps"
+            deps.write_text("qt6-base 6.12.1-2\n")
+            env = {**os.environ, "PATH": f"{d}:{os.environ['PATH']}"}
+            self.assertEqual(subprocess.run(["bash", str(SCRIPT), "check-bin", str(deps), str(bin_path)],
+                                            check=False, env=env, capture_output=True).returncode, 0)
+            deps.write_text("qt6-base 6.12.0-1\n")
+            self.assertNotEqual(subprocess.run(["bash", str(SCRIPT), "check-bin", str(deps), str(bin_path)],
+                                               check=False, env=env, capture_output=True).returncode, 0)
+            deps.write_text("qt6-base 6.12.1-2\n")
+            links.write_text("undefined symbol: MissingSym (/x/mudos-shell)\n")
+            self.assertNotEqual(subprocess.run(["bash", str(SCRIPT), "check-bin", str(deps), str(bin_path)],
+                                               check=False, env=env, capture_output=True).returncode, 0)
+
+    def test_install_checks_installed_stamps_and_release_wires_prebuilt(self):
+        install = (ROOT / "install.sh").read_text()
+        self.assertIn("shell.stamp", install)
+        self.assertIn("shell.deps", install)
+        self.assertIn("check-bin", install)
+        self.assertIn("inputplumber.patches", install)
+        self.assertIn("mudos-inputd.stamp", install)
+        release = (ROOT / "builds/release.sh").read_text()
+        self.assertIn("--no-prebuilt", release)
+        self.assertIn("builds/common/build-prebuilt.sh", release)
+        self.assertIn('manifest["prebuilt"]', release)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -562,6 +562,69 @@ class SignedSwap(Swap):
     def test_staging_is_on_the_sources_file_system(self):
         pass     # Swap covers it; the signed path stages the same way
 
+    def _prebuilt_tar(self, commit: str) -> bytes:
+        import io
+        import tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            for name, payload in (("prebuilt/commit", (commit + "\n").encode()),
+                                  ("prebuilt/mudos-shell", b"\x7fELF"),
+                                  ("prebuilt/deps", b"qt6-base 6.12.1-2\n")):
+                info = tarfile.TarInfo(name)
+                info.size = len(payload)
+                info.mode = 0o755 if name.endswith("mudos-shell") else 0o644
+                tar.addfile(info, io.BytesIO(payload))
+        return buf.getvalue()
+
+    def _update_with_prebuilt(self, pre_bytes: bytes, *, sha_override: str | None = None,
+                              arch: str | None = None):
+        import hashlib
+        import io
+        import platform
+        pre_name = f"mudos-prebuilt-v2-{arch or platform.machine()}.tar.gz"
+        pre_sha = sha_override or hashlib.sha256(pre_bytes).hexdigest()
+        self.manifest["prebuilt"] = {"name": pre_name, "sha256": pre_sha, "arch": arch or platform.machine()}
+        self.rel["assets"][pre_name] = f"https://x/{pre_name}"
+        data, sig = self.files()
+        served = {"mudos-release.json": data, "mudos-release.json.sig": sig,
+                  "mudos-source-v2.tar.gz": self.archive, pre_name: pre_bytes}
+
+        def urlopen(req, timeout=0):
+            url = req.full_url if hasattr(req, "full_url") else req
+            name = url.rsplit("/", 1)[1]
+            if name not in served:
+                raise AssertionError(url)
+            return io.BytesIO(served[name])
+
+        cache = self.d / "cache"
+        with mock.patch.object(tool, "SRC", self.src), mock.patch.object(tool.urllib.request, "urlopen", urlopen), \
+             mock.patch.object(tool, "run", lambda *a, **kw: None), mock.patch.object(tool, "SIGNERS", self.signers), \
+             mock.patch.object(tool, "Path", lambda p: cache if p == "/var/cache/mudos" else Path(p)), \
+             mock.patch.object(tool, "CONF", self.d / "none"):
+            tool.update_mudos(self.status, self.rel)
+
+    def test_signed_prebuilt_is_verified_and_unpacked(self):
+        self._update_with_prebuilt(self._prebuilt_tar(B))
+        self.assertTrue((self.src / "prebuilt/mudos-shell").is_file())
+        pre_src = json.loads((self.src / "prebuilt/source").read_text())
+        self.assertEqual((pre_src["tag"], pre_src["commit"]), ("v2", B))
+        self.assertEqual((self.src / "prebuilt/source").read_bytes(), (self.src / tool.RELEASE_FILE).read_bytes())
+
+    def test_tampered_prebuilt_checksum_is_refused(self):
+        with self.assertRaisesRegex(RuntimeError, "checksum"):
+            self._update_with_prebuilt(self._prebuilt_tar(B), sha_override="0" * 64)
+        self.assertEqual((self.src / "install.sh").read_text(), "old")
+
+    def test_prebuilt_for_another_commit_is_refused(self):
+        with self.assertRaisesRegex(RuntimeError, "another release"):
+            self._update_with_prebuilt(self._prebuilt_tar(A))
+        self.assertEqual((self.src / "install.sh").read_text(), "old")
+
+    def test_prebuilt_for_other_arch_is_skipped(self):
+        self._update_with_prebuilt(self._prebuilt_tar(B), arch="aarch64")
+        self.assertFalse((self.src / "prebuilt").exists())
+        self.assertNotEqual((self.src / "install.sh").read_text(), "old")
+
 
 class Builds(unittest.TestCase):
     def test_epic_build(self):

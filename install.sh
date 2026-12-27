@@ -199,9 +199,22 @@ elif ((${#missing[@]})); then
 fi
 
 # --- shell ------------------------------------------------------------------
-# An image carries the shell and RetroArch compiled for it (build-iso.sh):
-# used when this is the source they were built from and they run with the
-# console's libraries; compiled here otherwise.
+# An image or signed release carries the shell and RetroArch compiled for it
+# (build-iso.sh / build-prebuilt.sh): used when this is the source they were
+# built from and they run with the console's libraries; otherwise an already
+# installed binary whose source stamp + libraries still match is kept; else
+# compiled here.
+dir_hash() {
+    local dir=$1 prune=${2:-}
+    if [[ -n $prune ]]; then
+        (cd "$dir" && find . -path "./$prune" -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | awk '{print $1}')
+    else
+        (cd "$dir" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | awk '{print $1}')
+    fi
+}
+shell_stamp=$(dir_hash "$SRC/shell" build)
+sdk=$(bash "$SRC/shell/discord/find-sdk")
+SHELL_KEPT=0
 PREBUILT=0
 release=$RECORD
 [[ ! -f $RECORD.new ]] || release=$RECORD.new       # a second try of this install
@@ -218,26 +231,44 @@ if [[ $BUILD == 1 && -d $SRC/prebuilt && -f $release ]] &&
     install -Dm644 "$SRC/prebuilt/retroarch-mudos.build" "$PREFIX/lib/mudos/bin/retroarch-mudos.build"
 fi
 if [[ $BUILD == 1 && $PREBUILT == 0 ]]; then
-    log "building the shell"
-    build_user=${SUDO_USER:-root}
-    sdk=$(bash "$SRC/shell/discord/find-sdk")
-    sudo -u "$build_user" cmake -S "$SRC/shell" -B "$SRC/shell/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-        ${sdk:+-DDISCORD_SDK_DIR="$sdk"} >/dev/null
-    sudo -u "$build_user" ninja -C "$SRC/shell/build"
+    if [[ -x $PREFIX/bin/mudos-shell &&
+          "$(cat "$PREFIX/lib/mudos/shell.stamp" 2>/dev/null)" == "$shell_stamp" &&
+          -s $PREFIX/lib/mudos/shell.deps &&
+          ( -z $sdk || -x $PREFIX/bin/mudos-discord ) ]] &&
+       bash "$SRC/builds/common/prebuilt.sh" check-bin "$PREFIX/lib/mudos/shell.deps" \
+            "$PREFIX/bin/mudos-shell" ${sdk:+"$PREFIX/bin/mudos-discord"}; then
+        SHELL_KEPT=1
+        log "shell unchanged: keeping installed mudos-shell"
+    else
+        log "building the shell"
+        build_user=${SUDO_USER:-root}
+        sudo -u "$build_user" cmake -S "$SRC/shell" -B "$SRC/shell/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            ${sdk:+-DDISCORD_SDK_DIR="$sdk"} >/dev/null
+        sudo -u "$build_user" ninja -C "$SRC/shell/build"
+    fi
 fi
-[[ -x $SRC/shell/build/mudos-shell ]] || { echo "shell not built" >&2; exit 1; }
+[[ $SHELL_KEPT == 1 || -x $SRC/shell/build/mudos-shell ]] || { echo "shell not built" >&2; exit 1; }
 
 # --- InputPlumber -------------------------------------------------------------
 # Mudos's patched build (builds/common/inputplumber), for exactly the package
-# installed: the image's copy when it matches, else compiled here. Without it
-# (or after a package update) mudos-inputplumber starts the package's own.
+# installed: the installed copy when version + patches match, else the release/
+# image copy when it matches, else compiled here. Without it (or after a
+# package update) mudos-inputplumber starts the package's own.
 inputplumber_have=$(pacman -Q inputplumber 2>/dev/null | cut -d' ' -f2 || true)
-if [[ -n $inputplumber_have && -x $SRC/prebuilt/inputplumber &&
-      "$(cat "$SRC/prebuilt/inputplumber.version" 2>/dev/null)" == "$inputplumber_have" ]] &&
-   bash "$SRC/builds/common/prebuilt.sh" loads "$SRC/prebuilt/inputplumber"; then
+inputplumber_patches=$(cat "$SRC"/builds/common/inputplumber/patches/*.patch | sha256sum | awk '{print $1}')
+if [[ -n $inputplumber_have && -x $PREFIX/lib/mudos/bin/inputplumber &&
+      "$(cat "$PREFIX/lib/mudos/bin/inputplumber.version" 2>/dev/null)" == "$inputplumber_have" &&
+      "$(cat "$PREFIX/lib/mudos/bin/inputplumber.patches" 2>/dev/null)" == "$inputplumber_patches" ]] &&
+   bash "$SRC/builds/common/prebuilt.sh" loads "$PREFIX/lib/mudos/bin/inputplumber"; then
+    log "InputPlumber $inputplumber_have unchanged: keeping installed build"
+elif [[ -n $inputplumber_have && -x $SRC/prebuilt/inputplumber &&
+        "$(cat "$SRC/prebuilt/inputplumber.version" 2>/dev/null)" == "$inputplumber_have" ]] &&
+     { [[ ! -f $SRC/prebuilt/inputplumber.patches ]] || [[ "$(cat "$SRC/prebuilt/inputplumber.patches" 2>/dev/null)" == "$inputplumber_patches" ]]; } &&
+     bash "$SRC/builds/common/prebuilt.sh" loads "$SRC/prebuilt/inputplumber"; then
     log "using the InputPlumber compiled for this image"
     stage -Dm755 "$SRC/prebuilt/inputplumber" "$PREFIX/lib/mudos/bin/inputplumber"
     stage -Dm644 "$SRC/prebuilt/inputplumber.version" "$PREFIX/lib/mudos/bin/inputplumber.version"
+    printf '%s\n' "$inputplumber_patches" | stage -Dm644 /dev/stdin "$PREFIX/lib/mudos/bin/inputplumber.patches"
 elif [[ -n $inputplumber_have && $BUILD == 1 ]]; then
     log "building InputPlumber $inputplumber_have with Mudos's patches"
     ip_user=${SUDO_USER:-root}
@@ -246,6 +277,7 @@ elif [[ -n $inputplumber_have && $BUILD == 1 ]]; then
             bash "$SRC/builds/common/inputplumber/build.sh" "$ip_out"; then
         stage -Dm755 "$ip_out/inputplumber" "$PREFIX/lib/mudos/bin/inputplumber"
         stage -Dm644 "$ip_out/inputplumber.version" "$PREFIX/lib/mudos/bin/inputplumber.version"
+        printf '%s\n' "$inputplumber_patches" | stage -Dm644 /dev/stdin "$PREFIX/lib/mudos/bin/inputplumber.patches"
     else
         log "patched InputPlumber unavailable: the package's own runs"
     fi
@@ -255,10 +287,17 @@ stage -Dm755 "$SRC/builds/common/inputplumber/mudos-inputplumber" "$PREFIX/lib/m
 stage -Dm644 "$SRC/system/systemd/system/inputplumber-mudos.conf" /etc/systemd/system/inputplumber.service.d/mudos.conf
 
 # --- input engine -------------------------------------------------------------
-# mudos-inputd (inputd/, docs/input-engine.md): the image's copy, else compiled.
-if [[ $PREBUILT == 1 && -x $SRC/prebuilt/mudos-inputd ]] &&
-   bash "$SRC/builds/common/prebuilt.sh" loads "$SRC/prebuilt/mudos-inputd"; then
+# mudos-inputd (inputd/, docs/input-engine.md): installed copy when unchanged,
+# else the release/image copy, else compiled.
+inputd_stamp=$(dir_hash "$SRC/inputd" target)
+if [[ -x $PREFIX/lib/mudos/bin/mudos-inputd &&
+      "$(cat "$PREFIX/lib/mudos/bin/mudos-inputd.stamp" 2>/dev/null)" == "$inputd_stamp" ]] &&
+   bash "$SRC/builds/common/prebuilt.sh" loads "$PREFIX/lib/mudos/bin/mudos-inputd"; then
+    log "input engine unchanged: keeping installed mudos-inputd"
+elif [[ $PREBUILT == 1 && -x $SRC/prebuilt/mudos-inputd ]] &&
+     bash "$SRC/builds/common/prebuilt.sh" loads "$SRC/prebuilt/mudos-inputd"; then
     stage -Dm755 "$SRC/prebuilt/mudos-inputd" "$PREFIX/lib/mudos/bin/mudos-inputd"
+    printf '%s\n' "$inputd_stamp" | stage -Dm644 /dev/stdin "$PREFIX/lib/mudos/bin/mudos-inputd.stamp"
 elif [[ $BUILD == 1 ]]; then
     log "building the input engine"
     inputd_user=${SUDO_USER:-root}
@@ -266,6 +305,7 @@ elif [[ $BUILD == 1 ]]; then
     if sudo -u "$inputd_user" cargo build --quiet --release --locked \
             --manifest-path "$SRC/inputd/Cargo.toml" --target-dir "$inputd_out"; then
         stage -Dm755 "$inputd_out/release/mudos-inputd" "$PREFIX/lib/mudos/bin/mudos-inputd"
+        printf '%s\n' "$inputd_stamp" | stage -Dm644 /dev/stdin "$PREFIX/lib/mudos/bin/mudos-inputd.stamp"
     else
         log "input engine unavailable: the shell reads the controllers itself"
     fi
@@ -273,7 +313,16 @@ elif [[ $BUILD == 1 ]]; then
 fi
 stage -Dm644 "$SRC/system/sysusers.d/mudos-input.conf" "$PREFIX/lib/sysusers.d/mudos-input.conf"
 stage -Dm644 "$SRC/docs/input-engine.md" "$PREFIX/share/doc/mudos/input-engine.md"
-stage -Dm755 "$SRC/shell/build/mudos-shell" "$PREFIX/bin/mudos-shell"
+if [[ $SHELL_KEPT == 0 ]]; then
+    stage -Dm755 "$SRC/shell/build/mudos-shell" "$PREFIX/bin/mudos-shell"
+    shell_bins=("$SRC/shell/build/mudos-shell")
+    if [[ -x $SRC/shell/build/discord/mudos-discord && -n $sdk ]]; then
+        shell_bins+=("$SRC/shell/build/discord/mudos-discord")
+    fi
+    if bash "$SRC/builds/common/prebuilt.sh" record "${shell_bins[@]}" | stage -Dm644 /dev/stdin "$PREFIX/lib/mudos/shell.deps"; then
+        printf '%s\n' "$shell_stamp" | stage -Dm644 /dev/stdin "$PREFIX/lib/mudos/shell.stamp"
+    fi
+fi
 if [[ $BUILD == 1 ]] &&
    ! bash "$SRC/builds/common/retroarch/build.sh" "$PREFIX/lib/mudos/bin/retroarch-mudos"; then
     log "RetroArch live settings build unavailable. The system build is available for games."
@@ -281,8 +330,10 @@ fi
 # Discord in Friends: the helper and Discord's SDK library beside it, so a
 # player never installs anything (see shell/discord/CMakeLists.txt). Built
 # only where the SDK was found; without it Discord is simply not offered.
-if [[ -x $SRC/shell/build/discord/mudos-discord ]] && sdk=$(bash "$SRC/shell/discord/find-sdk") && [[ -n $sdk ]]; then
+if [[ $SHELL_KEPT == 0 && -x $SRC/shell/build/discord/mudos-discord && -n $sdk ]]; then
     stage -Dm755 "$SRC/shell/build/discord/mudos-discord" "$PREFIX/bin/mudos-discord"
+    stage -Dm755 "$sdk/lib/libdiscord_partner_sdk.so" "$PREFIX/lib/mudos/libdiscord_partner_sdk.so"
+elif [[ $SHELL_KEPT == 1 && -n $sdk && -f $sdk/lib/libdiscord_partner_sdk.so && ! -f $PREFIX/lib/mudos/libdiscord_partner_sdk.so ]]; then
     stage -Dm755 "$sdk/lib/libdiscord_partner_sdk.so" "$PREFIX/lib/mudos/libdiscord_partner_sdk.so"
 fi
 

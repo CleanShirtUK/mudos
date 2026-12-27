@@ -15,6 +15,9 @@
 #                               Other packages may be newer: exact versions of
 #                               all of them made an image a day old compile
 #                               everything on the player's PC.
+#   prebuilt.sh check-bin FILE BIN...
+#                               same package/Qt checks as check, then loads
+#                               each named executable
 #   prebuilt.sh loads BIN       that last part for one program
 #   prebuilt.sh programs DIR    print the programs in DIR; fails if one is not
 #                               executable (install.sh would compile it again)
@@ -30,7 +33,7 @@ loads() {     # every library and symbol it wants is here
         echo "prebuilt: ${1##*/}: $bad" >&2; return 1
     fi
 }
-cmd=${1:?usage: $0 record BIN... | check FILE | loads BIN | programs DIR}; shift
+cmd=${1:?usage: $0 record BIN... | check FILE | check-bin FILE BIN... | loads BIN | programs DIR}; shift
 case $cmd in
 record)
     for bin in "$@"; do
@@ -57,6 +60,18 @@ check)
     for bin in mudos-shell retroarch-mudos mudos-discord; do
         [[ -e $dir/$bin ]] || { [[ $bin == mudos-discord ]] && continue; echo "prebuilt: no $bin" >&2; exit 1; }
         loads "$dir/$bin" || exit 1
+    done
+    ;;
+check-bin)
+    file=${1:?}; shift
+    [[ -s $file && $# -gt 0 ]] || exit 1
+    while read -r pkg version; do
+        have=$(pacman -Q "$pkg" 2>/dev/null) || { echo "prebuilt: $pkg is not installed" >&2; exit 1; }
+        [[ $pkg != qt6-* || $have == "$pkg $version" ]] || { echo "prebuilt: $pkg is not $version" >&2; exit 1; }
+    done < "$file"
+    for bin in "$@"; do
+        [[ -x $bin ]] || { echo "prebuilt: $bin is not executable" >&2; exit 1; }
+        loads "$bin" || exit 1
     done
     ;;
 loads) loads "${1:?}" ;;

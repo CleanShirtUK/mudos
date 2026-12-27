@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Publish a Mudos release on GitHub from what is built in dist/:
-#   builds/release.sh v2026.12.14-dev.1 [--stable] [--notes FILE] [--source-only]
+#   builds/release.sh v2026.12.14-dev.1 [--stable] [--notes FILE] [--source-only] [--no-prebuilt]
 # --source-only (dev tags only): no OS images, for updating consoles already
 # installed between image builds: the signed source and Mudos Desktop for HEAD
 # (committed and pushed). Mudos Desktop's USB creator skips releases without
@@ -18,11 +18,12 @@
 # signature is checked against system/release-signers as committed in the images' commit.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-TAG=${1:?usage: $0 <tag> [--stable] [--notes FILE] [--source-only]}; shift
-STABLE=0; NOTES=""; SOURCE_ONLY=0
+TAG=${1:?usage: $0 <tag> [--stable] [--notes FILE] [--source-only] [--no-prebuilt]}; shift
+STABLE=0; NOTES=""; SOURCE_ONLY=0; PREBUILT=1
 while [[ $# -gt 0 ]]; do
     case $1 in --stable) STABLE=1; shift ;; --notes) NOTES=${2:?}; shift 2 ;;
-        --source-only) SOURCE_ONLY=1; shift ;; *) echo "unknown option $1" >&2; exit 2 ;; esac
+        --source-only) SOURCE_ONLY=1; shift ;; --no-prebuilt) PREBUILT=0; shift ;;
+        *) echo "unknown option $1" >&2; exit 2 ;; esac
 done
 [[ $SOURCE_ONLY == 1 && $STABLE == 1 ]] && { echo "--source-only is for dev releases" >&2; exit 2; }
 [[ $TAG =~ ^v[0-9] ]] || { echo "tags start with v<date>" >&2; exit 2; }
@@ -86,13 +87,22 @@ tar -czf "$OUT/$DESK.tar.gz" -C "$stage" "$DESK"
 FULL=$(git rev-parse "$COMMIT^{commit}")
 SRCTAR=mudos-source-$TAG.tar.gz
 git archive --format=tar.gz --prefix="mudos-$FULL/" -o "$OUT/$SRCTAR" "$FULL"
+PRETAR=""; ARCH=""; prebuilt_files=()
+if [[ $PREBUILT == 1 ]]; then
+    ARCH=$(uname -m)
+    PRETAR=mudos-prebuilt-$TAG-$ARCH.tar.gz
+    mkdir -p "$OUT/prebuilt-stage/prebuilt"
+    bash "$ROOT/builds/common/build-prebuilt.sh" "$OUT/prebuilt-stage/prebuilt" "$FULL"
+    tar -czf "$OUT/$PRETAR" -C "$OUT/prebuilt-stage" prebuilt
+    prebuilt_files=("$OUT/$PRETAR")
+fi
 # The signed manifest, checked against the key the images' commit pins.
 git show "$FULL:system/release-signers" > "$OUT/signers" 2>/dev/null \
     || { echo "$COMMIT has no system/release-signers: commit the release key first" >&2; exit 1; }
-python3 - "$TAG" "$FULL" "$SRCTAR" "$OUT/mudos-release.json" "${isos[@]}" "$OUT/$DESK.tar.gz" "$OUT/$SRCTAR" <<'PY'
+python3 - "$TAG" "$FULL" "$SRCTAR" "$PRETAR" "$ARCH" "$OUT/mudos-release.json" "${isos[@]}" "$OUT/$DESK.tar.gz" "$OUT/$SRCTAR" "${prebuilt_files[@]}" <<'PY'
 import hashlib, json, sys
 from pathlib import Path
-tag, commit, src, out, *files = sys.argv[1:]
+tag, commit, src, pretar, arch, out, *files = sys.argv[1:]
 files = [Path(f) for f in files if not f.endswith(".sha256")]
 def digest(path):
     h = hashlib.sha256()
@@ -101,8 +111,11 @@ def digest(path):
             h.update(chunk)
     return h.hexdigest()
 sums = {f.name: digest(f) for f in files}
-Path(out).write_text(json.dumps({"format": 1, "tag": tag, "commit": commit,
-                                 "source": {"name": src, "sha256": sums[src]}, "assets": sums}, indent=1) + "\n")
+manifest = {"format": 1, "tag": tag, "commit": commit,
+            "source": {"name": src, "sha256": sums[src]}, "assets": sums}
+if pretar:
+    manifest["prebuilt"] = {"name": pretar, "sha256": sums[pretar], "arch": arch}
+Path(out).write_text(json.dumps(manifest, indent=1) + "\n")
 PY
 rm -f "$OUT/mudos-release.json.sig"
 ssh-keygen -Y sign -n mudos-release -f "$KEY" "$OUT/mudos-release.json"
@@ -118,7 +131,7 @@ else
     git tag "$TAG" "$COMMIT"
 fi
 git push origin "refs/tags/$TAG"
-assets=("${isos[@]}" "$OUT/$DESK.tar.gz" "$OUT/$DESK.tar.gz.sha256" "$OUT/$SRCTAR"
+assets=("${isos[@]}" "$OUT/$DESK.tar.gz" "$OUT/$DESK.tar.gz.sha256" "$OUT/$SRCTAR" "${prebuilt_files[@]}"
         "$OUT/mudos-release.json" "$OUT/mudos-release.json.sig")
 if gh release view "$TAG" >/dev/null 2>&1; then
     echo "release $TAG exists: uploading its files again"

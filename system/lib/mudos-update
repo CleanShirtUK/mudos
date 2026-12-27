@@ -35,6 +35,7 @@ import fcntl
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -200,9 +201,16 @@ def signers() -> Path | None:
     return next((p for p in (SIGNERS, SRC / "system/release-signers") if p.is_file()), None)
 
 
-def signed_source(rel: dict, work: Path) -> tuple[str, str]:
-    """(url, sha256) of the release's source tarball, from its manifest once
-    the pinned key's signature on it checks out. Raises if it does not."""
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def signed_manifest(rel: dict, work: Path) -> dict:
+    """Download and verify mudos-release.json against the pinned key."""
     assets = rel.get("assets") or {}
     if MANIFEST not in assets or SIGNATURE not in assets:
         raise RuntimeError(f"Mudos {rel['tag']} is not signed: this console installs only signed releases")
@@ -217,14 +225,41 @@ def signed_source(rel: dict, work: Path) -> tuple[str, str]:
         raise RuntimeError(f"Mudos {rel['tag']}'s signature does not match this console's release key")
     try:
         meta = json.loads(manifest.read_text())
+    except (ValueError, OSError) as err:
+        raise RuntimeError(f"Mudos {rel['tag']}'s release manifest is unreadable") from err
+    if not isinstance(meta, dict) or meta.get("tag") != rel["tag"] or meta.get("commit") != rel["commit"]:
+        raise RuntimeError(f"Mudos {rel['tag']}'s signed manifest is for another release")
+    return meta
+
+
+def signed_source(rel: dict, work: Path, meta: dict | None = None) -> tuple[str, str]:
+    """(url, sha256) of the release's source tarball, from its manifest once
+    the pinned key's signature on it checks out. Raises if it does not."""
+    if meta is None:
+        meta = signed_manifest(rel, work)
+    assets = rel.get("assets") or {}
+    try:
         src = meta["source"]
         name, digest = str(src["name"]), str(src["sha256"])
-    except (ValueError, KeyError, TypeError) as err:
+    except (KeyError, TypeError) as err:
         raise RuntimeError(f"Mudos {rel['tag']}'s release manifest is unreadable") from err
-    if meta.get("tag") != rel["tag"] or meta.get("commit") != rel["commit"]:
-        raise RuntimeError(f"Mudos {rel['tag']}'s signed manifest is for another release")
     if name not in assets or not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise RuntimeError(f"Mudos {rel['tag']}'s source is missing from the release")
+    return assets[name], digest
+
+
+def signed_prebuilt(rel: dict, meta: dict) -> tuple[str, str] | None:
+    """(url, sha256) of an optional signed prebuilt binary tarball for this
+    console's architecture, or None when absent/for another architecture."""
+    pre = meta.get("prebuilt")
+    if not isinstance(pre, dict):
+        return None
+    if str(pre.get("arch") or "x86_64") != platform.machine():
+        return None
+    name, digest = str(pre.get("name") or ""), str(pre.get("sha256") or "")
+    assets = rel.get("assets") or {}
+    if name not in assets or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        return None
     return assets[name], digest
 
 
@@ -551,11 +586,14 @@ def update_mudos(status: Status, rel: dict, *, snapshot_created: bool = False) -
     swapped = False
     try:
         archive = work / "src.tar.gz"
+        pre: tuple[str, str] | None = None
         if signers():
-            url, digest = signed_source(rel, work)
+            meta = signed_manifest(rel, work)
+            url, digest = signed_source(rel, work, meta)
             _download(url, archive, 1 << 30)
-            if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+            if _sha256_file(archive) != digest:
                 raise RuntimeError(f"Mudos {rel['tag']}'s source does not match its signed checksum")
+            pre = signed_prebuilt(rel, meta)
         else:
             # Installed before releases were signed: GitHub's archive of the
             # commit; the update installs the key (install.sh) for next time.
@@ -580,6 +618,31 @@ def update_mudos(status: Status, rel: dict, *, snapshot_created: bool = False) -
                                                  "channel": channel(), "installed": time.time()}))
         (new / RELEASE_FILE).write_text(json.dumps(_record(RELEASE_FILE)))
         (new / UNFINISHED).touch()
+        if pre is not None:
+            pre_url, pre_digest = pre
+            status.set(stage=f"Downloading prebuilt binaries for Mudos {rel['tag']}", progress=-1)
+            pre_archive = work / "prebuilt.tar.gz"
+            got_prebuilt = False
+            try:
+                _download(pre_url, pre_archive, 512 << 20)
+                got_prebuilt = True
+            except (urllib.error.URLError, OSError, TimeoutError):
+                status.line("Prebuilt download unavailable; will build on this console")
+            if got_prebuilt:
+                if _sha256_file(pre_archive) != pre_digest:
+                    raise RuntimeError(f"Mudos {rel['tag']}'s prebuilt binaries do not match their signed checksum")
+                with tarfile.open(pre_archive) as tar:
+                    tar.extractall(work / "p", filter="data")
+                pre_dir = work / "p" / "prebuilt"
+                try:
+                    pre_commit = (pre_dir / "commit").read_text().strip()
+                except OSError:
+                    pre_commit = ""
+                if not pre_dir.is_dir() or pre_commit != rel["commit"]:
+                    raise RuntimeError(f"Mudos {rel['tag']}'s prebuilt binaries are for another release")
+                shutil.rmtree(new / "prebuilt", ignore_errors=True)
+                os.rename(pre_dir, new / "prebuilt")
+                (new / "prebuilt" / "source").write_bytes((new / NEXT_FILE).read_bytes())
         os.sync()
         shutil.rmtree(prev, ignore_errors=True)
         if SRC.exists():
