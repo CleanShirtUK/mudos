@@ -74,6 +74,61 @@ class PortSetupTest(unittest.TestCase):
         self.assertEqual(tail[-1], "nodtool could not read it")
         self.assertEqual(ports.first_port_error(tail), "error: something broke")
 
+    def test_headless_prepare_disables_hidapi_and_kills_pgroup(self):
+        import signal
+
+        class FakeProc:
+            def __init__(self, pid):
+                self.pid = pid
+                self.returncode = None
+                self.terminated = False
+                self.killed = False
+
+            def terminate(self):
+                self.terminated = True
+
+            def kill(self):
+                self.killed = True
+
+            async def wait(self):
+                self.returncode = 0
+                return 0
+
+        xvfb = FakeProc(101)
+        app = FakeProc(202)
+        calls = []
+
+        async def fake_exec(*argv, **kw):
+            calls.append((argv, kw))
+            return xvfb if argv[0] == "Xvfb" else app
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            exe = folder / "2ship.appimage"
+            exe.write_bytes(b"\x7fELF")
+            rom = folder / "mm.z64"
+            rom.write_bytes(b"\x00")
+            prov = ports.PortsProvider.__new__(ports.PortsProvider)
+            prov._supply_env = lambda _entry: {}
+            job = Job()
+            with (mock.patch.object(ports.shutil, "which", return_value="/usr/bin/Xvfb"),
+                  mock.patch.object(ports, "_free_display", return_value=99),
+                  mock.patch.object(ports, "_clear_appimage_extractions"),
+                  mock.patch.object(ports, "_archives_since", return_value={str(folder / "mm.o2r"): 1234}),
+                  mock.patch.object(ports.asyncio, "sleep", side_effect=lambda *_: asyncio.sleep(0)),
+                  mock.patch.object(ports.asyncio, "create_subprocess_exec", side_effect=fake_exec),
+                  mock.patch.object(ports.os, "killpg") as killpg):
+                asyncio.run(prov._prepare({"slug": "2ship2harkinian"}, folder, exe,
+                                          [{"path": str(rom)}], job))
+
+        app_kw = next(kw for argv, kw in calls if argv[0] == str(exe))
+        self.assertTrue(app_kw.get("start_new_session"))
+        self.assertEqual(app_kw["env"]["SDL_AUDIODRIVER"], "dummy")
+        self.assertEqual(app_kw["env"]["SDL_JOYSTICK_HIDAPI"], "0")
+        self.assertEqual(app_kw["env"]["SDL_HIDAPI_DISABLED"], "1")
+        killpg.assert_called_once_with(202, signal.SIGTERM)
+        self.assertTrue(xvfb.terminated)
+
 
 if __name__ == "__main__":
     unittest.main()

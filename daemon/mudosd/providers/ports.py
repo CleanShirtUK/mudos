@@ -1238,7 +1238,9 @@ class PortsProvider(Provider):
         pick = next((i for i in launch if i.get("pick")), {})
         env = {**os.environ, **pick_env(pick.get("path", ""), pick.get("folder", ""), self._supply_env(entry)),
                "DISPLAY": display, "APPIMAGE_EXTRACT_AND_RUN": "1",
-               "SDL_AUDIODRIVER": "dummy"}
+               "SDL_AUDIODRIVER": "dummy",
+               "SDL_JOYSTICK_HIDAPI": "0",
+               "SDL_HIDAPI_DISABLED": "1"}
         env.pop("WAYLAND_DISPLAY", None)
         proc = None
         try:
@@ -1247,7 +1249,8 @@ class PortsProvider(Provider):
                 await asyncio.to_thread(_clear_appimage_extractions)
             proc = await asyncio.create_subprocess_exec(*argv, cwd=str(exe.parent), env=env,
                                                         stdout=asyncio.subprocess.DEVNULL,
-                                                        stderr=asyncio.subprocess.DEVNULL)
+                                                        stderr=asyncio.subprocess.DEVNULL,
+                                                        start_new_session=True)
             last: dict[str, int] = {}
             stable = 0
             while time.time() - start < PREPARE_LIMIT and proc.returncode is None:
@@ -1261,13 +1264,30 @@ class PortsProvider(Provider):
                     log.info("%s: first-run setup made %s", entry["slug"], ", ".join(Path(p).name for p in now))
                     break
         finally:
-            for p in (proc, xvfb):
-                if p and p.returncode is None:
-                    p.terminate()
+            if proc and proc.returncode is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                try:
+                    await asyncio.wait_for(proc.wait(), 5)
+                except TimeoutError:
                     try:
-                        await asyncio.wait_for(p.wait(), 5)
-                    except TimeoutError:
-                        p.kill()
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+            if xvfb and xvfb.returncode is None:
+                try:
+                    xvfb.terminate()
+                except ProcessLookupError:
+                    pass
+                try:
+                    await asyncio.wait_for(xvfb.wait(), 5)
+                except TimeoutError:
+                    try:
+                        xvfb.kill()
+                    except ProcessLookupError:
+                        pass
             if exe.suffix.lower() == ".appimage":
                 await asyncio.to_thread(_clear_appimage_extractions)
 

@@ -7,6 +7,10 @@
 # Valve, Sony, Nintendo, Microsoft, 8BitDo, Hori, PDP (udev allows no
 # comment at the end of a line).
 SUBSYSTEM=="hidraw", KERNELS=="000[356]:28DE:*", TAG-="uaccess"
+# 60-steam-input.rules also grants uaccess on Valve's raw USB device node,
+# letting libusb HIDAPI apps call USBDEVFS_DISCONNECT and detach the Steam
+# Deck controller from hid-steam / InputPlumber.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="28de", TAG-="uaccess"
 SUBSYSTEM=="hidraw", KERNELS=="000[356]:054C:*", TAG-="uaccess"
 SUBSYSTEM=="hidraw", KERNELS=="000[356]:057E:*", TAG-="uaccess"
 SUBSYSTEM=="hidraw", KERNELS=="000[356]:045E:*", TAG-="uaccess"

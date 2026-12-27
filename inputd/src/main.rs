@@ -208,6 +208,11 @@ impl Engine {
             }
         }
         self.sync_outputs();
+        // Reset retry state only once a player actually delivers input data,
+        // so a broken/unpatched unified gamepad backs off instead of looping.
+        for p in &self.players {
+            clear_retry_if_seen(&mut self.released, &p.composite, p.dev.seen_data);
+        }
         // An unpatched InputPlumber's unified gamepad never carries data.
         let mut stale = Vec::new();
         for (i, p) in self.players.iter().enumerate() {
@@ -237,11 +242,11 @@ impl Engine {
     /// again later (a few times: an unpatched InputPlumber never pairs).
     fn give_back(&mut self, composite: String, now: Instant) {
         let _ = plumber::set_targets(&composite, plumber::RELEASED_TARGETS);
-        let tries = self.released.get(&composite).map_or(0, |r| r.tries) + 1;
-        if tries < RETRY_TRIES {
-            eprintln!("mudos-inputd: will ask for {composite} again in {}s", (RETRY_FIRST * (1 << (tries - 1))).as_secs());
+        let retry = next_retry(self.released.get(&composite), now);
+        if retry.tries < RETRY_TRIES {
+            eprintln!("mudos-inputd: will ask for {composite} again in {}s", (RETRY_FIRST * (1 << (retry.tries - 1))).as_secs());
         }
-        self.released.insert(composite, Retry { at: now + RETRY_FIRST * (1 << (tries - 1)), tries });
+        self.released.insert(composite, retry);
     }
 
     /// Find composites to pair, and forget ones that went away.
@@ -356,7 +361,6 @@ impl Engine {
                 return;
             }
         };
-        self.released.remove(&composite);
         let name = plumber::name(&composite);
         let ids = plumber::ids(&composite);
         let style = plumber::style(ids.map(|i| i.0));
@@ -506,6 +510,17 @@ impl Engine {
     }
 }
 
+fn next_retry(prev: Option<&Retry>, now: Instant) -> Retry {
+    let tries = prev.map_or(0, |r| r.tries) + 1;
+    Retry { at: now + RETRY_FIRST * (1 << (tries - 1)), tries }
+}
+
+fn clear_retry_if_seen(released: &mut HashMap<String, Retry>, composite: &str, seen_data: bool) {
+    if seen_data {
+        released.remove(composite);
+    }
+}
+
 /// A shared device, made the first time it is needed.
 fn device<'a>(slot: &'a mut Option<uinput::Device>, make: fn() -> std::io::Result<uinput::Device>,
               what: &str) -> Option<&'a mut uinput::Device> {
@@ -519,4 +534,34 @@ fn device<'a>(slot: &'a mut Option<uinput::Device>, make: fn() -> std::io::Resul
         }
     }
     slot.as_mut()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_backs_off_until_data_seen() {
+        let t0 = Instant::now();
+        let mut released: HashMap<String, Retry> = HashMap::new();
+        let key = "/org/shadowblip/InputPlumber/CompositeDevice0";
+
+        let r1 = next_retry(released.get(key), t0);
+        assert_eq!(r1.tries, 1);
+        assert_eq!(r1.at.duration_since(t0), RETRY_FIRST);
+        released.insert(key.to_owned(), r1);
+
+        // Opening the hidraw node without data must not clear retry state.
+        clear_retry_if_seen(&mut released, key, false);
+        assert_eq!(released[key].tries, 1);
+
+        let r2 = next_retry(released.get(key), t0);
+        assert_eq!(r2.tries, 2);
+        assert_eq!(r2.at.duration_since(t0), RETRY_FIRST * 2);
+        released.insert(key.to_owned(), r2);
+
+        // Once actual input data arrives, retry state clears cleanly.
+        clear_retry_if_seen(&mut released, key, true);
+        assert!(!released.contains_key(key));
+    }
 }
