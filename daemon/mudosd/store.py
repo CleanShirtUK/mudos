@@ -12,6 +12,7 @@ link as a QR code.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import hashlib
 import logging
@@ -45,6 +46,75 @@ CURRENCIES = {"GB": "GBP", "US": "USD", "CA": "CAD", "AU": "AUD", "JP": "JPY", "
 EXTRAS = re.compile(r"\b(soundtrack|ost|artbook|art book|wallpapers?|season pass|dlc)\b"
                     r"|^(steam (machine|deck|controller|frame|link)|valve index)\b", re.IGNORECASE)
 TTL = {"home": 1800.0, "search": 600.0, "game": 900.0, "media": 86400.0}
+EPIC_WATCH_TICK = 60.0
+EPIC_FALLBACK_REFRESH = 1800.0
+EPIC_POST_ROLLOVER_RETRIES = (120.0, 300.0)
+EPIC_ERROR_BACKOFF = 300.0
+
+
+def _parse_utc(value: Any) -> dt.datetime | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = dt.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=dt.UTC)
+    return parsed.astimezone(dt.UTC)
+
+
+def _fmt_utc(ts: dt.datetime) -> str:
+    return ts.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _is_expired(until: Any, now: dt.datetime | None = None) -> bool:
+    parsed = _parse_utc(until)
+    if parsed is None:
+        return False
+    return parsed <= (now or dt.datetime.now(dt.UTC))
+
+
+def _epic_next_boundary(now_list: list[dict], soon_list: list[dict], now: float | None = None) -> float | None:
+    current = time.time() if now is None else now
+    bounds: list[float] = []
+    for it in now_list:
+        for o in it.get("offers") or []:
+            if o.get("freeToKeep") and (ts := _parse_utc(o.get("until"))) is not None:
+                epoch = ts.timestamp()
+                if epoch > current:
+                    bounds.append(epoch)
+    for it in soon_list:
+        if (ts := _parse_utc(it.get("freeFrom"))) is not None:
+            epoch = ts.timestamp()
+            if epoch > current:
+                bounds.append(epoch)
+    return min(bounds) if bounds else None
+
+
+def _prune_expired_epic(now_list: list[dict], now: dt.datetime | None = None) -> list[dict]:
+    current = now or dt.datetime.now(dt.UTC)
+    return [
+        it for it in now_list
+        if not any(o.get("freeToKeep") and _is_expired(o.get("until"), current) for o in it.get("offers") or [])
+    ]
+
+
+def _epic_signature(now_list: list[dict], soon_list: list[dict]) -> tuple:
+    now_sig = tuple(
+        (
+            it.get("key"),
+            tuple((o.get("id"), o.get("until"), bool(o.get("freeToKeep"))) for o in it.get("offers") or []),
+        )
+        for it in now_list
+    )
+    soon_sig = tuple((it.get("key"), it.get("freeFrom", "")) for it in soon_list)
+    return (now_sig, soon_sig)
 
 
 def money(cents: int, currency: str) -> str:
@@ -105,21 +175,36 @@ class Store:
         self.gog = Http(0.2)
         self.epic = Http(0.5)
         self._clip_lock = asyncio.Lock()
+        self._epic_lock = asyncio.Lock()
         self._cache: dict[str, tuple[float, Any]] = {}
         self._igdb: Igdb | None = None
         self._igdb_keys: tuple[str, str] = ("", "")
+        self._watch_task: asyncio.Task | None = None
+        self._wake_event: asyncio.Event | None = None
+        self._epic_sig: dict[str, tuple] = {}
+        self._epic_boundary: dict[str, float] = {}
+        self._epic_last_ok: dict[str, float] = {}
+        self._epic_next_check: float = 0.0
+        self._epic_retry_idx: int = 0
+        self._epic_last_country: str = ""
 
     # ---- settings and helpers ------------------------------------------------
     @property
     def country(self) -> str:
         return str(self.ctx.db.setting("storeCountry", "GB") or "GB").upper()
 
-    async def _cached(self, kind: str, key: str, make) -> Any:
+    async def _cached(self, kind: str, key: str, make, *, force: bool = False, expires_at_fn=None) -> Any:
         hit = self._cache.get(f"{kind}:{key}")
-        if hit and time.time() - hit[0] < TTL[kind]:
+        if not force and hit and time.time() < hit[0]:
             return hit[1]
         value = await make()
-        self._cache[f"{kind}:{key}"] = (time.time(), value)
+        now = time.time()
+        expires_at = now + TTL[kind]
+        if expires_at_fn is not None:
+            bound = expires_at_fn(value, now)
+            if bound is not None:
+                expires_at = min(expires_at, bound)
+        self._cache[f"{kind}:{key}"] = (expires_at, value)
         return value
 
     async def _get(self, http: Http, url: str, *, required: bool = False) -> Any:
@@ -264,7 +349,7 @@ class Store:
         data = await self._get(self.epic, EPIC_FREE.format(c=self.country), required=True) or {}
         els = (((data.get("data") or {}).get("Catalog") or {}).get("searchStore") or {}).get("elements") or []
         now_list, soon_list = [], []
-        today = dt.datetime.now(dt.UTC).isoformat()
+        now = dt.datetime.now(dt.UTC)
         for e in els:
             slug = e.get("productSlug") or ((e.get("offerMappings") or [{}])[0] or {}).get("pageSlug") or ""
             slug = slug.removesuffix("/home")
@@ -283,13 +368,27 @@ class Store:
             art = {k: v for k, v in (("cover", images.get("OfferImageTall")), ("hero", images.get("OfferImageWide")),
                                      ("wide", images.get("OfferImageWide"))) if v}
             original = total.get("originalPrice")
-            free_now = any(o["discountSetting"]["discountPercentage"] == 0 and o["startDate"] <= today <= o["endDate"] for o in cur)
-            if free_now:
-                end = max(o["endDate"] for o in cur)[:10]
+            active_free = []
+            for o in cur:
+                if (o.get("discountSetting") or {}).get("discountPercentage") != 0:
+                    continue
+                start_dt = _parse_utc(o.get("startDate"))
+                end_dt = _parse_utc(o.get("endDate"))
+                if start_dt is not None and end_dt is not None and start_dt <= now < end_dt:
+                    active_free.append((start_dt, end_dt))
+            upcoming_free = []
+            for o in up:
+                if (o.get("discountSetting") or {}).get("discountPercentage") != 0:
+                    continue
+                start_dt = _parse_utc(o.get("startDate"))
+                if start_dt is not None and start_dt > now:
+                    upcoming_free.append(start_dt)
+            if active_free:
+                end = _fmt_utc(max(end_dt for _, end_dt in active_free))
                 now_list.append(item(e["title"], [offer("epic", slug, page, cents=0, original=original,
                                                         currency=cur_code, until=end, free_now=True)], art))
-            elif any(o["discountSetting"]["discountPercentage"] == 0 for o in up):
-                start = min(o["startDate"] for o in up)[:10]
+            elif upcoming_free:
+                start = _fmt_utc(min(upcoming_free))
                 soon_list.append(item(e["title"], [offer("epic", slug, page, cents=original,
                                                          original=original, currency=cur_code)], art, freeFrom=start))
         return now_list, soon_list
@@ -321,6 +420,105 @@ class Store:
                     return offer("epic", slug, EPIC_PAGE.format(slug), cents=None, original=None, currency="")
         return None
 
+    def _record_epic_state(self, country: str, value: tuple[list[dict], list[dict]],
+                           now: float | None = None) -> tuple[bool, bool]:
+        current = time.time() if now is None else now
+        sigs = getattr(self, "_epic_sig", None)
+        if sigs is None:
+            sigs = self._epic_sig = {}
+        bounds = getattr(self, "_epic_boundary", None)
+        if bounds is None:
+            bounds = self._epic_boundary = {}
+        last_ok = getattr(self, "_epic_last_ok", None)
+        if last_ok is None:
+            last_ok = self._epic_last_ok = {}
+        now_list, soon_list = value
+        sig = _epic_signature(now_list, soon_list)
+        had_prev = country in sigs
+        changed = had_prev and sigs[country] != sig
+        prev_bound = bounds.get(country, 0.0)
+        rolled_over = bool(prev_bound and current >= prev_bound)
+        sigs[country] = sig
+        last_ok[country] = current
+        self._epic_last_country = country
+        next_bound = _epic_next_boundary(now_list, soon_list, now=current)
+        bounds[country] = next_bound or 0.0
+        retry_idx = getattr(self, "_epic_retry_idx", 0)
+        if rolled_over and (not changed or not now_list) and retry_idx < len(EPIC_POST_ROLLOVER_RETRIES):
+            self._epic_next_check = current + EPIC_POST_ROLLOVER_RETRIES[retry_idx]
+            self._epic_retry_idx = retry_idx + 1
+        else:
+            self._epic_retry_idx = 0
+            base = current + EPIC_FALLBACK_REFRESH
+            self._epic_next_check = min(base, next_bound + 5.0) if next_bound is not None else base
+        return changed, rolled_over
+
+    def start(self) -> None:
+        if getattr(self, "_watch_task", None) is None or self._watch_task.done():
+            self._wake_event = asyncio.Event()
+            self._watch_task = asyncio.get_running_loop().create_task(self._watch_epic())
+
+    async def close(self) -> None:
+        task = getattr(self, "_watch_task", None)
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        self._watch_task = None
+
+    def on_network_online(self) -> None:
+        event = getattr(self, "_wake_event", None)
+        if event is not None:
+            event.set()
+
+    async def _refresh_epic(self, *, force: bool = True) -> bool:
+        lock = getattr(self, "_epic_lock", None)
+        if lock is None:
+            lock = self._epic_lock = asyncio.Lock()
+        async with lock:
+            country = self.country
+            value = await self._cached(
+                "home",
+                f"{country}:epic",
+                self._epic_free,
+                force=force,
+                expires_at_fn=lambda v, n: _epic_next_boundary(v[0], v[1], now=n),
+            )
+            changed, _ = self._record_epic_state(country, value)
+            if changed and (rpc := getattr(self.ctx, "rpc", None)) is not None:
+                rpc.notify("store.changed", {"reason": "epic", "country": country})
+            return changed
+
+    async def _watch_epic(self) -> None:
+        while True:
+            event = getattr(self, "_wake_event", None)
+            if event is None:
+                event = self._wake_event = asyncio.Event()
+            woke = False
+            try:
+                await asyncio.wait_for(event.wait(), timeout=EPIC_WATCH_TICK)
+                event.clear()
+                woke = True
+            except TimeoutError:
+                pass
+            now = time.time()
+            country = self.country
+            last_country = getattr(self, "_epic_last_country", "")
+            last_ok = (getattr(self, "_epic_last_ok", None) or {}).get(country, 0.0)
+            bound = (getattr(self, "_epic_boundary", None) or {}).get(country, 0.0)
+            next_check = getattr(self, "_epic_next_check", 0.0)
+            due = (
+                bool(last_country and country != last_country)
+                or bool(next_check and now >= next_check)
+                or (woke and (last_ok == 0.0 or now - last_ok >= TTL["home"] or bool(bound and now >= bound)))
+            )
+            if due:
+                try:
+                    await self._refresh_epic(force=True)
+                except Exception as err:  # noqa: BLE001 - keep watching after transient failure
+                    log.warning("epic free refresh failed: %s", err)
+                    self._epic_next_check = time.time() + EPIC_ERROR_BACKOFF
+
     async def warm(self) -> None:
         """At start (console): the Store's front and the ports matching it
         shares with Available, done before the player first goes there, so
@@ -332,7 +530,7 @@ class Store:
             log.exception("store warm-up")
 
     # ---- what the shell asks -----------------------------------------------------
-    async def rpc_home(self, request_id: str = "") -> dict:
+    async def rpc_home(self, request_id: str = "", force: bool = False) -> dict:
         """Return each available shelf as its source completes, then the full view.
 
         Cache successful sources independently so retrying a failed source does
@@ -351,7 +549,19 @@ class Store:
 
         async def fetch(key, name, make):
             try:
-                value = await make() if key == "ports" else await self._cached("home", f"{country}:{key}", make)
+                if key == "ports":
+                    value = await make()
+                elif key == "epic":
+                    value = await self._cached(
+                        "home",
+                        f"{country}:{key}",
+                        make,
+                        force=force,
+                        expires_at_fn=lambda v, n: _epic_next_boundary(v[0], v[1], now=n),
+                    )
+                    self._record_epic_state(country, value)
+                else:
+                    value = await self._cached("home", f"{country}:{key}", make, force=force)
                 return key, value, ""
             except Exception:
                 log.exception("store home %s", name)
@@ -360,6 +570,7 @@ class Store:
         def snapshot():
             steam = results.get("steam", {})
             epic_now, epic_soon = results.get("epic", ([], []))
+            epic_now = _prune_expired_epic(epic_now)
             deals = merge(steam.get("specials", []) + results.get("gog-deals", []))
             deals.sort(key=lambda it: -max((o["discount"] for o in it["offers"]), default=0))
             sections = [
@@ -503,7 +714,7 @@ class Store:
 
     async def rpc_game(self, title: str, offers: list | None = None, art: dict | None = None) -> dict:
         """A game's page: every store that sells it, with its price, and what it is."""
-        offers = list(offers or [])
+        offers = [o for o in (offers or []) if not (o.get("freeToKeep") and _is_expired(o.get("until")))]
 
         async def make() -> dict:
             have = {o["store"]: o for o in offers}
@@ -530,8 +741,21 @@ class Store:
                 have["epic"] = link
             ordered = sorted(have.values(), key=lambda o: (o["cents"] < 0, o["cents"], STORES.index(o["store"])))
             return {"offers": ordered, "art": extra_art, **info}
+
+        def game_expiry(value: dict, now: float) -> float | None:
+            bounds = [
+                ts.timestamp()
+                for o in value.get("offers") or []
+                if o.get("freeToKeep") and (ts := _parse_utc(o.get("until"))) is not None and ts.timestamp() > now
+            ]
+            return min(bounds) if bounds else None
+
         key = f"{self.country}:{norm_loose(title)}"
-        page = await self._cached("game", key, make)
+        hit = self._cache.get(f"game:{key}")
+        force = bool(
+            hit and any(o.get("freeToKeep") and _is_expired(o.get("until")) for o in (hit[1] or {}).get("offers") or [])
+        )
+        page = await self._cached("game", key, make, force=force, expires_at_fn=game_expiry)
         result = item(title, page["offers"], {**page["art"], **(art or {})},
                       **{k: v for k, v in page.items() if k not in ("offers", "art")})
         return self._mark_owned([result])[0]

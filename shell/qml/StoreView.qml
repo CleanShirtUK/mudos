@@ -22,6 +22,7 @@ FocusScope {
     property var results: null       // null: not searching
     property bool loading: false
     property bool loaded: false
+    property real loadedAt: 0
     property string error: ""
     property var unavailable: []
     property string homeRequest: ""
@@ -34,9 +35,9 @@ FocusScope {
         : (front.onSpot && spot ? spot.game : null)
     readonly property var hints: typing ? [] : (current ? [{ button: "a", text: current.port ? qsTr("Open") : qsTr("Buy options") }]
                                                 : !searching && sections.length ? [{ button: "a", text: qsTr("Open") }] : [])
+        .concat(!searching ? [{ button: "x", text: homeLoading ? qsTr("Refreshing…") : (unavailable.length || error) ? qsTr("Retry") : qsTr("Refresh") }] : [])
         .concat([{ button: "y", text: qsTr("Search") }])
         .concat(searching ? [{ button: "b", text: qsTr("Clear search") }] : [])
-        .concat(!searching && (unavailable.length || error) && !homeLoading ? [{ button: "x", text: qsTr("Retry") }] : [])
 
     // Progress (store.homeProgress) brings only the shelves that changed,
     // and every shelf's id in order: the rest are the ones it sent before.
@@ -45,6 +46,21 @@ FocusScope {
         if (!p.order) { applyHome(p); return }
         for (const s of p.sections || []) shelves[s.id] = s
         applyHome({ sections: p.order.map(id => shelves[id]).filter(s => !!s), unavailable: p.unavailable })
+    }
+    function isExpired(iso) {
+        if (!iso) return false
+        const t = Date.parse(iso)
+        return !isNaN(t) && t <= Date.now()
+    }
+    function isStale() {
+        if (!loaded || sections.length === 0 || (Date.now() - loadedAt >= 30 * 60 * 1000)) return true
+        const free = sections.find(x => x.id === "free")
+        if (free && (free.items || []).some(it => (it.offers || []).some(o => o.freeToKeep && isExpired(o.until))))
+            return true
+        const soon = sections.find(x => x.id === "soon")
+        if (soon && (soon.items || []).some(it => it.freeFrom && isExpired(it.freeFrom)))
+            return true
+        return false
     }
     function applyHome(r) {
         // the chosen category stays chosen as the stores answer one by one
@@ -59,6 +75,7 @@ FocusScope {
                                          items: [].concat(...ports.map(x => x.items || [])) }] : []
         sections = merged.concat(rest)
         unavailable = r.unavailable || []
+        loadedAt = Date.now()
         syncCards()
         const index = search ? sections.length : sections.findIndex(s => s.id === was)
         categories.currentIndex = Math.max(0, index)
@@ -100,14 +117,16 @@ FocusScope {
         return x ? { id: x.id, title: x.title, items: x.items, line: categoryLine(x) } : { wait: true, title: "", line: "", items: [] }
     }
 
-    function load() {
+    function load(force) {
         if (homeLoading) return
+        force = !!force
+        const initial = !view.loaded || view.sections.length === 0
         homeLoading = true
-        shelves = ({})
+        if (initial) shelves = ({})
         error = ""
         homeRequest = String(Date.now()) + String(Math.random())
         const request = homeRequest
-        Backend.call("store.home", { requestId: request }, (r, err) => {
+        Backend.call("store.home", { requestId: initial ? request : "", force: force }, (r, err) => {
             if (view.homeRequest !== request) return
             view.homeLoading = false
             view.loaded = true
@@ -152,20 +171,26 @@ FocusScope {
     Connections {
         target: Backend
         function onNotification(method, params) {
-            if (method === "store.homeProgress" && params.requestId === view.homeRequest && view.homeLoading)
+            if (method === "store.homeProgress" && (!view.loaded || view.sections.length === 0)
+                && params.requestId === view.homeRequest && view.homeLoading)
                 view.applyProgress(params)
+            if (method === "store.changed" && view.loaded && !view.homeLoading)
+                view.load(false)
+            if (method === "network.changed" && params && params.online && view.visible && view.loaded
+                && !view.homeLoading && (view.isStale() || view.unavailable.length || view.error))
+                view.load(false)
             if (view.loaded && !view.homeLoading && (method === "romm.indexChanged" || method === "ports.changed"
-                                                 || method === "companion.fulfilled")) view.load()
+                                                 || method === "companion.fulfilled")) view.load(false)
         }
     }
-    // The shops are visited the first time the view is shown, not at start-up.
-    onVisibleChanged: if (visible && !loaded && !homeLoading) load()
-    Component.onCompleted: if (visible) load()
+    // The shops are visited the first time the view is shown, and refreshed when stale.
+    onVisibleChanged: if (visible && !homeLoading && isStale()) load(false)
+    Component.onCompleted: if (visible) load(false)
 
     Keys.onPressed: (event) => {
         if (keyboard.visible) return
         if (event.key === Buttons.y) { openKeyboard(); event.accepted = true }
-        else if (!searching && event.key === Buttons.x && (unavailable.length || error)) { load(); event.accepted = true }
+        else if (!searching && event.key === Buttons.x) { if (!homeLoading) load(true); event.accepted = true }
         else if (searching && (event.key === Buttons.x || Buttons.is(event, Buttons.b))) { clearSearch(); event.accepted = true }
     }
 
@@ -176,7 +201,11 @@ FocusScope {
         const sec = id => view.sections.find(x => x.id === id)
         const first = id => { const x = sec(id); return x && x.items.length ? x.items[0] : null }
         const best = g => { const o = g.offers || []; return o.find(x => x.store === g.best) || o[0] || {} }
-        let g = first("free")
+        const freeSec = sec("free")
+        let g = freeSec ? (freeSec.items || []).find(it => {
+            const o = best(it)
+            return o.freeToKeep ? !view.isExpired(o.until) : !(it.offers || []).some(x => x.freeToKeep && view.isExpired(x.until))
+        }) || null : null
         if (g) {
             const o = best(g)
             return { game: g, kicker: qsTr("Free to keep"),
@@ -500,9 +529,9 @@ FocusScope {
                 : view.unavailable.length ? qsTr("Unavailable: %1. Press X to retry.").arg(view.unavailable.join(", "))
                 : qsTr("No offers right now. Press Y to search every store.")
     }
-    BusyDots {   // a search on its way, over what is shown
+    BusyDots {   // a search or background refresh on its way, over what is shown
         anchors { right: parent.right; rightMargin: view.sideMargin; top: parent.top }
-        visible: view.searching && view.loading
+        visible: (view.searching && view.loading) || (view.homeLoading && view.loaded && view.sections.length > 0)
     }
 
     Rectangle {   // what is being typed

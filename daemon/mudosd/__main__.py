@@ -188,7 +188,7 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.rpc.register_object("framegen", ctx.framegen)
     ctx.rpc.register_object("perfoverlay", ctx.perfoverlay)
     ctx.rpc.register_object("gamepad", ctx.gamepad)
-    store = Store(ctx)
+    store = ctx.store = Store(ctx)
     ctx.rpc.register_object("store", store)
     ctx.rpc.register_object("ports", ctx.library.providers["ports"])
     ctx.rpc.register_object("local", ctx.library.providers["local"])
@@ -279,6 +279,7 @@ async def main_async(args: argparse.Namespace) -> None:
         # The Store's first visit: its front and the ports matching, before
         # anyone asks (behind the shell's boot screen).
         asyncio.get_running_loop().create_task(store.warm())
+        store.start()
     for game_id, paused in ctx.jobs.saved_installs():
         try:
             job = ctx.library.queue_install(game_id, ctx.jobs.saved_storage.get(game_id, ""))
@@ -314,6 +315,7 @@ async def main_async(args: argparse.Namespace) -> None:
         await streaming.close()
     await ctx.launcher.stop_web_links()
     if mode == "console":
+        await ctx.store.close()
         await ctx.updates.close()
     await ctx.rpc.close()
 

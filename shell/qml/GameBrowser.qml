@@ -21,6 +21,10 @@ FocusScope {
     property bool availableMode: false    // games you can install, not installed ones
     property string settingsKey: "library"
     property bool startSearch: false
+    property var refreshAction: null
+    property bool refreshingExtra: false
+    readonly property bool refreshing: Busy.on("refresh") || Backend.providers.some(p => !!p.refreshing) || refreshingExtra
+    function triggerRefresh() { if (refreshAction) refreshAction(); else if (shell) shell.refreshStores() }
     readonly property Item active: cover ? coverKeys : items ? itemGrid : grid
     // A chip whose source has nothing to list yet says why instead of a grid,
     // with the one thing that fixes it (Available: sign in, retry). Given
@@ -127,9 +131,7 @@ FocusScope {
                         choices: [{ value: "", text: "Any" }].concat(genres.map(g => ({ value: g, text: g }))),
                         pick: (v) => browser.genre = v })
         rows.push({ label: qsTr("Search"), value: search ? "“" + search + "”" : "", action: () => openSearch() })
-        if (availableMode)
-            rows.push({ label: qsTr("Check for new games"),
-                        action: () => browser.shell.refreshStores() })
+        rows.push({ label: qsTr("Refresh"), action: () => browser.triggerRefresh() })
         if (search || genre)
             rows.push({ label: qsTr("Clear search and genre"), action: () => { browser.search = ""; browser.genre = "" } })
         options.rows = rows
@@ -148,8 +150,10 @@ FocusScope {
     }
 
     Keys.onPressed: (event) => {
+        if (keyboard.visible || options.visible || jumper.visible) return
         if (event.key === Buttons.lt && chips.length > 1) { moveChip(-1); event.accepted = true }
         else if (event.key === Buttons.rt && chips.length > 1) { moveChip(1); event.accepted = true }
+        else if (event.key === Buttons.x) { triggerRefresh(); event.accepted = true }
         else if (event.key === Buttons.y) { openSearch(); event.accepted = true }
         else if (event.key === Buttons.start) { openOptions(); event.accepted = true }
         else if (event.key === Buttons.select) { openLetters(); event.accepted = true }
@@ -407,13 +411,9 @@ FocusScope {
             Sounds.step(grid, event)
             const g = games.get(currentIndex)
             if (!g.id) return
-            // OBS-01: A opens the game's page; X plays or installs.
+            // A opens the game's page; X refreshes (handled by browser).
             if (Buttons.is(event, Buttons.a)) {
                 browser.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: browser.shell, gameId: g.id })
-                event.accepted = true
-            } else if (event.key === Buttons.x) {
-                if (g.installed) browser.shell.launch(g.id)
-                else if (!g.unsupported) browser.shell.install(g.id)
                 event.accepted = true
             }
         }
@@ -443,22 +443,20 @@ FocusScope {
         // The letter strip open: only what it does (moving jumps as you go).
         hints: jumper.visible ? [{ button: "a", text: qsTr("Done") }, { button: "b", text: qsTr("Close") }]
             : browser.items
-            ? [{ button: "a", text: qsTr("Open") }, { button: "y", text: qsTr("Search") }, { button: "start", text: qsTr("Options") }]
+            ? [{ button: "a", text: qsTr("Open") }, browser.refreshHint, { button: "y", text: qsTr("Search") }, { button: "start", text: qsTr("Options") }]
             : browser.cover
             ? (browser.cover.action ? [{ button: "a", text: browser.cover.action }] : [])
-              .concat([{ button: "y", text: qsTr("Search") }, { button: "start", text: qsTr("Options") }])
+              .concat([browser.refreshHint, { button: "y", text: qsTr("Search") }, { button: "start", text: qsTr("Options") }])
             : browser.gridHints
     }
+    readonly property var refreshHint: ({ button: "x", text: browser.refreshing ? qsTr("Refreshing…") : qsTr("Refresh") })
     readonly property var gridHints: {
-        const n = games.count, jobs = Backend.jobs
+        const n = games.count
         const g = n && grid.currentIndex >= 0 ? games.get(grid.currentIndex) : null
         const h = []
-        if (g && g.id) {
+        if (g && g.id)
             h.push({ button: "a", text: qsTr("Details") })
-            if (g.installed) h.push({ button: "x", text: browser.shell.runningId === g.id ? qsTr("Resume") : qsTr("Play") })
-            else if (!g.unsupported && !browser.shell.jobFor(g.id)) h.push({ button: "x", text: qsTr("Install") })
-        }
-        h.push({ button: "y", text: qsTr("Search") }, { button: "start", text: qsTr("Options") })
+        h.push(browser.refreshHint, { button: "y", text: qsTr("Search") }, { button: "start", text: qsTr("Options") })
         if (n > 1) h.push({ button: "select", text: qsTr("Jump to letter") })
         return h
     }

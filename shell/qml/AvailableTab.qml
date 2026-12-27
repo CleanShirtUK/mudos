@@ -15,6 +15,11 @@ GameBrowser {
     // hand: one press installs them (and the game, if need be). From ports.ready.
     property var readyPorts: []
     property bool portsLoading: false
+    refreshingExtra: portsLoading
+    refreshAction: () => {
+        if (tab.shell) tab.shell.refreshStores()
+        tab.loadReadyPorts()
+    }
     function loadReadyPorts() {
         if (portsLoading) return
         portsLoading = true

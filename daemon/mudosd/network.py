@@ -168,8 +168,11 @@ class NetworkService:
 
     def _announce(self, status: dict[str, Any]) -> None:
         if status != self._last:
+            was_online = bool(self._last and self._last.get("online"))
             self._last = status
             self.ctx.rpc.notify("network.changed", status)
+            if status.get("online") and not was_online and (store := getattr(self.ctx, "store", None)) is not None:
+                store.on_network_online()
 
     async def rpc_status(self) -> dict[str, Any]:
         unread = {

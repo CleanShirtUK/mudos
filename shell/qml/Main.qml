@@ -31,8 +31,8 @@ Window {
     }
     // The stores asked again: the reply only says that they are being asked.
     function refreshStores() {
-        if (Busy.run("refresh", qsTr("Asking your stores…"), "library.refresh", {}, null))
-            toast(qsTr("Asking your stores for new games…"), "info")
+        if (Busy.run("refresh", qsTr("Refreshing your games…"), "library.refresh", {}, null))
+            toast(qsTr("Refreshing your games…"), "info")
     }
     function setFavourite(game) {
         Busy.run("favourite:" + game.id, game.favourite ? qsTr("Removing from favourites…") : qsTr("Adding to favourites…"),

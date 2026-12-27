@@ -21,7 +21,8 @@ SubPage {
 
     function subtitle(o) {
         if (owned.indexOf(o.store) >= 0) return qsTr("In your library")
-        if (o.freeToKeep) return qsTr("Free to keep until %1").arg(date(o.until))
+        if (o.freeToKeep && !(o.until && !isNaN(Date.parse(o.until)) && Date.parse(o.until) <= Date.now()))
+            return qsTr("Free to keep until %1").arg(date(o.until))
         if (full.freeFrom && o.store === "epic") return qsTr("Free to keep from %1").arg(date(full.freeFrom))
         const lowest = o.store === full.best && offers.filter(x => x.cents >= 0).length > 1 ? qsTr("Lowest price") : ""
         if (o.discount > 0) {
