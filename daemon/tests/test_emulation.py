@@ -133,6 +133,90 @@ class Inbox(unittest.TestCase):
         self.assertTrue((self.p.ctx.paths.bios / "scph5501.bin").exists())
         self.assertEqual(self.p._missing_bios(self.p.systems["psx"]), [])
 
+    def test_switch2_keys_do_not_collide_and_overwrite(self):
+        sw1 = self.p.ctx.paths.bios / "switch" / "keys" / "prod.keys"
+        sw1.parent.mkdir(parents=True)
+        sw1.write_bytes(b"switch1-keys")
+        sw2_in = self.inbox / "bios" / "switch2"
+        sw2_in.mkdir(parents=True)
+        (sw2_in / "prod.keys").write_bytes(b"switch2-v1")
+        self.p.sort_inbox()
+        sw2 = self.p.ctx.paths.bios / "switch2" / "keys" / "prod.keys"
+        self.assertEqual(sw1.read_bytes(), b"switch1-keys")
+        self.assertEqual(sw2.read_bytes(), b"switch2-v1")
+        # Duplicate browser filename overwrites cleanly on explicit re-upload.
+        (sw2_in / "prod (2).keys").write_bytes(b"switch2-v2")
+        self.p.sort_inbox()
+        self.assertEqual(sw2.read_bytes(), b"switch2-v2")
+        self.assertEqual(sw1.read_bytes(), b"switch1-keys")
+        self.assertFalse((sw2_in / "prod (2).keys").exists())
+
+    def test_switch_firmware_zip_unpacks_and_never_routes_as_rom(self):
+        # Flat firmware zip in Inbox is NOT misidentified as a Switch ROM.
+        flat_fw = self.inbox / "Firmware 22.1.0.zip"
+        with zipfile.ZipFile(flat_fw, "w") as zf:
+            zf.writestr("Firmware 22.1.0/aaa.cnmt.nca", b"meta")
+            zf.writestr("Firmware 22.1.0/bbb.nca", b"data")
+        self.p.sort_inbox()
+        self.assertTrue(flat_fw.exists())
+        self.assertFalse((self.roms / "switch" / "Firmware 22.1.0.zip").exists())
+
+        # Explicitly declared firmware zip unpacks flattened into bios/switch2/firmware/.
+        sw2_in = self.inbox / "bios" / "switch2"
+        sw2_in.mkdir(parents=True)
+        fw2 = sw2_in / "23.6.0.zip"
+        with zipfile.ZipFile(fw2, "w") as zf:
+            zf.writestr("nested/one.cnmt.nca", b"m1")
+            zf.writestr("nested/two.nca", b"d2")
+        old_nca = self.p.ctx.paths.bios / "switch2" / "firmware" / "stale.nca"
+        old_nca.parent.mkdir(parents=True)
+        old_nca.write_bytes(b"old")
+        self.p.sort_inbox()
+        self.assertFalse(fw2.exists())
+        self.assertFalse(old_nca.exists())
+        fw_dir = self.p.ctx.paths.bios / "switch2" / "firmware"
+        self.assertEqual((fw_dir / "one.cnmt.nca").read_bytes(), b"m1")
+        self.assertEqual((fw_dir / "two.nca").read_bytes(), b"d2")
+        self.assertEqual((fw_dir / ".mudos-firmware").read_text().strip(), "23.6.0.zip")
+
+    def test_xbox_bios_by_hash_and_by_name(self):
+        xb_in = self.inbox / "bios" / "xbox"
+        xb_in.mkdir(parents=True)
+        req = next(r for r in self.p.systems["xbox"].bios if r.dest == "xbox/xbox-bios.bin")
+        self.assertIn("ec00e31e746de2473acfe7903c5a4cb7", req.md5)
+        fake = b"complex-4627-test"
+        req.md5.append(__import__("hashlib").md5(fake).hexdigest())
+        (xb_in / "Complex_4627.bin").write_bytes(fake)
+        self.p.sort_inbox()
+        dest = self.p.ctx.paths.bios / "xbox" / "xbox-bios.bin"
+        self.assertEqual(dest.read_bytes(), fake)
+        # Named xbox-bios.bin also routes and replaces regardless of hash.
+        (xb_in / "xbox-bios.bin").write_bytes(b"other-bios")
+        self.p.sort_inbox()
+        self.assertEqual(dest.read_bytes(), b"other-bios")
+
+    def test_3ds_extension_supported_for_azahar(self):
+        from mudosd.providers.romm import pick_boot
+        sys_3ds = self.p.systems["3ds"]
+        self.assertIn("3ds", sys_3ds.extensions)
+        in_dir = self.inbox / "3ds"
+        in_dir.mkdir(parents=True)
+        (in_dir / "Game.3ds").write_bytes(b"fake-3ds")
+        self.p.sort_inbox()
+        dest = self.roms / "3ds" / "Game.3ds"
+        self.assertTrue(dest.exists())
+        self.assertEqual(pick_boot(sys_3ds, [dest]), dest)
+
+    def test_switch2_nup_extension_supported_for_lichii(self):
+        from mudosd.providers.romm import pick_boot
+        sys_sw2 = self.p.systems["switch2"]
+        self.assertIn("nup", sys_sw2.emulator["launch_extensions"])
+        rom_dir = self.roms / "switch2"
+        rom_dir.mkdir(parents=True)
+        rom = rom_dir / "Mario Kart World (v1.8.0).nup"
+        rom.write_bytes(b"fake-nup")
+        self.assertEqual(pick_boot(sys_sw2, [rom]), rom)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -19,6 +19,7 @@
  input,textarea{width:100%;box-sizing:border-box} textarea{font-family:ui-monospace,monospace;font-size:13px}
  .drop{border:2px dashed var(--line);border-radius:14px;padding:32px;text-align:center;margin:16px 0;cursor:pointer}
  .drop.over{border-color:var(--accent);background:#1b2130}
+ .drop.disabled{opacity:.45;cursor:not-allowed}
  ul{list-style:none;padding:0;margin:0} li{padding:10px 0;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
  li .name{flex:1;min-width:0;overflow-wrap:anywhere} li .size{color:var(--dim);white-space:nowrap;font-size:14px}
  li .acts{display:flex;gap:6px} li .acts button{padding:6px 10px;font-size:14px}
@@ -40,19 +41,22 @@
 </header>
 
 <section id="send">
- <p>Games, ROMs and BIOS files go to the console's Inbox, and the console sorts them for you.
- If it can't tell which system a disc image belongs to, pick one first.</p>
- <label for="folder">System</label>
- <select id="folder">
-  <option value="">Let the console decide</option>
-  <option value="bios">BIOS / firmware</option>
-  <option value="psx">PlayStation</option><option value="ps2">PlayStation 2</option>
-  <option value="ps3">PlayStation 3</option><option value="psp">PSP</option>
-  <option value="saturn">Saturn</option><option value="segacd">Mega-CD / Sega CD</option>
-  <option value="dreamcast">Dreamcast</option><option value="gamecube">GameCube</option>
-  <option value="wii">Wii</option><option value="switch">Switch</option><option value="arcade">Arcade</option>
+ <p>Choose what kind of file you are sending and which system it belongs to before uploading.</p>
+ <label for="kind">File type</label>
+ <select id="kind">
+  <option value="">Choose file type…</option>
+  <option value="rom">Game / ROM</option>
+  <option value="bios">BIOS / keys / firmware</option>
+  <option value="mod">Mod / ROM patch</option>
  </select>
- <div class="drop" id="drop">Tap to choose files, or drop them here<input type="file" id="pick" multiple hidden></div>
+ <div id="systemRow" class="hidden">
+  <label for="system">System</label>
+  <select id="system">
+   <option value="">Choose system…</option>
+  </select>
+ </div>
+ <p id="uploadHint" role="status"></p>
+ <div class="drop disabled" id="drop" aria-disabled="true">Tap to choose files, or drop them here<input type="file" id="pick" multiple hidden disabled></div>
  <ul id="queue"></ul>
  <h2>Waiting in the Inbox</h2>
  <p id="free"></p><ul id="inbox"></ul>
@@ -320,12 +324,76 @@ function send(f, li, query) {
     x.send(f);
   });
 }
-const inboxTarget = () => $('folder').value ? '?folder=' + encodeURIComponent($('folder').value) : '';
-$('drop').onclick = () => $('pick').click();
-$('pick').onchange = e => add(e.target.files, $('queue'), inboxTarget);
-$('drop').ondragover = e => { e.preventDefault(); $('drop').classList.add('over'); };
+let knownSystems = [];
+function canUpload() {
+  const kind = $('kind').value;
+  if (kind === 'mod') return true;
+  return (kind === 'rom' || kind === 'bios') && $('system').value !== '';
+}
+function updateUploadGate() {
+  const kind = $('kind').value;
+  const sysRow = $('systemRow');
+  sysRow.classList.toggle('hidden', kind !== 'rom' && kind !== 'bios');
+  const ok = canUpload();
+  $('drop').classList.toggle('disabled', !ok);
+  $('drop').setAttribute('aria-disabled', ok ? 'false' : 'true');
+  $('pick').disabled = !ok;
+  const hint = $('uploadHint');
+  if (!kind) {
+    hint.textContent = 'Choose a file type and system before uploading.';
+  } else if (kind === 'mod') {
+    hint.textContent = 'Files go to Inbox/Mods for you to enable per game on the console.';
+  } else if (!$('system').value) {
+    hint.textContent = kind === 'bios' ? 'Choose a system for this BIOS or firmware file.' : 'Choose a system for this game.';
+  } else {
+    const sys = knownSystems.find(s => s.id === $('system').value);
+    if (kind === 'bios' && sys && sys.firmwareZip) {
+      hint.textContent = 'Firmware .zip files for ' + sys.title + ' will be unpacked into its firmware folder automatically.';
+    } else if (kind === 'bios' && sys && sys.hasBios) {
+      hint.textContent = 'Files will be routed to ' + sys.title + "'s BIOS / keys folder.";
+    } else {
+      hint.textContent = '';
+    }
+  }
+}
+async function loadSystems() {
+  try {
+    const d = await call('GET', '/api/systems');
+    knownSystems = d.systems || [];
+    const sel = $('system');
+    const prev = sel.value;
+    sel.innerHTML = '<option value="">Choose system…</option>';
+    for (const s of knownSystems) {
+      sel.insertAdjacentHTML('beforeend', `<option value="${esc(s.id)}">${esc(s.title)}</option>`);
+    }
+    if (knownSystems.some(s => s.id === prev)) sel.value = prev;
+  } catch (e) {}
+  updateUploadGate();
+}
+const inboxTarget = () => {
+  const kind = $('kind').value;
+  return '?kind=' + encodeURIComponent(kind) + (kind === 'mod' ? '' : '&system=' + encodeURIComponent($('system').value));
+};
+$('kind').onchange = updateUploadGate;
+$('system').onchange = updateUploadGate;
+$('drop').onclick = () => {
+  if (!canUpload()) { $('uploadHint').textContent = 'Choose a file type and system before uploading.'; return; }
+  $('pick').click();
+};
+$('pick').onchange = e => {
+  if (!canUpload()) { e.target.value = ''; $('uploadHint').textContent = 'Choose a file type and system before uploading.'; return; }
+  add(e.target.files, $('queue'), inboxTarget);
+  e.target.value = '';
+};
+$('drop').ondragover = e => { e.preventDefault(); if (canUpload()) $('drop').classList.add('over'); };
 $('drop').ondragleave = () => $('drop').classList.remove('over');
-$('drop').ondrop = e => { e.preventDefault(); $('drop').classList.remove('over'); add(e.dataTransfer.files, $('queue'), inboxTarget); };
+$('drop').ondrop = e => {
+  e.preventDefault();
+  $('drop').classList.remove('over');
+  if (!canUpload()) { $('uploadHint').textContent = 'Choose a file type and system before uploading.'; return; }
+  add(e.dataTransfer.files, $('queue'), inboxTarget);
+};
+loadSystems();
 async function refreshInbox() {
   try {
     const d = await call('GET', '/api/inbox');

@@ -1,6 +1,7 @@
 """Companion page: pairing, access control and uploads, over a real socket."""
 
 import asyncio
+import json
 import sys
 import tempfile
 import unittest
@@ -118,14 +119,47 @@ class Server(unittest.IsolatedAsyncioTestCase):
         status, _, page = await request(self.port, "GET", "/", headers={"Cookie": cookie})
         self.assertEqual(status, 200)
         self.assertIn(b"Send files", page)
+        self.assertNotIn(b"Let the console decide", page)
+        self.assertIn(b'id="kind"', page)
+        self.assertIn(b'id="system"', page)
+
+        status, _, sys_body = await request(self.port, "GET", "/api/systems", headers={"Cookie": cookie})
+        self.assertEqual(status, 200)
+        sys_ids = {s["id"] for s in json.loads(sys_body)["systems"]}
+        for sid in ("switch", "switch2", "xbox", "psvita"):
+            self.assertIn(sid, sys_ids)
 
         status, _, _ = await request(self.port, "PUT", "/api/upload/..%2F..%2Fevil.sfc?folder=psx",
                                      body=b"rom-data", headers={"Cookie": cookie})
         self.assertEqual(status, 201)
         self.assertEqual((self.paths.inbox / "psx" / "evil.sfc").read_bytes(), b"rom-data")
-        status, _, _ = await request(self.port, "PUT", "/api/upload/evil.sfc", body=b"2",
-                                     headers={"Cookie": cookie})
-        self.assertTrue((self.paths.inbox / "evil.sfc").exists())
+        # Undeclared uploads (no kind or known system folder) are refused.
+        for bad_url in (
+            "/api/upload/evil.sfc",
+            "/api/upload/evil.sfc?kind=rom",
+            "/api/upload/evil.sfc?kind=rom&system=nope",
+            "/api/upload/prod.keys?kind=bios",
+            "/api/upload/prod.keys?kind=bios&system=nope",
+            "/api/upload/foo.bin?kind=bogus",
+        ):
+            status, _, _ = await request(self.port, "PUT", bad_url, body=b"2", headers={"Cookie": cookie})
+            self.assertEqual(status, 400, bad_url)
+        self.assertFalse((self.paths.inbox / "evil.sfc").exists())
+        self.assertFalse((self.paths.inbox / "prod.keys").exists())
+        self.assertFalse((self.paths.inbox / "foo.bin").exists())
+
+        status, _, _ = await request(self.port, "PUT", "/api/upload/game.chd?kind=rom&system=psx",
+                                     body=b"disc", headers={"Cookie": cookie})
+        self.assertEqual(status, 201)
+        self.assertEqual((self.paths.inbox / "psx" / "game.chd").read_bytes(), b"disc")
+        status, _, _ = await request(self.port, "PUT", "/api/upload/prod.keys?kind=bios&system=switch2",
+                                     body=b"keys", headers={"Cookie": cookie})
+        self.assertEqual(status, 201)
+        self.assertEqual((self.paths.inbox / "bios" / "switch2" / "prod.keys").read_bytes(), b"keys")
+        status, _, _ = await request(self.port, "PUT", "/api/upload/patch.ips?kind=mod",
+                                     body=b"ips", headers={"Cookie": cookie})
+        self.assertEqual(status, 201)
+        self.assertEqual((self.paths.inbox / "Mods" / "patch.ips").read_bytes(), b"ips")
         self.assertIn("companion.received", self.notes)
 
         # ---- the player's files ----

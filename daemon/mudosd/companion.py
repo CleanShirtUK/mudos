@@ -469,6 +469,8 @@ class Companion:
             await _respond(writer, 200, "text/html; charset=utf-8", _page())
         elif method == "GET" and path == "/api/inbox":
             await _json(writer, self._inbox())
+        elif method == "GET" and path == "/api/systems":
+            await _json(writer, self._systems())
         elif method == "PUT" and path.startswith("/api/upload/"):
             await self._upload(path[len("/api/upload/"):], query, headers, reader, writer)
         elif method == "GET" and path == "/api/areas":
@@ -604,9 +606,31 @@ class Companion:
         usage = shutil.disk_usage(self.ctx.paths.games)
         return {"files": files, "free": usage.free}
 
+    def _known_systems(self) -> dict:
+        emu = (getattr(self.ctx.library, "providers", None) or {}).get("emulation")
+        if emu is not None and getattr(emu, "systems", None):
+            return emu.systems
+        from .providers.emulation import load_systems
+        return load_systems()
+
+    def _systems(self) -> dict:
+        systems = self._known_systems()
+        items = [
+            {
+                "id": s.id,
+                "title": s.title,
+                "hasBios": bool(s.bios or s.firmware_dir or s.firmware_zip or s.emulator.get("key_files")),
+                "firmwareZip": bool(s.firmware_zip),
+            }
+            for s in sorted(systems.values(), key=lambda x: x.title.lower())
+        ]
+        return {"systems": items}
+
     async def _upload(self, raw_name, query, headers, reader, writer) -> None:
         name = safe_filename(urllib.parse.unquote(raw_name))
         folder = safe_folder((query.get("folder") or [""])[0])
+        kind = (query.get("kind") or [""])[0].strip().lower()
+        system = safe_folder((query.get("system") or [""])[0])
         if not name:
             raise ValueError("bad file name")
         try:
@@ -623,7 +647,27 @@ class Companion:
             if not dest_dir.is_dir():
                 raise FileNotFoundError(dest_dir)
         else:
-            dest_dir = self.ctx.paths.inbox / folder if folder else self.ctx.paths.inbox
+            known = self._known_systems()
+            if kind == "rom":
+                if system not in known:
+                    await _respond(writer, 400, "text/plain", b"Choose a system for this game.")
+                    return
+                dest_dir = self.ctx.paths.inbox / system
+            elif kind == "bios":
+                if system not in known:
+                    await _respond(writer, 400, "text/plain", b"Choose a system for this BIOS or firmware file.")
+                    return
+                dest_dir = self.ctx.paths.inbox / "bios" / system
+            elif kind == "mod":
+                dest_dir = self.ctx.paths.inbox / "Mods"
+            elif kind:
+                await _respond(writer, 400, "text/plain", b"Choose a file type before uploading.")
+                return
+            elif folder in known:
+                dest_dir = self.ctx.paths.inbox / folder
+            else:
+                await _respond(writer, 400, "text/plain", b"Choose a file type and system before uploading.")
+                return
         dest_dir.mkdir(parents=True, exist_ok=True)
         partial = dest_dir / f".{name}.{secrets.token_hex(3)}.partial"
         if headers.get("expect", "").lower() == "100-continue":

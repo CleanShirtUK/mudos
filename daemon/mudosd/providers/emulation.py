@@ -25,9 +25,11 @@ import re
 import shlex
 import shutil
 import sqlite3
+import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 import urllib.parse
@@ -310,11 +312,11 @@ class EmulationProvider(Provider):
         known_bios = {}
         for system in self.systems.values():
             for req in system.bios:
+                name = Path(req.dest).name.lower()
+                known_bios[f"name:{system.id}/{name}"] = req.dest
                 for digest in req.md5 + req.sha1:
                     known_bios[digest.lower()] = req.dest
                 if not (req.md5 or req.sha1):   # per-console files (Switch keys): by name
-                    name = Path(req.dest).name.lower()
-                    known_bios[f"name:{system.id}/{name}"] = req.dest
                     known_bios.setdefault(f"name:{name}", req.dest)
         files = sorted(p for p in inbox.rglob("*") if p.is_file() and not p.name.startswith(".")
                        and p.relative_to(inbox).parts[0].casefold() != "mods")
@@ -322,6 +324,13 @@ class EmulationProvider(Provider):
         moved: set[Path] = {ref for p in files for ref in _own_files(p, inbox)}
         for path in files:
             if path in moved or not path.exists():
+                continue
+            rel = path.relative_to(inbox)
+            nested_bios = len(rel.parts) > 2 and rel.parts[0].lower() == "bios"
+            named_system = self._system_for_hint(rel.parts[1].lower()) if nested_bios else None
+            if nested_bios and named_system and named_system.firmware_zip and path.suffix.lower() == ".zip":
+                if self._unpack_firmware_zip(path, named_system):
+                    moved.add(path)
                 continue
             try:
                 group = self._route(path, inbox, known_bios)
@@ -331,6 +340,17 @@ class EmulationProvider(Provider):
             if not group:
                 continue
             dest_dir, members = group
+            if nested_bios and named_system and len(members) == 1 and isinstance(members[0], tuple):
+                src, target = members[0]
+                try:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(src), str(target))
+                except OSError as err:
+                    log.warning("inbox: %r stays: %s", src.name, err)
+                    continue
+                moved.add(src)
+                log.info("inbox: %s -> %s", src.name, target)
+                continue
             places = {m: dest_dir / m.name for m in members}
             if path in members and len(members) > 1:
                 # A disc sheet and its files keep their places beside each
@@ -342,25 +362,86 @@ class EmulationProvider(Provider):
                 if any(t.exists() for t in places.values()):
                     log.info("inbox: %r stays: some of its files are there already", path.name)
                     continue
+            replace_bios = nested_bios and self.ctx.paths.bios in dest_dir.parents or (
+                nested_bios and dest_dir == self.ctx.paths.bios)
             for member, target in places.items():
-                if target.exists():
+                if target.exists() and not replace_bios:
                     continue
                 try:
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(member, target)
+                    shutil.move(str(member), str(target))
                 except OSError as err:      # a full disk, no permission: the other games still list
                     log.warning("inbox: %r stays: %s", member.name, err)
                     break
                 moved.add(member)
                 log.info("inbox: %s -> %s", member.name, target.parent)
 
-    def _route(self, path: Path, inbox: Path, known_bios: dict) -> tuple[Path, list[Path]] | None:
+    def _unpack_firmware_zip(self, path: Path, system: System) -> bool:
+        """Safely unpack an explicitly declared firmware zip (e.g. Switch/Switch 2)
+        into bios/<firmware_dir>/, flattening member paths and recording .mudos-firmware."""
+        fw_rel = system.firmware_dir or system.id
+        dest_dir = self.ctx.paths.bios / fw_rel
+        dest_dir.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with tempfile.TemporaryDirectory(prefix="fw-", dir=dest_dir.parent) as tmp:
+                stage = Path(tmp) / "fw"
+                stage.mkdir()
+                with zipfile.ZipFile(path) as zf:
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        if stat.S_ISLNK(info.external_attr >> 16):
+                            raise ValueError(f"refusing symlink member {info.filename!r}")
+                        member_path = Path(info.filename)
+                        if member_path.is_absolute() or ".." in member_path.parts:
+                            raise ValueError(f"refusing unsafe member {info.filename!r}")
+                        name = member_path.name
+                        if not name or name in (".", ".."):
+                            continue
+                        with zf.open(info) as src, open(stage / name, "wb") as out:
+                            shutil.copyfileobj(src, out)
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                # Clear stale .nca files only after the new archive has unpacked cleanly.
+                for old in list(dest_dir.iterdir()):
+                    if old.is_file() and old.name.lower().endswith(".nca"):
+                        old.unlink(missing_ok=True)
+                count = 0
+                for item in stage.iterdir():
+                    if item.is_file():
+                        shutil.move(str(item), str(dest_dir / item.name))
+                        count += 1
+                (dest_dir / ".mudos-firmware").write_text(path.name + "\n")
+            path.unlink(missing_ok=True)
+            log.info("inbox: unpacked firmware %s (%d files) -> %s", path.name, count, dest_dir)
+            return True
+        except (OSError, ValueError, zipfile.BadZipFile) as err:
+            log.warning("inbox: firmware zip %r stays: %s", path.name, err)
+            return False
+
+    def _route(self, path: Path, inbox: Path, known_bios: dict) -> tuple[Path, list] | None:
         rel = path.relative_to(inbox)
         hint = rel.parts[0].lower() if len(rel.parts) > 1 else ""
         ext = path.suffix.lower().lstrip(".")
         bios_dir = self.ctx.paths.bios
         nested_bios = hint == "bios" and len(rel.parts) > 2
         named_system = self._system_for_hint(rel.parts[1].lower() if nested_bios else hint)
+        if nested_bios and named_system:
+            low = path.name.lower()
+            undup = _undup(path.name).lower()
+            dest = (known_bios.get(f"name:{named_system.id}/{low}")
+                    or known_bios.get(f"name:{named_system.id}/{undup}"))
+            if not dest and path.stat().st_size <= 64 << 20 and ext not in PLAYLISTS:
+                md5, sha1 = _digests(path)
+                for req in named_system.bios:
+                    if md5 in {d.lower() for d in req.md5} or sha1 in {d.lower() for d in req.sha1}:
+                        dest = req.dest
+                        break
+            if dest:
+                target = bios_dir / dest
+                return target.parent, [(path, target)]
+            # Explicitly scoped BIOS/firmware file: never fall through to another system's name map.
+            fw_base = named_system.firmware_dir or named_system.id
+            return bios_dir.joinpath(fw_base, *rel.parts[2:-1]), [path]
         specific_name = f"name:{named_system.id}/{path.name.lower()}" if named_system else ""
         if dest := known_bios.get(specific_name) or known_bios.get("name:" + path.name.lower()) or \
                 known_bios.get("name:" + _undup(path.name).lower()):
@@ -396,6 +477,8 @@ class EmulationProvider(Provider):
 
     def _identify(self, path: Path, ext: str) -> System | None:
         if ext == "zip":
+            if _is_switch_firmware_zip(path):
+                return None
             inner = _zip_extension(path)
             return self._by_extension(inner) if inner else None
         if ext == "cue":
@@ -1508,11 +1591,16 @@ def _short_hash(text: str) -> str:
 
 
 _TAGS = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]")
+_DUMP_TAG = re.compile(
+    r"(?:[\s._-]+(?:decrypted|encrypted|trimmed|untrimmed|nkit|rev\s*[a-z0-9]+|v\d+\.\d+(?:\.\d+)*))+$",
+    re.I,
+)
 
 
 def clean_title(stem: str) -> str:
     """"Legend of Zelda, The - A Link to the Past (USA) [!]" -> "The Legend of Zelda - A Link to the Past"."""
     title = _TAGS.sub("", stem).strip() or stem
+    title = _DUMP_TAG.sub("", title).strip(" -_.") or title
     title = re.sub(r"^(.*?), (The|A|An)( - |$)", r"\2 \1\3", title)
     return title.replace("_", " ").strip()
 
@@ -1560,6 +1648,18 @@ def _renamed(path: Path, target: Path) -> list[Path]:
     if not renamed.exists():
         path.rename(renamed)
     return [renamed]
+
+
+def _is_switch_firmware_zip(path: Path) -> bool:
+    """True for Switch/Switch 2 firmware archives so they are never treated as ROMs."""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            names = [n.lower() for n in zf.namelist() if not n.endswith("/")]
+    except (zipfile.BadZipFile, OSError):
+        return False
+    if any(n.endswith(".cnmt.nca") for n in names):
+        return True
+    return sum(1 for n in names if n.endswith(".nca")) >= 5
 
 
 def _zip_extension(path: Path) -> str:

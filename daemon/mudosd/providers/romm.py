@@ -36,6 +36,7 @@ from ..integrity import bytes_text
 from ..seed_accounts import write_private
 from .base import Provider, ProviderError, SignIn
 from ..jobs import file_lock
+from ..metadata import clean_title
 from .emulation import (_Disc, _games_in, _thumbnails, disc_playlist, disc_key_problem,
                         launch_extensions, ps3_key_check, ps3_key_message)
 
@@ -312,9 +313,12 @@ class RommProvider(Provider):
         art = _thumbnails(system, stem)
         if str(rom.get("url_cover") or "").startswith("https://"):
             art = {**art, "cover": rom["url_cover"]}
+        raw_title = _clean_name(rom.get("name"), fs_name) or stem
+        matched = bool(rom.get("igdb_id") or rom.get("sgdb_id"))
+        title = raw_title if matched else (clean_title(raw_title) or raw_title)
         return {
             "key": str(rom["id"]),
-            "title": _clean_name(rom.get("name"), fs_name) or stem,
+            "title": title,
             "platform": system.id,
             "installed": installed,
             "install_path": str(folder) if installed else "",

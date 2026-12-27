@@ -20,6 +20,8 @@ dest = "xbox/mcpx_1.0.bin"
 [[bios]]
 name = "xemu-compatible BIOS (xbox-bios.bin)"
 dest = "xbox/xbox-bios.bin"
+md5 = ["ec00e31e746de2473acfe7903c5a4cb7"]
+sha1 = ["6639b6693784574d204c42703a74fd8b088a3a5e"]
 
 [[bios]]
 name = "Xbox hard disk image (xbox_hdd.qcow2)"

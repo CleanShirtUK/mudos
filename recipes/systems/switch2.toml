@@ -9,7 +9,7 @@ firmware_dir = "switch2/firmware"
 firmware_zip = true
 
 [emulator]
-launch_extensions = ["nsp", "xci"]
+launch_extensions = ["nsp", "xci", "nup"]
 args = ["-f", "-g", "{rom}"]
 boot_largest = true
 

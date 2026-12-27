@@ -158,6 +158,24 @@ class Tables(unittest.TestCase):
             self.assertEqual(g["meta"]["genres"], ["Puzzle"])
             self.assertGreater(g["meta_fetched"], 0)
 
+    def test_clean_title_strips_dump_tags(self):
+        from mudosd.metadata import IGDB_PLATFORMS, clean_title
+        cases = {
+            "Super Mario 3D Land (USA) (En,Fr,Es) Decrypted": "Super Mario 3D Land",
+            "Game (Europe) Encrypted": "Game",
+            "Game (USA) Trimmed": "Game",
+            "Game (USA) NKit": "Game",
+            "Game (USA) Rev 1": "Game",
+            "Game (USA) v1.2.3": "Game",
+            "Super Mario 3D World": "Super Mario 3D World",
+            "Half-Life 2": "Half-Life 2",
+        }
+        for raw, expected in cases.items():
+            self.assertEqual(clean_title(raw), expected, raw)
+        systems_dir = Path(__file__).resolve().parents[2] / "recipes" / "systems"
+        for path in sorted(systems_dir.glob("*.toml")):
+            self.assertIn(path.stem, IGDB_PLATFORMS, f"missing IGDB_PLATFORMS entry for {path.stem}")
+
 
 if __name__ == "__main__":
     unittest.main()

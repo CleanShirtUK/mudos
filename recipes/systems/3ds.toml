@@ -2,7 +2,7 @@ id = "3ds"
 title = "Nintendo 3DS"
 released = "2011-02-26"
 libretro = "Nintendo - Nintendo 3DS"
-extensions = ["3dsx", "cci", "cxi"]
+extensions = ["3ds", "3dsx", "cci", "cxi"]
 aliases = ["n3ds", "nintendo-3ds"]
 firmware_dir = "3ds"
 

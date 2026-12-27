@@ -408,6 +408,40 @@ class LocalAddressTest(unittest.TestCase):
             self.assertEqual(saved["token"], "rmm_t")
             self.assertEqual(saved["localUrl"], "http://192.168.0.5:8080")
 
+    def test_unmatched_rom_title_is_cleaned_while_matched_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            romm = self.provider(Path(tmp))
+            from mudosd.providers.emulation import load_systems
+            system = load_systems()["3ds"]
+            unmatched = romm._entry(
+                {
+                    "id": 3584,
+                    "name": "Super Mario 3D Land (USA) (En,Fr,Es) Decrypted",
+                    "fs_name": "Super Mario 3D Land (USA) (En,Fr,Es) Decrypted.3ds",
+                    "fs_name_no_ext": "Super Mario 3D Land (USA) (En,Fr,Es) Decrypted",
+                    "platform_id": 139,
+                    "igdb_id": 0,
+                    "sgdb_id": 0,
+                },
+                system,
+            )
+            self.assertEqual(unmatched["title"], "Super Mario 3D Land")
+            # Libretro thumbnail keeps the raw No-Intro filename stem.
+            self.assertIn("Decrypted", unmatched["art"]["cover"])
+            matched = romm._entry(
+                {
+                    "id": 3585,
+                    "name": "Super Mario 3D Land (Special)",
+                    "fs_name": "Super Mario 3D Land (USA) Decrypted.3ds",
+                    "fs_name_no_ext": "Super Mario 3D Land (USA) Decrypted",
+                    "platform_id": 139,
+                    "igdb_id": 1074,
+                    "sgdb_id": 0,
+                },
+                system,
+            )
+            self.assertEqual(matched["title"], "Super Mario 3D Land (Special)")
+
 
 if __name__ == "__main__":
     unittest.main()

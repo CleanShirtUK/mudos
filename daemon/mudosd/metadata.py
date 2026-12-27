@@ -52,11 +52,13 @@ BATCH_PUSH = 20                  # games per library.changed notification while 
 # IGDB platform ids for the console's systems (and PC for store games).
 IGDB_PLATFORMS: dict[str, tuple[int, ...]] = {
     "windows": (6,), "linux": (6, 3),
-    "arcade": (52,), "atari2600": (59,), "dreamcast": (23,), "gamecube": (21,),
+    "3ds": (37, 137), "arcade": (52,), "atari2600": (59,), "dreamcast": (23,), "gamecube": (21,),
     "gamegear": (35,), "gba": (24,), "gbc": (22,), "gb": (33,), "genesis": (29,),
-    "mastersystem": (64,), "n64": (4,), "nds": (20,), "nes": (18, 99), "pcengine": (86, 150),
-    "ps2": (8,), "ps3": (9,), "psp": (38,), "psx": (7,), "saturn": (32,), "segacd": (78,),
-    "snes": (19, 58), "switch": (130,), "wii": (5,),
+    "mastersystem": (64,), "n64": (4,), "nds": (20,), "nes": (18, 99), "pcecd": (150,),
+    "pcengine": (86, 150), "ps2": (8,), "ps3": (9,), "ps4": (48,), "ps5": (167,), "psp": (38,),
+    "psvita": (46,), "psx": (7,), "saturn": (32,), "sega32x": (30,), "segacd": (78,),
+    "snes": (19, 58), "supergrafx": (128,), "switch": (130,), "switch2": (508,), "wii": (5,),
+    "wiiu": (41,), "xbox": (11,), "xbox360": (12,),
 }
 # IGDB external_game_source ids for store ids that map one to one.
 EXTERNAL_SOURCES = {"steam": (1, "appId"), "gog": (5, "gogId")}
@@ -78,11 +80,18 @@ def _lookup(game: dict) -> str:
 # The title normalisers are pure and called for every candidate of every
 # match (the Store's ports shelf matches each port against every RomM ROM):
 # remembered, a title is worked out once.
+_DUMP_TAG = re.compile(
+    r"(?:[\s._-]+(?:decrypted|encrypted|trimmed|untrimmed|nkit|rev\s*[a-z0-9]+|v\d+\.\d+(?:\.\d+)*))+$",
+    re.I,
+)
+
+
 @functools.lru_cache(maxsize=16384)
 def clean_title(title: str) -> str:
     """'Legend of Zelda, The (USA) [!]' -> 'The Legend of Zelda'."""
     t = re.sub(r"\s*[\(\[][^)\]]*[\)\]]", "", title)
     t = re.sub(r"\s*[™®©]", "", t).strip(" -_.")
+    t = _DUMP_TAG.sub("", t).strip(" -_.")
     # A demo is listed under its game.
     t = re.sub(r"[\s:-]+(demo|free demo|playable teaser)$", "", t, flags=re.I).strip(" -_.")
     if m := re.match(r"^(.*), (The|A|An)$", t, re.I):
