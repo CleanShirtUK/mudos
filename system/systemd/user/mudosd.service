@@ -12,6 +12,7 @@ Type=notify
 Environment=PYTHONPATH=/usr/lib/mudos/daemon
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=MUDOS_PROFILE=pc
+Environment=AURELIA_DAEMON_SOCKET=%t/aurelia-%U-%m.sock
 EnvironmentFile=-/etc/mudos/profile
 ExecStart=/usr/bin/python3 -m mudosd --mode console --profile ${MUDOS_PROFILE}
 Restart=on-failure

@@ -616,6 +616,25 @@ class RomM(Case):
             self.assertEqual(self.sync("down"), "error")
         self.assertEqual((self.state["romm.device"], self.romm.log.count("devices")), ("A", 0))
 
+    def test_device_registration_disambiguates_same_profile_consoles(self):
+        captured = []
+
+        def fake_call(method, path, body=None, **_kw):
+            captured.append((method, path, body))
+            return {"device_id": "dev-1"}
+
+        self.saves._romm_call = fake_call
+        with mock.patch("mudosd.saves.os.uname", return_value=SimpleNamespace(nodename="mudos-handheld")), \
+                mock.patch("mudosd.saves._machine_id", return_value="e4709727043e44579caa4b9da26fd88f"):
+            device = asyncio.run(self.saves._device())
+        self.assertEqual(device, "dev-1")
+        self.assertEqual(len(captured), 1)
+        method, path, body = captured[0]
+        self.assertEqual((method, path), ("POST", "/api/devices"))
+        self.assertEqual(body["name"], "Mudos (mudos-handheld)")
+        self.assertEqual(body["hostname"], "mudos-handheld-e4709727")
+        self.assertEqual(body["allow_existing"], True)
+
     def test_a_save_turned_off_and_on_again_asks(self):
         self.play("A 5h")
         off = ("A", self.romm.put("B 6h")["id"])

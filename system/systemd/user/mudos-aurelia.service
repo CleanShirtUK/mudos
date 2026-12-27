@@ -8,6 +8,9 @@ ConditionPathExists=!%h/.local/share/mudos/steam-rejected.json
 # The daemon restarts it itself when the console's display changes.
 
 [Service]
+# Per-machine socket path so Aurelia's daemon logon ID (hashed from config
+# dir + socket path) is unique per console on the same LAN / public IP.
+Environment=AURELIA_DAEMON_SOCKET=%t/aurelia-%U-%m.sock
 ExecStart=/usr/bin/aurelia daemon
 Restart=on-failure
 RestartSec=5

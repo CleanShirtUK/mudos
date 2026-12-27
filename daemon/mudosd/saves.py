@@ -1192,9 +1192,13 @@ class CloudSaves:
         device = self.ctx.db.setting("romm.device", "")
         if device:
             return device
+        host = os.uname().nodename
+        mid = _machine_id()
+        device_host = f"{host}-{mid[:8]}" if (host and mid) else (mid[:12] or host)
+        device_name = f"Mudos ({host})" if host else "Mudos"
         answer = await asyncio.to_thread(self._romm_call, "POST", "/api/devices", {
-            "name": "Mudos", "platform": "linux", "client": "mudos", "client_version": "1",
-            "hostname": os.uname().nodename, "sync_mode": "api", "allow_existing": True})
+            "name": device_name, "platform": "linux", "client": "mudos", "client_version": "1",
+            "hostname": device_host, "sync_mode": "api", "allow_existing": True})
         device = answer["device_id"]
         self.ctx.db.set_setting("romm.device", device)
         return device
@@ -1458,3 +1462,18 @@ class CloudSaves:
         with contextlib.suppress(ProviderError, OSError, http.client.HTTPException):
             self._romm_call("POST", f"/api/sync/sessions/{plan['session_id']}/complete",
                             {"operations_completed": done, "operations_failed": failed})
+
+
+_MACHINE_ID_PATHS = (Path("/etc/machine-id"), Path("/var/lib/dbus/machine-id"))
+_MACHINE_ID_RE = re.compile(r"^[0-9A-Za-z_-]{1,64}$")
+
+
+def _machine_id(paths: tuple[Path, ...] | None = None) -> str:
+    for path in paths if paths is not None else _MACHINE_ID_PATHS:
+        try:
+            val = path.read_text(encoding="ascii", errors="ignore").strip()
+        except OSError:
+            continue
+        if _MACHINE_ID_RE.fullmatch(val):
+            return val
+    return ""

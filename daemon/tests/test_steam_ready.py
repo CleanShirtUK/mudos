@@ -221,3 +221,175 @@ class WorkshopErrorTest(unittest.TestCase):
         items, cursor = asyncio.run(p.workshop_browse("620", "", ""))
         self.assertEqual(items, [{"id": 1, "title": "Map"}])
         self.assertEqual(cursor, "")
+
+
+class AureliaSocketIsolationTest(unittest.TestCase):
+    def test_systemd_units_declare_per_machine_socket(self):
+        root = Path(__file__).resolve().parents[2]
+        expected = "Environment=AURELIA_DAEMON_SOCKET=%t/aurelia-%U-%m.sock"
+        for rel in ("system/systemd/user/mudos-aurelia.service", "system/systemd/user/mudosd.service"):
+            text = (root / rel).read_text(encoding="utf-8")
+            self.assertIn(expected, text, rel)
+
+    def test_aurelia_socket_resolution_and_env(self):
+        with mock.patch.dict(steam_mod.os.environ, {"AURELIA_DAEMON_SOCKET": "/tmp/custom.sock"}, clear=False):
+            self.assertEqual(steam_mod._aurelia_socket(), Path("/tmp/custom.sock"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mid = Path(tmp) / "machine-id"
+            mid.write_text("abc123def456\n", encoding="ascii")
+            with mock.patch.dict(steam_mod.os.environ, {"XDG_RUNTIME_DIR": "/run/user/1234"}, clear=False):
+                steam_mod.os.environ.pop("AURELIA_DAEMON_SOCKET", None)
+                with mock.patch.object(steam_mod, "MACHINE_ID_PATHS", (mid,)), \
+                        mock.patch.object(steam_mod.os, "getuid", return_value=1234):
+                    expected = Path("/run/user/1234/aurelia-1234-abc123def456.sock")
+                    self.assertEqual(steam_mod._aurelia_socket(), expected)
+                    p = SteamProvider.__new__(SteamProvider)
+                    self.assertEqual(
+                        p._env(),
+                        {"AURELIA_NO_SPAWN": "1", "AURELIA_DAEMON_SOCKET": str(expected)},
+                    )
+
+            with mock.patch.dict(steam_mod.os.environ, {}, clear=False):
+                steam_mod.os.environ.pop("AURELIA_DAEMON_SOCKET", None)
+                with mock.patch.object(steam_mod, "MACHINE_ID_PATHS", (Path(tmp) / "missing",)):
+                    self.assertIsNone(steam_mod._aurelia_socket())
+                    p = SteamProvider.__new__(SteamProvider)
+                    self.assertEqual(p._env(), {"AURELIA_NO_SPAWN": "1"})
+
+    def test_configure_restarts_once_when_migrating_from_legacy_socket(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runtime = root / "run"
+            runtime.mkdir()
+            legacy = runtime / "aurelia-1000.sock"
+            legacy.write_text("", encoding="utf-8")
+            new_sock = runtime / "aurelia-1000-machine1.sock"
+            cfg = root / "aurelia" / "config.json"
+            cfg.parent.mkdir()
+            cfg.write_text(json.dumps({
+                "steam_library_path": str(root / "Games/steam"),
+                "umu_enabled": False,
+                "steam_wine_policy": "Disabled",
+                "chat_presence": "online",
+            }))
+            p = SteamProvider.__new__(SteamProvider)
+            p.exe = "/usr/bin/aurelia"
+            p._configured = False
+            p._configured_proton = ""
+            p._restart_pending = False
+            p.ctx = SimpleNamespace(paths=SimpleNamespace(home=root, games=root / "Games",
+                                                          install_root=lambda pid: root / "Games" / pid))
+            verbs = []
+
+            async def run(argv, **kw):
+                if argv[0] == "systemctl":
+                    verbs.append(argv[2])
+                    if argv[2] == "restart":
+                        new_sock.write_text("", encoding="utf-8")
+                return ""
+
+            async def go():
+                await p._ensure_ready()
+                # Once migrated socket exists, a fresh configure uses start.
+                p._configured = False
+                await p._ensure_ready()
+
+            with mock.patch.object(steam_mod, "_aurelia_config_dir", lambda: cfg.parent), \
+                    mock.patch.object(steam_mod, "_aurelia_socket", lambda: new_sock), \
+                    mock.patch.object(steam_mod.os, "getuid", return_value=1000), \
+                    mock.patch.object(steam_mod.windows, "proton_dir", lambda home: None), \
+                    mock.patch.object(steam_mod.procutil, "run", run):
+                asyncio.run(go())
+            self.assertEqual(verbs, ["restart", "start"])
+
+
+class Depot401RetryTest(unittest.TestCase):
+    def _provider(self):
+        p = SteamProvider.__new__(SteamProvider)
+        p.exe = "/usr/bin/aurelia"
+        p._env = lambda: {"AURELIA_NO_SPAWN": "1", "AURELIA_DAEMON_SOCKET": "/run/user/1000/a.sock"}
+        p._reject = mock.AsyncMock()
+        return p
+
+    def test_retries_once_after_reconnect_on_depot_401(self):
+        p = self._provider()
+        job = SimpleNamespace(update=mock.Mock())
+        err401 = steam_mod.ProviderError(
+            "operation failed: Failed to download depot 1755584 from all available servers "
+            "(last: http status - 401 Unauthorized)"
+        )
+        p._install_once = mock.AsyncMock(side_effect=[err401, None])
+        run = mock.AsyncMock(return_value=json.dumps({"logged_in": True}))
+        with mock.patch.object(steam_mod.procutil, "run", run):
+            asyncio.run(p._install("1755580", job, "--platform", "linux"))
+        self.assertEqual(p._install_once.await_count, 2)
+        run.assert_awaited_once_with(
+            ["/usr/bin/aurelia", "--json", "login", "--reconnect"],
+            env=p._env(),
+            timeout=60,
+        )
+        p._reject.assert_not_awaited()
+
+    def test_retry_stops_after_one_attempt_if_401_persists(self):
+        p = self._provider()
+        job = SimpleNamespace(update=mock.Mock())
+        err401 = steam_mod.ProviderError(
+            "Failed to download depot 1755584: http status - 401 Unauthorized"
+        )
+        p._install_once = mock.AsyncMock(side_effect=[err401, err401])
+        run = mock.AsyncMock(return_value=json.dumps({"logged_in": True}))
+        with mock.patch.object(steam_mod.procutil, "run", run), \
+                self.assertRaises(steam_mod.ProviderError):
+            asyncio.run(p._install("1755580", job))
+        self.assertEqual(p._install_once.await_count, 2)
+        run.assert_awaited_once()
+
+    def test_does_not_retry_non_401_or_refused_errors(self):
+        for msg in (
+            "Failed to download depot 1755584: No space left on device",
+            "login failed: invalid credentials",
+            "HTTP 401 while calling something else",
+        ):
+            p = self._provider()
+            job = SimpleNamespace(update=mock.Mock())
+            p._install_once = mock.AsyncMock(side_effect=steam_mod.ProviderError(msg))
+            run = mock.AsyncMock()
+            with mock.patch.object(steam_mod.procutil, "run", run), \
+                    self.assertRaises(steam_mod.ProviderError):
+                asyncio.run(p._install("1755580", job))
+            self.assertEqual(p._install_once.await_count, 1)
+            run.assert_not_awaited()
+
+    def test_reconnect_refusal_records_rejection_and_does_not_retry(self):
+        p = self._provider()
+        job = SimpleNamespace(update=mock.Mock())
+        err401 = steam_mod.ProviderError(
+            "Failed to download depot 1755584: http status - 401 Unauthorized"
+        )
+        p._install_once = mock.AsyncMock(side_effect=[err401])
+        run = mock.AsyncMock(side_effect=steam_mod.procutil.CommandError(
+            ["aurelia"], 1, json.dumps({"error": "login failed: invalid credentials"})
+        ))
+        with mock.patch.object(steam_mod.procutil, "run", run), \
+                self.assertRaises(steam_mod.ProviderError):
+            asyncio.run(p._install("1755580", job))
+        self.assertEqual(p._install_once.await_count, 1)
+        p._reject.assert_awaited_once_with("login failed: invalid credentials")
+
+    def test_reconnect_logged_out_refusal_records_rejection_and_does_not_retry(self):
+        p = self._provider()
+        job = SimpleNamespace(update=mock.Mock())
+        err401 = steam_mod.ProviderError(
+            "Failed to download depot 1755584: http status - 401 Unauthorized"
+        )
+        p._install_once = mock.AsyncMock(side_effect=[err401])
+        run = mock.AsyncMock(return_value=json.dumps({
+            "logged_in": False,
+            "error": "login failed: rate limited",
+        }))
+        with mock.patch.object(steam_mod.procutil, "run", run), \
+                self.assertRaises(steam_mod.ProviderError):
+            asyncio.run(p._install("1755580", job))
+        self.assertEqual(p._install_once.await_count, 1)
+        p._reject.assert_awaited_once_with("login failed: rate limited")

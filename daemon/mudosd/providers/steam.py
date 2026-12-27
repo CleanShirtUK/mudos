@@ -100,7 +100,10 @@ class SteamProvider(Provider):
         return self.ctx.paths.install_root("steam")
 
     def _env(self) -> dict[str, str]:
-        return {"AURELIA_NO_SPAWN": "1"}
+        env = {"AURELIA_NO_SPAWN": "1"}
+        if sock := _aurelia_socket():
+            env["AURELIA_DAEMON_SOCKET"] = str(sock)
+        return env
 
     async def _ensure_ready(self) -> None:
         """Pin Aurelia's library to ours (keeping its other settings) and make
@@ -157,12 +160,27 @@ class SteamProvider(Provider):
             changed = True
             self._restart_pending = True
             log.info("Aurelia configured: %s", wanted)
-        verb = "restart" if changed or getattr(self, "_restart_pending", False) else "start"
+        sock = _aurelia_socket()
+        legacy_sock = sock.parent / f"aurelia-{os.getuid()}.sock" if sock is not None else None
+        migrating_socket = bool(
+            sock is not None
+            and legacy_sock is not None
+            and sock != legacy_sock
+            and not sock.exists()
+            and legacy_sock.exists()
+        )
+        if migrating_socket:
+            log.info("Aurelia daemon still on legacy socket %s; restarting for %s", legacy_sock, sock)
+        verb = "restart" if changed or getattr(self, "_restart_pending", False) or migrating_socket else "start"
         try:
             await procutil.run(["systemctl", "--user", verb, DAEMON_UNIT], timeout=30)
         except procutil.CommandError as err:
             log.warning("could not %s %s: %s", verb, DAEMON_UNIT, err)
             return
+        if migrating_socket and sock is not None:
+            deadline = asyncio.get_running_loop().time() + 3.0
+            while not sock.exists() and asyncio.get_running_loop().time() < deadline:
+                await asyncio.sleep(0.05)
         self._restart_pending = False
         if config_ok:
             self._configured_proton = proton_name
@@ -605,6 +623,30 @@ class SteamProvider(Provider):
         await self._install(app_id, job, verb="update")
 
     async def _install(self, app_id: str, job: Job, *options: str, verb: str = "install") -> None:
+        try:
+            await self._install_once(app_id, job, *options, verb=verb)
+        except ProviderError as err:
+            if not _is_transient_cdn_401(str(err)):
+                raise
+            log.warning("steam %s: depot 401 during %s (%s); reconnecting and retrying once", app_id, verb, err)
+            job.update(stage="Reconnecting to Steam", progress=-1, force=True)
+            try:
+                raw = await procutil.run([self.exe, "--json", "login", "--reconnect"],
+                                         env=self._env(), timeout=60)
+            except procutil.CommandError as rec_err:
+                rec_msg = _aurelia_error(rec_err.output) or str(rec_err)
+                if _refused(rec_msg):
+                    await self._reject(rec_msg)
+                raise err from rec_err
+            parsed = _parse(raw.encode())
+            if parsed.get("logged_in") is False:
+                rec_msg = str(parsed.get("error") or parsed.get("message") or "")
+                if rec_msg and _refused(rec_msg):
+                    await self._reject(rec_msg)
+                raise
+            await self._install_once(app_id, job, *options, verb=verb)
+
+    async def _install_once(self, app_id: str, job: Job, *options: str, verb: str = "install") -> None:
         job.update(stage="Preparing", progress=-1, force=True)
         proc = await asyncio.create_subprocess_exec(
             self.exe, "--json", verb, *options, app_id, env={**os.environ, **self._env()},
@@ -1584,6 +1626,38 @@ def _int(value: Any) -> int:
 def _stage(phase: Any) -> str:
     phase = str(phase or "").replace("_", " ").strip()
     return phase[:1].upper() + phase[1:] if phase else "Downloading"
+
+
+MACHINE_ID_PATHS = (Path("/etc/machine-id"), Path("/var/lib/dbus/machine-id"))
+_MACHINE_ID_RE = re.compile(r"^[0-9A-Za-z_-]{1,64}$")
+_CDN_401_RE = re.compile(r"\b401\b|unauthorized", re.IGNORECASE)
+_CDN_DEPOT_RE = re.compile(r"depot|all available servers|http status|manifest", re.IGNORECASE)
+
+
+def _machine_id(paths: tuple[Path, ...] | None = None) -> str:
+    for path in paths if paths is not None else MACHINE_ID_PATHS:
+        try:
+            val = path.read_text(encoding="ascii", errors="ignore").strip()
+        except OSError:
+            continue
+        if _MACHINE_ID_RE.fullmatch(val):
+            return val
+    return ""
+
+
+def _aurelia_socket() -> Path | None:
+    env_sock = os.environ.get("AURELIA_DAEMON_SOCKET", "").strip()
+    if env_sock:
+        return Path(env_sock)
+    mid = _machine_id()
+    if not mid:
+        return None
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return Path(runtime) / f"aurelia-{os.getuid()}-{mid}.sock"
+
+
+def _is_transient_cdn_401(message: str) -> bool:
+    return bool(not _refused(message) and _CDN_401_RE.search(message) and _CDN_DEPOT_RE.search(message))
 
 
 def _aurelia_config_dir() -> Path:
