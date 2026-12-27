@@ -829,11 +829,15 @@ class EmulationProvider(Provider):
                 shutil.copyfile(bios / "xbox_hdd.qcow2", staging)
                 staging.replace(disk)
             q = json.dumps
+            eeprom = data / "xemu/xemu/eeprom.bin"
+            eeprom.parent.mkdir(parents=True, exist_ok=True)
             settings = config / "mudos-xemu.toml"
             scale = options.get("display.quality", {}).get("surface_scale", "1")
-            settings.write_text(f"[display.quality]\nsurface_scale = {scale}\n\n[sys.files]\n"
+            settings.write_text("[general]\nshow_welcome = false\n\n"
+                                f"[display.quality]\nsurface_scale = {scale}\n\n[sys.files]\n"
                                 f"bootrom_path = {q(str(bios / 'mcpx_1.0.bin'))}\n"
                                 f"flashrom_path = {q(str(bios / 'xbox-bios.bin'))}\n"
+                                f"eeprom_path = {q(str(eeprom))}\n"
                                 f"hdd_path = {q(str(disk))}\n")
             args[:0] = ["-config_path", str(settings)]
         elif system.id == "ps4":
@@ -853,7 +857,24 @@ class EmulationProvider(Provider):
                 firmware.parent.mkdir(parents=True, exist_ok=True)
                 firmware.symlink_to(bios / "firmware", target_is_directory=True)
             local = config / "lichii/qt-config.ini"
-            self._mkdir_and_merge_ini(local, options | {"Controls": _eden_controls_ini(names=self._by_name())})
+            ui_defaults = {
+                "fullscreen": "true",
+                "fullscreen\\default": "false",
+                "confirmStop": "2",
+                "confirmStop\\default": "false",
+                "calloutFlags": "4294967295",
+                "calloutFlags\\default": "false",
+                "check_for_updates": "false",
+                "check_for_updates\\default": "false",
+                "firstStart": "false",
+                "firstStart\\default": "false",
+                "first_launch": "false",
+                "first_launch\\default": "false",
+            }
+            merged = dict(options)
+            merged["UI"] = ui_defaults | dict(options.get("UI") or {})
+            merged["Controls"] = _eden_controls_ini(names=self._by_name())
+            self._mkdir_and_merge_ini(local, merged)
 
         elif system.id == "psvita":
             args[:0] = [arg for option in options.get("Arguments", {}).items() for arg in option]

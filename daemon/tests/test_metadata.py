@@ -176,6 +176,26 @@ class Tables(unittest.TestCase):
         for path in sorted(systems_dir.glob("*.toml")):
             self.assertIn(path.stem, IGDB_PLATFORMS, f"missing IGDB_PLATFORMS entry for {path.stem}")
 
+    def test_stale_lookup_retries_cleaned_unmatched_title(self):
+        from mudosd.metadata import _stale_lookup
+        dirty_unmatched = {
+            "id": "romm:3584",
+            "title": "Super Mario 3D Land",
+            "extra": {},
+            "meta": {"lookupTitle": "Super Mario 3D Land (USA) (En,Fr,Es) Decrypted"},
+        }
+        self.assertTrue(_stale_lookup(dirty_unmatched, set()))
+        already_matched = {
+            **dirty_unmatched,
+            "meta": {"igdbId": 1074, "lookupTitle": "Super Mario 3D Land (USA) (En,Fr,Es) Decrypted"},
+        }
+        self.assertFalse(_stale_lookup(already_matched, set()))
+        already_clean = {
+            **dirty_unmatched,
+            "meta": {"lookupTitle": "Super Mario 3D Land"},
+        }
+        self.assertFalse(_stale_lookup(already_clean, set()))
+
 
 if __name__ == "__main__":
     unittest.main()

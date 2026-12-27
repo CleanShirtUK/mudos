@@ -10,7 +10,7 @@ args = ["--frontend", "sdl", "-F", "{rom}"]
 
 [emulator.native]
 url = "https://github.com/Vita3K/Vita3K/releases/download/continuous/Vita3K-x86_64.AppImage"
-sha256 = "e899ed3b83bf3ef7537c38e6f1ff248d7a6998f0de2a78d30c35c8d583b4df7e"
+sha256 = "e03422f1d0de02fd768b770a26ab511aa8b46aa0bb5a20716a20625faa33eb9b"
 
 [[bios]]
 name = "PS Vita system software (PSVUPDAT.PUP)"

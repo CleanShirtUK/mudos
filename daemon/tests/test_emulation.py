@@ -217,6 +217,39 @@ class Inbox(unittest.TestCase):
         rom.write_bytes(b"fake-nup")
         self.assertEqual(pick_boot(sys_sw2, [rom]), rom)
 
+    def test_xbox_and_switch2_launch_defaults(self):
+        from unittest import mock
+
+        from mudosd import native_emulators
+
+        bios_xb = self.p.ctx.paths.bios / "xbox"
+        bios_xb.mkdir(parents=True)
+        for name in ("mcpx_1.0.bin", "xbox-bios.bin", "xbox_hdd.qcow2"):
+            (bios_xb / name).write_bytes(b"x")
+        xb_rom = self.roms / "xbox" / "jsrf.iso"
+        xb_rom.parent.mkdir(parents=True)
+        xb_rom.write_bytes(b"iso")
+        fake_app = Path(tempfile.mkdtemp()) / "emulator.AppImage"
+        fake_app.write_bytes(b"\x7fELF")
+        with mock.patch.object(native_emulators, "binary", return_value=fake_app):
+            self.p._launch_native(self.p.systems["xbox"], xb_rom, {})
+        xemu_cfg = (self.p.ctx.paths.games / "emulator-data/xbox/config/mudos-xemu.toml").read_text()
+        self.assertIn("show_welcome = false", xemu_cfg)
+        self.assertIn("eeprom_path =", xemu_cfg)
+
+        bios_sw2 = self.p.ctx.paths.bios / "switch2"
+        (bios_sw2 / "keys").mkdir(parents=True)
+        (bios_sw2 / "firmware").mkdir(parents=True)
+        sw2_rom = self.roms / "switch2" / "mkw.nup"
+        sw2_rom.parent.mkdir(parents=True, exist_ok=True)
+        sw2_rom.write_bytes(b"nup")
+        with mock.patch.object(native_emulators, "binary", return_value=fake_app):
+            self.p._launch_native(self.p.systems["switch2"], sw2_rom, {})
+        lichii_cfg = (self.p.ctx.paths.games / "emulator-data/switch2/config/lichii/qt-config.ini").read_text()
+        self.assertIn("check_for_updates=false", lichii_cfg.replace(" ", ""))
+        self.assertIn("calloutFlags=4294967295", lichii_cfg.replace(" ", ""))
+        self.assertIn("confirmStop=2", lichii_cfg.replace(" ", ""))
+
 
 if __name__ == "__main__":
     unittest.main()

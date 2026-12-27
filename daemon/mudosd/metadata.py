@@ -167,9 +167,14 @@ def _collided_sgdb_ids(games: list[dict]) -> set[int]:
 def _stale_lookup(game: dict, collided_sgdb: set[int]) -> bool:
     """True when cached metadata came from a different title or collided ID."""
     meta = game.get("meta") or {}
-    want = norm(_lookup(game))
+    raw_want = _lookup(game)
+    want = norm(raw_want)
     recorded = str(meta.get("lookupTitle") or "")
     if recorded:
+        # Unmatched entries whose display title was cleaned (e.g. stripping "Decrypted")
+        # must re-query even when norm() now folds both strings to the same value.
+        if not meta.get("igdbId") and recorded.strip().casefold() != raw_want.strip().casefold():
+            return True
         return bool(want) and norm(recorded) != want
     try:
         sid = int(meta.get("sgdbId") or 0)
