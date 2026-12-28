@@ -349,6 +349,11 @@ class GogProvider(Provider):
                 log.warning("removing incomplete GOG directory before retry: %s", entry)
                 shutil.rmtree(entry, ignore_errors=True)
 
+    def _manifest_path(self, gid: str) -> Path:
+        cfg = os.environ.get("GOGDL_CONFIG_PATH")
+        base = Path(cfg) / "heroic_gogdl" if cfg else Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / "heroic_gogdl"
+        return base / "manifests" / str(gid)
+
     # ---- lifecycle ---------------------------------------------------------
     async def install(self, game: dict, job: "Job", install_root=None) -> None:
         gid = game["extra"]["gogId"]
@@ -362,6 +367,8 @@ class GogProvider(Provider):
         if hasattr(job, "resumable"):
             job.resumable = False
         await asyncio.to_thread(self._clean_partial, target, gid)
+        if not any(target.glob(f"*/goggame-{gid}.info")) and not any(target.glob(f"*/game/goggame-{gid}.info")):
+            self._manifest_path(gid).unlink(missing_ok=True)
         before = set(target.iterdir())
         job.update(stage="Preparing", progress=-1, force=True)
 
@@ -389,10 +396,8 @@ class GogProvider(Provider):
         # Remember the platform we installed for, next to the game.
         path = self._installed().get(gid, {}).get("path")
         if not path:
-            new = [p for p in target.iterdir() if p not in before and p.is_dir()]
-            path = str(new[0]) if len(new) == 1 else None
-        if path:
-            (Path(path) / ".mudos.json").write_text(json.dumps({"id": gid, "platform": platform}))
+            raise ProviderError(f"{game['title']} did not finish installing.")
+        (Path(path) / ".mudos.json").write_text(json.dumps({"id": gid, "platform": platform}))
 
     # ---- updates -------------------------------------------------------------
     async def updates(self) -> list[str]:
@@ -438,6 +443,7 @@ class GogProvider(Provider):
         # CloudSaves.after_uninstall.
         if inst and inst["path"] and Path(inst["path"]).exists():
             await procutil.run(["rm", "-rf", "--", inst["path"]], timeout=900)
+        self._manifest_path(gid).unlink(missing_ok=True)
 
     async def launch(self, game: dict) -> LaunchSpec:
         gid = game["extra"]["gogId"]

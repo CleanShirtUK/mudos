@@ -688,3 +688,51 @@ class MembershipTests(unittest.TestCase):
         self.assertTrue(deduped[0]["extra"]["owned"])
         self.assertEqual(deduped[1]["art"]["cover"], "https://img/halo-cover.jpg")
         self.assertEqual(deduped[1]["art"]["hero"], "https://img/halo-hero.jpg")
+
+    def test_parse_nexus_progress_formats(self):
+        from mudosd.providers.xodus import _parse_nexus_progress
+
+        fields = _parse_nexus_progress(
+            'NEXUS_PROGRESS {"stage":"downloading","networkBytes":400,"reusedBytes":100,"totalBytes":1000,"bytesPerSec":250}'
+        )
+        self.assertEqual(fields, {
+            "stage": "Downloading & decrypting",
+            "downloaded": 500,
+            "total": 1000,
+            "rate": 250.0,
+            "progress": 0.5,
+        })
+        pct = _parse_nexus_progress('{"phase":"finalizing","percent":99}')
+        self.assertEqual(pct, {"stage": "Finalizing", "progress": 0.99})
+        self.assertIsNone(_parse_nexus_progress("plain log line"))
+        self.assertIsNone(_parse_nexus_progress("{}"))
+
+    def test_install_passes_progress_json_flag(self):
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from mudosd.providers.xodus import XodusProvider
+
+        seen_argv = []
+        p = XodusProvider.__new__(XodusProvider)
+        p.exe = "/usr/lib/mudos/bin/xodus-cli"
+        p.ctx = mock.Mock()
+        p.ctx.paths.install_root.return_value = Path(tempfile.mkdtemp())
+        p.ctx.runners.discover.return_value = [{"source": "proton-xo"}]
+        p.ctx.db.conn.execute = mock.Mock()
+        p.ctx.db.conn.commit = mock.Mock()
+        p._auth = lambda: {"market": "GB"}
+        job = SimpleNamespace(update=mock.Mock())
+        game = {"id": "xodus:9AAA", "key": "9AAA", "title": "Test", "extra": {"productId": "9AAA", "contentId": "cid-1"}}
+
+        async def fake_stream(argv, on_line):
+            seen_argv.append(argv)
+            on_line('NEXUS_PROGRESS {"stage":"downloading","networkBytes":50,"reusedBytes":0,"totalBytes":100,"bytesPerSec":25}')
+            (Path(argv[3]) / ".xodus-streaming.msixvc").write_text("ok")
+
+        with mock.patch("mudosd.providers.xodus.procutil.stream", side_effect=fake_stream):
+            asyncio.run(p.install(game, job))
+        self.assertIn("--progress-json", seen_argv[0])
+        self.assertTrue(any(c.kwargs.get("downloaded") == 50 and c.kwargs.get("progress") == 0.5 for c in job.update.call_args_list))

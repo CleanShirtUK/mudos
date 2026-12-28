@@ -76,6 +76,18 @@ class SteamTest(unittest.TestCase):
         self.assertEqual(items[0]["unlockedAt"], 5.0)
         self.assertEqual(items[1]["rarity"], -1)
 
+    def test_retro_handles_list_payloads(self):
+        from unittest import mock
+
+        ctx = SimpleNamespace(library=SimpleNamespace(providers={}))
+        ach = Achievements(ctx)
+        ach._ra_account = lambda: {"username": "u", "apiKey": "k"}
+        ach._ra_game_id = mock.AsyncMock(return_value=123)
+        with mock.patch("mudosd.achievements._http", return_value=[]):
+            self.assertEqual(asyncio.run(ach._retro({"key": "1", "title": "T", "extra": {}})), [])
+        with mock.patch("mudosd.achievements._http", return_value={"NumDistinctPlayers": 0, "Achievements": []}):
+            self.assertEqual(asyncio.run(ach._retro({"key": "1", "title": "T", "extra": {}})), [])
+
 
 if __name__ == "__main__":
     unittest.main()

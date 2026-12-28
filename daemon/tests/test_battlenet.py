@@ -1146,6 +1146,14 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         ), patch.object(bn.subprocess, "run", side_effect=evil_run):
             self.assertFalse(self.bnet.sync_local_callback_cert())
 
+    def test_overwatch_store_id_resolves_to_pro(self):
+        from mudosd.providers.battlenet_agent import resolve_battle_product
+
+        self.assertEqual(
+            resolve_battle_product({"key": "C1C4DZJPBC2V", "title": "Overwatch®"}),
+            ("pro", "Pro", "prometheus", "Overwatch"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -250,6 +250,38 @@ class Inbox(unittest.TestCase):
         self.assertIn("calloutFlags=4294967295", lichii_cfg.replace(" ", ""))
         self.assertIn("confirmStop=2", lichii_cfg.replace(" ", ""))
 
+    def test_psvita_rolling_binary_path_and_live_sha(self):
+        import asyncio
+        import hashlib
+        from unittest import mock
+
+        from mudosd import native_emulators
+        from mudosd.providers.base import ProviderError
+
+        vita = self.p.systems["psvita"]
+        self.assertTrue(vita.emulator["native"].get("rolling"))
+        target = native_emulators.binary(self.p.ctx.paths, vita)
+        self.assertEqual(target.parts[-3:], ("psvita", "rolling", "emulator.AppImage"))
+
+        payload = b"\x7fELF\x02\x01\x01\x00AI\x02\x00" + b"x" * 32
+        good_sha = hashlib.sha256(payload).hexdigest()
+
+        async def fake_curl(argv, timeout=900):
+            out_path = Path(argv[argv.index("--output") + 1])
+            out_path.write_bytes(payload)
+            return ""
+
+        job = mock.Mock()
+        with mock.patch.object(native_emulators, "_rolling_sha256", return_value=good_sha), \
+                mock.patch.object(native_emulators.procutil, "run", side_effect=fake_curl):
+            asyncio.run(native_emulators.install(self.p.ctx.paths, vita, job))
+        self.assertTrue(target.is_file())
+        target.unlink()
+        with mock.patch.object(native_emulators, "_rolling_sha256", return_value="0" * 64), \
+                mock.patch.object(native_emulators.procutil, "run", side_effect=fake_curl), \
+                self.assertRaises(ProviderError):
+            asyncio.run(native_emulators.install(self.p.ctx.paths, vita, job))
+
 
 if __name__ == "__main__":
     unittest.main()

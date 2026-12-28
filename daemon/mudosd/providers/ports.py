@@ -1163,6 +1163,12 @@ class PortsProvider(Provider):
 
         def command(part: dict) -> tuple[list[str], dict[str, str]]:
             program = _program(folder, part.get("program") or [])
+            if program is None and exe.is_file() and (
+                exe.suffix.lower() == ".appimage"
+                or part is manifest.get("start")
+                or not manifest.get("prepare")
+            ):
+                program = exe
             if program is None:
                 raise ProviderError(f"Could not find {entry.get('projectName') or entry['name']}'s program "
                                     "its setup names.")
@@ -1888,13 +1894,13 @@ def pick_asset(assets: list[dict], pattern: str) -> dict | None:
         except re.error:
             pass
     rank = {"appimage": 0, "zip": 1, "tar.gz": 2, "tar.xz": 2, "tar.bz2": 2, "tgz": 2}
-    linux = [a for a in linux if not re.search(r"arm|aarch64|\.deb$|\.rpm$|\.flatpak$", a["filename"], re.IGNORECASE)]
+    linux = [a for a in linux if not re.search(r"arm|aarch64|flatpak|\.deb$|\.rpm$", a["filename"], re.IGNORECASE)]
     return min(linux, key=lambda a: rank.get((a.get("format") or "").lower(), 5), default=None)
 
 
 def find_executable(folder: Path, settings: dict) -> Path | None:
     """The program to start: the catalogue's choice (globs), else the one
-    AppImage, else the one executable file at the top."""
+    AppImage, else the one executable file at the top (or nested)."""
     files = [p for p in folder.rglob("*") if p.is_file()]
     for pattern in (settings.get("preferredExecutables") or {}).get("linux") or []:
         rx = re.compile(re.escape(pattern).replace(r"\*", ".*").replace(r"\?", ".") + "$", re.IGNORECASE)
@@ -1906,7 +1912,13 @@ def find_executable(folder: Path, settings: dict) -> Path | None:
     if len(images) == 1:
         return images[0]
     top = [p for p in folder.iterdir() if p.is_file() and _is_elf(p)]
-    return top[0] if len(top) == 1 else None
+    if len(top) == 1:
+        return top[0]
+    if not top:
+        nested = [p for p in files if _is_elf(p)]
+        if len(nested) == 1:
+            return nested[0]
+    return None
 
 
 def _is_elf(path: Path) -> bool:

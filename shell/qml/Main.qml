@@ -1068,6 +1068,7 @@ Window {
         homeKeyboardOpen = false
         Gamescope.game = runningId
         if (runningId) {
+            wake()
             Gamepad.target = null
             Gamescope.gameInFront = true
             Gamepad.passthrough = true
@@ -1535,6 +1536,11 @@ Window {
                                                    : qsTr("%1 did not start").arg(title), params.error)
             }
             // A device asks to stream: ask for its PIN (on the home screen; not over a game).
+            if (method === "system.idleChanged" && params) {
+                home.idle = params
+                if (!params.offMinutes && home.idleStage === 2) home.setIdleStage(params.dimMinutes ? 1 : 0)
+                if (!params.dimMinutes && !params.offMinutes && home.idleStage > 0) home.setIdleStage(0)
+            }
             if (method === "remote.keyRequest") {
                 remoteKeys.pending = remoteKeys.pending.filter(r => r.id !== params.id).concat([params])
                 if (home.runningId) home.toast(qsTr("SSH key request waiting for approval"), "warn")

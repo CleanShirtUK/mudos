@@ -53,6 +53,7 @@ BATTLE_PRODUCTS: dict[str, tuple[str, str, str, str]] = {
 }
 
 BATTLE_TITLE_ALIASES: dict[str, str] = {
+    "overwatch": "pro",
     "diabloiiireaperofsoulsultimateeviledition": "d3",
     "diabloiiireaperofsouls": "d3",
     "starcraftremastered": "s1",
@@ -85,6 +86,7 @@ MS_STORE_BATTLE_PRODUCTS: dict[str, str] = {
     "9PBRN7JS4XPC": "hero",    # Heroes of the Storm
     "9NPSLX5HNN3H": "osi",     # Diablo II: Resurrected
     "9P36DQX6W9CS": "pro",     # Overwatch 2
+    "C1C4DZJPBC2V": "pro",     # Overwatch (Xbox PC bundle ID)
     "9NJRRVNZ8MRJ": "rtro",    # Blizzard Arcade Collection
     "9NM7J25GMDHP": "w2r",     # Warcraft II: Remastered
     "9NWB9PL1L2PQ": "w3",      # Warcraft III: Reforged

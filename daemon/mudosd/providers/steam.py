@@ -518,28 +518,27 @@ class SteamProvider(Provider):
         platform = await self._choose_platform(app_id)
         if platform:
             log.info("steam %s: installing the %s build", app_id, platform.capitalize())
-        try:
-            await self._install(app_id, job, *(["--platform", platform] if platform else []), *lib_opts)
-        except ProviderError as err:
-            if platform == "linux" and _no_linux_build(err):
-                # The store lists Linux but Steam has no Linux depots for it
-                # (Battle Ram): the Windows build, through Proton.
-                log.info("steam %s: no Linux build after all; installing the Windows one", app_id)
-                await self._install(app_id, job, "--platform", "windows", *lib_opts)
-                return
-            # With no platform asked for, Aurelia picked the Windows build of
-            # a game that has a Linux one, and Valve's client, running, would
-            # swap it for that: install the Linux build Steam expects.
-            if platform or "would swap" not in str(err):
-                raise
-            log.info("steam %s: Steam expects the Linux build; installing that", app_id)
+        tried: set[str | None] = {platform}
+        current = platform
+        while True:
             try:
-                await self._install(app_id, job, "--platform", "linux", *lib_opts)
-            except ProviderError as linux_err:
-                if not _no_linux_build(linux_err):
-                    raise
-                log.info("steam %s: no Linux build after all; installing the Windows one", app_id)
-                await self._install(app_id, job, "--platform", "windows", *lib_opts)
+                await self._install(app_id, job, *(["--platform", current] if current else []), *lib_opts)
+                return
+            except ProviderError as err:
+                if current == "linux" and _no_linux_build(err) and "windows" not in tried:
+                    # The store lists Linux but Steam has no Linux depots for it
+                    # (Battle Ram): the Windows build, through Proton.
+                    log.info("steam %s: no Linux build after all; installing the Windows one", app_id)
+                    current = "windows"
+                    tried.add(current)
+                    continue
+                want = _swap_platform(err, current)
+                if want and want not in tried:
+                    log.info("steam %s: Steam expects the %s build; installing that", app_id, want)
+                    current = want
+                    tried.add(current)
+                    continue
+                raise
 
     async def builds(self, game: dict) -> list[str]:
         """The store's builds of the game Mudos can install: "linux" and/or
@@ -1398,6 +1397,19 @@ def _steam_running() -> bool:
 
 def _no_linux_build(err: Exception) -> bool:
     return "no native linux depots" in str(err).lower()
+
+
+def _swap_platform(err: Exception, current: str | None) -> str | None:
+    low = str(err).lower()
+    if "would swap" not in low:
+        return None
+    if "for its windows build" in low:
+        return "windows"
+    if "for its linux build" in low:
+        return "linux"
+    if current is None:
+        return "linux"
+    return None
 
 
 CLIENT_START_GRACE = 120   # seconds a starting client may go without its web helper

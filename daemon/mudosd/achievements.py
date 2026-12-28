@@ -492,9 +492,12 @@ class Achievements:
         ra_id = await self._ra_game_id(game)
         query = urllib.parse.urlencode({"g": ra_id, "u": account["username"], "y": account["apiKey"]})
         data = await asyncio.to_thread(_http, RA_API + "API_GetGameInfoAndUserProgress.php?" + query)
+        if not isinstance(data, dict):
+            return []
         players = max(int(data.get("NumDistinctPlayers") or 0), 1)
+        achs = data.get("Achievements")
         out = []
-        for a in (data.get("Achievements") or {}).values():
+        for a in (achs.values() if isinstance(achs, dict) else ()):
             earned = a.get("DateEarnedHardcore") or a.get("DateEarned")
             badge = str(a.get("BadgeName") or "")
             out.append(_item(str(a.get("ID")), a.get("Title") or "", a.get("Description") or "",

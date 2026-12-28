@@ -24,9 +24,13 @@ class Db:
 
 
 def make(current=None, jobs=()):
+    notified: list = []
     ctx = SimpleNamespace(db=Db(), launcher=SimpleNamespace(current=current),
-                          jobs=SimpleNamespace(active=lambda: list(jobs)))
-    return System(ctx)
+                          jobs=SimpleNamespace(active=lambda: list(jobs)),
+                          rpc=SimpleNamespace(notify=lambda m, p: notified.append((m, p))))
+    s = System(ctx)
+    s._notified = notified
+    return s
 
 
 class IdleTest(unittest.TestCase):
@@ -41,6 +45,7 @@ class IdleTest(unittest.TestCase):
         with mock.patch.object(system_mod, "_can_suspend", return_value=True):
             out = s.rpc_set_idle_settings(dim_minutes=2, sleep_minutes=0)
             self.assertEqual((out["dimMinutes"], out["sleepMinutes"]), (2, 0))
+            self.assertEqual(s._notified[-1], ("system.idleChanged", out))
             for bad in ({"dim_minutes": 3}, {"dim_minutes": True}, {"off_minutes": "5"}):
                 with self.assertRaises(RpcError, msg=bad):
                     s.rpc_set_idle_settings(**bad)

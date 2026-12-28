@@ -89,7 +89,10 @@ class System:
                 raise RpcError(f"{key} must be one of {IDLE_CHOICES[key]}")
             saved[key] = value
         self.ctx.db.set_setting("idle", saved)
-        return self.rpc_idle_settings()
+        out = self.rpc_idle_settings()
+        if getattr(self.ctx, "rpc", None):
+            self.ctx.rpc.notify("system.idleChanged", out)
+        return out
 
     async def rpc_idle_sleep(self) -> dict:
         """Sleep for being left idle, unless something should keep it awake:

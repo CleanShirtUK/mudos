@@ -309,6 +309,49 @@ class PlayWithTest(unittest.TestCase):
         PLAY_WITH["romm:1"] = "game"
         self.assertEqual(play_via(rom), "ports:zelda")
 
+    def test_pick_asset_skips_flatpak_zip(self):
+        from mudosd.providers.ports import pick_asset
+
+        assets = [
+            {"filename": "BanjoRecompiled-v1.0.2-Linux-Flatpak-X64.zip", "os": "linux", "architecture": "x64", "format": "zip"},
+            {"filename": "BanjoRecompiled-v1.0.2-Linux-X64.tar.gz", "os": "linux", "architecture": "x64", "format": "tar.gz"},
+        ]
+        chosen = pick_asset(assets, "")
+        self.assertEqual(chosen["filename"], "BanjoRecompiled-v1.0.2-Linux-X64.tar.gz")
+
+    def test_find_executable_finds_single_nested_elf(self):
+        import tempfile
+        from mudosd.providers.ports import find_executable
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            nested = root / "bin" / "sub" / "mygame"
+            nested.parent.mkdir(parents=True)
+            nested.write_bytes(b"\x7fELF\x02\x01\x01\x00")
+            self.assertEqual(find_executable(root, {}), nested)
+
+    def test_recomp_launcher_falls_back_to_appimage_exe(self):
+        import asyncio
+        import tempfile
+        from unittest import mock
+
+        from mudosd.providers.ports import PortsProvider
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "game"
+            folder.mkdir()
+            appimage = folder / "CircleMoon-Linux-x64.AppImage"
+            appimage.write_bytes(b"\x7fELF\x02\x01\x01\x00AI\x02\x00")
+            p = PortsProvider.__new__(PortsProvider)
+            p.ctx = mock.Mock()
+            p.ctx.paths.data = root / "data"
+            manifest = {"format": 1, "start": {"program": ["circlemoon"], "args": []}}
+            entry = {"slug": "circlemoon", "name": "CircleMoon", "projectName": "CircleMoon"}
+            res = asyncio.run(p._recomp_launcher(entry, manifest, folder, appimage, [], mock.Mock()))
+            self.assertEqual(res["argv"][0], str(appimage))
+            self.assertEqual(res["env"]["APPIMAGE_EXTRACT_AND_RUN"], "1")
+
 
 if __name__ == "__main__":
     unittest.main()

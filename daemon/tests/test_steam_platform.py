@@ -105,6 +105,35 @@ class NativeByDefaultTest(unittest.TestCase):
             asyncio.run(p.install(GAME, mock.Mock()))
         self.assertEqual(calls, [("--platform", "linux")])
 
+    def test_linux_to_windows_swap_retries_windows(self):
+        p, calls = provider(
+            ["Steam is running and would swap app 40800's native build for its Windows build", None],
+            platforms=["Windows", "Linux"],
+        )
+        asyncio.run(p.install(GAME, mock.Mock()))
+        self.assertEqual(calls, [("--platform", "linux"), ("--platform", "windows")])
+
+    def test_windows_to_linux_swap_retries_linux(self):
+        p, calls = provider(
+            ["Steam is running and would swap app 1262060's Windows build for its Linux build", None],
+            platforms=["Windows", "Linux"],
+            preference="windows",
+        )
+        asyncio.run(p.install(GAME, mock.Mock()))
+        self.assertEqual(calls, [("--platform", "windows"), ("--platform", "linux")])
+
+    def test_swap_loop_terminates(self):
+        p, calls = provider(
+            [
+                "would swap for its Windows build",
+                "would swap for its Linux build",
+            ],
+            platforms=["Windows", "Linux"],
+        )
+        with self.assertRaises(ProviderError):
+            asyncio.run(p.install(GAME, mock.Mock()))
+        self.assertEqual(calls, [("--platform", "linux"), ("--platform", "windows")])
+
 
 class InstallScreenChoiceTest(unittest.TestCase):
     def test_picked_windows_beats_native_default(self):

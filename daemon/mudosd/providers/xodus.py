@@ -737,14 +737,17 @@ class XodusProvider(Provider):
             tail.append(line)
             if len(tail) > 12:
                 del tail[:-12]
-            if m := PROGRESS_RE.search(line):
+            if fields := _parse_nexus_progress(line):
+                job.update(**fields)
+            elif m := PROGRESS_RE.search(line):
                 pct = min(1.0, float(m.group(1)) / 100.0)
                 job.update(stage="Downloading & decrypting", progress=pct)
 
         for n in range(len(netretry.PAUSES) + 1):
             try:
                 await procutil.stream(
-                    [self.exe, "streaming", source_id, str(target), "--parallel", "4", "--market", market],
+                    [self.exe, "streaming", source_id, str(target), "--parallel", "4", "--market", market,
+                     "--progress-json"],
                     on_line,
                 )
                 break
@@ -1165,6 +1168,59 @@ def _parse_ms_product(prod: dict[str, Any], installed: dict[str, dict], market: 
         "art": art,
         "extra": extra,
     }
+
+
+def _parse_nexus_progress(line: str) -> dict[str, Any] | None:
+    """Parse ``NEXUS_PROGRESS <json>`` (or raw JSON) progress lines from xodus-cli."""
+    text = line.strip()
+    if text.startswith("NEXUS_PROGRESS "):
+        text = text[len("NEXUS_PROGRESS "):].strip()
+    if not text.startswith("{"):
+        return None
+    try:
+        obj = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(obj, dict):
+        return None
+
+    def _num(*keys: str) -> float | None:
+        for k in keys:
+            v = obj.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                return float(v)
+        return None
+
+    downloaded = _num("downloaded", "downloadedBytes", "downloaded_bytes", "completedBytes", "writtenBytes", "bytes")
+    if downloaded is None and (obj.get("networkBytes") is not None or obj.get("reusedBytes") is not None):
+        net = obj.get("networkBytes")
+        reused = obj.get("reusedBytes")
+        downloaded = float((net if isinstance(net, (int, float)) and not isinstance(net, bool) else 0)
+                           + (reused if isinstance(reused, (int, float)) and not isinstance(reused, bool) else 0))
+    total = _num("total", "totalBytes", "total_bytes")
+    rate = _num("rate", "bytesPerSec", "bytesPerSecond", "bytes_per_sec", "bytes_per_second")
+    pct = _num("percent")
+    raw_stage = str(obj.get("stage") or obj.get("phase") or "").strip().lower()
+    if downloaded is None and total is None and rate is None and pct is None and not raw_stage:
+        return None
+
+    stage_map = {
+        "initializing": "Preparing",
+        "downloading": "Downloading & decrypting",
+        "finalizing": "Finalizing",
+    }
+    fields: dict[str, Any] = {"stage": stage_map.get(raw_stage, "Downloading & decrypting")}
+    if downloaded is not None and downloaded >= 0:
+        fields["downloaded"] = int(downloaded)
+    if total is not None and total > 0:
+        fields["total"] = int(total)
+    if rate is not None and rate >= 0:
+        fields["rate"] = rate
+    if pct is not None:
+        fields["progress"] = min(1.0, max(0.0, pct / 100.0))
+    elif total is not None and total > 0 and downloaded is not None and downloaded >= 0:
+        fields["progress"] = min(1.0, downloaded / total)
+    return fields
 
 
 def _find_gdk_exe(folder: Path) -> str:

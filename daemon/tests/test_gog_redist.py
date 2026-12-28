@@ -101,3 +101,32 @@ class InterruptedDownloadTest(unittest.TestCase):
         self.assertTrue((target / "Moved Here").exists())
         self.assertTrue(wiped_on)
         self.assertNotIn(main, wiped_on)
+
+    def test_uninstall_and_fresh_install_remove_stale_manifest(self):
+        p = gog.GogProvider.__new__(gog.GogProvider)
+        target = Path(tempfile.mkdtemp())
+        cfg = Path(tempfile.mkdtemp())
+        manifests = cfg / "heroic_gogdl" / "manifests"
+        manifests.mkdir(parents=True)
+        stale = manifests / "42"
+        stale.write_text('{"version": 2}')
+        p.exe = "gogdl"
+        p.ctx = SimpleNamespace(storage=None, paths=SimpleNamespace(install_root=lambda _pid: target))
+        p._cli = lambda *args: list(args)
+        game = {"title": "Test Game", "extra": {"gogId": "42", "platform": "windows"}}
+        job = SimpleNamespace(resumable=True, update=lambda **k: None)
+
+        with mock.patch.dict(gog.os.environ, {"GOGDL_CONFIG_PATH": str(cfg)}):
+            # Fresh install clears stale manifest and raises if gogdl leaves no goggame-<id>.info
+            async def fake_stream_empty(argv, on_line):
+                return None
+
+            with mock.patch.object(gog.procutil, "stream", fake_stream_empty), \
+                    self.assertRaises(gog.ProviderError):
+                asyncio.run(p.install(game, job, install_root=target))
+            self.assertFalse(stale.exists())
+
+            # Uninstall clears stale manifest too
+            stale.write_text('{"version": 2}')
+            asyncio.run(p.uninstall(game))
+            self.assertFalse(stale.exists())
