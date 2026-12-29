@@ -27,7 +27,7 @@ loads() {     # every library and symbol it wants is here
     local links bad sdk
     # The Discord helper's library is not installed yet: from the source.
     sdk=$(bash "$(dirname "${BASH_SOURCE[0]}")/../../shell/discord/find-sdk")
-    links=$(LC_ALL=C LD_LIBRARY_PATH=${sdk:+$sdk/lib} ldd -r "$1" 2>&1) ||
+    links=$(LC_ALL=C LD_LIBRARY_PATH="${sdk:+$sdk/lib:}/usr/lib/mudos" ldd -r "$1" 2>&1) ||
         { echo "prebuilt: ${1##*/} can't be loaded here" >&2; return 1; }
     if bad=$(grep -m1 -E 'not found|undefined symbol|not defined in file' <<< "$links"); then
         echo "prebuilt: ${1##*/}: $bad" >&2; return 1

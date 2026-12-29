@@ -83,10 +83,13 @@ def _user_bus_available() -> bool:
     return Path(runtime, "bus").exists()
 
 
-def _build_shell_argv(scope_unit: str) -> tuple[list[str], bool]:
+def _build_shell_argv(scope_unit: str, account: str = "mudos") -> tuple[list[str], bool]:
     """Return ``(argv, scoped)``. Fails closed if inside mudosd.service without systemd-run."""
-    shell = "/bin/bash" if Path("/bin/bash").is_file() else (os.environ.get("SHELL") or "/bin/sh")
-    shell_argv = [shell, "-l"] if shell.endswith("bash") else [shell]
+    if account == "admin":
+        shell_argv = [shutil.which("su") or "/usr/bin/su", "-", "admin"]
+    else:
+        shell = "/bin/bash" if Path("/bin/bash").is_file() else (os.environ.get("SHELL") or "/bin/sh")
+        shell_argv = [shell, "-l"] if shell.endswith("bash") else [shell]
     in_service = _in_mudosd_service()
     systemd_run = shutil.which("systemd-run")
     if systemd_run and _user_bus_available():
@@ -242,6 +245,27 @@ class TerminalManager:
             await writer.drain()
             return
 
+        account = (query.get("account") or ["mudos"])[0].strip().lower()
+        if account not in ("mudos", "admin"):
+            body = b"Choose either mudos or admin for the terminal account."
+            writer.write(
+                f"HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\n"
+                f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode("latin-1") + body
+            )
+            await writer.drain()
+            return
+
+        if account == "admin":
+            remote = getattr(self.ctx, "remote", None)
+            if remote is not None and not remote.admin_state().get("passwordSet"):
+                body = b"Set an admin password under Remote access first to log in as admin."
+                writer.write(
+                    f"HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\n"
+                    f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode("latin-1") + body
+                )
+                await writer.drain()
+                return
+
         if not accept_handshake(headers, writer):
             body = b"Expected a WebSocket upgrade request."
             writer.write(
@@ -258,7 +282,7 @@ class TerminalManager:
         scope_unit = f"mudos-terminal-{sid}.scope"
 
         try:
-            argv, scoped = _build_shell_argv(scope_unit)
+            argv, scoped = _build_shell_argv(scope_unit, account=account)
         except RuntimeError as err:
             log.error("terminal: refusing spawn: %s", err)
             writer.write(encode_frame(OP_CLOSE, _close_payload(4003, str(err))))
@@ -331,7 +355,7 @@ class TerminalManager:
                     _mark_done("ws_write_error")
 
         loop.add_reader(master_fd, _on_pty_readable)
-        log.info("terminal: opened session %s (device=%s scoped=%s)", sid, device_id, scoped)
+        log.info("terminal: opened session %s (device=%s account=%s scoped=%s)", sid, device_id, account, scoped)
 
         async def _ws_reader() -> None:
             while not session.closed:

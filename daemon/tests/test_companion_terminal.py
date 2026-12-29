@@ -166,6 +166,46 @@ class CompanionTerminalTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.c._terminals.active_count, 0)
             writer.close()
 
+    def test_build_shell_argv_admin(self):
+        with mock.patch.object(terminal, "_in_mudosd_service", return_value=False), \
+             mock.patch.object(terminal, "_user_bus_available", return_value=False):
+            argv, scoped = terminal._build_shell_argv("mudos-terminal-admin.scope", account="admin")
+        self.assertFalse(scoped)
+        self.assertEqual(argv[-2:], ["-", "admin"])
+        self.assertTrue(argv[0].endswith("su"))
+
+    async def test_admin_account_gates_and_invalid_account(self):
+        async def _ws_open_acct(account: str):
+            r, w = await asyncio.open_connection("127.0.0.1", self.port)
+            key = base64.b64encode(os.urandom(16)).decode("ascii")
+            w.write(
+                f"GET /api/terminal/ws?cols=80&rows=24&account={account} HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{self.port}\r\nOrigin: {self.origin}\r\n"
+                f"Cookie: {self.cookie}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n".encode("latin-1")
+            )
+            await w.drain()
+            head = await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 5)
+            return head.split(b"\r\n", 1)[0].decode("latin-1"), w
+
+        with mock.patch.object(remote.RemoteAccess, "_sshd_active", mock.AsyncMock(return_value=True)):
+            st, w = await _ws_open_acct("root")
+            w.close()
+            self.assertIn("400", st)
+
+            with mock.patch.object(self.ctx.remote, "admin_state", return_value={"exists": True, "passwordSet": False, "keys": []}):
+                st, w = await _ws_open_acct("admin")
+                w.close()
+                self.assertIn("403", st)
+
+            with mock.patch.object(self.ctx.remote, "admin_state", return_value={"exists": True, "passwordSet": True, "keys": []}), \
+                 mock.patch.object(terminal, "_build_shell_argv", return_value=(["/bin/sh", "-c", "echo ADMIN_OK"], False)):
+                st, w = await _ws_open_acct("admin")
+                self.assertIn("101", st)
+                await asyncio.sleep(0.1)
+                await self.c.close_terminals("Done")
+                w.close()
+
     def test_rfc6455_handshake_vector(self):
         class FakeWriter:
             def __init__(self):

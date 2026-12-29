@@ -288,12 +288,16 @@
  <div class="term-bar">
   <div class="row" style="margin:0">
    <span class="badge" id="termState">disconnected</span>
+   <select id="termAccount" aria-label="Account" style="padding:5px 9px;font-size:13px">
+    <option value="admin">admin (sudo)</option>
+    <option value="mudos">mudos (console)</option>
+   </select>
    <button class="sm primary" id="termConnect">Connect</button>
    <button class="sm" id="termClear">Clear</button>
    <button class="sm" id="termFontDown" title="Smaller text">A−</button>
    <button class="sm" id="termFontUp" title="Larger text">A+</button>
   </div>
-  <span class="term-hint" style="margin:0">Connected as <code>mudos</code> — run <code>su - admin</code> for <code>sudo</code> tasks.</span>
+  <span class="term-hint" id="termHint" style="margin:0">Select <code>admin</code> for <code>sudo</code> tasks (prompts for admin password), or <code>mudos</code> for games and logs.</span>
  </div>
  <div class="term-shell" id="termMount"></div>
  <p class="term-hint" id="termMsg" role="status"></p>
@@ -1003,10 +1007,15 @@ $('setAdminPw').onclick = async () => {
 setInterval(() => { if (!$('remote').classList.contains('hidden') && !requestingKey && !requestingPw) loadRemote(); }, 2000);
 
 // ---- embedded terminal (xterm.js) ----------------------------------------------
-let term = null, fitAddon = null, termWs = null, termFont = 14, termObserver = null;
+let term = null, fitAddon = null, termWs = null, termFont = 14, termObserver = null, termAccountChosen = false;
 function termSetState(text, cls) {
   $('termState').textContent = text;
   $('termState').className = 'badge' + (cls ? ' ' + cls : '');
+}
+function termUpdateHint(acct) {
+  $('termHint').innerHTML = acct === 'admin'
+    ? 'Logs in via <code>su - admin</code> — enter your <code>admin</code> password for <code>sudo</code>.'
+    : 'Connected as <code>mudos</code> (unprivileged) — switch to <code>admin</code> above for <code>sudo</code>.';
 }
 function termEnsure() {
   if (term) return true;
@@ -1047,23 +1056,34 @@ async function termConnect() {
     termWs.close();
   }
   $('termMsg').textContent = '';
+  let remoteStatus = null;
   try {
-    const r = await call('GET', '/api/remote');
-    if (!r.enabled) {
+    remoteStatus = await call('GET', '/api/remote');
+    if (!remoteStatus.enabled) {
       termSetState('remote access off', 'warn');
       $('termMsg').textContent = 'Turn Remote access on on the console (System › Advanced › Remote access), then press Connect.';
       return;
     }
+    if (!termAccountChosen) {
+      $('termAccount').value = remoteStatus.adminConfigured ? 'admin' : 'mudos';
+    }
   } catch (e) {}
+  const acct = $('termAccount').value || 'mudos';
+  termUpdateHint(acct);
+  if (acct === 'admin' && remoteStatus && !remoteStatus.adminConfigured) {
+    termSetState('admin locked', 'warn');
+    $('termMsg').textContent = 'Set an admin password under Remote access first to log in as admin (or switch to mudos).';
+    return;
+  }
   try { fitAddon.fit(); } catch (e) {}
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const url = `${proto}//${location.host}/api/terminal/ws?cols=${term.cols || 80}&rows=${term.rows || 24}`;
+  const url = `${proto}//${location.host}/api/terminal/ws?cols=${term.cols || 80}&rows=${term.rows || 24}&account=${encodeURIComponent(acct)}`;
   termSetState('connecting…', 'warn');
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
   termWs = ws;
   ws.onopen = () => {
-    termSetState('connected', 'ok');
+    termSetState(`connected (${acct})`, 'ok');
     $('termConnect').textContent = 'Reconnect';
     try { fitAddon.fit(); } catch (e) {}
     term.focus();
@@ -1087,6 +1107,7 @@ function termOnShow() {
   setTimeout(() => { try { fitAddon.fit(); } catch (e) {} }, 50);
   if (!termWs) termConnect();
 }
+$('termAccount').onchange = () => { termAccountChosen = true; if (term) term.clear(); termConnect(); };
 $('termConnect').onclick = termConnect;
 $('termClear').onclick = () => { if (term) term.clear(); };
 $('termFontDown').onclick = () => { termFont = Math.max(10, termFont - 1); if (term) { term.options.fontSize = termFont; fitAddon.fit(); } };

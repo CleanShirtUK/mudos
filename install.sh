@@ -221,7 +221,9 @@ release=$RECORD
 if [[ $BUILD == 1 && -d $SRC/prebuilt && -f $release ]] &&
    cmp -s "$SRC/prebuilt/source" "$release"; then
     shell_bins=("$SRC/prebuilt/mudos-shell")
-    [[ -x $SRC/prebuilt/mudos-discord ]] && shell_bins+=("$SRC/prebuilt/mudos-discord")
+    if [[ -x $SRC/prebuilt/mudos-discord && ( -n $sdk || -f "$PREFIX/lib/mudos/libdiscord_partner_sdk.so" ) ]]; then
+        shell_bins+=("$SRC/prebuilt/mudos-discord")
+    fi
     shell_deps=$SRC/prebuilt/shell.deps
     [[ -s $shell_deps ]] || shell_deps=$SRC/prebuilt/deps
     if [[ -x $SRC/prebuilt/mudos-shell && -s $shell_deps ]] &&
@@ -584,6 +586,7 @@ if command -v paccache >/dev/null; then
     systemctl enable paccache.timer >/dev/null 2>&1 || true
 fi
 stage -Dm644 "$SRC/system/pam.d/mudos-session" /etc/pam.d/mudos-session
+stage -Dm644 "$SRC/system/profile.d/mudos-hint.sh" /etc/profile.d/mudos-hint.sh
 stage -Dm644 -t /etc/polkit-1/rules.d "$SRC"/system/polkit-1/rules.d/*.rules
 stage -Dm644 -t /etc/udev/rules.d "$SRC"/system/udev/rules.d/*.rules
 stage -Dm644 -t /etc/modprobe.d "$SRC"/system/modprobe.d/*.conf
