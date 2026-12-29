@@ -352,6 +352,46 @@ class PlayWithTest(unittest.TestCase):
             self.assertEqual(res["argv"][0], str(appimage))
             self.assertEqual(res["env"]["APPIMAGE_EXTRACT_AND_RUN"], "1")
 
+    def test_launch_pc_port_relinks_stale_store_path(self):
+        import asyncio
+        import json
+        import tempfile
+
+        from mudosd.providers.ports import PortsProvider
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "ports" / "relive"
+            folder.mkdir(parents=True)
+            exe = folder / "relive"
+            exe.write_bytes(b"\x7fELF")
+            stale_dir = root / "steam-old" / "Oddworld Abes Oddysee"
+            new_dir = root / "steam-new" / "Oddworld Abes Oddysee"
+            new_dir.mkdir(parents=True)
+            (new_dir / "abedata.dat").write_bytes(b"ok")
+            (folder / ".mudos-port.json").write_text(json.dumps({
+                "slug": "relive",
+                "version": "1.1.0",
+                "exe": "relive",
+                "games": {"ao": {"cwd": str(stale_dir), "args": ["--data={data}"], "data": str(stale_dir)}},
+            }))
+            entry = {"slug": "relive", "projectName": "R.E.L.I.V.E."}
+            p = PortsProvider.__new__(PortsProvider)
+            p.adapters = {
+                "relive": {
+                    "games": [{"id": "ao", "title": "Oddworld: Abe's Oddysee",
+                               "files": ["abedata.dat"], "args": ["--data={data}"]}]
+                }
+            }
+            p._chosen = lambda: {"relive": entry}
+            p._folder = lambda _e: folder
+            p._owned = lambda _spec: {"provider": "steam", "installed": True, "install_path": str(new_dir)}
+            spec = asyncio.run(p.launch({"key": "relive~ao", "title": "Oddworld: Abe's Oddysee"}))
+            self.assertEqual(spec.cwd, str(new_dir))
+            self.assertEqual(spec.argv, [str(exe), f"--data={new_dir}"])
+            saved = json.loads((folder / ".mudos-port.json").read_text())
+            self.assertEqual(saved["games"]["ao"]["data"], str(new_dir))
+
 
 if __name__ == "__main__":
     unittest.main()

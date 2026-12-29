@@ -75,6 +75,24 @@ class Discovery(unittest.TestCase):
         with patch.object(releases.urllib.request, "urlopen", empty):
             self.assertIsNone(releases.fetch_latest_iso_asset("pc", channel="main"))
 
+    def test_main_falls_back_to_rc_before_stable_but_never_dev(self):
+        pages_rc_only = {1: [_rel("v2026.12.30-dev.1", True), _rel("v2026.12.29-rc.1", True)]}
+        pages_dev_only = {1: [_rel("v2026.12.30-dev.1", True)]}
+        pages_with_stable = {1: [_rel("v2027.01.02-rc.1", True), _rel("v2027.01.01", False)]}
+
+        def serve(pages):
+            def urlopen(req, timeout=0):
+                page = int(req.full_url.rsplit("page=", 1)[1])
+                return Resp(json.dumps(pages.get(page, [])).encode())
+            return urlopen
+
+        with patch.object(releases.urllib.request, "urlopen", serve(pages_rc_only)):
+            self.assertEqual(releases.fetch_latest_iso_asset("pc", channel="main")["tag"], "v2026.12.29-rc.1")
+        with patch.object(releases.urllib.request, "urlopen", serve(pages_dev_only)):
+            self.assertIsNone(releases.fetch_latest_iso_asset("pc", channel="main"))
+        with patch.object(releases.urllib.request, "urlopen", serve(pages_with_stable)):
+            self.assertEqual(releases.fetch_latest_iso_asset("pc", channel="main")["tag"], "v2027.01.01")
+
 
 class Verification(unittest.TestCase):
     def setUp(self):

@@ -1464,7 +1464,20 @@ class PortsProvider(Provider):
         exe.chmod(exe.stat().st_mode | 0o111)
         if played:
             if not Path(played.get("data") or played["cwd"]).is_dir():
-                raise ProviderError(f"{game['title']} is not installed in its store any more; install it there.")
+                adapter = self.adapters.get(slug) or {}
+                spec = next((g for g in adapter.get("games") or [] if g["id"] == part), None)
+                store = self._owned(spec) if spec else None
+                data = (await asyncio.to_thread(_data_dir, Path(store["install_path"]), spec["files"])
+                        if store and store.get("installed") and store.get("install_path") else None)
+                if data is None:
+                    raise ProviderError(f"{game['title']} is not installed in its store any more; install it there.")
+                cwd = data
+                if adapter.get("layout") == "overlay":
+                    cwd = await asyncio.to_thread(_overlay, data, folder, folder / ".mudos-play" / spec["id"])
+                args = [a.replace("{data}", str(data)) for a in spec["args"]]
+                played = {"cwd": str(cwd), "args": args, "data": str(data)}
+                state["games"] = {**(state.get("games") or {}), spec["id"]: played}
+                _write_state(folder, state)
             if Path(played["cwd"]) != Path(played.get("data") or played["cwd"]):   # an overlay: the port's own copy
                 exe = Path(played["cwd"]) / state["exe"]
             return LaunchSpec([str(exe), *played["args"]], {}, cwd=played["cwd"])

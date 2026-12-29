@@ -120,30 +120,48 @@ def _get(url: str, timeout: float = 20) -> object:
         return json.load(resp)
 
 
-def matches(rel: dict, chan: str) -> bool:
-    """Same rule as the USB Creator: main takes full releases only; dev takes
-    pre-releases and full ones, whichever is newest."""
+def _is_rc(rel: dict) -> bool:
+    tag = str(rel.get("tag_name") or "").lower()
+    return "-rc" in tag and "-dev" not in tag
+
+
+def _is_stable(rel: dict) -> bool:
+    tag = str(rel.get("tag_name") or "").lower()
+    return (not rel.get("prerelease")
+            and str(rel.get("target_commitish") or "").lower() != "dev"
+            and "-dev" not in tag
+            and "-rc" not in tag)
+
+
+def matches(rel: dict, chan: str, *, allow_rc: bool = False) -> bool:
+    """Same rule as the USB Creator: main takes full releases (or -rc when
+    allow_rc is set — before the first stable release or while already on an RC);
+    dev takes pre-releases and full ones, whichever is newest."""
     if rel.get("draft"):
         return False
-    # Mudos releases only: v<date>[-dev.N]. (bc250-repo is the BC-250 package
-    # repository's home, not a release.)
+    # Mudos releases only: v<date>[-dev.N|-rc.N]. (bc250-repo is the BC-250
+    # package repository's home, not a release.)
     if not re.match(r"^v\d", str(rel.get("tag_name") or "")):
         return False
     if chan == "dev":
         return True
-    tag = str(rel.get("tag_name") or "").lower()
-    return not rel.get("prerelease") and str(rel.get("target_commitish") or "").lower() != "dev" and "-dev" not in tag
+    return _is_stable(rel) or (allow_rc and _is_rc(rel))
 
 
-def release_order(rel: dict) -> tuple[str, tuple[int, ...]]:
-    """Prefer publication time, then numeric version components for equal dates.
+def release_order(rel: dict) -> tuple[str, tuple[int, ...], int, tuple[int, ...]]:
+    """Prefer publication time, then numeric version with -dev < -rc < stable.
 
     GitHub's release list can put dev.9 before dev.10 even though dev.10 was
-    published later. Do not depend on the response's ordering.
+    published later, and v1.0.0-rc.1 must never sort above v1.0.0 on equal
+    timestamps. Do not depend on the response's ordering.
     """
     published = str(rel.get("published_at") or rel.get("created_at") or "")
-    version = tuple(int(part) for part in re.findall(r"\d+", str(rel.get("tag_name") or "")))
-    return published, version
+    tag = str(rel.get("tag_name") or "").lower()
+    base, _sep, pre = tag.partition("-")
+    base_nums = tuple(int(part) for part in re.findall(r"\d+", base))
+    pre_nums = tuple(int(part) for part in re.findall(r"\d+", pre))
+    rank = 0 if "-dev" in tag else (1 if "-rc" in tag else 2)
+    return published, base_nums, rank, pre_nums
 
 
 def offered(chan: str, have: dict) -> dict | None:
@@ -152,7 +170,13 @@ def offered(chan: str, have: dict) -> dict | None:
     off half way, whatever the channel is now: it has to be finished."""
     releases = _get(f"{API}/releases?per_page=100")
     releases = [r for r in releases if isinstance(r, dict)] if isinstance(releases, list) else []
-    rel = max((r for r in releases if matches(r, chan)), key=release_order, default=None)
+    allow_rc = False
+    if chan == "main":
+        has_stable = any(not r.get("draft") and re.match(r"^v\d", str(r.get("tag_name") or "")) and _is_stable(r)
+                         for r in releases)
+        on_rc = "-rc" in str(have.get("tag") or "").lower()
+        allow_rc = (not has_stable) or on_rc
+    rel = max((r for r in releases if matches(r, chan, allow_rc=allow_rc)), key=release_order, default=None)
     # Released before what is installed: main's newest, on a console that was on
     # dev. Their histories may differ, so comparing the commits is not enough.
     mine = next((r for r in releases if r.get("tag_name") == have.get("tag")), None)

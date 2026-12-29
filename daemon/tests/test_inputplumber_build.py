@@ -116,7 +116,7 @@ class DevSshPolicyTest(unittest.TestCase):
 
     def test_stable_releases_refuse_a_dev_ssh_image(self):
         text = (ROOT / "builds/release.sh").read_text()
-        self.assertIn('[[ $STABLE == 1 || $DEV_SSH_ON_DEV_BUILDS != 1 ]]', text)
+        self.assertIn('[[ $STABLE == 1 || $IS_RC == 1 || $DEV_SSH_ON_DEV_BUILDS != 1 ]]', text)
         self.assertIn("--no-dev-ssh", (ROOT / "builds/build-iso.sh").read_text())
 
 

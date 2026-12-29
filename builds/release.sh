@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Publish a Mudos release on GitHub from what is built in dist/:
 #   builds/release.sh v2026.12.14-dev.1 [--stable] [--notes FILE] [--source-only] [--no-prebuilt]
-# --source-only (dev tags only): no OS images, for updating consoles already
-# installed between image builds: the signed source and Mudos Desktop for HEAD
-# (committed and pushed). Mudos Desktop's USB creator skips releases without
-# an image, so it keeps offering the last one that has them.
-# Uploads the three OS images built from this commit (dist/mudos-{pc,handheld,bc250}-<version>.iso,
-# where <version> is the tag without its -dev.N part) and a Mudos Desktop bundle, all from the
+# --source-only (dev and rc pre-release tags only): no OS images, for updating
+# consoles already installed between image builds: the signed source and Mudos
+# Desktop for HEAD (committed and pushed). Mudos Desktop's USB creator skips
+# releases without an image, so it keeps offering the last one that has them.
+# Uploads the three OS images built from this commit (dist/mudos-{pc,handheld,bc250}-<tag or version>.iso,
+# where <version> is the tag without its -dev.N/-rc.N part) and a Mudos Desktop bundle, all from the
 # commit the images record. Refuses dirty builds and mixed commits, and dev-SSH
-# images except in a dev release while builds/common/dev-ssh-policy allows them.
-# A tag with -dev is a pre-release (the Dev channel); --stable is required for a full release.
+# images except in a dev release while builds/common/dev-ssh-policy allows them (never on -rc or stable).
+# Tags with -dev or -rc are pre-releases; --stable is required for a full release.
 # The images must be built first (as root): sudo ./builds/build-iso.sh pc|handheld|bc250
 # Every release is signed (P1-3): mudos-release.json lists the tag, the commit and each
 # asset's sha256, signed with the owner's key ($MUDOS_SIGNING_KEY, default
@@ -25,12 +25,16 @@ while [[ $# -gt 0 ]]; do
         --source-only) SOURCE_ONLY=1; shift ;; --no-prebuilt) PREBUILT=0; shift ;;
         *) echo "unknown option $1" >&2; exit 2 ;; esac
 done
-[[ $SOURCE_ONLY == 1 && $STABLE == 1 ]] && { echo "--source-only is for dev releases" >&2; exit 2; }
+[[ $SOURCE_ONLY == 1 && $STABLE == 1 ]] && { echo "--source-only is for pre-releases (-dev or -rc)" >&2; exit 2; }
 [[ $TAG =~ ^v[0-9] ]] || { echo "tags start with v<date>" >&2; exit 2; }
-[[ $TAG == *-dev* && $STABLE == 1 ]] && { echo "a -dev tag cannot be a stable release" >&2; exit 2; }
-[[ $TAG != *-dev* && $STABLE == 0 ]] && { echo "a tag without -dev is a full release: pass --stable" >&2; exit 2; }
+IS_DEV=0; IS_RC=0
+[[ $TAG == *-dev* ]] && IS_DEV=1
+[[ $TAG == *-rc* && $IS_DEV == 0 ]] && IS_RC=1
+[[ ( $IS_DEV == 1 || $IS_RC == 1 ) && $STABLE == 1 ]] && { echo "a -dev or -rc tag cannot be a stable release" >&2; exit 2; }
+[[ $IS_DEV == 0 && $IS_RC == 0 && $STABLE == 0 ]] && { echo "a tag without -dev or -rc is a full release: pass --stable" >&2; exit 2; }
 cd "$ROOT"
 VERSION=${TAG%%-dev*}
+VERSION=${VERSION%%-rc*}
 DIST=$ROOT/dist
 KEY=${MUDOS_SIGNING_KEY:-$HOME/.config/mudos-release/release-signing}
 [[ -f $KEY ]] || { echo "no signing key at $KEY (set MUDOS_SIGNING_KEY)" >&2; exit 1; }
@@ -46,7 +50,8 @@ if [[ $SOURCE_ONLY == 1 ]]; then
 fi
 for p in pc handheld bc250; do
     [[ $SOURCE_ONLY == 1 ]] && break
-    iso=$DIST/mudos-$p-$VERSION.iso
+    iso=$DIST/mudos-$p-$TAG.iso
+    [[ -f $iso ]] || iso=$DIST/mudos-$p-$VERSION.iso
     [[ -f $iso ]] || { echo "missing $iso: sudo ./builds/build-iso.sh $p" >&2; exit 1; }
     size=$(stat -c%s "$iso")
     (( size < 2147483648 )) || { echo "$iso is $size bytes (>= 2 GiB GitHub release asset limit)" >&2; exit 1; }
@@ -54,11 +59,11 @@ for p in pc handheld bc250; do
     bsdtar -xOf "$iso" "$sfs" > "$OUT/root.sfs"
     meta=$(unsquashfs -cat "$OUT/root.sfs" opt/mudos-src/.mudos-release)
     # A dev-SSH image carries a key and root login: only dev releases before
-    # RC1 may (builds/common/dev-ssh-policy); stable never.
+    # RC1 may (builds/common/dev-ssh-policy); -rc and stable never.
     if unsquashfs -l "$OUT/root.sfs" | grep -q -E 'root/\.ssh/authorized_keys|sshd_config\.d/[01]0-mudos-dev\.conf'; then
         # shellcheck source=common/dev-ssh-policy
         source "$ROOT/builds/common/dev-ssh-policy"
-        if [[ $STABLE == 1 || $DEV_SSH_ON_DEV_BUILDS != 1 ]]; then
+        if [[ $STABLE == 1 || $IS_RC == 1 || $DEV_SSH_ON_DEV_BUILDS != 1 ]]; then
             echo "$iso was built with dev SSH: rebuild it with --no-dev-ssh" >&2; exit 1
         fi
         echo "note: $(basename "$iso") carries dev SSH (a dev release before RC1)" >&2

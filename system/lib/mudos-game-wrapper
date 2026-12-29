@@ -41,6 +41,7 @@ def main() -> int:
     if env.get("PROTONPATH") and not os.path.isdir(env["PROTONPATH"]):
         del env["PROTONPATH"]
     command = rewrite_command(command, game.get("rewrite") or {})
+    command = sniper_runtime(command, env)
     command = in_runtime(command, env)
     try:
         os.execvpe(command[0], command, env)
@@ -68,6 +69,66 @@ def rewrite_command(command: list[str], rewrite: dict) -> list[str]:
         if base in append:
             out += [a for a in append[base] if a not in command]
     return out
+
+
+def _requires_sniper(path: str) -> bool:
+    """True when a native Linux launch script explicitly requires the sniper runtime."""
+    if not path or not os.path.isfile(path):
+        return False
+    try:
+        if os.path.getsize(path) > 65536:
+            return False
+        with open(path, "rb") as fh:
+            raw = fh.read()
+        if raw.startswith(b"\x7fELF") or b"\x00" in raw:
+            return False
+        text = raw.decode("utf-8", errors="ignore")
+    except OSError:
+        return False
+    low = text.lower()
+    return ("steamlinuxruntime_sniper" in low
+            or "sniper runtime" in low
+            or "steamrt3" in low
+            or ('"$version_codename"' in low and '"sniper"' in low))
+
+
+def _find_sniper_entry(command: list[str], scout_idx: int, env: dict) -> str | None:
+    """Locate an executable SteamLinuxRuntime_sniper/_v2-entry-point."""
+    candidates: list[str] = []
+    for arg in (command[0], command[scout_idx]):
+        # .../steamapps/common/SteamLinuxRuntime[_soldier]/<script> -> sibling SteamLinuxRuntime_sniper
+        common = os.path.dirname(os.path.dirname(arg))
+        if common:
+            candidates.append(os.path.join(common, "SteamLinuxRuntime_sniper", "_v2-entry-point"))
+    home = env.get("HOME") or os.path.expanduser("~")
+    candidates.append(os.path.join(home, ".local/share/Steam/steamapps/common/SteamLinuxRuntime_sniper/_v2-entry-point"))
+    candidates.append(os.path.join(home, ".local/share/umu/steamrt3/_v2-entry-point"))
+    for entry in candidates:
+        if os.access(entry, os.X_OK):
+            return entry
+    return None
+
+
+def sniper_runtime(command: list[str], env: dict) -> list[str]:
+    """Switch Aurelia's scout-on-soldier wrap to SteamLinuxRuntime_sniper when
+    a native Linux game script requires sniper (e.g. Valve's 64-bit Source
+    titles: HL2:DM, TF2, HL:DM Source) or MUDOS_STEAM_RUNTIME=sniper is set."""
+    scout_idx = next((i for i, a in enumerate(command)
+                      if os.path.basename(a) == "scout-on-soldier-entry-point-v2"), None)
+    if scout_idx is None:
+        return command
+    sep_idx = next((i for i in range(scout_idx + 1, len(command)) if command[i] == "--"), None)
+    if sep_idx is None or sep_idx + 1 >= len(command):
+        return command
+    game_argv = command[sep_idx + 1:]
+    want_sniper = env.get("MUDOS_STEAM_RUNTIME", "").lower() == "sniper" or _requires_sniper(game_argv[0])
+    if not want_sniper:
+        return command
+    sniper_entry = _find_sniper_entry(command, scout_idx, env)
+    if not sniper_entry:
+        return command
+    env["STEAM_COMPAT_TOOL_PATHS"] = os.path.dirname(sniper_entry)
+    return [sniper_entry, "--verb=waitforexitandrun", "--", *game_argv]
 
 
 def in_runtime(command: list[str], env: dict) -> list[str]:

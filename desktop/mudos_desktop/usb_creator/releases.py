@@ -74,7 +74,19 @@ BUILDS: list[BuildSpec] = [
 ]
 
 
-def _matches_channel(rel: dict, channel: str) -> bool:
+def _is_rc(rel: dict) -> bool:
+    tag = str(rel.get("tag_name") or "").strip().lower()
+    return "-rc" in tag and "-dev" not in tag
+
+
+def _is_stable(rel: dict) -> bool:
+    is_pre = bool(rel.get("prerelease"))
+    target = str(rel.get("target_commitish") or "").strip().lower()
+    tag = str(rel.get("tag_name") or "").strip().lower()
+    return (not is_pre) and target != "dev" and ("-dev" not in tag) and ("-rc" not in tag)
+
+
+def _matches_channel(rel: dict, channel: str, *, allow_rc: bool = False) -> bool:
     if rel.get("draft"):
         return False
     if not str(rel.get("tag_name") or "").startswith("v"):
@@ -83,24 +95,31 @@ def _matches_channel(rel: dict, channel: str) -> bool:
     target = str(rel.get("target_commitish") or "").strip().lower()
     tag = str(rel.get("tag_name") or "").strip().lower()
     if channel == "dev":
-        return is_pre or target == "dev" or "-dev" in tag
-    # Default: main (stable)
-    return (not is_pre) and target != "dev" and ("-dev" not in tag)
+        return is_pre or target == "dev" or "-dev" in tag or "-rc" in tag
+    # Default: main (stable, or -rc when explicitly allowed as fallback before stable)
+    return _is_stable(rel) or (allow_rc and _is_rc(rel))
 
 
 def fetch_latest_iso_asset(build_id: str, channel: str = "main") -> dict | None:
-    """Query GitHub Releases for the latest ISO asset matching `build_id` on `channel` ('main' or 'dev')."""
+    """Query GitHub Releases for the latest ISO asset matching `build_id` on `channel` ('main' or 'dev').
+
+    On 'main', prefers a full stable release; if none exists across the fetched pages,
+    falls back to the newest matching -rc pre-release (never -dev).
+    """
     spec = next((b for b in BUILDS if b.id == build_id), None)
     if not spec:
         return None
+    rc_fallback: dict | None = None
     for page in range(1, RELEASE_PAGES + 1):
         releases = _releases_page(page)
         found = _pick_iso(releases, spec, channel)
         if found:
             return found
+        if channel == "main" and rc_fallback is None:
+            rc_fallback = _pick_iso(releases, spec, channel, allow_rc=True)
         if len(releases) < 100:
             break
-    return None
+    return rc_fallback
 
 
 def _releases_page(page: int) -> list:
@@ -126,9 +145,9 @@ def _releases_page(page: int) -> list:
     return releases if isinstance(releases, list) else []
 
 
-def _pick_iso(releases: list, spec: BuildSpec, channel: str) -> dict | None:
+def _pick_iso(releases: list, spec: BuildSpec, channel: str, *, allow_rc: bool = False) -> dict | None:
     for rel in releases:
-        if not isinstance(rel, dict) or not _matches_channel(rel, channel):
+        if not isinstance(rel, dict) or not _matches_channel(rel, channel, allow_rc=allow_rc):
             continue
         assets = rel.get("assets") or []
         iso = next((a for a in assets if str(a.get("name", "")).startswith(spec.asset_prefix)

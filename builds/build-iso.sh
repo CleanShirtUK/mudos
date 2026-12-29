@@ -236,8 +236,9 @@ if [[ -z $DEV_SSH ]]; then
     # shellcheck source=common/dev-ssh-policy
     source "$SRC/builds/common/dev-ssh-policy"
     gitq=(git -c safe.directory='*' -C "$SRC")
-    if [[ $DEV_SSH_ON_DEV_BUILDS == 1 ]] && { [[ $("${gitq[@]}" rev-parse --abbrev-ref HEAD 2>/dev/null) == dev ]] ||
-            [[ $("${gitq[@]}" describe --tags --exact-match HEAD 2>/dev/null) == *-dev* ]]; }; then
+    tag_now=$("${gitq[@]}" describe --tags --exact-match HEAD 2>/dev/null || true)
+    if [[ $DEV_SSH_ON_DEV_BUILDS == 1 ]] && [[ $tag_now != *-rc* ]] && { [[ $("${gitq[@]}" rev-parse --abbrev-ref HEAD 2>/dev/null) == dev ]] ||
+            [[ $tag_now == *-dev* ]]; }; then
         DEV_SSH=1
         log "dev build: dev SSH on (--no-dev-ssh to leave it out)"
     fi
@@ -321,7 +322,7 @@ if commit=$("${GIT[@]}" rev-parse HEAD 2>/dev/null); then
     tag=$("${GIT[@]}" describe --tags --exact-match HEAD 2>/dev/null || true)
     branch=$("${GIT[@]}" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
     chan=main
-    [[ $branch == dev || $tag == *-dev* ]] && chan=dev
+    [[ $tag != *-rc* ]] && { [[ $branch == dev || $tag == *-dev* ]] && chan=dev; }
     dirty=false
     [[ -n $("${GIT[@]}" status --porcelain --untracked-files=no 2>/dev/null) ]] && dirty=true
     printf '{"tag": "%s", "commit": "%s", "channel": "%s", "dirty": %s}\n' "$tag" "$commit" "$chan" "$dirty" \
