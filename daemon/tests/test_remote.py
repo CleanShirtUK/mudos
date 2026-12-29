@@ -171,7 +171,7 @@ class Keys(unittest.IsolatedAsyncioTestCase):
         page.rpc_remove_device("b")                   # as before: its key stays
         page.rpc_remove_device("a", remove_keys=True)
         self.assertEqual(listed(), {})
-        self.assertEqual([k["name"] for k in self.r.keys()], ["three", "old"])
+        self.assertEqual([k["name"] for k in self.r.keys()], ["three", "old"])  # noqa: SIM118
 
     async def test_an_unreadable_keys_file_is_not_an_empty_one(self):
         page = Companion(self.ctx, port=0)
@@ -180,7 +180,7 @@ class Keys(unittest.IsolatedAsyncioTestCase):
         pub, fp = make_key("laptop")
         await self.r.rpc_approve_key((await self.r.request_key(pub, "a", "a"))["requestId"])
         f = self.r._keys_file
-        with open(f, "ab") as out:
+        with open(f, "ab") as out:  # noqa: ASYNC230
             out.write(b"# caf\xe9, by hand\n")           # not UTF-8: kept as it is
         before = f.read_bytes()
         real = Path.read_text
@@ -219,7 +219,7 @@ class Keys(unittest.IsolatedAsyncioTestCase):
     def test_sshd_policy_precedes_dev_iso_config(self):
         helper = (Path(__file__).resolve().parents[2] / "system/lib/mudos-helper").read_text()
         policy = helper.split("remote-on)", 1)[1].split("EOF", 2)[1]
-        for line in ("PermitRootLogin no", "AllowUsers mudos", "PubkeyAuthentication yes",
+        for line in ("PermitRootLogin no", "AllowUsers mudos admin", "PubkeyAuthentication yes",
                      "AuthenticationMethods publickey", "PasswordAuthentication no",
                      "KbdInteractiveAuthentication no"):
             self.assertIn(line, policy.splitlines())
@@ -303,6 +303,94 @@ class CompanionEndpoint(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(reply["keys"][0]["id"], fp)
             self.assertEqual(reply["requests"][-1]["state"], "approved")
             self.assertEqual(reply["pending"], [])
+
+    async def test_admin_key_and_password_and_lock_and_terminal_close(self):
+        pub, fp = make_key("boss@laptop")
+        hdr = {"Content-Type": "application/json", **self.cookie}
+        stage_dir = self.home / "stage"
+        state_file = self.home / "admin-state.json"
+        self.ctx.remote.admin_stage_dir = stage_dir
+        self.ctx.remote.admin_state_file = state_file
+        self.ctx.companion = self.c
+        calls = []
+
+        async def fake_helper(action, timeout=60):
+            calls.append(action)
+            if action == "admin-sync-keys":
+                ak = (stage_dir / "authorized_keys").read_text(encoding="utf-8")
+                state_file.write_text(json.dumps({
+                    "exists": True, "passwordSet": False, "keys": [ln for ln in ak.splitlines() if ln.strip()],
+                }), encoding="utf-8")
+            elif action == "admin-set-password":
+                pw_hash = (stage_dir / "pw.hash").read_text(encoding="utf-8").strip()
+                self.assertTrue(pw_hash.startswith("$6$"))
+                mode = (stage_dir / "pw.hash").stat().st_mode & 0o777
+                self.assertEqual(mode, 0o600)
+                cur = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {"exists": True, "keys": []}
+                cur["passwordSet"] = True
+                state_file.write_text(json.dumps(cur), encoding="utf-8")
+            elif action == "admin-lock":
+                cur = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {"exists": True, "keys": []}
+                cur["passwordSet"] = False
+                state_file.write_text(json.dumps(cur), encoding="utf-8")
+            return ""
+
+        with mock.patch.object(remote.procutil, "run_helper", fake_helper), \
+             mock.patch.object(remote.RemoteAccess, "_sshd_active", mock.AsyncMock(return_value=True)):
+            # Admin SSH key request + approve
+            status, _, payload = await request(
+                self.port, "POST", "/api/remote/key",
+                json.dumps({"key": pub, "account": "admin"}).encode(), hdr,
+            )
+            self.assertEqual(status, 200)
+            reply = json.loads(payload)
+            self.assertEqual(reply["pending"][0]["account"], "admin")
+            await self.ctx.remote.rpc_approve_key(reply["requestId"])
+            self.assertIn("admin-sync-keys", calls)
+            self.assertFalse((stage_dir / "authorized_keys").exists())
+            st = await self.ctx.remote.rpc_status()
+            self.assertEqual(st["adminKeys"][0]["id"], fp)
+            self.assertEqual(st["adminKeys"][0]["account"], "admin")
+
+            # Short password rejected
+            status, _, _ = await request(
+                self.port, "POST", "/api/remote/admin-password",
+                json.dumps({"password": "short"}).encode(), hdr,
+            )
+            self.assertEqual(status, 400)
+
+            # Password request never leaks hash
+            secret_pw = "CorrectHorseBattery9!"
+            status, _, payload = await request(
+                self.port, "POST", "/api/remote/admin-password",
+                json.dumps({"password": secret_pw}).encode(), hdr,
+            )
+            self.assertEqual(status, 200)
+            self.assertNotIn(secret_pw.encode(), payload)
+            self.assertNotIn(b"_hash", payload)
+            self.assertNotIn(b"$6$", payload)
+            pw_req = json.loads(payload)["requestId"]
+            await self.ctx.remote.rpc_approve_admin_password(pw_req)
+            self.assertIn("admin-set-password", calls)
+            self.assertFalse((stage_dir / "pw.hash").exists())
+            st = await self.ctx.remote.rpc_status()
+            self.assertTrue(st["adminConfigured"])
+
+            # Lock admin
+            st = await self.ctx.remote.rpc_lock_admin()
+            self.assertIn("admin-lock", calls)
+            self.assertFalse(st["adminConfigured"])
+
+            # Remove admin key
+            st = await self.ctx.remote.rpc_remove_key(fp, account="admin")
+            self.assertEqual(st["adminKeys"], [])
+
+        # Turning remote access off closes active terminals
+        with mock.patch.object(remote.procutil, "run_helper", fake_helper), \
+             mock.patch.object(remote.RemoteAccess, "_sshd_active", mock.AsyncMock(return_value=False)), \
+             mock.patch.object(self.c, "close_terminals", mock.AsyncMock()) as close_terms:
+            await self.ctx.remote.rpc_set_enabled(False)
+            close_terms.assert_awaited_once()
 
 
 if __name__ == "__main__":

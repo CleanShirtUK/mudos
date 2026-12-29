@@ -273,13 +273,14 @@ finds them, lays the chosen one over the built-in default and checks every
 value; `Theme.qml` turns that into named properties. Screens draw materials
 only through `Glass`, `Gel`, `FocusRing`, `Backdrop` and `GameArt`.
 
-## Remote files
+## Remote files, accounts, and terminal
 
-mudosd serves a small companion web app on the LAN. Pairing is by a one-time
-code shown on the TV (also as a QR code). Once paired, the browser can upload to
-`~/Games/Inbox`, browse and download saves/screenshots. Files dropped in the
-Inbox are identified (ROM hashes, BIOS hashes, recipe assets) and filed
-automatically. A USB stick can be imported from the shell with the controller.
+mudosd serves a companion web app on the LAN (port 8090, RFC1918/link-local/loopback only). Pairing is by a one-time code shown on the TV (also as a QR code). Once paired, the browser can:
+
+- **Send files** to `~/Games/Inbox` with explicit type/system selection for automatic ROM/BIOS/mod sorting.
+- **Files (full file manager)** across `/home/mudos` and mounted game/USB drives (`ctx.storage.drives()`), with quick-jump bookmarks, hidden-files toggle, drag-and-drop file/folder upload, copy/move/batch delete, ZIP download, zip-slip-safe archive extraction, safe raster image preview, and an atomic 2 MiB UTF-8 text/config editor. Containment is enforced per root (preserving legacy `roms` → `romm` links), and root folders plus `library.db` cannot be deleted, renamed, or moved.
+- **Remote access & two-tier user accounts:** `mudos` stays unprivileged and passwordless for games and auto-login (never in `wheel`, no `NOPASSWD` sudo). A separate `admin` user (`wheel,mudos,systemd-journal`, `/home/admin` mode `0700`, `/etc/sudoers.d/10-mudos-admin` with `%wheel ALL=(ALL:ALL) ALL`) is locked by default until the owner sets a password from Companion and approves it on the console TV. SSH (`00-mudos-remote.conf`, `AllowUsers mudos admin`, keys only) and privileged admin actions (`admin-set-password`, `admin-lock`, `admin-sync-keys`) go through `mudos-helper` using strictly validated, `0600` staged files in `/run/user/<uid>/mudos-admin-stage` and state reported via `/var/lib/mudos/admin-state.json`.
+- **Terminal:** An offline-vendored `xterm.js` WebSocket terminal (`/api/terminal/ws`) gated by paired cookie, LAN peer, same-origin `Origin`, and Remote Access enabled. Each shell runs in its own PTY (`TIOCSCTTY`) inside a transient `mudos-terminal-*.scope` user scope via `systemd-run --user --scope` so `mudos-polkit-caller` never trusts it (failing closed inside `mudosd.service`). Turning Remote Access off or removing the paired device closes the session immediately.
 
 ## What was dropped from the proof of concept
 

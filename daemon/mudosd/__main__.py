@@ -148,6 +148,8 @@ async def main_async(args: argparse.Namespace) -> None:
         "storage.format",
         "remote.prepareEnable",
         "remote.approveKey",
+        "remote.approveAdminPassword",
+        "remote.lockAdmin",
         "updates.restoreSnapshot",
     })
     shell_only_predicates = {

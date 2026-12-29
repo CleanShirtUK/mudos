@@ -466,6 +466,33 @@ def factory(h: Path, resuming: bool = False) -> None:
     (ROOT / "etc/ssh/sshd_config.d/00-mudos-remote.conf").unlink(missing_ok=True)
     (ROOT / "etc/ssh/sshd_config.d/20-mudos-remote.conf").unlink(missing_ok=True)
     run(["systemctl", "disable", "sshd.service"])
+    # Lock the separate admin account and clear its home (including SSH keys).
+    admin_home = ROOT / "home" / "admin"
+    if REAL:
+        try:
+            pwd.getpwnam("admin")
+            run(["passwd", "-l", "admin"])
+        except KeyError:
+            pass
+    if admin_home.is_dir():
+        ah = checked_home(admin_home)
+        keep_admin = mounts_below(ah)
+        empty(ah, keep_admin)
+        skel = ROOT / "etc/skel"
+        if skel.is_dir():
+            shutil.copytree(skel, ah, dirs_exist_ok=True, symlinks=True,
+                            ignore=lambda at, names: [n for n in names if ah / Path(at).relative_to(skel) / n in keep_admin])
+        if REAL:
+            try:
+                pwd.getpwnam("admin")
+                for at, folders, files in os.walk(ah):
+                    folders[:] = [d for d in folders if Path(at, d) not in keep_admin]
+                    for path in (at, *(os.path.join(at, n) for n in (*files, *folders))):
+                        shutil.chown(path, "admin", "admin", follow_symlinks=False)
+            except KeyError:
+                pass
+        os.chmod(ah, 0o700)
+    (ROOT / "var/lib/mudos/admin-state.json").unlink(missing_ok=True)
     (ROOT / "etc/mudos/update.conf").unlink(missing_ok=True)
     lt = ROOT / "etc/localtime"
     lt.unlink(missing_ok=True)

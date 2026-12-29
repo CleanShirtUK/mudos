@@ -54,17 +54,37 @@ SubPage {
 
     readonly property var pending: page.status.pending || []
     readonly property var keys: page.status.keys || []
+    readonly property var adminKeys: page.status.adminKeys || []
+    readonly property bool adminConfigured: !!page.status.adminConfigured
     readonly property var logs: page.status.logs || []
+
+    function lockAdmin() {
+        confirm.ask(
+            qsTr("Lock admin account?"),
+            qsTr("sudo and su - admin will stop accepting the admin password until you set a new one."),
+            qsTr("Lock admin"),
+            () => Busy.run("admin-lock", qsTr("Locking admin account…"), "remote.lockAdmin", {}, r => {
+                page.status = r
+                page.shell.toast(qsTr("Admin account locked"), "good")
+            }), true)
+    }
 
     aside: ({
         title: menu.selected && menu.selected.key ? menu.selected.key.name : qsTr("Remote access"),
         about: menu.selected && menu.selected.key
-             ? qsTr("This computer can sign in to the console while remote access is on. Its key's fingerprint: %1").arg(menu.selected.key.id || "—")
-             : qsTr("For support and developers. Leave it off if unsure. A computer at home can control the console with typed commands (SSH), once you have let it in here. Saving the logs works without it."),
-        facts: page.status.enabled && page.keys.length ? [
-            { label: qsTr("Type this on the computer"), value: page.status.command || "—" },
-        ] : [],
-        note: page.status.keysError ? String(page.status.keysError) : page.keys.length ? "" : qsTr("To let a computer in: choose Add a computer, open the address shown there on that computer, and send its key from Remote access. Then approve it here.") })
+             ? qsTr("This computer can sign in as %1 while remote access is on. Its key's fingerprint: %2")
+                 .arg(menu.selected.key.account || "mudos").arg(menu.selected.key.id || "—")
+             : qsTr("For support and developers. Leave it off if unsure. A computer at home can control the console with SSH or the Companion terminal once turned on. sudo requires the separate admin account password."),
+        facts: page.status.enabled ? [
+            { label: qsTr("Console user"), value: page.status.command || "—" },
+            { label: qsTr("Administrator"), value: page.status.adminCommand || "—" },
+            { label: qsTr("Admin password"), value: page.adminConfigured ? qsTr("Set") : qsTr("Locked") },
+        ] : [
+            { label: qsTr("Admin password"), value: page.adminConfigured ? qsTr("Set") : qsTr("Locked") },
+        ],
+        note: page.status.keysError ? String(page.status.keysError)
+            : (page.keys.length || page.adminKeys.length) ? ""
+            : qsTr("To let a computer in: choose Add a computer, open the address shown there on that computer, and send its key or admin password from Remote access. Then approve it here.") })
 
     MenuList {
         id: menu
@@ -78,17 +98,36 @@ SubPage {
               action: () => page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }) },
             { text: qsTr("Save logs"), detail: page.logs.length ? qsTr("%1 saved").arg(Format.number(page.logs.length)) : "", busy: Busy.text("logs"),
               action: () => page.saveLogs() },
-        ].concat(page.pending.length ? [{ heading: qsTr("Waiting for you") }] : [])
+        ].concat([{ heading: qsTr("Admin account") }])
+         .concat([
+             page.adminConfigured
+                 ? { text: qsTr("Lock admin account"), detail: qsTr("Password set"), busy: Busy.text("admin-lock"),
+                     action: () => page.lockAdmin() }
+                 : { text: qsTr("Admin password"), detail: qsTr("Locked — set from Companion"), enabled: false }
+         ])
+         .concat(page.pending.length ? [{ heading: qsTr("Waiting for you") }] : [])
          .concat(page.pending.map(r => ({
-             text: r.deviceName, detail: qsTr("Review"), action: () => page.shell.reviewRemoteKey(r)
+             text: r.kind === "adminPassword" ? qsTr("Admin password (%1)").arg(r.deviceName)
+                 : r.account === "admin" ? qsTr("%1 (admin)").arg(r.deviceName)
+                 : r.deviceName,
+             detail: qsTr("Review"), action: () => page.shell.reviewRemoteKey(r)
          })))
-         .concat(page.keys.length ? [{ heading: qsTr("Computers allowed in") }] : [])
+         .concat(page.keys.length ? [{ heading: qsTr("Console (mudos) SSH keys") }] : [])
          .concat(page.keys.map(k => ({
               text: k.name, detail: qsTr("Remove"), key: k,
               busy: Busy.text("remote-key:" + k.id),
               action: () => confirm.ask(qsTr("Remove %1?").arg(k.name),
-                  qsTr("That computer can no longer sign in to the console. Its key's fingerprint: %1").arg(k.id), qsTr("Remove"),
-                  () => Busy.run("remote-key:" + k.id, qsTr("Removing %1…").arg(k.name), "remote.removeKey", { keyId: k.id }, r => {
+                  qsTr("That computer can no longer sign in as mudos. Its key's fingerprint: %1").arg(k.id), qsTr("Remove"),
+                  () => Busy.run("remote-key:" + k.id, qsTr("Removing %1…").arg(k.name), "remote.removeKey", { keyId: k.id, account: "mudos" }, r => {
+                  page.status = r; page.shell.toast(qsTr("%1 removed").arg(k.name), "good")
+              }), true) })))
+         .concat(page.adminKeys.length ? [{ heading: qsTr("Admin SSH keys") }] : [])
+         .concat(page.adminKeys.map(k => ({
+              text: k.name, detail: qsTr("Remove"), key: k,
+              busy: Busy.text("remote-key:admin:" + k.id),
+              action: () => confirm.ask(qsTr("Remove %1?").arg(k.name),
+                  qsTr("That computer can no longer sign in as admin. Its key's fingerprint: %1").arg(k.id), qsTr("Remove"),
+                  () => Busy.run("remote-key:admin:" + k.id, qsTr("Removing %1…").arg(k.name), "remote.removeKey", { keyId: k.id, account: "admin" }, r => {
                   page.status = r; page.shell.toast(qsTr("%1 removed").arg(k.name), "good")
               }), true) })))
     }

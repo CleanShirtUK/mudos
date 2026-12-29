@@ -22,6 +22,10 @@
 #                 N must be digits and the snapshot / is running from now.
 #   remote-on     SSH on, keys only, home network (System › Remote access)
 #   remote-off    SSH off
+#   admin-set-password  set admin password from staged $6$ hash (unlocked)
+#   admin-lock    lock the admin account password
+#   admin-sync-keys  write validated staged authorized_keys for admin
+#   admin-refresh-state  refresh /var/lib/mudos/admin-state.json
 #   bc250-cores:<trial|keep|retry|stock>  the BC-250's two spare CPU cores
 #                 (bc250-cores: the EFI program that turns them on, its state)
 #   bc250-ps5:on|off  a PS5 game's session settings (zswap, VM, NVMe, CPU
@@ -641,6 +645,120 @@ storage_mount_library() {
     ' storage-library "$mnt" "$label" 8<&- 9>&-
 }
 
+# ---- Admin account helpers (separate wheel user, locked by default) -----------
+ADMIN_USER=admin
+CONSOLE_USER=mudos
+ADMIN_STATE_FILE=${MUDOS_ADMIN_STATE_FILE:-/var/lib/mudos/admin-state.json}
+
+ensure_admin_account() {
+    if ! id "$ADMIN_USER" >/dev/null 2>&1; then
+        useradd --create-home --user-group --groups "wheel,$CONSOLE_USER,systemd-journal" \
+            --shell /bin/bash --comment "Mudos administrator" "$ADMIN_USER"
+        passwd -l "$ADMIN_USER" >/dev/null
+    else
+        usermod -aG "wheel,$CONSOLE_USER,systemd-journal" "$ADMIN_USER"
+        [[ "$(getent passwd "$ADMIN_USER" | cut -d: -f7)" == /usr/bin/nologin ]] && usermod --shell /bin/bash "$ADMIN_USER"
+    fi
+    local ahome
+    ahome=$(getent passwd "$ADMIN_USER" | cut -d: -f6)
+    [[ -d "$ahome" ]] && chmod 0700 "$ahome"
+    install -d -m 0750 /etc/sudoers.d
+    local tmp
+    tmp=$(mktemp /etc/sudoers.d/.10-mudos-admin.XXXXXX)
+    printf '%%wheel ALL=(ALL:ALL) ALL\n' > "$tmp"
+    chmod 0440 "$tmp"
+    chown root:root "$tmp"
+    if command -v visudo >/dev/null 2>&1 && ! visudo -cf "$tmp" >/dev/null 2>&1; then
+        rm -f "$tmp"
+        echo "mudos-helper: failed to validate sudoers file" >&2
+        exit 1
+    fi
+    mv -f "$tmp" /etc/sudoers.d/10-mudos-admin
+}
+
+write_admin_state() {
+    local state_file="$ADMIN_STATE_FILE"
+    mkdir -p "$(dirname "$state_file")"
+    ADMIN_USER="$ADMIN_USER" STATE_FILE="$state_file" python3 - <<'PY'
+import json, os, pwd, subprocess, tempfile
+from pathlib import Path
+
+admin = os.environ["ADMIN_USER"]
+state_file = Path(os.environ["STATE_FILE"])
+exists = False
+password_set = False
+keys = []
+try:
+    entry = pwd.getpwnam(admin)
+    exists = True
+    try:
+        r = subprocess.run(["passwd", "-S", admin], capture_output=True, text=True, check=False, timeout=5)
+        parts = (r.stdout or "").split()
+        password_set = len(parts) >= 2 and parts[1] == "P"
+    except (OSError, subprocess.SubprocessError):
+        password_set = False
+    ak = Path(entry.pw_dir) / ".ssh" / "authorized_keys"
+    if ak.is_file() and not ak.is_symlink():
+        for line in ak.read_text(encoding="utf-8", errors="replace").splitlines():
+            s = line.strip()
+            if s and not s.startswith("#"):
+                keys.append(s)
+except KeyError:
+    pass
+
+data = {"exists": exists, "passwordSet": password_set, "keys": keys}
+fd, tmp_name = tempfile.mkstemp(prefix=".admin-state.", dir=str(state_file.parent))
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+        fh.write("\n")
+    os.chmod(tmp_name, 0o644)
+    os.chown(tmp_name, 0, 0)
+    os.replace(tmp_name, state_file)
+except BaseException:
+    Path(tmp_name).unlink(missing_ok=True)
+    raise
+PY
+}
+
+read_staged_file() {
+    local name="$1"
+    local max_bytes="$2"
+    local mudos_uid stage_dir path dir_uid file_uid file_mode size
+    mudos_uid=$(id -u "$CONSOLE_USER")
+    stage_dir=${MUDOS_ADMIN_STAGE_DIR:-/run/user/${mudos_uid}/mudos-admin-stage}
+    path="${stage_dir}/${name}"
+    if [[ ! -d "$stage_dir" || -L "$stage_dir" ]]; then
+        echo "mudos-helper: staging directory missing or unsafe" >&2
+        return 1
+    fi
+    dir_uid=$(stat -c '%u' "$stage_dir")
+    if [[ "$dir_uid" != "$mudos_uid" ]]; then
+        echo "mudos-helper: staging directory has wrong owner" >&2
+        return 1
+    fi
+    if [[ ! -f "$path" || -L "$path" ]]; then
+        rm -f "$path" 2>/dev/null || true
+        echo "mudos-helper: staged file missing or unsafe" >&2
+        return 1
+    fi
+    file_uid=$(stat -c '%u' "$path")
+    file_mode=$(stat -c '%a' "$path")
+    if [[ "$file_uid" != "$mudos_uid" || "$file_mode" != "600" ]]; then
+        rm -f "$path" 2>/dev/null || true
+        echo "mudos-helper: staged file has unsafe owner or mode" >&2
+        return 1
+    fi
+    size=$(stat -c '%s' "$path")
+    if [[ "$size" -gt "$max_bytes" ]]; then
+        rm -f "$path" 2>/dev/null || true
+        echo "mudos-helper: staged file too large" >&2
+        return 1
+    fi
+    cat "$path"
+    rm -f "$path" 2>/dev/null || true
+}
+
 case "$action" in
 boot:*)
     id=${action#boot:}
@@ -1173,21 +1291,23 @@ update-channel:main|update-channel:dev)
     chmod 644 /etc/mudos/update.conf
     ;;
 # ---- Remote access (System › Remote access): SSH with keys only ---------------
-# Keys live in the console user's own ~/.ssh/authorized_keys (mudosd writes
-# them), so this grants nothing beyond the console user's own rights.
+# Keys live in mudos's ~/.ssh/authorized_keys (console user) or admin's
+# ~/.ssh/authorized_keys (synced by admin-sync-keys after on-console approval).
 remote-on)
+    ensure_admin_account
     # OpenSSH uses the first matching value. A development build's
     # 00-mudos-dev.conf (dev SSH, root by key) sorts before this on purpose;
     # an older build's 10-mudos-dev.conf comes after it and so loses.
     install -Dm644 /dev/stdin /etc/ssh/sshd_config.d/00-mudos-remote.conf <<'EOF'
-# Mudos: System › Remote access. Keys only: the console's accounts have no passwords.
+# Mudos: System › Remote access. Keys only; sudo requires the admin password.
 PermitRootLogin no
-AllowUsers mudos
+AllowUsers mudos admin
 PubkeyAuthentication yes
 AuthenticationMethods publickey
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 EOF
+    write_admin_state
     /usr/lib/mudos/mudos-firewall ssh-on || true
     rm -f /etc/ssh/sshd_config.d/20-mudos-remote.conf
     systemctl enable sshd.service >/dev/null 2>&1
@@ -1196,6 +1316,57 @@ EOF
 remote-off)
     systemctl disable --now sshd.service >/dev/null 2>&1 || true
     /usr/lib/mudos/mudos-firewall ssh-off || true
+    ;;
+admin-set-password)
+    pw_hash=""
+    pw_hash=$(read_staged_file "pw.hash" 256)
+    pw_hash="${pw_hash//$'\r'/}"
+    if [[ ! "$pw_hash" =~ ^\$6\$[A-Za-z0-9./]{8,16}\$[A-Za-z0-9./]{86}$ ]]; then
+        echo "mudos-helper: invalid password hash format" >&2
+        exit 2
+    fi
+    ensure_admin_account
+    printf '%s:%s\n' "$ADMIN_USER" "$pw_hash" | chpasswd -e
+    passwd -u "$ADMIN_USER" >/dev/null 2>&1 || true
+    unset pw_hash
+    write_admin_state
+    ;;
+admin-lock)
+    ensure_admin_account
+    passwd -l "$ADMIN_USER" >/dev/null
+    write_admin_state
+    ;;
+admin-sync-keys)
+    keys_payload=""
+    keys_payload=$(read_staged_file "authorized_keys" 65536)
+    line_count=0
+    clean_keys=""
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        [[ -z "$line" ]] && continue
+        line_count=$((line_count + 1))
+        if [[ "$line_count" -gt 64 ]]; then
+            echo "mudos-helper: too many admin SSH keys" >&2
+            exit 2
+        fi
+        if [[ ! "$line" =~ ^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)\ [A-Za-z0-9+/=]{16,}(\ [^[:cntrl:]]*)?$ ]]; then
+            echo "mudos-helper: invalid SSH key line" >&2
+            exit 2
+        fi
+        clean_keys+="${line}"$'\n'
+    done <<< "$keys_payload"
+    ensure_admin_account
+    ahome=$(getent passwd "$ADMIN_USER" | cut -d: -f6)
+    install -d -m 700 -o "$ADMIN_USER" -g "$ADMIN_USER" "${ahome}/.ssh"
+    tmp_ak=$(mktemp "${ahome}/.ssh/.authorized_keys.XXXXXX")
+    printf '%s' "$clean_keys" > "$tmp_ak"
+    chmod 600 "$tmp_ak"
+    chown "$ADMIN_USER:$ADMIN_USER" "$tmp_ak"
+    mv -f "$tmp_ak" "${ahome}/.ssh/authorized_keys"
+    write_admin_state
+    ;;
+admin-refresh-state)
+    write_admin_state
     ;;
 *)
     echo "unknown action: $action" >&2

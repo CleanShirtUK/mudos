@@ -1543,10 +1543,15 @@ Window {
             }
             if (method === "remote.keyRequest") {
                 remoteKeys.pending = remoteKeys.pending.filter(r => r.id !== params.id).concat([params])
-                if (home.runningId) home.toast(qsTr("SSH key request waiting for approval"), "warn")
+                if (home.runningId) {
+                    home.toast(params.kind === "adminPassword"
+                        ? qsTr("Admin password request waiting for approval")
+                        : qsTr("SSH key request waiting for approval"), "warn")
+                }
             }
             if (method === "remote.changed") remoteKeys.pending = params.pending || []
             if (method === "remote.keyAdded") home.toast(qsTr("SSH key approved"), "good")
+            if (method === "remote.adminPasswordSet") home.toast(qsTr("Admin password updated"), "good")
             if (method === "streaming.pairingRequested" && !home.runningId && !pairing.visible) pairing.open(params)
             if (method === "game.openUrl" && params.gameId === home.runningId) home.showGameLink(params)
             if (method === "job.changed" && params.state === "done" && params.kind === "install") {

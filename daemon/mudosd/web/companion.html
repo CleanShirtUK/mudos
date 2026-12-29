@@ -7,40 +7,102 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/vendor/xterm.css">
 <style>
- :root{--bg:#12141a;--card:#1b1f29;--line:#2a3040;--text:#eef0f5;--dim:#9aa1b2;--accent:#5aa0ff;--bad:#ff7a7a;--good:#6fd08c}
+ :root{--bg:#12141a;--card:#1b1f29;--card2:#212634;--line:#2a3040;--text:#eef0f5;--dim:#9aa1b2;--accent:#5aa0ff;--bad:#ff7a7a;--good:#6fd08c;--warn:#f0c36d}
  *{box-sizing:border-box}
- body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:0 16px 48px;max-width:760px;margin:auto}
- header{position:sticky;top:0;background:var(--bg);padding:16px 0 8px;z-index:2}
- h1{font-size:20px;margin:0 0 12px;display:flex;align-items:center;gap:10px} h1 img{display:block;flex:0 0 auto} h2{font-size:17px;margin:24px 0 8px} p{color:var(--dim);line-height:1.5;margin:8px 0}
- nav{display:flex;gap:8px} nav button{flex:1}
- button,select,input,textarea{font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:inherit}
- button{cursor:pointer} button.on{background:var(--text);color:var(--bg);border-color:var(--text)} button.danger{color:var(--bad)}
+ body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--text);margin:0 auto;padding:0 16px 48px;max-width:1120px}
+ header{position:sticky;top:0;background:var(--bg);padding:16px 0 10px;z-index:5;border-bottom:1px solid var(--line);margin-bottom:14px}
+ h1{font-size:20px;margin:0 0 12px;display:flex;align-items:center;gap:10px} h1 img{display:block;flex:0 0 auto} h2{font-size:17px;margin:22px 0 8px} h3{font-size:13px;margin:14px 0 6px;color:var(--dim);text-transform:uppercase;letter-spacing:.05em}
+ p{color:var(--dim);line-height:1.5;margin:8px 0}
+ nav{display:flex;gap:6px;flex-wrap:wrap} nav button{flex:1 1 110px;padding:9px 10px;font-size:14px}
+ button,select,input,textarea{font:inherit;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:inherit}
+ button{cursor:pointer} button:hover:not(:disabled){background:var(--card2)} button:disabled{opacity:.45;cursor:not-allowed}
+ button.on{background:var(--text);color:var(--bg);border-color:var(--text)} button.primary{background:var(--accent);color:#0b1018;border-color:var(--accent);font-weight:600}
+ button.danger{color:var(--bad)} button.sm{padding:5px 9px;font-size:13px;border-radius:8px}
  input,textarea{width:100%;box-sizing:border-box} textarea{font-family:ui-monospace,monospace;font-size:13px}
- .drop{border:2px dashed var(--line);border-radius:14px;padding:32px;text-align:center;margin:16px 0;cursor:pointer}
+ input[type=checkbox]{width:auto;padding:0;margin:0;accent-color:var(--accent)}
+ .narrow{max-width:760px}
+ .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:14px 0}
+ .drop{border:2px dashed var(--line);border-radius:14px;padding:28px;text-align:center;margin:14px 0;cursor:pointer}
  .drop.over{border-color:var(--accent);background:#1b2130}
  .drop.disabled{opacity:.45;cursor:not-allowed}
  ul{list-style:none;padding:0;margin:0} li{padding:10px 0;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
  li .name{flex:1;min-width:0;overflow-wrap:anywhere} li .size{color:var(--dim);white-space:nowrap;font-size:14px}
- li .acts{display:flex;gap:6px} li .acts button{padding:6px 10px;font-size:14px}
+ li .acts{display:flex;gap:6px;flex-wrap:wrap} li .acts button{padding:5px 9px;font-size:13px}
  a.dir{color:var(--text);text-decoration:none;font-weight:600}
- .crumbs{display:flex;flex-wrap:wrap;gap:4px;align-items:center;color:var(--dim);margin:12px 0}
- .crumbs a{color:var(--accent);text-decoration:none}
- .row{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap}
- .bar{height:4px;background:var(--line);border-radius:2px;margin-top:6px}.bar i{display:block;height:100%;background:var(--accent);border-radius:2px}
- .err{color:var(--bad)} .ok{color:var(--good)} .hidden{display:none}
- label{display:block;margin:14px 0 6px;color:var(--dim)}
- .badge{font-size:13px;padding:2px 8px;border-radius:8px;background:var(--line);color:var(--dim)}
- .badge.ok{background:#1d3a28;color:var(--good)}
+ .crumbs{display:flex;flex-wrap:wrap;gap:4px;align-items:center;color:var(--dim);margin:0;font-size:14px}
+ .crumbs a{color:var(--accent);text-decoration:none} .crumbs a:hover{text-decoration:underline}
+ .row{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap;align-items:center}
+ .bar{height:4px;background:var(--line);border-radius:2px;margin-top:6px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);border-radius:2px}
+ .err{color:var(--bad)} .ok{color:var(--good)} .warn{color:var(--warn)} .hidden{display:none!important}
+ label{display:block;margin:12px 0 6px;color:var(--dim)}
+ .inline-check{display:flex;align-items:center;gap:6px;margin:0;color:var(--dim);font-size:13px;cursor:pointer;white-space:nowrap}
+ .badge{font-size:12px;padding:2px 8px;border-radius:8px;background:var(--line);color:var(--dim);vertical-align:middle}
+ .badge.ok{background:#1d3a28;color:var(--good)} .badge.warn{background:#3a311d;color:var(--warn)} .badge.bad{background:#3d2020;color:var(--bad)}
+ /* ---- File manager layout ---- */
+ .fm-wrap{display:grid;grid-template-columns:230px minmax(0,1fr);gap:14px;align-items:start}
+ .fm-side{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+ .fm-side h3:first-child{margin-top:4px}
+ .fm-nav{display:flex;flex-direction:column;gap:3px}
+ .fm-nav button{text-align:left;border:1px solid transparent;background:transparent;padding:7px 9px;border-radius:8px;font-size:14px;display:flex;flex-direction:column;gap:3px}
+ .fm-nav button:hover{background:var(--card2)}
+ .fm-nav button.active{background:#1f2c42;border-color:#2f4c7a;color:#fff}
+ .fm-nav .sub{font-size:11px;color:var(--dim)}
+ .fm-main{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;min-width:0;position:relative}
+ .fm-main.over{outline:2px dashed var(--accent);outline-offset:-4px;background:#192030}
+ .fm-top{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding-bottom:8px;border-bottom:1px solid var(--line)}
+ .fm-filter{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+ .fm-filter input[type=search]{flex:1 1 160px;min-width:120px;padding:7px 10px;font-size:14px}
+ .fm-filter select{padding:7px 10px;font-size:14px}
+ .fm-selbar,.fm-clipbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#1d2a40;border:1px solid #2e4873;border-radius:10px;padding:8px 10px;margin:8px 0;font-size:14px}
+ .fm-clipbar{background:#232836;border-color:var(--line)}
+ .fm-table-wrap{overflow-x:auto}
+ .fm-table{width:100%;border-collapse:collapse;font-size:14px}
+ .fm-table th,.fm-table td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+ .fm-table th{color:var(--dim);font-weight:500;font-size:12px;white-space:nowrap}
+ .fm-table td.num,.fm-table th.num{text-align:right;white-space:nowrap;color:var(--dim)}
+ .fm-table tr:hover td{background:rgba(255,255,255,.025)}
+ .fm-table td.name-cell{min-width:180px;overflow-wrap:anywhere}
+ .fm-table td.name-cell a,.fm-table td.name-cell button.link{color:var(--text);text-decoration:none;background:none;border:0;padding:0;text-align:left;font-weight:500}
+ .fm-table td.name-cell a.dir{font-weight:600}
+ .fm-table td.name-cell a:hover,.fm-table td.name-cell button.link:hover{color:var(--accent)}
+ .fm-acts{display:flex;gap:4px;justify-content:flex-end;flex-wrap:wrap}
+ .fm-status{font-size:13px;color:var(--dim);margin:8px 0 0}
+ /* ---- Modals ---- */
+ .modal{position:fixed;inset:0;background:rgba(8,10,15,.78);z-index:20;display:flex;align-items:center;justify-content:center;padding:16px}
+ .modal-box{background:var(--card);border:1px solid var(--line);border-radius:14px;width:min(960px,100%);max-height:90vh;display:flex;flex-direction:column;overflow:hidden}
+ .modal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
+ .modal-head strong{overflow-wrap:anywhere;font-size:15px}
+ .modal-body{padding:12px 16px;overflow:auto;flex:1}
+ .modal-body textarea{width:100%;height:60vh;resize:vertical;background:#0f1218;border-color:var(--line);color:#eef0f5;line-height:1.45;tab-size:2}
+ .modal-body img{max-width:100%;max-height:70vh;display:block;margin:auto;border-radius:8px}
+ .modal-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 16px;border-top:1px solid var(--line);flex-wrap:wrap}
+ /* ---- Terminal ---- */
+ .term-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:10px}
+ .term-shell{background:#0b0d12;border:1px solid var(--line);border-radius:12px;padding:8px;height:66vh;min-height:340px;overflow:hidden}
+ .term-shell .xterm{height:100%}
+ .term-hint{font-size:13px;color:var(--dim);margin:8px 0 0}
+ @media (max-width:780px){
+  .fm-wrap{grid-template-columns:1fr}
+  .fm-table th.hide-sm,.fm-table td.hide-sm{display:none}
+ }
 </style>
 </head>
 <body>
 <header>
  <h1><img src="/header-mark.svg" alt="" width="26" height="26">Your console</h1>
- <nav><button data-tab="send" class="on">Send files</button><button data-tab="files">Files</button><button data-tab="addgame">Add game</button><button data-tab="keys">Keys</button><button data-tab="remote">Remote access</button></nav>
+ <nav>
+  <button data-tab="send" class="on">Send files</button>
+  <button data-tab="files">Files</button>
+  <button data-tab="addgame">Add game</button>
+  <button data-tab="keys">Keys</button>
+  <button data-tab="remote">Remote access</button>
+  <button data-tab="terminal">Terminal</button>
+ </nav>
 </header>
 
-<section id="send">
+<section id="send" class="narrow">
  <p>Choose what kind of file you are sending and which system it belongs to before uploading.</p>
  <label for="kind">File type</label>
  <select id="kind">
@@ -63,17 +125,71 @@
 </section>
 
 <section id="files" class="hidden">
- <p>Your own files on the console: ROMs, BIOS, saves, screenshots. Games installed from a store are managed on the console itself.</p>
- <div class="crumbs" id="crumbs"></div>
- <div class="row" id="folderActs">
-  <button id="upHere">Upload here</button><button id="newFolder">New folder</button>
-  <input type="file" id="pickHere" multiple hidden>
+ <div class="fm-wrap">
+  <aside class="fm-side">
+   <h3>Drives</h3>
+   <div class="fm-nav" id="fmRoots"></div>
+   <h3>Bookmarks</h3>
+   <div class="fm-nav" id="fmBookmarks"></div>
+  </aside>
+  <div class="fm-main" id="fmDrop">
+   <div class="fm-top">
+    <div class="crumbs" id="fmCrumbs"></div>
+    <div class="row" style="margin:0">
+     <label class="inline-check"><input type="checkbox" id="fmHidden"> Show hidden</label>
+     <button class="sm" id="fmRefresh">Refresh</button>
+    </div>
+   </div>
+   <div class="row" id="fmActions">
+    <button class="sm primary" id="fmUpFiles">Upload files</button>
+    <button class="sm" id="fmUpFolder">Upload folder</button>
+    <button class="sm" id="fmNewFolder">New folder</button>
+    <button class="sm" id="fmNewFile">New file</button>
+    <input type="file" id="fmPickFiles" multiple hidden>
+    <input type="file" id="fmPickFolder" webkitdirectory multiple hidden>
+   </div>
+   <div class="fm-filter">
+    <input type="search" id="fmSearch" placeholder="Filter this folder…">
+    <select id="fmSort" aria-label="Sort by">
+     <option value="name">Sort: Name</option>
+     <option value="size">Sort: Size</option>
+     <option value="mtime">Sort: Modified</option>
+    </select>
+   </div>
+   <div class="fm-clipbar hidden" id="fmClipBar">
+    <span id="fmClipText"></span>
+    <button class="sm primary" id="fmPaste">Paste here</button>
+    <button class="sm" id="fmClipClear">Clear</button>
+   </div>
+   <div class="fm-selbar hidden" id="fmSelBar">
+    <span id="fmSelText"></span>
+    <button class="sm" id="fmCopySel">Copy</button>
+    <button class="sm" id="fmCutSel">Cut</button>
+    <button class="sm" id="fmZipSel">Download ZIP</button>
+    <button class="sm danger" id="fmDelSel">Delete</button>
+    <button class="sm" id="fmClearSel">Deselect</button>
+   </div>
+   <ul id="fmQueue"></ul>
+   <div class="fm-table-wrap">
+    <table class="fm-table">
+     <thead>
+      <tr>
+       <th style="width:28px"><input type="checkbox" id="fmSelectAll" aria-label="Select all"></th>
+       <th>Name</th>
+       <th class="num">Size</th>
+       <th class="num hide-sm">Modified</th>
+       <th style="text-align:right">Actions</th>
+      </tr>
+     </thead>
+     <tbody id="fmRows"></tbody>
+    </table>
+   </div>
+   <p class="fm-status" id="fmStatus"></p>
+  </div>
  </div>
- <ul id="queueHere"></ul>
- <ul id="listing"></ul>
 </section>
 
-<section id="addgame" class="hidden">
+<section id="addgame" class="hidden narrow">
  <p>Add a game you already have: a folder, an archive (.zip, .tar.gz, .7z), an AppImage, a Linux program,
  a Windows game or its installer. It shows up in the console's Library, and Windows games run through Proton.</p>
  <h2>Upload</h2>
@@ -106,7 +222,7 @@
  </div>
 </section>
 
-<section id="keys" class="hidden">
+<section id="keys" class="hidden narrow">
  <p>Game descriptions, genres and missing artwork come from IGDB and SteamGridDB, with your own free keys.
  Leave a field empty to keep the key already set. Keys never leave the console except to those services.</p>
  <h2>SteamGridDB <span class="badge" id="sgdbState"></span></h2>
@@ -129,24 +245,120 @@
  <p id="raMsg"></p>
 </section>
 
-<section id="remote" class="hidden">
- <p>For looking into a problem: lets this computer sign in to the console over SSH. Turn it on on the console
- (System › Advanced › Remote access); it stays off until you do. Paste this computer's <b>public</b> key: one line,
- the contents of <code>~/.ssh/id_ed25519.pub</code> (make one with <code>ssh-keygen -t ed25519</code>). Never paste a private key.</p>
- <h2>Status <span class="badge" id="remoteState"></span></h2>
- <p id="remoteCmd"></p>
- <label for="sshKey">Public key</label><textarea id="sshKey" rows="3" autocomplete="off" spellcheck="false"></textarea>
- <div class="row"><button id="addSshKey">Request key approval</button></div>
- <p id="remoteMsg" role="status"></p>
- <h2>Key requests from this device</h2>
+<section id="remote" class="hidden narrow">
+ <p>Turn remote access on on the console (System › Advanced › Remote access) to use SSH or the Terminal tab.
+ <code>mudos</code> stays unprivileged for games; <code>admin</code> has <code>sudo</code> access once you set a password and approve it on the console TV.</p>
+ <div class="card">
+  <h2 style="margin-top:0">Status <span class="badge" id="remoteState"></span></h2>
+  <p id="remoteCmd"></p>
+  <p id="remoteAdminCmd"></p>
+ </div>
+ <div class="card">
+  <h2 style="margin-top:0">Admin account (<code>admin</code>) <span class="badge" id="adminState"></span></h2>
+  <p>Set or change the password used for <code>sudo</code> and <code>su - admin</code>. You must approve the change on the console TV.</p>
+  <label for="adminPw">New admin password (8–128 characters)</label>
+  <input id="adminPw" type="password" autocomplete="new-password">
+  <label for="adminPw2">Confirm password</label>
+  <input id="adminPw2" type="password" autocomplete="new-password">
+  <div class="row"><button id="setAdminPw">Request password approval</button></div>
+  <p id="adminPwMsg" role="status"></p>
+ </div>
+ <div class="card">
+  <h2 style="margin-top:0">SSH public keys</h2>
+  <p>Paste a <b>public</b> key line from <code>~/.ssh/id_ed25519.pub</code> (never a private key).</p>
+  <label for="sshAccount">Account</label>
+  <select id="sshAccount">
+   <option value="mudos">mudos — console user (unprivileged)</option>
+   <option value="admin">admin — administrator (sudo)</option>
+  </select>
+  <label for="sshKey">Public key</label><textarea id="sshKey" rows="3" autocomplete="off" spellcheck="false"></textarea>
+  <div class="row"><button id="addSshKey">Request key approval</button></div>
+  <p id="remoteMsg" role="status"></p>
+ </div>
+ <h2>Pending & recent requests from this device</h2>
  <ul id="sshRequests"></ul>
- <h2>Keys on the console</h2>
+ <h2>Console (<code>mudos</code>) SSH keys</h2>
  <ul id="sshKeys"></ul>
- <p>Remove keys on the console. Saved logs (System › Remote access › Save logs) are under Files › Logs.</p>
+ <h2>Admin (<code>admin</code>) SSH keys</h2>
+ <ul id="sshAdminKeys"></ul>
+ <p>Remove keys or lock the admin account on the console. Saved logs (System › Remote access › Save logs) are under Files › Logs.</p>
 </section>
 
+<section id="terminal" class="hidden">
+ <div class="term-bar">
+  <div class="row" style="margin:0">
+   <span class="badge" id="termState">disconnected</span>
+   <button class="sm primary" id="termConnect">Connect</button>
+   <button class="sm" id="termClear">Clear</button>
+   <button class="sm" id="termFontDown" title="Smaller text">A−</button>
+   <button class="sm" id="termFontUp" title="Larger text">A+</button>
+  </div>
+  <span class="term-hint" style="margin:0">Connected as <code>mudos</code> — run <code>su - admin</code> for <code>sudo</code> tasks.</span>
+ </div>
+ <div class="term-shell" id="termMount"></div>
+ <p class="term-hint" id="termMsg" role="status"></p>
+</section>
+
+<div class="modal hidden" id="editModal" role="dialog" aria-modal="true">
+ <div class="modal-box">
+  <div class="modal-head">
+   <strong id="editTitle">Edit file</strong>
+   <button class="sm" id="editClose">Close</button>
+  </div>
+  <div class="modal-body">
+   <textarea id="editText" spellcheck="false"></textarea>
+  </div>
+  <div class="modal-foot">
+   <span id="editMsg" class="fm-status" style="margin:0"></span>
+   <div class="row" style="margin:0">
+    <button class="sm primary" id="editSave">Save (Ctrl+S)</button>
+   </div>
+  </div>
+ </div>
+</div>
+
+<div class="modal hidden" id="imgModal" role="dialog" aria-modal="true">
+ <div class="modal-box">
+  <div class="modal-head">
+   <strong id="imgTitle">Preview</strong>
+   <button class="sm" id="imgClose">Close</button>
+  </div>
+  <div class="modal-body">
+   <img id="imgView" alt="">
+  </div>
+  <div class="modal-foot">
+   <span></span>
+   <a id="imgDownload" download><button class="sm">Download</button></a>
+  </div>
+ </div>
+</div>
+
+<script src="/vendor/xterm.min.js"></script>
+<script src="/vendor/addon-fit.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const size = n => n >= 1e9 ? (n/1e9).toFixed(1)+' GB' : n >= 1e6 ? (n/1e6).toFixed(1)+' MB' : n === 0 ? '0 B' : Math.max(1, Math.ceil(n/1e3))+' KB';
+const fmtTime = t => t ? new Date(t * 1000).toLocaleString(undefined, {dateStyle:'short', timeStyle:'short'}) : '—';
+async function call(method, url, body) {
+  const r = await fetch(url, { method, headers: body !== undefined ? {'Content-Type': 'application/json'} : {}, body: body !== undefined ? JSON.stringify(body) : undefined });
+  if (!r.ok) throw new Error((await r.text()) || r.statusText);
+  return r.json();
+}
+
+// ---- tabs --------------------------------------------------------------------
+for (const b of document.querySelectorAll('nav button')) b.onclick = () => showTab(b.dataset.tab);
+function showTab(tab) {
+  for (const b of document.querySelectorAll('nav button')) b.classList.toggle('on', b.dataset.tab === tab);
+  for (const s of ['send', 'files', 'addgame', 'keys', 'remote', 'terminal']) $(s).classList.toggle('hidden', s !== tab);
+  if (tab === 'addgame') { loadGames(); agBrowse('', ''); }
+  if (tab === 'files') fmInit();
+  if (tab === 'keys') loadKeys();
+  if (tab === 'remote') loadRemote();
+  if (tab === 'terminal') termOnShow();
+  history.replaceState(null, '', '#' + tab);
+}
+
 // ---- add game ------------------------------------------------------------------
 let agSession = '', agPoll = null;
 async function agNewSession() { agSession = (await call('POST', '/api/local/session')).session; return agSession; }
@@ -283,27 +495,8 @@ $('agESave').onclick = async () => {
   try { agEditing = await call('POST', '/api/local/edit', body); $('agEMsg').innerHTML = '<span class="ok">Saved.</span>'; loadGames(); }
   catch (e) { $('agEMsg').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
 };
-const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const size = n => n > 1e9 ? (n/1e9).toFixed(1)+' GB' : n > 1e6 ? (n/1e6).toFixed(1)+' MB' : Math.max(1, Math.ceil(n/1e3))+' KB';
-async function call(method, url, body) {
-  const r = await fetch(url, { method, headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined });
-  if (!r.ok) throw new Error((await r.text()) || r.statusText);
-  return r.json();
-}
 
-// ---- tabs --------------------------------------------------------------------
-for (const b of document.querySelectorAll('nav button')) b.onclick = () => showTab(b.dataset.tab);
-function showTab(tab) {
-  for (const b of document.querySelectorAll('nav button')) b.classList.toggle('on', b.dataset.tab === tab);
-  for (const s of ['send', 'files', 'addgame', 'keys', 'remote']) $(s).classList.toggle('hidden', s !== tab);
-  if (tab === 'addgame') { loadGames(); agBrowse('', ''); }
-  if (tab === 'files') browse(state.area, state.path);
-  if (tab === 'keys') loadKeys();
-  if (tab === 'remote') loadRemote();
-  history.replaceState(null, '', '#' + tab);
-}
-
-// ---- uploads -------------------------------------------------------------------
+// ---- send files (inbox) --------------------------------------------------------
 let queue = Promise.resolve();
 function add(files, list, target) {
   for (const f of files) {
@@ -319,7 +512,7 @@ function send(f, li, query) {
     x.open('PUT', '/api/upload/' + encodeURIComponent(f.name) + query);
     const st = li.querySelector('.st');
     x.upload.onprogress = e => { li.querySelector('i').style.width = (100*e.loaded/e.total)+'%'; st.textContent = Math.floor(100*e.loaded/e.total)+'%'; };
-    x.onload = () => { const ok = x.status === 201; st.textContent = ok ? 'sent' : x.responseText; st.className = 'size st ' + (ok ? 'ok' : 'err'); refreshInbox(); if ($('files').offsetParent) browse(state.area, state.path); done(); };
+    x.onload = () => { const ok = x.status === 201; st.textContent = ok ? 'sent' : x.responseText; st.className = 'size st ' + (ok ? 'ok' : 'err'); refreshInbox(); done(); };
     x.onerror = () => { st.textContent = 'failed'; st.className = 'size st err'; done(); };
     x.send(f);
   });
@@ -332,40 +525,29 @@ function canUpload() {
 }
 function updateUploadGate() {
   const kind = $('kind').value;
-  const sysRow = $('systemRow');
-  sysRow.classList.toggle('hidden', kind !== 'rom' && kind !== 'bios');
+  $('systemRow').classList.toggle('hidden', kind !== 'rom' && kind !== 'bios');
   const ok = canUpload();
   $('drop').classList.toggle('disabled', !ok);
   $('drop').setAttribute('aria-disabled', ok ? 'false' : 'true');
   $('pick').disabled = !ok;
   const hint = $('uploadHint');
-  if (!kind) {
-    hint.textContent = 'Choose a file type and system before uploading.';
-  } else if (kind === 'mod') {
-    hint.textContent = 'Files go to Inbox/Mods for you to enable per game on the console.';
-  } else if (!$('system').value) {
-    hint.textContent = kind === 'bios' ? 'Choose a system for this BIOS or firmware file.' : 'Choose a system for this game.';
-  } else {
+  if (!kind) hint.textContent = 'Choose a file type and system before uploading.';
+  else if (kind === 'mod') hint.textContent = 'Files go to Inbox/Mods for you to enable per game on the console.';
+  else if (!$('system').value) hint.textContent = kind === 'bios' ? 'Choose a system for this BIOS or firmware file.' : 'Choose a system for this game.';
+  else {
     const sys = knownSystems.find(s => s.id === $('system').value);
-    if (kind === 'bios' && sys && sys.firmwareZip) {
-      hint.textContent = 'Firmware .zip files for ' + sys.title + ' will be unpacked into its firmware folder automatically.';
-    } else if (kind === 'bios' && sys && sys.hasBios) {
-      hint.textContent = 'Files will be routed to ' + sys.title + "'s BIOS / keys folder.";
-    } else {
-      hint.textContent = '';
-    }
+    if (kind === 'bios' && sys && sys.firmwareZip) hint.textContent = 'Firmware .zip files for ' + sys.title + ' will be unpacked into its firmware folder automatically.';
+    else if (kind === 'bios' && sys && sys.hasBios) hint.textContent = 'Files will be routed to ' + sys.title + "'s BIOS / keys folder.";
+    else hint.textContent = '';
   }
 }
 async function loadSystems() {
   try {
     const d = await call('GET', '/api/systems');
     knownSystems = d.systems || [];
-    const sel = $('system');
-    const prev = sel.value;
+    const sel = $('system'), prev = sel.value;
     sel.innerHTML = '<option value="">Choose system…</option>';
-    for (const s of knownSystems) {
-      sel.insertAdjacentHTML('beforeend', `<option value="${esc(s.id)}">${esc(s.title)}</option>`);
-    }
+    for (const s of knownSystems) sel.insertAdjacentHTML('beforeend', `<option value="${esc(s.id)}">${esc(s.title)}</option>`);
     if (knownSystems.some(s => s.id === prev)) sel.value = prev;
   } catch (e) {}
   updateUploadGate();
@@ -376,23 +558,11 @@ const inboxTarget = () => {
 };
 $('kind').onchange = updateUploadGate;
 $('system').onchange = updateUploadGate;
-$('drop').onclick = () => {
-  if (!canUpload()) { $('uploadHint').textContent = 'Choose a file type and system before uploading.'; return; }
-  $('pick').click();
-};
-$('pick').onchange = e => {
-  if (!canUpload()) { e.target.value = ''; $('uploadHint').textContent = 'Choose a file type and system before uploading.'; return; }
-  add(e.target.files, $('queue'), inboxTarget);
-  e.target.value = '';
-};
+$('drop').onclick = () => { if (!canUpload()) { $('uploadHint').textContent = 'Choose a file type and system before uploading.'; return; } $('pick').click(); };
+$('pick').onchange = e => { if (!canUpload()) { e.target.value = ''; return; } add(e.target.files, $('queue'), inboxTarget); e.target.value = ''; };
 $('drop').ondragover = e => { e.preventDefault(); if (canUpload()) $('drop').classList.add('over'); };
 $('drop').ondragleave = () => $('drop').classList.remove('over');
-$('drop').ondrop = e => {
-  e.preventDefault();
-  $('drop').classList.remove('over');
-  if (!canUpload()) { $('uploadHint').textContent = 'Choose a file type and system before uploading.'; return; }
-  add(e.dataTransfer.files, $('queue'), inboxTarget);
-};
+$('drop').ondrop = e => { e.preventDefault(); $('drop').classList.remove('over'); if (!canUpload()) return; add(e.dataTransfer.files, $('queue'), inboxTarget); };
 loadSystems();
 async function refreshInbox() {
   try {
@@ -403,67 +573,332 @@ async function refreshInbox() {
   } catch (e) {}
 }
 
-// ---- files ---------------------------------------------------------------------
-const state = { area: '', path: '', areas: [] };
-async function browse(area, path) {
-  state.area = area || ''; state.path = path || '';
-  const crumbs = $('crumbs'), list = $('listing');
-  list.innerHTML = '';
-  if (!state.areas.length) state.areas = (await call('GET', '/api/areas')).areas;
-  $('folderActs').classList.toggle('hidden', !state.area);
-  if (!state.area) {
-    crumbs.textContent = 'Choose a folder';
-    for (const a of state.areas) list.insertAdjacentHTML('beforeend',
-      `<li><a class="dir name" href="#" data-area="${esc(a.id)}">📁 ${esc(a.name)}</a></li>`);
-    list.querySelectorAll('a[data-area]').forEach(el => el.onclick = e => { e.preventDefault(); browse(el.dataset.area, ''); });
-    return;
-  }
-  const areaName = (state.areas.find(a => a.id === state.area) || {}).name || state.area;
-  const parts = state.path ? state.path.split('/') : [];
-  crumbs.innerHTML = '<a href="#" data-p="-1">All</a> › <a href="#" data-p="0">' + esc(areaName) + '</a>' +
-    parts.map((p, i) => ` › <a href="#" data-p="${i + 1}">${esc(p)}</a>`).join('');
-  crumbs.querySelectorAll('a').forEach(el => el.onclick = e => {
-    e.preventDefault(); const n = +el.dataset.p;
-    n < 0 ? browse('', '') : browse(state.area, parts.slice(0, n).join('/'));
-  });
-  let d;
-  try { d = await call('GET', `/api/files?area=${encodeURIComponent(state.area)}&path=${encodeURIComponent(state.path)}`); }
-  catch (e) { list.innerHTML = `<li class="err">${esc(e.message)}</li>`; return; }
-  if (!d.entries.length) list.innerHTML = '<li>Nothing here yet.</li>';
-  for (const f of d.entries) {
-    const rel = (state.path ? state.path + '/' : '') + f.name;
-    const li = document.createElement('li');
-    const q = `area=${encodeURIComponent(state.area)}&path=${encodeURIComponent(rel)}`;
-    li.innerHTML = (f.dir ? `<a class="dir name" href="#">📁 ${esc(f.name)}</a>`
-                          : `<span class="name">${esc(f.name)}</span><span class="size">${size(f.size)}</span>`) +
-      `<span class="acts">${f.dir ? '' : `<a href="/api/download?${q}"><button>Download</button></a>`}` +
-      `<button data-act="rename">Rename</button><button data-act="delete" class="danger">Delete</button></span>`;
-    if (f.dir) li.querySelector('a.dir').onclick = e => { e.preventDefault(); browse(state.area, rel); };
-    li.querySelector('[data-act=rename]').onclick = async () => {
-      const to = prompt('New name', f.name); if (!to || to === f.name) return;
-      try { await call('POST', `/api/rename?${q}&to=${encodeURIComponent(to)}`); browse(state.area, state.path); }
-      catch (e) { alert(e.message); }
-    };
-    li.querySelector('[data-act=delete]').onclick = async () => {
-      if (!confirm(`Delete ${f.name}${f.dir ? ' and everything in it' : ''}? This cannot be undone.`)) return;
-      try { await call('POST', `/api/delete?${q}`); browse(state.area, state.path); }
-      catch (e) { alert(e.message); }
-    };
-    list.appendChild(li);
+// ---- full file manager ---------------------------------------------------------
+const fm = { root: 'home', path: '', roots: [], bookmarks: [], entries: [], selected: new Set(), clip: null, loaded: false, free: 0, total: 0 };
+let fmUploadQueue = Promise.resolve();
+let editorState = { root: '', path: '', original: '' };
+
+async function fmInit() {
+  await fmLoadRoots();
+  await fmBrowse(fm.root, fm.path);
+  fm.loaded = true;
+}
+async function fmLoadRoots() {
+  try {
+    const d = await call('GET', '/api/fs/roots');
+    fm.roots = d.roots || [];
+    fm.bookmarks = d.bookmarks || [];
+    const rBox = $('fmRoots'); rBox.innerHTML = '';
+    for (const r of fm.roots) {
+      const pct = r.total ? Math.min(100, Math.round(100 * (r.used || (r.total - r.free)) / r.total)) : 0;
+      const b = document.createElement('button');
+      b.className = (fm.root === r.id ? 'active' : '');
+      b.innerHTML = `<span>${r.kind === 'internal' ? '🏠' : '💾'} ${esc(r.name)}</span><span class="sub">${size(r.free)} free of ${size(r.total)}</span><div class="bar"><i style="width:${pct}%"></i></div>`;
+      b.onclick = () => fmBrowse(r.id, '');
+      rBox.appendChild(b);
+    }
+    const bBox = $('fmBookmarks'); bBox.innerHTML = '';
+    for (const bm of fm.bookmarks) {
+      const b = document.createElement('button');
+      b.className = (fm.root === bm.root && fm.path === bm.path ? 'active' : '');
+      b.textContent = bm.name;
+      b.onclick = () => fmBrowse(bm.root, bm.path);
+      bBox.appendChild(b);
+    }
+  } catch (e) { $('fmStatus').textContent = e.message; }
+}
+function fmRootName(id) {
+  return (fm.roots.find(r => r.id === id) || {}).name || id;
+}
+function fmUpdateSelBar() {
+  const n = fm.selected.size;
+  $('fmSelBar').classList.toggle('hidden', n === 0);
+  $('fmSelText').textContent = `${n} selected`;
+  const shown = fmFilteredEntries();
+  $('fmSelectAll').checked = shown.length > 0 && shown.every(e => fm.selected.has(e.name));
+}
+function fmUpdateClipBar() {
+  $('fmClipBar').classList.toggle('hidden', !fm.clip);
+  if (fm.clip) {
+    $('fmClipText').textContent = `${fm.clip.mode === 'cut' ? 'Ready to move' : 'Ready to copy'} ${fm.clip.items.length} item(s).`;
   }
 }
-$('upHere').onclick = () => $('pickHere').click();
-$('pickHere').onchange = e => add(e.target.files, $('queueHere'),
-  () => `?area=${encodeURIComponent(state.area)}&path=${encodeURIComponent(state.path)}`);
-$('newFolder').onclick = async () => {
-  const name = prompt('Folder name'); if (!name) return;
-  try { await call('POST', `/api/mkdir?area=${encodeURIComponent(state.area)}&path=${encodeURIComponent(state.path)}&name=${encodeURIComponent(name)}`); browse(state.area, state.path); }
+function fmFilteredEntries() {
+  const q = $('fmSearch').value.trim().toLowerCase();
+  const sort = $('fmSort').value;
+  let list = fm.entries.filter(e => !q || e.name.toLowerCase().includes(q));
+  list.sort((a, b) => {
+    if (a.dir !== b.dir) return a.dir ? -1 : 1;
+    if (sort === 'size') return (b.size - a.size) || a.name.localeCompare(b.name, undefined, {sensitivity:'base'});
+    if (sort === 'mtime') return (b.mtime - a.mtime) || a.name.localeCompare(b.name, undefined, {sensitivity:'base'});
+    return a.name.localeCompare(b.name, undefined, {sensitivity:'base'});
+  });
+  return list;
+}
+async function fmBrowse(root, path) {
+  fm.root = root || 'home';
+  fm.path = path || '';
+  fm.selected.clear();
+  $('fmSearch').value = '';
+  const hidden = $('fmHidden').checked ? '1' : '0';
+  const crumbs = $('fmCrumbs');
+  const parts = fm.path ? fm.path.split('/') : [];
+  crumbs.innerHTML = `<a href="#" data-p="0">${esc(fmRootName(fm.root))}</a>` +
+    parts.map((p, i) => ` › <a href="#" data-p="${i + 1}">${esc(p)}</a>`).join('');
+  crumbs.querySelectorAll('a').forEach(a => a.onclick = e => {
+    e.preventDefault();
+    fmBrowse(fm.root, parts.slice(0, +a.dataset.p).join('/'));
+  });
+  try {
+    const d = await call('GET', `/api/fs/list?root=${encodeURIComponent(fm.root)}&path=${encodeURIComponent(fm.path)}&hidden=${hidden}`);
+    fm.entries = d.entries || [];
+    fm.free = d.free || 0;
+    fm.total = d.total || 0;
+    fmRender();
+    fmLoadRoots();
+  } catch (e) {
+    fm.entries = [];
+    $('fmRows').innerHTML = `<tr><td colspan="5" class="err">${esc(e.message)}</td></tr>`;
+    $('fmStatus').textContent = '';
+  }
+}
+function fmRel(name) { return fm.path ? fm.path + '/' + name : name; }
+function fmRender() {
+  const tbody = $('fmRows'); tbody.innerHTML = '';
+  const entries = fmFilteredEntries();
+  if (!entries.length) {
+    tbody.innerHTML = '<tr><td colspan="5" style="color:var(--dim);padding:18px 6px">Nothing here.</td></tr>';
+  }
+  for (const f of entries) {
+    const rel = fmRel(f.name);
+    const q = `root=${encodeURIComponent(fm.root)}&path=${encodeURIComponent(rel)}`;
+    const tr = document.createElement('tr');
+    const icon = f.dir ? '📁' : f.image ? '🖼️' : f.archive ? '📦' : f.editable ? '📄' : '▫️';
+    const linkBadge = f.symlink ? ` <span class="badge${f.broken ? ' bad' : ''}">${f.broken ? 'broken link' : 'link'}</span>` : '';
+    const nameHtml = f.dir
+      ? `<a class="dir" href="#">${icon} ${esc(f.name)}</a>${linkBadge}`
+      : (f.image || f.editable)
+      ? `<button class="link" data-open="1">${icon} ${esc(f.name)}</button>${linkBadge}`
+      : `<span>${icon} ${esc(f.name)}</span>${linkBadge}`;
+    const acts = [];
+    if (f.editable) acts.push('<button class="sm" data-a="edit">Edit</button>');
+    if (f.archive) acts.push('<button class="sm" data-a="extract">Extract</button>');
+    if (!f.dir) acts.push(`<a href="/api/fs/download?${q}"><button class="sm">Download</button></a>`);
+    else acts.push('<button class="sm" data-a="zip">ZIP</button>');
+    acts.push('<button class="sm" data-a="rename">Rename</button>');
+    acts.push('<button class="sm danger" data-a="delete">Delete</button>');
+    tr.innerHTML =
+      `<td><input type="checkbox" class="fm-chk"${fm.selected.has(f.name) ? ' checked' : ''}></td>` +
+      `<td class="name-cell">${nameHtml}</td>` +
+      `<td class="num">${f.dir ? '—' : size(f.size)}</td>` +
+      `<td class="num hide-sm">${fmtTime(f.mtime)}</td>` +
+      `<td><div class="fm-acts">${acts.join('')}</div></td>`;
+    tr.querySelector('.fm-chk').onchange = e => {
+      e.target.checked ? fm.selected.add(f.name) : fm.selected.delete(f.name);
+      fmUpdateSelBar();
+    };
+    const dirLink = tr.querySelector('a.dir');
+    if (dirLink) dirLink.onclick = e => { e.preventDefault(); fmBrowse(fm.root, rel); };
+    const openBtn = tr.querySelector('[data-open]');
+    if (openBtn) openBtn.onclick = () => f.image ? fmPreviewImage(f.name, rel) : fmOpenEditor(fm.root, rel, f.name);
+    const editBtn = tr.querySelector('[data-a=edit]');
+    if (editBtn) editBtn.onclick = () => fmOpenEditor(fm.root, rel, f.name);
+    const extBtn = tr.querySelector('[data-a=extract]');
+    if (extBtn) extBtn.onclick = async () => {
+      $('fmStatus').textContent = `Extracting ${f.name}…`;
+      try {
+        const r = await call('POST', '/api/fs/extract', { root: fm.root, path: rel });
+        $('fmStatus').textContent = `Extracted to ${r.folder}.`;
+        fmBrowse(fm.root, fm.path);
+      } catch (e) { $('fmStatus').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+    };
+    const zipBtn = tr.querySelector('[data-a=zip]');
+    if (zipBtn) zipBtn.onclick = () => fmZipDownload([{ root: fm.root, path: rel }], f.name + '.zip');
+    tr.querySelector('[data-a=rename]').onclick = async () => {
+      const to = prompt('New name', f.name); if (!to || to === f.name) return;
+      try { await call('POST', '/api/fs/rename', { root: fm.root, path: rel, to }); fmBrowse(fm.root, fm.path); }
+      catch (e) { alert(e.message); }
+    };
+    tr.querySelector('[data-a=delete]').onclick = async () => {
+      if (!confirm(`Delete ${f.name}${f.dir ? ' and everything in it' : ''}? This cannot be undone.`)) return;
+      try { await call('POST', '/api/fs/delete', { items: [{ root: fm.root, path: rel }] }); fmBrowse(fm.root, fm.path); }
+      catch (e) { alert(e.message); }
+    };
+    tbody.appendChild(tr);
+  }
+  fmUpdateSelBar();
+  fmUpdateClipBar();
+  $('fmStatus').textContent = `${entries.length} item(s)` + (fm.total ? ` · ${size(fm.free)} free of ${size(fm.total)}` : '');
+}
+async function fmZipDownload(items, name) {
+  $('fmStatus').textContent = 'Building ZIP…';
+  try {
+    const r = await fetch('/api/fs/zip', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items, name: name || '' }),
+    });
+    if (!r.ok) throw new Error((await r.text()) || r.statusText);
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name || (items.length === 1 ? items[0].path.split('/').pop() + '.zip' : 'mudos-files.zip');
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    $('fmStatus').textContent = 'ZIP downloaded.';
+  } catch (e) { $('fmStatus').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+function fmSelectedItems() {
+  return Array.from(fm.selected).map(name => ({ root: fm.root, path: fmRel(name) }));
+}
+$('fmHidden').onchange = () => fmBrowse(fm.root, fm.path);
+$('fmRefresh').onclick = () => fmBrowse(fm.root, fm.path);
+$('fmSearch').oninput = fmRender;
+$('fmSort').onchange = fmRender;
+$('fmSelectAll').onchange = e => {
+  for (const f of fmFilteredEntries()) e.target.checked ? fm.selected.add(f.name) : fm.selected.delete(f.name);
+  fmRender();
+};
+$('fmClearSel').onclick = () => { fm.selected.clear(); fmRender(); };
+$('fmCopySel').onclick = () => { fm.clip = { mode: 'copy', items: fmSelectedItems() }; fmUpdateClipBar(); };
+$('fmCutSel').onclick = () => { fm.clip = { mode: 'cut', items: fmSelectedItems() }; fmUpdateClipBar(); };
+$('fmZipSel').onclick = () => fmZipDownload(fmSelectedItems(), '');
+$('fmDelSel').onclick = async () => {
+  const items = fmSelectedItems();
+  if (!items.length || !confirm(`Delete ${items.length} selected item(s)? This cannot be undone.`)) return;
+  try { await call('POST', '/api/fs/delete', { items }); fmBrowse(fm.root, fm.path); }
   catch (e) { alert(e.message); }
 };
+$('fmClipClear').onclick = () => { fm.clip = null; fmUpdateClipBar(); };
+$('fmPaste').onclick = async () => {
+  if (!fm.clip) return;
+  const endpoint = fm.clip.mode === 'cut' ? '/api/fs/move' : '/api/fs/copy';
+  $('fmStatus').textContent = fm.clip.mode === 'cut' ? 'Moving…' : 'Copying…';
+  try {
+    await call('POST', endpoint, { items: fm.clip.items, destRoot: fm.root, destPath: fm.path });
+    if (fm.clip.mode === 'cut') fm.clip = null;
+    fmBrowse(fm.root, fm.path);
+  } catch (e) { $('fmStatus').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
+$('fmNewFolder').onclick = async () => {
+  const name = prompt('Folder name'); if (!name) return;
+  try { await call('POST', '/api/fs/mkdir', { root: fm.root, path: fm.path, name }); fmBrowse(fm.root, fm.path); }
+  catch (e) { alert(e.message); }
+};
+$('fmNewFile').onclick = () => {
+  const name = prompt('File name'); if (!name) return;
+  editorState = { root: fm.root, path: fmRel(name), original: '' };
+  $('editTitle').textContent = name;
+  $('editText').value = '';
+  $('editMsg').textContent = 'New file — not saved yet';
+  $('editModal').classList.remove('hidden');
+  $('editText').focus();
+};
+
+function fmEnqueueUploads(pairs) {
+  if (!pairs.length) return;
+  const destRoot = fm.root, destPath = fm.path;
+  for (const { file, rel } of pairs) {
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="name">${esc(rel)}<div class="bar"><i style="width:0"></i></div></span><span class="size st">waiting</span>`;
+    $('fmQueue').appendChild(li);
+    fmUploadQueue = fmUploadQueue.then(() => fmSendOne(file, rel, destRoot, destPath, li));
+  }
+  fmUploadQueue = fmUploadQueue.then(() => { if (fm.root === destRoot && fm.path === destPath) fmBrowse(destRoot, destPath); });
+}
+function fmSendOne(file, rel, root, path, li) {
+  return new Promise(done => {
+    const x = new XMLHttpRequest();
+    x.open('PUT', `/api/fs/upload?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}&rel=${encodeURIComponent(rel)}`);
+    const st = li.querySelector('.st');
+    x.upload.onprogress = e => { if (e.total) { const p = Math.floor(100 * e.loaded / e.total); li.querySelector('i').style.width = p + '%'; st.textContent = p + '%'; } };
+    x.onload = () => { const ok = x.status === 201; st.textContent = ok ? 'done' : x.responseText; st.className = 'size st ' + (ok ? 'ok' : 'err'); if (ok) setTimeout(() => li.remove(), 2500); done(); };
+    x.onerror = () => { st.textContent = 'failed'; st.className = 'size st err'; done(); };
+    x.send(file);
+  });
+}
+$('fmUpFiles').onclick = () => $('fmPickFiles').click();
+$('fmUpFolder').onclick = () => $('fmPickFolder').click();
+$('fmPickFiles').onchange = e => { fmEnqueueUploads(Array.from(e.target.files).map(f => ({ file: f, rel: f.name }))); e.target.value = ''; };
+$('fmPickFolder').onchange = e => { fmEnqueueUploads(Array.from(e.target.files).map(f => ({ file: f, rel: f.webkitRelativePath || f.name }))); e.target.value = ''; };
+
+async function walkEntry(entry, prefix) {
+  if (entry.isFile) {
+    return new Promise(resolve => entry.file(f => resolve([{ file: f, rel: prefix + f.name }]), () => resolve([])));
+  }
+  if (entry.isDirectory) {
+    const reader = entry.createReader();
+    const out = [];
+    while (true) {
+      const batch = await new Promise(resolve => reader.readEntries(resolve, () => resolve([])));
+      if (!batch.length) break;
+      for (const child of batch) out.push(...await walkEntry(child, prefix + entry.name + '/'));
+    }
+    return out;
+  }
+  return [];
+}
+$('fmDrop').ondragover = e => { e.preventDefault(); $('fmDrop').classList.add('over'); };
+$('fmDrop').ondragleave = e => { if (!$('fmDrop').contains(e.relatedTarget)) $('fmDrop').classList.remove('over'); };
+$('fmDrop').ondrop = async e => {
+  e.preventDefault();
+  $('fmDrop').classList.remove('over');
+  const items = e.dataTransfer.items;
+  if (items && items.length && items[0].webkitGetAsEntry) {
+    const pairs = [];
+    for (const it of items) {
+      const entry = it.webkitGetAsEntry();
+      if (entry) pairs.push(...await walkEntry(entry, ''));
+    }
+    fmEnqueueUploads(pairs);
+  } else {
+    fmEnqueueUploads(Array.from(e.dataTransfer.files).map(f => ({ file: f, rel: f.name })));
+  }
+};
+
+// ---- editor & image preview ----------------------------------------------------
+async function fmOpenEditor(root, path, name) {
+  try {
+    const d = await call('GET', `/api/fs/read?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`);
+    editorState = { root, path, original: d.content };
+    $('editTitle').textContent = name;
+    $('editText').value = d.content;
+    $('editMsg').textContent = `${size(d.size)} · UTF-8`;
+    $('editModal').classList.remove('hidden');
+    $('editText').focus();
+  } catch (e) { alert(e.message); }
+}
+async function fmSaveEditor() {
+  $('editMsg').textContent = 'Saving…';
+  try {
+    const r = await call('POST', '/api/fs/write', { root: editorState.root, path: editorState.path, content: $('editText').value });
+    editorState.original = $('editText').value;
+    $('editMsg').innerHTML = `<span class="ok">Saved (${size(r.size)}).</span>`;
+    fmBrowse(fm.root, fm.path);
+  } catch (e) { $('editMsg').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+function fmCloseEditor() {
+  if ($('editText').value !== editorState.original && !confirm('Discard unsaved changes?')) return;
+  $('editModal').classList.add('hidden');
+}
+$('editSave').onclick = fmSaveEditor;
+$('editClose').onclick = fmCloseEditor;
+$('editText').onkeydown = e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); fmSaveEditor(); }
+};
+function fmPreviewImage(name, rel) {
+  const q = `root=${encodeURIComponent(fm.root)}&path=${encodeURIComponent(rel)}`;
+  $('imgTitle').textContent = name;
+  $('imgView').src = `/api/fs/download?${q}&inline=1`;
+  $('imgDownload').href = `/api/fs/download?${q}`;
+  $('imgModal').classList.remove('hidden');
+}
+$('imgClose').onclick = () => { $('imgModal').classList.add('hidden'); $('imgView').src = ''; };
 
 // ---- keys ----------------------------------------------------------------------
-// A saved key is never sent back here: its field shows a mask instead, and
-// left empty it keeps what is saved.
 function masked(id, saved) { $(id).placeholder = saved ? '•••••••• saved' : ''; }
 function badges(s) {
   for (const [id, on] of [['sgdbState', s.sgdb], ['igdbState', s.igdb]]) {
@@ -503,18 +938,24 @@ $('saveKeys').onclick = async () => {
 };
 
 // ---- remote access ---------------------------------------------------------------
-const keyRequestState = {pending: 'Approve on the console TV…', approved: 'Approved', rejected: 'Rejected', expired: 'Expired'};
-let requestingKey = false;
+const keyRequestState = { pending: 'Approve on the console TV…', approved: 'Approved', rejected: 'Rejected', expired: 'Expired' };
+let requestingKey = false, requestingPw = false;
 function remoteShow(s) {
-  $('remoteState').textContent = s.enabled ? 'on' : 'off'; $('remoteState').className = 'badge' + (s.enabled ? ' ok' : '');
-  $('remoteCmd').innerHTML = s.enabled && s.command ? 'Sign in with <code>' + esc(s.command) + '</code>'
-                                                    : 'Turn it on on the console to sign in.';
-  $('sshKeys').innerHTML = (s.keys || []).map(k => '<li>' + esc(k.name) + ' <small>' + esc(k.id) + '</small></li>').join('')
-                           || '<li>None yet</li>';
+  $('remoteState').textContent = s.enabled ? 'on' : 'off';
+  $('remoteState').className = 'badge' + (s.enabled ? ' ok' : '');
+  $('remoteCmd').innerHTML = s.enabled && s.command ? 'Console user: <code>' + esc(s.command) + '</code>' : 'Turn remote access on on the console to sign in.';
+  $('remoteAdminCmd').innerHTML = s.enabled && s.adminCommand ? 'Administrator: <code>' + esc(s.adminCommand) + '</code>' : '';
+  $('adminState').textContent = s.adminConfigured ? 'password set' : 'locked';
+  $('adminState').className = 'badge' + (s.adminConfigured ? ' ok' : ' warn');
+  $('sshKeys').innerHTML = (s.keys || []).map(k => '<li><span class="name">' + esc(k.name) + '</span> <small>' + esc(k.id) + '</small></li>').join('') || '<li>None yet</li>';
+  $('sshAdminKeys').innerHTML = (s.adminKeys || []).map(k => '<li><span class="name">' + esc(k.name) + '</span> <small>' + esc(k.id) + '</small></li>').join('') || '<li>None yet</li>';
   $('addSshKey').disabled = !s.enabled || requestingKey;
-  $('sshRequests').innerHTML = (s.requests || []).slice().reverse().map(r =>
-    '<li>' + esc(r.name) + '<small>' + esc(r.fingerprint) + '</small><br>' +
-      esc(keyRequestState[r.state] || r.state) + '</li>').join('') || '<li>None yet</li>';
+  $('setAdminPw').disabled = !s.enabled || requestingPw;
+  $('sshRequests').innerHTML = (s.requests || []).slice().reverse().map(r => {
+    const label = r.kind === 'adminPassword' ? 'Admin password' : `${esc(r.name)} (${esc(r.account || 'mudos')})`;
+    const fp = r.fingerprint ? `<br><small>${esc(r.fingerprint)}</small>` : '';
+    return `<li><span class="name">${label}${fp}</span><span class="size">${esc(keyRequestState[r.state] || r.state)}</span></li>`;
+  }).join('') || '<li>None yet</li>';
   const pending = (s.pending || []).length;
   if (pending && !requestingKey) {
     $('remoteMsg').className = ''; $('remoteMsg').textContent = keyRequestState.pending;
@@ -527,12 +968,13 @@ function remoteShow(s) {
 async function loadRemote() { try { remoteShow(await call('GET', '/api/remote')); } catch (e) {} }
 $('addSshKey').onclick = async () => {
   const key = $('sshKey').value.trim();
+  const account = $('sshAccount').value || 'mudos';
   if (!key) return;
   requestingKey = true;
   $('addSshKey').disabled = true;
   $('remoteMsg').className = ''; $('remoteMsg').textContent = 'Requesting approval…';
   try {
-    const status = await call('POST', '/api/remote/key', { key });
+    const status = await call('POST', '/api/remote/key', { key, account });
     $('sshKey').value = '';
     const request = (status.requests || []).find(r => r.id === status.requestId);
     const state = request ? request.state : status.requestState;
@@ -543,10 +985,115 @@ $('addSshKey').onclick = async () => {
   } catch (e) { $('remoteMsg').className = 'err'; $('remoteMsg').textContent = e.message; }
   finally { requestingKey = false; loadRemote(); }
 };
-setInterval(() => { if (!$('remote').classList.contains('hidden') && !requestingKey) loadRemote(); }, 2000);
+$('setAdminPw').onclick = async () => {
+  const pw = $('adminPw').value, pw2 = $('adminPw2').value;
+  if (pw.length < 8) { $('adminPwMsg').className = 'err'; $('adminPwMsg').textContent = 'Use at least 8 characters.'; return; }
+  if (pw !== pw2) { $('adminPwMsg').className = 'err'; $('adminPwMsg').textContent = 'Passwords do not match.'; return; }
+  requestingPw = true;
+  $('setAdminPw').disabled = true;
+  $('adminPwMsg').className = ''; $('adminPwMsg').textContent = 'Sending request to console TV…';
+  try {
+    const status = await call('POST', '/api/remote/admin-password', { password: pw });
+    $('adminPw').value = ''; $('adminPw2').value = '';
+    $('adminPwMsg').className = 'ok'; $('adminPwMsg').textContent = 'Approve the password change on the console TV.';
+    remoteShow(status);
+  } catch (e) { $('adminPwMsg').className = 'err'; $('adminPwMsg').textContent = e.message; }
+  finally { requestingPw = false; loadRemote(); }
+};
+setInterval(() => { if (!$('remote').classList.contains('hidden') && !requestingKey && !requestingPw) loadRemote(); }, 2000);
+
+// ---- embedded terminal (xterm.js) ----------------------------------------------
+let term = null, fitAddon = null, termWs = null, termFont = 14, termObserver = null;
+function termSetState(text, cls) {
+  $('termState').textContent = text;
+  $('termState').className = 'badge' + (cls ? ' ' + cls : '');
+}
+function termEnsure() {
+  if (term) return true;
+  if (!window.Terminal || !window.FitAddon) {
+    $('termMsg').innerHTML = '<span class="err">Terminal assets failed to load.</span>';
+    return false;
+  }
+  term = new window.Terminal({
+    fontSize: termFont,
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+    cursorBlink: true,
+    theme: { background: '#0b0d12', foreground: '#eef0f5', cursor: '#5aa0ff', selectionBackground: '#2f4c7a' },
+  });
+  fitAddon = new window.FitAddon.FitAddon();
+  term.loadAddon(fitAddon);
+  term.open($('termMount'));
+  term.onData(data => {
+    if (termWs && termWs.readyState === WebSocket.OPEN) {
+      termWs.send(new TextEncoder().encode(data));
+    }
+  });
+  term.onResize(({ cols, rows }) => {
+    if (termWs && termWs.readyState === WebSocket.OPEN) {
+      termWs.send(JSON.stringify({ type: 'resize', cols, rows }));
+    }
+  });
+  termObserver = new ResizeObserver(() => {
+    if (!$('terminal').classList.contains('hidden') && fitAddon) {
+      try { fitAddon.fit(); } catch (e) {}
+    }
+  });
+  termObserver.observe($('termMount'));
+  return true;
+}
+async function termConnect() {
+  if (!termEnsure()) return;
+  if (termWs && (termWs.readyState === WebSocket.OPEN || termWs.readyState === WebSocket.CONNECTING)) {
+    termWs.close();
+  }
+  $('termMsg').textContent = '';
+  try {
+    const r = await call('GET', '/api/remote');
+    if (!r.enabled) {
+      termSetState('remote access off', 'warn');
+      $('termMsg').textContent = 'Turn Remote access on on the console (System › Advanced › Remote access), then press Connect.';
+      return;
+    }
+  } catch (e) {}
+  try { fitAddon.fit(); } catch (e) {}
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const url = `${proto}//${location.host}/api/terminal/ws?cols=${term.cols || 80}&rows=${term.rows || 24}`;
+  termSetState('connecting…', 'warn');
+  const ws = new WebSocket(url);
+  ws.binaryType = 'arraybuffer';
+  termWs = ws;
+  ws.onopen = () => {
+    termSetState('connected', 'ok');
+    $('termConnect').textContent = 'Reconnect';
+    try { fitAddon.fit(); } catch (e) {}
+    term.focus();
+  };
+  ws.onmessage = e => {
+    if (e.data instanceof ArrayBuffer) term.write(new Uint8Array(e.data));
+    else term.write(e.data);
+  };
+  ws.onerror = () => {
+    termSetState('error', 'bad');
+    $('termMsg').textContent = 'Could not connect. Make sure Remote access is enabled on the console.';
+  };
+  ws.onclose = e => {
+    if (termWs === ws) termWs = null;
+    termSetState('disconnected', '');
+    if (e.reason) $('termMsg').textContent = e.reason;
+  };
+}
+function termOnShow() {
+  if (!termEnsure()) return;
+  setTimeout(() => { try { fitAddon.fit(); } catch (e) {} }, 50);
+  if (!termWs) termConnect();
+}
+$('termConnect').onclick = termConnect;
+$('termClear').onclick = () => { if (term) term.clear(); };
+$('termFontDown').onclick = () => { termFont = Math.max(10, termFont - 1); if (term) { term.options.fontSize = termFont; fitAddon.fit(); } };
+$('termFontUp').onclick = () => { termFont = Math.min(24, termFont + 1); if (term) { term.options.fontSize = termFont; fitAddon.fit(); } };
 
 refreshInbox(); setInterval(refreshInbox, 5000);
-showTab(['send', 'files', 'addgame', 'keys', 'remote'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'send');
+showTab(['send', 'files', 'addgame', 'keys', 'remote', 'terminal'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'send');
 </script>
 </body>
 </html>

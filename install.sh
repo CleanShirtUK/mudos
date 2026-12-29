@@ -616,6 +616,34 @@ home=$(getent passwd "$CONSOLE_USER" | cut -d: -f6)
 runuser -u "$CONSOLE_USER" -- flatpak remote-add --user --if-not-exists flathub \
     https://dl.flathub.org/repo/flathub.flatpakrepo || log "Flathub could not be added; the next update tries again"
 
+# --- administrator account ---------------------------------------------------
+# Separate from the unprivileged console user ($CONSOLE_USER): locked by
+# default until the owner sets a password (System › Remote access / Companion).
+# $CONSOLE_USER is never in wheel and never gets passwordless sudo.
+if ! id admin >/dev/null 2>&1; then
+    log "creating administrator account admin"
+    useradd --create-home --user-group --groups "wheel,$CONSOLE_USER,systemd-journal" \
+        --shell /bin/bash --comment "Mudos administrator" admin
+    passwd -l admin >/dev/null
+else
+    usermod -aG "wheel,$CONSOLE_USER,systemd-journal" admin
+    [[ "$(getent passwd admin | cut -d: -f7)" == /usr/bin/nologin ]] && usermod --shell /bin/bash admin
+fi
+admin_home=$(getent passwd admin | cut -d: -f6)
+[[ -d "$admin_home" ]] && chmod 0700 "$admin_home"
+install -d -m 0750 /etc/sudoers.d
+sudoers_tmp=$(mktemp /etc/sudoers.d/.10-mudos-admin.XXXXXX)
+printf '%%wheel ALL=(ALL:ALL) ALL\n' > "$sudoers_tmp"
+chmod 0440 "$sudoers_tmp"
+chown root:root "$sudoers_tmp"
+if command -v visudo >/dev/null 2>&1 && ! visudo -cf "$sudoers_tmp" >/dev/null 2>&1; then
+    rm -f "$sudoers_tmp"
+    log "warning: failed to validate /etc/sudoers.d/10-mudos-admin"
+else
+    mv -f "$sudoers_tmp" /etc/sudoers.d/10-mudos-admin
+fi
+"$PREFIX/lib/mudos/mudos-helper" admin-refresh-state >/dev/null 2>&1 || true
+
 # --- boot into the console -----------------------------------------------------
 # No visible boot loader: Limine starts its default entry quietly with a 1s
 # interruptible timeout (a zero timeout bypasses keyboard polling completely,

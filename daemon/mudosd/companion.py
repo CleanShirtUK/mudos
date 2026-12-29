@@ -35,8 +35,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .companion_fs import CompanionFileManager
 from .providers.base import ProviderError
 from .rpc import RpcError
+from .terminal import TerminalManager
 
 WEB = Path(__file__).with_name("web")
 
@@ -97,6 +99,8 @@ class Companion:
         self._bt_token: str = ""
         self._bt_until: float = 0.0
         self._bt_connecting = False
+        self._terminals = TerminalManager(ctx)
+        self._fs = CompanionFileManager(ctx, on_changed=self._path_changed)
 
     # ---- lifecycle -------------------------------------------------------------
     async def start(self) -> None:
@@ -107,7 +111,11 @@ class Companion:
         except OSError as err:
             log.warning("companion page unavailable: %s", err)
 
+    async def close_terminals(self, reason: str = "Remote access was turned off.") -> None:
+        await self._terminals.close_all(reason)
+
     async def close(self) -> None:
+        await self._terminals.close_all("Console shutting down.")
         if self._server:
             self._server.close()
             self._server.close_clients()     # a browser may hold a connection open
@@ -374,10 +382,15 @@ class Companion:
             except RpcError as err:     # which keys would stay is not known: nothing is removed
                 raise RpcError(f"{err} The device is still paired.") from err
             if remove_keys and keys:
+                mudos_ids = {k["id"] for k in keys if k.get("account", "mudos") != "admin"}
+                admin_ids = {k["id"] for k in keys if k.get("account") == "admin"}
                 try:
-                    remote.remove_keys({k["id"] for k in keys})
+                    if mudos_ids:
+                        remote.remove_keys(mudos_ids)
                 except OSError as err:      # nothing removed: the player can try again
                     raise RpcError(f"The SSH keys could not be removed: {err.strerror}. The device is still paired.") from err
+                if admin_ids and hasattr(remote, "schedule_remove_admin_keys"):
+                    remote.schedule_remove_admin_keys(admin_ids)
             stored_token = removed.get("token", "") if isinstance(removed, dict) else ""
             token_hash = (stored_token if isinstance(stored_token, str) and stored_token.startswith(TOKEN_HASH_PREFIX)
                           else (_hash_token(stored_token) if isinstance(stored_token, str) and stored_token else ""))
@@ -389,6 +402,7 @@ class Companion:
             self.ctx.db.refresh_backup()
             if remote is not None:
                 remote.revoke_device(device_id)
+            self._terminals.close_for_device(device_id, "Device was removed.")
             self._push()
 
     def _push(self) -> None:
@@ -425,8 +439,20 @@ class Companion:
             await _respond(writer, 403, "text/plain", b"Not allowed.")
         except FileExistsError:
             await _respond(writer, 409, "text/plain", b"Something with that name is already there.")
+        except OverflowError as err:
+            await _respond(writer, 413, "text/plain; charset=utf-8", str(err).encode())
+        except TypeError as err:
+            await _respond(writer, 415, "text/plain; charset=utf-8", str(err).encode())
+        except IsADirectoryError:
+            await _respond(writer, 400, "text/plain", b"That is a folder, not a file.")
         except ValueError as err:
             await _respond(writer, 400, "text/plain", str(err).encode())
+        except OSError as err:
+            if err.errno == errno.ENOSPC:
+                await _respond(writer, 507, "text/plain; charset=utf-8", (err.strerror or "Not enough space on that drive.").encode())
+            else:
+                log.exception("companion request failed")
+                await _respond(writer, 500, "text/plain", b"Something went wrong.")
         except Exception:
             log.exception("companion request failed")
             await _respond(writer, 500, "text/plain", b"Something went wrong.")
@@ -440,6 +466,13 @@ class Companion:
         if method in ("GET", "HEAD") and path in _BRAND_ASSETS:
             filename, content_type = _BRAND_ASSETS[path]
             asset = (WEB / filename)
+            if asset.is_file():
+                body = b"" if method == "HEAD" else asset.read_bytes()
+                await _respond(writer, 200, content_type, body, {"Cache-Control": "public, max-age=86400"})
+                return
+        if method in ("GET", "HEAD") and path in _VENDOR_ASSETS:
+            filename, content_type = _VENDOR_ASSETS[path]
+            asset = (WEB / "vendor" / filename)
             if asset.is_file():
                 body = b"" if method == "HEAD" else asset.read_bytes()
                 await _respond(writer, 200, content_type, body, {"Cache-Control": "public, max-age=86400"})
@@ -486,6 +519,17 @@ class Companion:
             await _json(writer, {"name": self._rename(arg("area"), arg("path"), arg("to"))})
         elif method == "POST" and path == "/api/mkdir":
             await _json(writer, {"name": self._mkdir(arg("area"), arg("path"), arg("name"))})
+        elif path.startswith("/api/fs/"):
+            await self._fs_route(method, path[len("/api/fs/"):], query, headers, reader, writer)
+        elif method == "GET" and path == "/api/terminal/ws":
+            if not headers.get("origin") or not _same_origin(headers):
+                await _respond(writer, 403, "text/plain; charset=utf-8", b"Open the console's own page to use the terminal.")
+                return
+            remote = getattr(self.ctx, "remote", None)
+            if remote is None or not await remote._check_enabled():
+                await _respond(writer, 403, "text/plain; charset=utf-8", b"Turn Remote access on on the console first.")
+                return
+            await self._terminals.handle_ws(reader, writer, headers, query, device)
         elif method == "GET" and path == "/api/keys":
             status = self.ctx.metadata.rpc_status()
             await _json(writer, {"igdb": status["igdb"], "sgdb": status["sgdb"]})
@@ -507,7 +551,25 @@ class Companion:
             body = await _read_json(reader, headers)
             try:
                 result = await self.ctx.remote.request_key(
-                    str(body.get("key") or ""), device, self._devices()[device].get("name", ""))
+                    str(body.get("key") or ""), device, self._devices()[device].get("name", ""),
+                    account=str(body.get("account") or "mudos"))
+            except RemoteAccessDisabled as err:
+                await _respond(writer, 403, "text/plain; charset=utf-8", str(err).encode())
+                return
+            except RpcError as err:
+                await _respond(writer, 400, "text/plain; charset=utf-8", str(err).encode())
+                return
+            if device not in self._devices():
+                self.ctx.remote.revoke_device(device)
+                await _respond(writer, 403, "text/plain; charset=utf-8", b"Device is no longer paired.")
+                return
+            await _json(writer, {**await self._remote_status(device), **result})
+        elif method == "POST" and path == "/api/remote/admin-password":
+            from .remote import RemoteAccessDisabled
+            body = await _read_json(reader, headers)
+            try:
+                result = await self.ctx.remote.request_admin_password(
+                    str(body.get("password") or ""), device, self._devices()[device].get("name", ""))
             except RemoteAccessDisabled as err:
                 await _respond(writer, 403, "text/plain; charset=utf-8", str(err).encode())
                 return
@@ -827,9 +889,88 @@ class Companion:
     async def _remote_status(self, device_id: str) -> dict:
         status = await self.ctx.remote.rpc_status()
         requests = self.ctx.remote.device_requests(device_id)
-        return {**{k: status[k] for k in ("enabled", "keys", "command")},
+        fields = ("enabled", "keys", "command", "adminConfigured", "adminCommand", "adminKeys")
+        return {**{k: status.get(k) for k in fields},
                 "pending": [r for r in requests if r["state"] == "pending"],
                 "requests": requests}
+
+    async def _fs_route(self, method, action, query, headers, reader, writer) -> None:
+        arg = lambda name: (query.get(name) or [""])[0]
+        if method == "GET" and action == "roots":
+            await _json(writer, self._fs.roots_payload())
+        elif method == "GET" and action == "list":
+            hidden = arg("hidden") in ("1", "true", "yes")
+            await _json(writer, self._fs.list_dir(arg("root"), arg("path"), show_hidden=hidden))
+        elif method == "GET" and action == "download":
+            inline = arg("inline") in ("1", "true", "yes")
+            await self._fs.download(arg("root"), arg("path"), writer, inline=inline)
+        elif method == "PUT" and action == "upload":
+            try:
+                length = _length(headers)
+            except ValueError:
+                await _respond(writer, 411, "text/plain", b"Content-Length required")
+                return
+            subpath = arg("rel") or arg("name")
+            overwrite = arg("overwrite") in ("1", "true", "yes")
+            res = await self._fs.upload(
+                arg("root"), arg("path"), subpath, length, headers, reader, writer, overwrite=overwrite,
+            )
+            await _respond(writer, 201, "application/json", json.dumps(res).encode())
+        elif method == "GET" and action == "read":
+            await _json(writer, self._fs.read_text(arg("root"), arg("path")))
+        elif method == "POST" and action == "write":
+            body = await _read_json_large(reader, headers, 4 << 20)
+            await _json(writer, self._fs.write_text(
+                str(body.get("root") or ""), str(body.get("path") or ""), body.get("content"),
+            ))
+        elif method == "POST" and action == "mkdir":
+            body = await _read_json(reader, headers)
+            await _json(writer, {"name": self._fs.mkdir(
+                str(body.get("root") or ""), str(body.get("path") or ""), str(body.get("name") or ""),
+            )})
+        elif method == "POST" and action == "rename":
+            body = await _read_json(reader, headers)
+            await _json(writer, {"name": self._fs.rename(
+                str(body.get("root") or ""), str(body.get("path") or ""), str(body.get("to") or ""),
+            )})
+        elif method == "POST" and action == "delete":
+            body = await _read_json_large(reader, headers, 256 << 10)
+            await _json(writer, await self._fs.delete(body.get("items")))
+        elif method == "POST" and action == "copy":
+            body = await _read_json_large(reader, headers, 256 << 10)
+            await _json(writer, await self._fs.copy(
+                body.get("items"), str(body.get("destRoot") or ""), str(body.get("destPath") or ""),
+            ))
+        elif method == "POST" and action == "move":
+            body = await _read_json_large(reader, headers, 256 << 10)
+            await _json(writer, await self._fs.move(
+                body.get("items"), str(body.get("destRoot") or ""), str(body.get("destPath") or ""),
+            ))
+        elif method == "POST" and action == "zip":
+            body = await _read_json_large(reader, headers, 256 << 10)
+            await self._fs.zip_download(body.get("items"), str(body.get("name") or ""), writer)
+        elif method == "POST" and action == "extract":
+            body = await _read_json(reader, headers)
+            await _json(writer, await self._fs.extract(
+                str(body.get("root") or ""), str(body.get("path") or ""), str(body.get("destPath") or ""),
+            ))
+        else:
+            await _respond(writer, 404, "text/plain", b"Not found")
+
+    def _path_changed(self, path: Path) -> None:
+        watched = (
+            self.ctx.paths.roms,
+            self.ctx.paths.games / "romm",
+            self.ctx.paths.bios,
+            self.ctx.paths.inbox,
+            self.ctx.paths.themes,
+        )
+        for root in watched:
+            with contextlib.suppress(OSError):
+                rr = root.resolve()
+                if path == rr or rr in path.parents:
+                    self._schedule_refresh()
+                    return
 
     def _area_list(self) -> dict:
         usage = shutil.disk_usage(self.ctx.paths.games)
@@ -1125,6 +1266,12 @@ _BRAND_ASSETS: dict[str, tuple[str, str]] = {
     "/favicon.ico": ("favicon.ico", "image/x-icon"),
     "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
     "/header-mark.svg": ("header-mark.svg", "image/svg+xml"),
+}
+
+_VENDOR_ASSETS: dict[str, tuple[str, str]] = {
+    "/vendor/xterm.min.js": ("xterm.min.js", "application/javascript; charset=utf-8"),
+    "/vendor/xterm.css": ("xterm.css", "text/css; charset=utf-8"),
+    "/vendor/addon-fit.min.js": ("addon-fit.min.js", "application/javascript; charset=utf-8"),
 }
 
 _STYLE = """

@@ -9,6 +9,8 @@ FocusScope {
     property bool readyToShow: false
     property var pending: []
     property var request: null
+    readonly property bool isAdminPassword: !!(dialog.request && dialog.request.kind === "adminPassword")
+    readonly property bool isAdminKey: !!(dialog.request && dialog.request.account === "admin" && !isAdminPassword)
     property bool busy: false
     property bool approving: false
     property Item returnFocus: null
@@ -47,8 +49,9 @@ FocusScope {
         if (!request || busy) return
         busy = true
         approving = approve
-        Backend.call(approve ? "remote.approveKey" : "remote.rejectKey",
-                     { requestId: request.id }, (r, e) => {
+        const method = approve ? (isAdminPassword ? "remote.approveAdminPassword" : "remote.approveKey")
+                               : "remote.rejectKey"
+        Backend.call(method, { requestId: request.id }, (r, e) => {
             if (e) {
                 busy = false
                 shell.toast(e, "bad")
@@ -91,7 +94,9 @@ FocusScope {
             spacing: 20
             Text {
                 width: parent.width
-                text: qsTr("Let this computer in?")
+                text: dialog.isAdminPassword ? qsTr("Set admin password?")
+                    : dialog.isAdminKey ? qsTr("Grant administrator SSH access?")
+                    : qsTr("Let this computer in?")
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textLarge
@@ -100,7 +105,11 @@ FocusScope {
             }
             Text {
                 width: parent.width
-                text: qsTr("It could then control this console over your home network. Approve only if you asked for this, and the fingerprint below matches the one on the computer.")
+                text: dialog.isAdminPassword
+                    ? qsTr("This sets or changes the password for the console's admin account (used for sudo). Approve only if you asked for this from %1.").arg(dialog.request ? dialog.request.deviceName : "")
+                    : dialog.isAdminKey
+                    ? qsTr("This lets the computer sign in as admin over SSH (with sudo access once the admin password is set). Approve only if you asked for this and the fingerprint below matches.")
+                    : qsTr("It could then control this console over your home network. Approve only if you asked for this, and the fingerprint below matches the one on the computer.")
                 color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody
@@ -117,6 +126,17 @@ FocusScope {
             }
             Text {
                 width: parent.width
+                visible: !dialog.isAdminPassword
+                text: qsTr("Account: %1").arg(dialog.request && dialog.request.account ? dialog.request.account : "mudos")
+                textFormat: Text.PlainText
+                color: Theme.text
+                font.family: Theme.font
+                font.pixelSize: Theme.textBody
+                wrapMode: Text.Wrap
+            }
+            Text {
+                width: parent.width
+                visible: !dialog.isAdminPassword
                 text: qsTr("Key: %1 (%2)").arg(dialog.request ? dialog.request.name : "")
                       .arg(dialog.request ? dialog.request.type : "")
                 textFormat: Text.PlainText
@@ -127,6 +147,7 @@ FocusScope {
             }
             Text {
                 width: parent.width
+                visible: !dialog.isAdminPassword
                 text: qsTr("Fingerprint: %1").arg(dialog.request ? dialog.request.fingerprint : "")
                 textFormat: Text.PlainText
                 color: Theme.text
