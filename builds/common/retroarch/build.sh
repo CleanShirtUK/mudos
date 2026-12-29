@@ -9,9 +9,9 @@ version=1.22.2
 checksum=245ef18c8fa8fbd9fbb5eb25cf43e17c6aace2f95c1ed99873cbd794012bb232
 archive="$cache/RetroArch-$version.tar.gz"
 codec=$(pkg-config --modversion libavcodec 2>/dev/null || true)
-# No JACK: a console's audio is PipeWire's, and an image's prebuilt copy
-# (build-iso.sh) must link nothing a console does not install.
-options=(--prefix=/usr --enable-vulkan --enable-sdl2 --disable-qt --disable-jack)
+# No JACK or libsixel: a console's audio is PipeWire's, and an image's prebuilt
+# copy (build-iso.sh / build-prebuilt.sh) must link nothing a console does not install.
+options=(--prefix=/usr --enable-vulkan --enable-sdl2 --disable-qt --disable-jack --disable-sixel)
 recipe=1        # one more when the steps below change what is built
 revision=$(printf '%s\n' "$recipe" "${options[@]}" | cat - "$source_dir/"*.patch | sha256sum | cut -d' ' -f1)
 # FFmpeg's major version is its libraries' soname: a newer minor one runs the

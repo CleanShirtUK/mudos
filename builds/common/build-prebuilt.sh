@@ -88,6 +88,7 @@ if [[ $shell_ok == 0 ]]; then
 fi
 cp -a "$shell_cache/mudos-shell" "$out/"
 [[ -x $shell_cache/mudos-discord ]] && cp -a "$shell_cache/mudos-discord" "$out/"
+cp -a "$shell_cache/shell.deps" "$out/shell.deps"
 printf '%s\n' "$shell_stamp" > "$out/shell.stamp"
 
 # --- RetroArch ----------------------------------------------------------------
@@ -97,6 +98,7 @@ MUDOS_RETROARCH_JOBS="$jobs" bash "$src/builds/common/retroarch/build.sh" \
     "$ra_cache/retroarch-mudos" "$cache_root/retroarch-source"
 bash "$prebuilt_sh" loads "$ra_cache/retroarch-mudos"
 cp -a "$ra_cache/retroarch-mudos" "$ra_cache/retroarch-mudos.build" "$out/"
+bash "$prebuilt_sh" record "$out/retroarch-mudos" > "$out/retroarch.deps"
 
 # Combined deps record for prebuilt.sh check (shell, retroarch, optional discord).
 dep_bins=("$out/mudos-shell" "$out/retroarch-mudos")

@@ -128,7 +128,7 @@ class CompanionTerminalTests(unittest.IsolatedAsyncioTestCase):
             st, raw_hdr, key, reader, writer = await _ws_open(self.port, self.cookie, self.origin)
             self.assertIn("101", st)
             expected_accept = base64.b64encode(
-                hashlib.sha1((key + terminal.WS_GUID).encode("ascii")).digest()
+                hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
             ).decode("ascii")
             self.assertIn(expected_accept, raw_hdr)
 
@@ -165,6 +165,26 @@ class CompanionTerminalTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.3)
             self.assertEqual(self.c._terminals.active_count, 0)
             writer.close()
+
+    def test_rfc6455_handshake_vector(self):
+        class FakeWriter:
+            def __init__(self):
+                self.buf = b""
+
+            def write(self, data: bytes) -> None:
+                self.buf += data
+
+        w = FakeWriter()
+        ok = terminal.accept_handshake(
+            {
+                "upgrade": "websocket",
+                "connection": "Upgrade",
+                "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+            },
+            w,
+        )
+        self.assertTrue(ok)
+        self.assertIn(b"Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n", w.buf)
 
     def test_fail_closed_in_mudosd_service_without_systemd_run(self):
         with mock.patch.object(terminal, "_in_mudosd_service", return_value=True), \

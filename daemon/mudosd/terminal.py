@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("mudosd.terminal")
 
-WS_GUID = "258EAFA5-E914-47CE-95DC-2494B14C1D56"
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_WS_PAYLOAD = 65536
 MAX_SESSIONS = 4
 PING_INTERVAL = 30.0
@@ -271,7 +271,7 @@ class TerminalManager:
 
             def _setup_ctty() -> None:
                 os.setsid()
-                fcntl.ioctl(slave_fd, termios.TIOCSCTTY, 0)
+                fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
             cwd = str(self.ctx.paths.home) if self.ctx.paths.home.is_dir() else "/"
             proc = await asyncio.create_subprocess_exec(
@@ -303,6 +303,13 @@ class TerminalManager:
         self._sessions[sid] = session
         loop = asyncio.get_running_loop()
         done_event = asyncio.Event()
+        close_reason = "unknown"
+
+        def _mark_done(why: str) -> None:
+            nonlocal close_reason
+            if close_reason == "unknown":
+                close_reason = why
+            done_event.set()
 
         def _on_pty_readable() -> None:
             if session.closed:
@@ -312,16 +319,16 @@ class TerminalManager:
             except BlockingIOError:
                 return
             except OSError:
-                done_event.set()
+                _mark_done("pty_error")
                 return
             if not data:
-                done_event.set()
+                _mark_done("pty_eof")
                 return
             if not session.writer.is_closing():
                 try:
                     session.writer.write(encode_frame(OP_BINARY, data))
                 except OSError:
-                    done_event.set()
+                    _mark_done("ws_write_error")
 
         loop.add_reader(master_fd, _on_pty_readable)
         log.info("terminal: opened session %s (device=%s scoped=%s)", sid, device_id, scoped)
@@ -330,12 +337,15 @@ class TerminalManager:
             while not session.closed:
                 try:
                     frame = await read_frame(reader)
-                except (ValueError, asyncio.IncompleteReadError, ConnectionError):
+                except (ValueError, asyncio.IncompleteReadError, ConnectionError) as err:
+                    _mark_done(f"ws_error:{type(err).__name__}")
                     break
                 if frame is None:
+                    _mark_done("ws_eof")
                     break
                 opcode, payload = frame
                 if opcode == OP_CLOSE:
+                    _mark_done("ws_close")
                     break
                 if opcode == OP_PING:
                     if not writer.is_closing():
@@ -349,7 +359,7 @@ class TerminalManager:
                     self._write_pty(session, payload)
                 elif opcode == OP_TEXT:
                     self._handle_text(session, payload)
-            done_event.set()
+            _mark_done("ws_done")
 
         async def _pinger() -> None:
             while not session.closed:
@@ -360,13 +370,14 @@ class TerminalManager:
                     writer.write(encode_frame(OP_PING, b""))
                     await writer.drain()
                 except OSError:
+                    _mark_done("ping_error")
                     break
-            done_event.set()
+            _mark_done("ping_done")
 
         async def _wait_proc() -> None:
             with contextlib.suppress(asyncio.CancelledError):
-                await proc.wait()
-            done_event.set()
+                rc = await proc.wait()
+                _mark_done(f"proc_exit={rc}")
 
         tasks = [
             asyncio.create_task(_ws_reader()),
@@ -379,7 +390,7 @@ class TerminalManager:
             for t in tasks:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            await self.close_session(sid, code=1000, reason="Session ended.")
+            await self.close_session(sid, code=1000, reason="Session ended.", why=close_reason)
 
     def _write_pty(self, session: TerminalSession, data: bytes) -> None:
         if session.closed or not data:
@@ -408,7 +419,7 @@ class TerminalManager:
             if isinstance(data, str):
                 self._write_pty(session, data.encode("utf-8", errors="replace"))
 
-    async def close_session(self, sid: str, code: int = 1000, reason: str = "") -> None:
+    async def close_session(self, sid: str, code: int = 1000, reason: str = "", why: str = "forced") -> None:
         session = self._sessions.pop(sid, None)
         if session is None or session._closing:
             return
@@ -426,7 +437,7 @@ class TerminalManager:
             with contextlib.suppress(OSError):
                 session.writer.close()
         await self._terminate_proc(session)
-        log.info("terminal: closed session %s", sid)
+        log.info("terminal: closed session %s (%s)", sid, why)
 
     async def _terminate_proc(self, session: TerminalSession) -> None:
         proc = session.proc

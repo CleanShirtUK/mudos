@@ -219,16 +219,27 @@ PREBUILT=0
 release=$RECORD
 [[ ! -f $RECORD.new ]] || release=$RECORD.new       # a second try of this install
 if [[ $BUILD == 1 && -d $SRC/prebuilt && -f $release ]] &&
-   cmp -s "$SRC/prebuilt/source" "$release" &&
-   bash "$SRC/builds/common/prebuilt.sh" check "$SRC/prebuilt/deps"; then
-    PREBUILT=1
-    log "using the shell and RetroArch compiled for this image"
-    install -Dm755 "$SRC/prebuilt/mudos-shell" "$SRC/shell/build/mudos-shell"
-    if [[ -x $SRC/prebuilt/mudos-discord ]]; then
-        install -Dm755 "$SRC/prebuilt/mudos-discord" "$SRC/shell/build/discord/mudos-discord"
+   cmp -s "$SRC/prebuilt/source" "$release"; then
+    shell_bins=("$SRC/prebuilt/mudos-shell")
+    [[ -x $SRC/prebuilt/mudos-discord ]] && shell_bins+=("$SRC/prebuilt/mudos-discord")
+    shell_deps=$SRC/prebuilt/shell.deps
+    [[ -s $shell_deps ]] || shell_deps=$SRC/prebuilt/deps
+    if [[ -x $SRC/prebuilt/mudos-shell && -s $shell_deps ]] &&
+       bash "$SRC/builds/common/prebuilt.sh" check-bin "$shell_deps" "${shell_bins[@]}"; then
+        PREBUILT=1
+        log "using the shell compiled for this image"
+        install -Dm755 "$SRC/prebuilt/mudos-shell" "$SRC/shell/build/mudos-shell"
+        if [[ -x $SRC/prebuilt/mudos-discord ]]; then
+            install -Dm755 "$SRC/prebuilt/mudos-discord" "$SRC/shell/build/discord/mudos-discord"
+        fi
     fi
-    install -Dm755 "$SRC/prebuilt/retroarch-mudos" "$PREFIX/lib/mudos/bin/retroarch-mudos"
-    install -Dm644 "$SRC/prebuilt/retroarch-mudos.build" "$PREFIX/lib/mudos/bin/retroarch-mudos.build"
+    if [[ -x $SRC/prebuilt/retroarch-mudos ]] &&
+       { [[ ! -s $SRC/prebuilt/retroarch.deps ]] || bash "$SRC/builds/common/prebuilt.sh" check-bin "$SRC/prebuilt/retroarch.deps" "$SRC/prebuilt/retroarch-mudos"; } &&
+       bash "$SRC/builds/common/prebuilt.sh" loads "$SRC/prebuilt/retroarch-mudos"; then
+        log "using the RetroArch compiled for this image"
+        install -Dm755 "$SRC/prebuilt/retroarch-mudos" "$PREFIX/lib/mudos/bin/retroarch-mudos"
+        install -Dm644 "$SRC/prebuilt/retroarch-mudos.build" "$PREFIX/lib/mudos/bin/retroarch-mudos.build"
+    fi
 fi
 if [[ $BUILD == 1 && $PREBUILT == 0 ]]; then
     if [[ -x $PREFIX/bin/mudos-shell &&

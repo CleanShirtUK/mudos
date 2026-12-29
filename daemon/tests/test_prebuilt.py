@@ -33,7 +33,7 @@ class PrebuiltCheckTest(unittest.TestCase):
     def check(self, deps: str) -> int:
         f = self.dir / "deps"
         f.write_text(deps)
-        return subprocess.run(["bash", str(SCRIPT), "check", str(f)], env=self.env,
+        return subprocess.run(["bash", str(SCRIPT), "check", str(f)], check=False, env=self.env,
                               capture_output=True).returncode
 
     def test_a_newer_library_that_still_fits_passes(self):
@@ -76,7 +76,7 @@ class PrebuiltCheckTest(unittest.TestCase):
 
 class ImageKeepsTheModesTest(unittest.TestCase):
     def programs(self, folder: Path) -> subprocess.CompletedProcess:
-        return subprocess.run(["bash", str(SCRIPT), "programs", str(folder)], capture_output=True, text=True)
+        return subprocess.run(["bash", str(SCRIPT), "programs", str(folder)], check=False, capture_output=True, text=True)
 
     def test_a_program_that_is_not_executable_stops_the_image(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -116,7 +116,7 @@ class ImageKeepsTheModesTest(unittest.TestCase):
             for name in ("pacman", "pacman-key", "systemctl", "usermod", "modprobe", "limine-update", "sync", "sudo"):
                 (tools / name).write_text("#!/bin/sh\nexit 0\n")
                 (tools / name).chmod(0o755)
-            done = subprocess.run(["bash", str(src / "setup-bc250.sh")], capture_output=True, text=True,
+            done = subprocess.run(["bash", str(src / "setup-bc250.sh")], check=False, capture_output=True, text=True,
                                   env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"})
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertIn("profile configured", done.stdout)
@@ -193,7 +193,7 @@ exit 0
                 # First: failed clone cleans up temp dir and leaves no broken $src.
                 fail = subprocess.run(
                     ["bash", str(ROOT / f"builds/common/{tool}/build.sh"), str(out), str(cache)],
-                    env={**env, "FAKE_CLONE_FAIL": "1"},
+                    check=False, env={**env, "FAKE_CLONE_FAIL": "1"},
                     capture_output=True, text=True,
                 )
                 self.assertNotEqual(fail.returncode, 0)
@@ -206,7 +206,7 @@ exit 0
                 git_log.write_text("")
                 ok = subprocess.run(
                     ["bash", str(ROOT / f"builds/common/{tool}/build.sh"), str(out), str(cache)],
-                    env=env, capture_output=True, text=True,
+                    check=False, env=env, capture_output=True, text=True,
                 )
                 self.assertEqual(ok.returncode, 0, ok.stderr)
                 self.assertFalse((broken / "partial-garbage").exists())
@@ -225,25 +225,29 @@ class InstallUsesThemOnlyForTheirSourceTest(unittest.TestCase):
     def test_install_compares_the_source_and_the_packages(self):
         text = (ROOT / "install.sh").read_text()
         self.assertIn('cmp -s "$SRC/prebuilt/source" "$release"', text)
-        self.assertIn('prebuilt.sh" check "$SRC/prebuilt/deps"', text)
+        self.assertIn('prebuilt.sh" check-bin "$shell_deps" "${shell_bins[@]}"', text)
+        self.assertIn('prebuilt.sh" check-bin "$SRC/prebuilt/retroarch.deps" "$SRC/prebuilt/retroarch-mudos"', text)
         self.assertIn('if [[ $BUILD == 1 && $PREBUILT == 0 ]]; then', text)
 
     def test_a_second_try_of_the_install_still_uses_them(self):
         """Late in the install, .mudos-release says {} until the end."""
         text = (ROOT / "install.sh").read_text()
-        block = text[text.index("PREBUILT=0\n"):text.index("    PREBUILT=1\n")] + "    PREBUILT=1\nfi\necho $PREBUILT\n"
+        block = text[text.index("PREBUILT=0\n"):text.index("        PREBUILT=1\n")] + "        PREBUILT=1\n    fi\nfi\necho $PREBUILT\n"
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp)
             (src / "prebuilt").mkdir()
             (src / "builds/common").mkdir(parents=True)
             (src / "builds/common/prebuilt.sh").write_text("exit 0\n")
             (src / "prebuilt/source").write_text('{"commit": "a"}')
+            (src / "prebuilt/mudos-shell").write_bytes(b"bin")
+            (src / "prebuilt/mudos-shell").chmod(0o755)
+            (src / "prebuilt/shell.deps").write_text("glibc 2.44\n")
 
             def used(**files):
                 for name, said in files.items():
                     (src / (".mudos-release" + name.removeprefix("now").replace("_", "."))).write_text(said)
                 return subprocess.run(["bash", "-euc", f'SRC={src}; RECORD=$SRC/.mudos-release; BUILD=1\n{block}'],
-                                      capture_output=True, text=True).stdout.strip()
+                                      check=False, capture_output=True, text=True).stdout.strip()
             self.assertEqual(used(now='{"commit": "a"}'), "1")
             self.assertEqual(used(now="{}", _new='{"commit": "a"}'), "1")
             self.assertEqual(used(now='{"commit": "a"}', _new='{"commit": "b"}'), "0")
@@ -262,17 +266,26 @@ class InstallUsesThemOnlyForTheirSourceTest(unittest.TestCase):
                 (top / name).chmod(0o755)
             (top / "retroarch-mudos.build").write_text(stamp + "\n")
             done = subprocess.run(["bash", str(ROOT / "builds/common/retroarch/build.sh"), str(top / "retroarch-mudos"),
-                                   str(top / "cache")], env={**os.environ, "PATH": f"{top}:{os.environ['PATH']}"},
+                                   str(top / "cache")], check=False, env={**os.environ, "PATH": f"{top}:{os.environ['PATH']}"},
                                   capture_output=True)
             return done.returncode, (top / "retroarch-mudos.build").read_text().strip()
 
     def test_the_last_releases_retroarch_is_not_compiled_again(self):
-        old = "1.22.2 21b1240644acbd8bd93fd551b4a08491e8fe3b215b4edf252178aca26d6db654 "
-        done, stamp = self.retroarch(old + "63.4.100")
-        self.assertEqual(done, 0)
-        self.assertTrue(stamp.endswith(" 63"), stamp)
+        import hashlib
+        build_sh = ROOT / "builds/common/retroarch/build.sh"
+        text = build_sh.read_text()
+        self.assertIn("--disable-sixel", text)
+        # Current revision with --disable-sixel is reused without recompiling.
+        options = ["--prefix=/usr", "--enable-vulkan", "--enable-sdl2", "--disable-qt", "--disable-jack", "--disable-sixel"]
+        payload = ("1\n" + "\n".join(options) + "\n").encode()
+        for patch in sorted((ROOT / "builds/common/retroarch").glob("*.patch")):
+            payload += patch.read_bytes()
+        rev = hashlib.sha256(payload).hexdigest()
+        stamp = f"1.22.2 {rev} 63"
         self.assertEqual(self.retroarch(stamp), (0, stamp))
-        for other in (old + "62.4.100", old.replace("21b1", "0000") + "63.4.100", ""):
+        # Old revision (without --disable-sixel) or wrong FFmpeg major rebuilds once.
+        old = "1.22.2 21b1240644acbd8bd93fd551b4a08491e8fe3b215b4edf252178aca26d6db654 "
+        for other in (old + "63.4.100", f"1.22.2 {rev} 62", ""):
             self.assertNotEqual(self.retroarch(other)[0], 0, other)
 
     def test_no_download_can_stand_still_for_ever(self):
