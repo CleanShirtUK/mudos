@@ -1526,9 +1526,15 @@ class Library:
             jobs = [self.rpc_uninstall(p) for p in VIA[game_id]]
             return jobs[-1]
         self.check_not_running(game)
+        storage = getattr(self.ctx, "storage", None)
+        sid = game.get("storage_id") or "internal"
+        if storage is not None and sid not in ("", "internal") and not storage.is_mounted(sid):
+            raise RpcError(f"Reconnect {storage.drive_name(sid)} before uninstalling {game['title']}.", code=412)
         provider = self.provider(game["provider"])
 
         async def work(job):
+            if storage is not None and sid not in ("", "internal") and not storage.is_mounted(sid):
+                raise RpcError(f"Reconnect {storage.drive_name(sid)} before uninstalling {game['title']}.", code=412)
             # Let any post-exit save upload finish before removing the game's files.
             copy, saves = None, getattr(self.ctx, "saves", None)
             if saves:

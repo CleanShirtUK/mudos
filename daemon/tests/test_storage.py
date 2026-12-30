@@ -1080,6 +1080,26 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(found.get("my-game"), game_sd)
             self.assertEqual(loc.game_dir("my-game"), game_sd)
 
+    def test_uninstall_refuses_disconnected_drive(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            ctx, prov = self._make_ctx(tmp)
+            entry = {
+                "key": "remote", "title": "Remote Game", "platform": "linux",
+                "installed": True, "install_path": "/mnt/sd/MudosLibrary/fake/remote",
+                "storage_id": "uuid:missing-sd", "install_size": 100,
+            }
+            ctx.db.sync_provider("fake", [entry], mounted_storage_ids={"internal"})
+            prov.uninstall = AsyncMock()
+            with patch.object(ctx.storage, "is_mounted", return_value=False), \
+                 patch.object(ctx.storage, "drive_name", return_value="MUDOS_GAMES"), \
+                 self.assertRaises(RpcError) as err:
+                ctx.library.rpc_uninstall("fake:remote")
+            self.assertEqual(err.exception.code, 412)
+            self.assertIn("Reconnect MUDOS_GAMES", str(err.exception))
+            self.assertEqual(ctx.db.game("fake:remote")["installed"], 1)
+            prov.uninstall.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -299,13 +299,14 @@ FocusScope {
                                  : waiting.kind === "move" ? qsTr("Cancel move") : qsTr("Cancel"), danger: true, busy: Busy.text("job:" + waiting.id),
                            action: () => shell.cancelDownload(confirm, waiting) })
         }
-        else if (g.installed && page.hasOwnInstall && !g.managedInstall)
+        else if (g.installed && page.hasOwnInstall && !g.managedInstall && !g.driveDisconnected)
             items.push({ text: qsTr("Uninstall"), detail: Format.bytes(g.installSize), danger: true, busy: Busy.text("uninstall:" + g.id),
                          action: () => confirm.ask(qsTr("Uninstall %1?").arg(g.title),
                                                    qsTr("Your saves stay on the console."), qsTr("Uninstall"),
                                                    () => Busy.run("uninstall:" + g.id, qsTr("Uninstalling…"), "library.uninstall", { gameId: g.id })) })
         else
-            items.push(grey(qsTr("Uninstall"), g.installed && g.managedInstall ? qsTr("From %1").arg(launcher || Format.providerName(g.provider))
+            items.push(grey(qsTr("Uninstall"), g.installed && g.driveDisconnected ? qsTr("Reconnect %1 first").arg(g.storageName || qsTr("its drive"))
+                                              : g.installed && g.managedInstall ? qsTr("From %1").arg(launcher || Format.providerName(g.provider))
                                               : g.installed ? qsTr("See Other versions")
                                               : qsTr("Not installed")))
 
