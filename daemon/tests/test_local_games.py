@@ -437,6 +437,110 @@ class LocalProvider(ProviderTestCase):
         with self.assertRaises(ProviderError):
             self.p.upload_dir("../../etc")
 
+    def _make_iso(self, dest: Path, files: dict[str, bytes]) -> Path:
+        disc = self.tmp / f"disc-{dest.stem}"
+        disc.mkdir(parents=True, exist_ok=True)
+        for rel, data in files.items():
+            p = disc / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+        subprocess.run(["bsdtar", "-cf", str(dest), "--format", "iso9660", "-C", str(disc), "."], check=True)
+        return dest
+
+    def test_iso_detection_and_title(self):
+        iso9660 = self.tmp / "a.iso"
+        buf = bytearray(65536)
+        buf[0x8001:0x8006] = b"CD001"
+        iso9660.write_bytes(buf)
+        self.assertEqual(local_import.kind_of(iso9660), "iso")
+
+        udf = self.tmp / "b.iso"
+        buf2 = bytearray(65536)
+        buf2[0x8001:0x8006] = b"BEA01"
+        udf.write_bytes(buf2)
+        self.assertEqual(local_import.kind_of(udf), "iso")
+
+        zeros = self.tmp / "zeros.bin"
+        zeros.write_bytes(b"\x00" * 65536)
+        self.assertEqual(local_import.kind_of(zeros), "unknown")
+
+        self.assertEqual(local_import.title_from_name("Need for Speed Carbon PC.iso"), "Need for Speed Carbon PC")
+
+    @unittest.skipUnless(shutil.which("bsdtar"), "no bsdtar")
+    def test_direct_installer_iso_maps_d_drive_and_picks_game_exe(self):
+        iso = self._make_iso(self.tmp / "Need for Speed Carbon PC.iso", {
+            "AutoRun.inf": b"[autorun]\r\nopen=AutoRun.exe\r\n",
+            "AutoRun.exe": PE,
+            "EASetup.exe": PE,
+            "data.cab": b"MSCF" + b"\x00" * 32,
+        })
+        key = self.add(iso, "")
+        m = self.p.read_manifest(key)
+        self.assertEqual(m["title"], "Need for Speed Carbon PC")
+        self.assertEqual(m["platform"], "windows")
+        self.assertEqual(m["exeRoot"], "prefix")
+        self.assertEqual(m["source"], "installer")
+        self.assertEqual(m["pendingInstaller"], {"file": ".installer/AutoRun.exe", "args": [], "disc": True})
+        folder = self.p.game_dir(key)
+        self.assertTrue((folder / ".installer" / "data.cab").is_file())
+
+        with patch("mudosd.providers.local.windows.umu_run", return_value="/bin/true"), \
+                patch("mudosd.providers.local.windows.prepare_prefix", new=AsyncMock()):
+            spec = asyncio.run(self.p.launch(self.game(key)))
+        self.assertTrue(spec.pointer)
+        d_link = self.p.wine_root(self.p.prefix(key)) / "dosdevices" / "d:"
+        self.assertTrue(d_link.is_symlink())
+        self.assertEqual(d_link.resolve(), (folder / ".installer").resolve())
+
+        drive_c = self.p.wine_root(self.p.prefix(key)) / "drive_c" / "Program Files" / "EA Games" / "NFSC"
+        drive_c.mkdir(parents=True)
+        (drive_c / "EAUninstall.exe").write_bytes(PE + b"\0" * 50000)
+        (drive_c / "Carbon_eReg.exe").write_bytes(PE + b"\0" * 50000)
+        (drive_c / "NFSC.exe").write_bytes(PE)
+
+        asyncio.run(self.p.after_installer(key))
+        m2 = self.p.read_manifest(key)
+        self.assertEqual(m2["exe"], "drive_c/Program Files/EA Games/NFSC/NFSC.exe")
+        self.assertNotIn("pendingInstaller", m2)
+        self.assertFalse((folder / ".installer").exists())
+        self.assertFalse(d_link.is_symlink())
+
+    @unittest.skipUnless(shutil.which("bsdtar"), "no bsdtar")
+    def test_direct_portable_iso_sets_game_exe(self):
+        iso = self._make_iso(self.tmp / "Portable Game.iso", {
+            "Game.exe": PE,
+            "data.pak": b"data",
+        })
+        key = self.add(iso, "Portable Game")
+        m = self.p.read_manifest(key)
+        self.assertEqual(m["exe"], "Game.exe")
+        self.assertEqual(m["platform"], "windows")
+        self.assertEqual(m["exeRoot"], "game")
+        self.assertNotIn("pendingInstaller", m)
+
+    @unittest.skipUnless(shutil.which("bsdtar"), "no bsdtar")
+    def test_zip_with_embedded_installer_iso_preserves_siblings(self):
+        iso = self._make_iso(self.tmp / "setup_disc.iso", {
+            "AutoRun.inf": b"[autorun]\r\nopen=AutoRun.exe\r\n",
+            "AutoRun.exe": PE,
+            "data.cab": b"MSCF" + b"\x00" * 32,
+        })
+        archive = _zip(self.tmp / "bundle.zip", {
+            "NFSC/setup_disc.iso": iso.read_bytes(),
+            "NFSC/Serial.txt": b"XXXX-XXXX",
+            "NFSC/NoCD/NFSC.exe": PE,
+        })
+        key = self.add(archive, "Need for Speed Carbon")
+        m = self.p.read_manifest(key)
+        folder = self.p.game_dir(key)
+        self.assertEqual(m["platform"], "windows")
+        self.assertEqual(m["exeRoot"], "prefix")
+        self.assertEqual(m["pendingInstaller"], {"file": ".installer/AutoRun.exe", "args": [], "disc": True})
+        self.assertFalse((folder / "setup_disc.iso").exists())
+        self.assertTrue((folder / ".installer" / "AutoRun.exe").is_file())
+        self.assertTrue((folder / "Serial.txt").is_file())
+        self.assertTrue((folder / "NoCD" / "NFSC.exe").is_file())
+
 
 class SavesForLocalGames(unittest.TestCase):
     def test_home_saves_and_prefix_key(self):

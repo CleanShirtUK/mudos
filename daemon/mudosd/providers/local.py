@@ -244,6 +244,19 @@ class LocalGameProvider(Provider):
             raise ProviderError("The installer is missing; add the game again.")
         env, prefix = await self._wine_env(key, m)
         await windows.prepare_prefix(self.ctx.paths.home, prefix, env)
+        installer_dir = (folder / ".installer").resolve()
+        if pending.get("disc") or (installer_dir.is_dir() and installer_dir in installer.parents):
+            dosdevices = self.wine_root(prefix) / "dosdevices"
+            dosdevices.mkdir(parents=True, exist_ok=True)
+            d_link = dosdevices / "d:"
+            if d_link.is_symlink():
+                try:
+                    if folder.resolve() in d_link.resolve().parents or d_link.resolve() == installer_dir:
+                        d_link.unlink()
+                except OSError:
+                    d_link.unlink(missing_ok=True)
+            if not d_link.exists() and not d_link.is_symlink():
+                d_link.symlink_to(installer_dir)
         args = [str(a) for a in (pending.get("args") or [])]
         argv = [windows.umu_run(), "msiexec", "/i", str(installer), *args] if installer.suffix.lower() == ".msi" \
             else [windows.umu_run(), str(installer), *args]
@@ -274,6 +287,14 @@ class LocalGameProvider(Provider):
         if chosen and (root / chosen).is_file():
             m.update(exe=chosen, exeRoot="prefix", platform="windows")
             installer_dir = folder / ".installer"
+            d_link = root / "dosdevices" / "d:"
+            if d_link.is_symlink():
+                try:
+                    resolved = d_link.resolve()
+                    if folder.resolve() in resolved.parents or resolved == installer_dir.resolve():
+                        d_link.unlink()
+                except OSError:
+                    pass
             await asyncio.to_thread(shutil.rmtree, installer_dir, True)
         else:
             m.update(exeRoot="prefix", platform="windows", exe="")
@@ -309,11 +330,14 @@ class LocalGameProvider(Provider):
         await asyncio.to_thread(shutil.rmtree, folder)
 
     # ---- importing ---------------------------------------------------------------
-    def _check_space(self, src: Path) -> None:
+    def _check_space(self, src: Path, move: bool = False) -> None:
         need = src.stat().st_size if src.is_file() else sum(
             f.stat().st_size for f in src.rglob("*") if f.is_file() and not f.is_symlink())
-        if local_import.kind_of(src) in ("zip", "tar", "7z", "rar"):
+        kind = local_import.kind_of(src)
+        if kind in ("zip", "tar", "7z", "rar"):
             need *= 2
+        elif kind == "iso" and move:
+            need = src.stat().st_size
         self.root.mkdir(parents=True, exist_ok=True)
         if shutil.disk_usage(self.root).free - (1 << 30) < need:
             raise ProviderError("There is not enough free space on the console for this game.")
@@ -352,7 +376,7 @@ class LocalGameProvider(Provider):
 
     async def _import(self, job, src: Path, tmp: Path, key: str, title: str, source: str, move: bool,
                       recipe: lutris_recipe.Recipe | None, given: dict[str, Path]) -> None:
-        await asyncio.to_thread(self._check_space, src)
+        await asyncio.to_thread(self._check_space, src, move)
         kind = local_import.kind_of(src)
         manifest: dict[str, Any] = {"id": key, "title": title, "source": source, "created": time.time(),
                                     "args": [], "env": {}, "dll_overrides": "", "proton_opts": {},
@@ -374,6 +398,16 @@ class LocalGameProvider(Provider):
             await asyncio.to_thread(local_import.extract, src, tmp)
             if move:
                 src.unlink(missing_ok=True)
+        elif kind == "iso":
+            job.update(stage="Unpacking the disc image…", progress=-1, force=True)
+            await asyncio.to_thread(local_import.extract, src, tmp)
+            if move:
+                src.unlink(missing_ok=True)
+            disc_exe = await asyncio.to_thread(local_import.disc_installer, tmp)
+            if disc_exe:
+                await asyncio.to_thread(_move_into_subdir, tmp, tmp / ".installer")
+                manifest.update(platform="windows", exeRoot="prefix", exe="", source="installer",
+                                pendingInstaller={"file": f".installer/{disc_exe}", "args": [], "disc": True})
         elif kind in ("pe", "msi") and local_import.is_installer(src):
             job.update(stage="Getting the installer ready…", progress=-1, force=True)
             placed = await asyncio.to_thread(local_import.place_file, src, tmp / ".installer", move)
@@ -385,7 +419,20 @@ class LocalGameProvider(Provider):
             manifest.update(exe=placed.name, platform=local_import.platform_of(kind))
         else:
             raise ProviderError(f"{src.name} is not a game Mudos can add: upload a folder, an archive "
-                                "(.zip, .tar.*, .7z), an AppImage, a Linux program or a Windows .exe.")
+                                "(.zip, .tar.*, .7z), a disc image (.iso), an AppImage, a Linux program or a Windows .exe.")
+        if recipe is None and kind in ("dir", "zip", "tar", "7z", "rar") and not manifest.get("pendingInstaller"):
+            iso_file = await asyncio.to_thread(local_import.embedded_iso, tmp)
+            if iso_file is not None:
+                job.update(stage="Unpacking the disc image…", progress=-1, force=True)
+                disc_dir = tmp / ".installer"
+                await asyncio.to_thread(local_import.extract, iso_file, disc_dir)
+                iso_file.unlink(missing_ok=True)
+                disc_exe = await asyncio.to_thread(local_import.disc_installer, disc_dir)
+                if disc_exe:
+                    manifest.update(platform="windows", exeRoot="prefix", exe="", source="installer",
+                                    pendingInstaller={"file": f".installer/{disc_exe}", "args": [], "disc": True})
+                else:
+                    await asyncio.to_thread(_move_contents, disc_dir, tmp)
         if not manifest.get("pendingInstaller") and not manifest.get("exe"):
             found = await asyncio.to_thread(local_import.candidates, tmp, title)
             games = [c for c in found if not local_import.is_installer(tmp / c["path"])]
@@ -694,6 +741,14 @@ def _move_contents(src: Path, dest: Path) -> None:
     for child in src.iterdir():
         shutil.move(str(child), dest / child.name)
     shutil.rmtree(src, ignore_errors=True)
+
+
+def _move_into_subdir(src_dir: Path, sub: Path) -> None:
+    sub.mkdir(parents=True, exist_ok=True)
+    for child in list(src_dir.iterdir()):
+        if child == sub:
+            continue
+        shutil.move(str(child), sub / child.name)
 
 
 def _copy_into(src: Path, dst: Path, move: bool) -> None:

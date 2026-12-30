@@ -27,7 +27,8 @@ ELF_MAGIC = b"\x7fELF"
 
 # Executables that come with a game but do not start it.
 HELPER_PATTERNS = re.compile(
-    r"^(unins\d*|uninstall.*|vcredist.*|vc_redist.*|dxsetup.*|dxwebsetup.*|directx.*|dotnet.*|ndp\d.*"
+    r"^(unins\d*|uninstall.*|.*uninst.*|.*ereg.*|ea_?register.*"
+    r"|vcredist.*|vc_redist.*|dxsetup.*|dxwebsetup.*|directx.*|dotnet.*|ndp\d.*"
     r"|crashhandler.*|unitycrashhandler.*|crashreport.*|crashpad.*|.*crashreporter.*|bugsplat.*"
     r"|ue4prereqsetup.*|ueprereqsetup.*|physx.*|oalinst.*|xnafx.*|easyanticheat_setup.*|battleye.*_setup.*"
     r"|setup.*redist.*|redist.*|quicksfv.*|notification_helper.*|cefsharp.*|zfgamebrowser.*"
@@ -40,8 +41,9 @@ SKIP_DIRS = {"__macosx", "_commonredist", "commonredist", "redist", "redistribut
 # In a Wine prefix: Windows' own programs.
 PREFIX_SKIP = {"windows", "programdata", "users", "common files", "windows media player", "windows nt",
                "internet explorer", "microsoft.net", "windowspowershell"}
-INSTALLER_NAMES = re.compile(r"^(setup|install|installer)([ _.-].*)?\.exe$|.*[ _-](setup|installer)\.exe$|^.*\.msi$",
-                             re.IGNORECASE)
+INSTALLER_NAMES = re.compile(
+    r"^(autorun|setup|install|installer|easetup)([ _.-].*)?\.exe$|.*[ _-]?(setup|installer)\.exe$|^.*\.msi$",
+    re.IGNORECASE)
 
 
 class ImportError_(Exception):
@@ -58,7 +60,7 @@ def slugify(title: str) -> str:
 def title_from_name(name: str) -> str:
     """A readable title from a file or folder name ("my_game-v1.2.zip" → "My Game")."""
     stem = name
-    for ext in (".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tgz", ".txz", ".zip", ".7z", ".rar",
+    for ext in (".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tgz", ".txz", ".zip", ".7z", ".rar", ".iso",
                 ".appimage", ".exe", ".msi", ".x86_64", ".x86", ".sh", ".tar"):
         if stem.lower().endswith(ext):
             stem = stem[: -len(ext)]
@@ -78,8 +80,22 @@ def _head(path: Path, n: int = 64) -> bytes:
         return b""
 
 
+def _is_iso(path: Path) -> bool:
+    """ISO 9660 (CD001) or UDF (BEA01/NSR02/NSR03) volume descriptor check."""
+    try:
+        with open(path, "rb") as fh:
+            for offset in (0x8001, 0x8801, 0x9001):
+                fh.seek(offset)
+                sig = fh.read(5)
+                if sig in (b"CD001", b"BEA01", b"NSR02", b"NSR03"):
+                    return True
+    except OSError:
+        pass
+    return False
+
+
 def kind_of(path: Path) -> str:
-    """zip | tar | 7z | rar | appimage | elf | pe | msi | script | dir | unknown."""
+    """zip | tar | 7z | rar | iso | appimage | elf | pe | msi | script | dir | unknown."""
     if path.is_dir():
         return "dir"
     head = _head(path, 64)
@@ -90,6 +106,8 @@ def kind_of(path: Path) -> str:
         return "7z"
     if head.startswith(RAR_MAGIC):
         return "rar"
+    if _is_iso(path):
+        return "iso"
     if head.startswith(ELF_MAGIC):
         return "appimage" if head[8:11] == b"AI\x02" or name.endswith(".appimage") else "elf"
     if head.startswith(b"MZ"):
@@ -100,8 +118,10 @@ def kind_of(path: Path) -> str:
         return "script"
     try:
         if tarfile.is_tarfile(path):
-            return "tar"
-    except OSError:
+            with tarfile.open(path) as tf:
+                if tf.next() is not None:
+                    return "tar"
+    except (OSError, tarfile.TarError):
         pass
     return "unknown"
 
@@ -192,7 +212,10 @@ def _extract_zip(archive: Path, dest: Path) -> None:
 
 def _extract_tar(archive: Path, dest: Path) -> None:
     with tarfile.open(archive) as tf:
-        for member in tf.getmembers():
+        members = tf.getmembers()
+        if not members:
+            raise ImportError_("The archive is empty.")
+        for member in members:
             _member_path(dest, member.name)
             if member.issym() or member.islnk():
                 base = dest if member.islnk() else _member_path(dest, member.name).parent
@@ -205,9 +228,32 @@ def _extract_tar(archive: Path, dest: Path) -> None:
         tf.extractall(dest, filter="data")
 
 
-def _extract_with_tool(archive: Path, dest: Path) -> None:
-    """7z (and RAR, if 7z can read it) through 7z or bsdtar, then checked."""
-    if seven := shutil.which("7z") or shutil.which("7za") or shutil.which("7zz"):
+def _ensure_user_writable(dest: Path) -> None:
+    """Disc images store read-only modes; ensure the owner can modify/remove files."""
+    for dirpath, dirnames, filenames in os.walk(dest, followlinks=False):
+        d = Path(dirpath)
+        try:
+            st = d.lstat()
+            if stat.S_ISDIR(st.st_mode) and (st.st_mode & 0o700) != 0o700:
+                os.chmod(d, (st.st_mode & 0o777) | 0o700)
+        except OSError:
+            pass
+        for name in filenames:
+            p = d / name
+            try:
+                st = p.lstat()
+                if stat.S_ISREG(st.st_mode) and (st.st_mode & 0o600) != 0o600:
+                    os.chmod(p, (st.st_mode & 0o777) | 0o600)
+            except OSError:
+                pass
+
+
+def _extract_with_tool(archive: Path, dest: Path, *, prefer_bsdtar: bool = False) -> None:
+    """7z, RAR and ISO images through 7z or bsdtar, then checked."""
+    seven = shutil.which("7z") or shutil.which("7za") or shutil.which("7zz")
+    bsdtar = shutil.which("bsdtar")
+    use_bsdtar = bool(bsdtar) and (prefer_bsdtar or not seven)
+    if seven and not use_bsdtar:
         listing = subprocess.run([seven, "l", "-slt", "-ba", str(archive)], capture_output=True, text=True,
                                  timeout=300, check=False)
         if listing.returncode != 0:
@@ -216,7 +262,7 @@ def _extract_with_tool(archive: Path, dest: Path) -> None:
             if line.startswith("Path = "):
                 _member_path(dest, line[len("Path = "):])
         argv = [seven, "x", "-y", "-bd", f"-o{dest}", str(archive)]
-    elif bsdtar := shutil.which("bsdtar"):
+    elif bsdtar:
         listing = subprocess.run([bsdtar, "-tf", str(archive)], capture_output=True, text=True,
                                  timeout=300, check=False)
         if listing.returncode != 0:
@@ -226,28 +272,106 @@ def _extract_with_tool(archive: Path, dest: Path) -> None:
         # bsdtar refuses absolute paths and .. unless -P is given.
         argv = [bsdtar, "-x", "--no-same-owner", "--no-same-permissions", "-f", str(archive), "-C", str(dest)]
     else:
-        raise ImportError_("This console can't unpack .7z archives (7z and bsdtar are missing). "
+        raise ImportError_("This console can't unpack .7z or .iso files (7z and bsdtar are missing). "
                            "Upload a .zip or the game's folder instead.")
     res = subprocess.run(argv, capture_output=True, text=True, timeout=6 * 3600, check=False)
     if res.returncode != 0:
         raise ImportError_("The archive could not be unpacked: " + (res.stderr or res.stdout).strip()[-200:])
+    _ensure_user_writable(dest)
     check_tree(dest)
+    if not any(p.is_file() for p in dest.rglob("*")):
+        raise ImportError_("The archive or disc image did not contain any files.")
 
 
 def extract(archive: Path, dest: Path) -> None:
-    """Unpack an archive into dest (which must be empty or missing)."""
+    """Unpack an archive or disc image into dest (which must be empty or missing)."""
     dest.mkdir(parents=True, exist_ok=True)
     kind = kind_of(archive)
     if kind == "zip":
         _extract_zip(archive, dest)
     elif kind == "tar":
         _extract_tar(archive, dest)
-    elif kind in ("7z", "rar"):
-        _extract_with_tool(archive, dest)
+    elif kind in ("7z", "rar", "iso"):
+        _extract_with_tool(archive, dest, prefer_bsdtar=(kind == "iso"))
     else:
         raise ImportError_(f"{archive.name} is not an archive this console can unpack.")
     check_tree(dest)
     flatten(dest)
+
+
+def _resolve_ci(root: Path, rel: str) -> Path | None:
+    """Resolve a relative path inside root case-insensitively."""
+    parts = [p for p in rel.replace("\\", "/").split("/") if p not in ("", ".")]
+    if not parts or any(p == ".." for p in parts):
+        return None
+    cur = root
+    for part in parts:
+        if not cur.is_dir():
+            return None
+        match = next((child for child in cur.iterdir() if child.name.lower() == part.lower()), None)
+        if match is None:
+            return None
+        cur = match
+    if not _inside(root, cur) or not cur.is_file() or cur.is_symlink():
+        return None
+    return cur
+
+
+def disc_installer(root: Path) -> str | None:
+    """Find the installer executable inside an unpacked PC disc image."""
+    autorun = next((p for p in root.iterdir() if p.is_file() and not p.is_symlink()
+                    and p.name.lower() == "autorun.inf"), None)
+    if autorun is not None:
+        try:
+            text = autorun.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            text = ""
+        for line in text.splitlines():
+            m = re.match(r"^\s*open\s*=\s*(.+?)\s*$", line, re.IGNORECASE)
+            if not m:
+                continue
+            raw = m.group(1).strip()
+            if raw.startswith('"'):
+                end = raw.find('"', 1)
+                cmd = raw[1:end] if end > 1 else raw[1:]
+            else:
+                exe_match = re.match(r"^(.+?\.(?:exe|msi))(?:\s|$)", raw, re.IGNORECASE)
+                cmd = exe_match.group(1) if exe_match else raw.split()[0]
+            cand = _resolve_ci(root, cmd)
+            if cand is not None and kind_of(cand) in ("pe", "msi"):
+                return cand.relative_to(root).as_posix()
+
+    explicit: list[str] = []
+    autoruns: list[str] = []
+    for p in sorted(root.iterdir(), key=lambda x: x.name.lower()):
+        if p.is_file() and not p.is_symlink() and is_installer(p):
+            rel = p.relative_to(root).as_posix()
+            (autoruns if p.name.lower().startswith("autorun") else explicit).append(rel)
+    for d in sorted(root.iterdir(), key=lambda x: x.name.lower()):
+        if not d.is_dir() or d.is_symlink() or d.name.lower() in SKIP_DIRS:
+            continue
+        for p in sorted(d.iterdir(), key=lambda x: x.name.lower()):
+            if p.is_file() and not p.is_symlink() and is_installer(p):
+                rel = p.relative_to(root).as_posix()
+                (autoruns if p.name.lower().startswith("autorun") else explicit).append(rel)
+    if explicit:
+        return explicit[0]
+    if autoruns:
+        return autoruns[0]
+    return None
+
+
+def embedded_iso(root: Path) -> Path | None:
+    """Return the sole ISO image at depth 0–1 under root, if there is exactly one."""
+    found: list[Path] = []
+    for p in root.iterdir():
+        if p.is_file() and not p.is_symlink() and kind_of(p) == "iso":
+            found.append(p)
+        elif p.is_dir() and not p.is_symlink() and not p.name.startswith("."):
+            for child in p.iterdir():
+                if child.is_file() and not child.is_symlink() and kind_of(child) == "iso":
+                    found.append(child)
+    return found[0] if len(found) == 1 else None
 
 
 def flatten(dest: Path) -> None:
