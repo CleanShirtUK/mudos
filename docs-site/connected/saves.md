@@ -15,7 +15,7 @@ Open **System › Accounts and saves › Saves**. Check **Status**. Once set up,
 === "Google Drive"
 
     1. Select **Use Google Drive** when offered.
-    2. Scan the code under **Scan with your phone** and allow access to Google Drive. If asked, enter **Code from Google Drive** and choose **Connect**.
+    2. Scan the code under **Scan with your phone** and allow access to Google Drive. If asked, enter **Code from Google Drive** and choose **Connect**. During RC1 (while Google OAuth verification is pending), Google may show *"Google hasn't verified this app"* — choose **Advanced → Continue** to approve `drive.file` access for your `mudos-saves` folder. See the [Privacy policy](../privacy.md).
     3. Return to **Saves**. Check that **Status** shows **On** and **Copied to** shows **Google Drive**.
 
 === "Computer at home (SSH)"
