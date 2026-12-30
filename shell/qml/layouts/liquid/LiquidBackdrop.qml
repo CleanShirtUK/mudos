@@ -18,24 +18,29 @@ Item {
     property string heroUrlA: ""
     property string heroUrlB: ""
 
-    Timer {
-        id: heroDebounce
-        interval: 85
-        onTriggered: {
-            const url = root.pendingHeroUrl
-            if (!url) return
+    function commitHero() {
+        if (heroDebounce.running) return
+        const url = root.pendingHeroUrl
+        if (!url) return
+        if (root.useSlotB) {
+            if (url === root.heroUrlB) return
+            if (Motion.full ? wipe.running : heroA.opacity > 0.01) return
             // The hidden slot may hold this art already (A, B, back to A): the
             // source does not change, no status comes, so show it now.
-            if (root.useSlotB) {
-                if (url === root.heroUrlB) return
-                root.heroUrlA = url
-                if (heroA.status === Image.Ready) root.useSlotB = false
-            } else {
-                if (url === root.heroUrlA) return
-                root.heroUrlB = url
-                if (heroB.status === Image.Ready) root.useSlotB = true
-            }
+            root.heroUrlA = url
+            if (heroA.status === Image.Ready) root.useSlotB = false
+        } else {
+            if (url === root.heroUrlA) return
+            if (Motion.full ? wipe.running : heroB.opacity > 0.01) return
+            root.heroUrlB = url
+            if (heroB.status === Image.Ready) root.useSlotB = true
         }
+    }
+
+    Timer {
+        id: heroDebounce
+        interval: 260
+        onTriggered: root.commitHero()
     }
     onPendingHeroUrlChanged: heroDebounce.restart()
     Component.onCompleted: {
@@ -148,7 +153,8 @@ Item {
             // Opaque: art never lets the lines show through it. A page with no
             // art of its own shows the lines; one with art covers it.
             // A page over it takes it away (its own art comes in after: below).
-            readonly property real targetOpacity: !Ui.liquidHero || Motion.booting || Ui.pagesOpen > 0 ? 0.0 : 1.0
+            readonly property bool activeReady: root.useSlotB ? heroB.status === Image.Ready : heroA.status === Image.Ready
+            readonly property real targetOpacity: !Ui.liquidHero || Motion.booting || Ui.pagesOpen > 0 || !activeReady ? 0.0 : 1.0
             opacity: targetOpacity
             Behavior on opacity { NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }
 
@@ -173,7 +179,15 @@ Item {
                 property point panA: Qt.point(0, 0)
                 property point panB: Qt.point(0, 0)
                 fragmentShader: "qrc:/shaders/herodissolve.frag.qsb"
-                NumberAnimation on progress { id: wipe; running: false; from: 0; to: 1; duration: Motion.ms(720); easing.type: Easing.InOutSine }
+                NumberAnimation on progress {
+                    id: wipe
+                    running: false
+                    from: 0
+                    to: 1
+                    duration: Motion.ms(720)
+                    easing.type: Easing.InOutSine
+                    onRunningChanged: if (!running) root.commitHero()
+                }
                 // The new art drifts in a little, the way the selection went.
                 function drift(isB) {
                     const p = isB ? "B" : "A"
@@ -211,9 +225,12 @@ Item {
                 z: root.useSlotB ? 0 : 1
                 opacity: status !== Image.Ready ? 0.0 : !root.useSlotB || heroB.opacity < 1 ? 1.0 : 0.0
                 onStatusChanged: {
-                    if (status === Image.Ready && root.heroUrlA === root.pendingHeroUrl && root.useSlotB) root.useSlotB = false
+                    if (status === Image.Ready && root.heroUrlA === root.pendingHeroUrl && root.useSlotB
+                            && !heroDebounce.running && !(Motion.full && wipe.running))
+                        root.useSlotB = false
                     if (status === Image.Error) { Ui.markArtMissing(root.heroUrlA); root.failures++ }
                 }
+                onOpacityChanged: if (!Motion.full && opacity === 0) root.commitHero()
                 Behavior on opacity { NumberAnimation { duration: 460; easing.type: Easing.InOutCubic } }
             }
             Image {
@@ -228,9 +245,12 @@ Item {
                 z: root.useSlotB ? 1 : 0
                 opacity: status !== Image.Ready ? 0.0 : root.useSlotB || heroA.opacity < 1 ? 1.0 : 0.0
                 onStatusChanged: {
-                    if (status === Image.Ready && root.heroUrlB === root.pendingHeroUrl && !root.useSlotB) root.useSlotB = true
+                    if (status === Image.Ready && root.heroUrlB === root.pendingHeroUrl && !root.useSlotB
+                            && !heroDebounce.running && !(Motion.full && wipe.running))
+                        root.useSlotB = true
                     if (status === Image.Error) { Ui.markArtMissing(root.heroUrlB); root.failures++ }
                 }
+                onOpacityChanged: if (!Motion.full && opacity === 0) root.commitHero()
                 Behavior on opacity { NumberAnimation { duration: 460; easing.type: Easing.InOutCubic } }
             }
             Rectangle {   // shaded as it was when the lines showed through it, but solid

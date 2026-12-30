@@ -29,20 +29,24 @@ FocusScope {
     property bool useSlotB: false
     property string heroUrlA: ""
     property string heroUrlB: ""
+    function commitHero() {
+        if (heroDebounce.running) return
+        const url = tab.pendingHeroUrl
+        if (!url) return
+        if (tab.useSlotB) {
+            if (url === tab.heroUrlB || heroA.opacity > 0.01) return
+            tab.heroUrlA = url
+            if (heroA.status === Image.Ready) tab.useSlotB = false
+        } else {
+            if (url === tab.heroUrlA || heroB.opacity > 0.01) return
+            tab.heroUrlB = url
+            if (heroB.status === Image.Ready) tab.useSlotB = true
+        }
+    }
     Timer {
         id: heroDebounce
-        interval: 80
-        onTriggered: {
-            const url = tab.pendingHeroUrl
-            if (!url) return
-            if (tab.useSlotB) {
-                if (url === tab.heroUrlB) return
-                tab.heroUrlA = url
-            } else {
-                if (url === tab.heroUrlA) return
-                tab.heroUrlB = url
-            }
-        }
+        interval: 260
+        onTriggered: tab.commitHero()
     }
     onPendingHeroUrlChanged: heroDebounce.restart()
     Component.onCompleted: if (pendingHeroUrl) { heroUrlA = pendingHeroUrl; useSlotB = false }
@@ -55,11 +59,15 @@ FocusScope {
         asynchronous: true
         cache: true
         sourceSize: Qt.size(1920, 1080)
-        opacity: (!tab.useSlotB && status === Image.Ready) ? 1.0 : 0.0
+        z: tab.useSlotB ? 0 : 1
+        opacity: status !== Image.Ready ? 0.0 : !tab.useSlotB || heroB.opacity < 1 ? 1.0 : 0.0
         onStatusChanged: {
-            if (status === Image.Ready && tab.heroUrlA === tab.pendingHeroUrl && tab.useSlotB) tab.useSlotB = false
+            if (status === Image.Ready && tab.heroUrlA === tab.pendingHeroUrl && tab.useSlotB
+                    && !heroDebounce.running && heroA.opacity <= 0.01)
+                tab.useSlotB = false
             if (status === Image.Error) { Ui.markArtMissing(tab.heroUrlA); tab.heroFailures++ }
         }
+        onOpacityChanged: if (opacity === 0) tab.commitHero()
         Behavior on opacity { NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }
     }
     Image {
@@ -70,11 +78,15 @@ FocusScope {
         asynchronous: true
         cache: true
         sourceSize: Qt.size(1920, 1080)
-        opacity: (tab.useSlotB && status === Image.Ready) ? 1.0 : 0.0
+        z: tab.useSlotB ? 1 : 0
+        opacity: status !== Image.Ready ? 0.0 : tab.useSlotB || heroA.opacity < 1 ? 1.0 : 0.0
         onStatusChanged: {
-            if (status === Image.Ready && tab.heroUrlB === tab.pendingHeroUrl && !tab.useSlotB) tab.useSlotB = true
+            if (status === Image.Ready && tab.heroUrlB === tab.pendingHeroUrl && !tab.useSlotB
+                    && !heroDebounce.running && heroB.opacity <= 0.01)
+                tab.useSlotB = true
             if (status === Image.Error) { Ui.markArtMissing(tab.heroUrlB); tab.heroFailures++ }
         }
+        onOpacityChanged: if (opacity === 0) tab.commitHero()
         Behavior on opacity { NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }
     }
 
