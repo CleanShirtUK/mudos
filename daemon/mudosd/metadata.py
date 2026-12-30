@@ -81,8 +81,9 @@ def _lookup(game: dict) -> str:
 # match (the Store's ports shelf matches each port against every RomM ROM):
 # remembered, a title is worked out once.
 _DUMP_TAG = re.compile(
-    r"(?:[\s._-]+(?:decrypted|encrypted|trimmed|untrimmed|nkit|rev\s*[a-z0-9]+|v\d+\.\d+(?:\.\d+)*))+$",
-    re.I,
+    r"(?:[\s._-]+(?:decrypted|encrypted|trimmed|untrimmed|nkit|rev\s*[a-z0-9]+|v\d+\.\d+(?:\.\d+)*|"
+    r"pc|win32|win64|repack|portable))+$",
+    re.IGNORECASE,
 )
 
 

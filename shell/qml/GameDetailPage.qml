@@ -10,6 +10,7 @@ FocusScope {
     // Its own download, or a native version's being installed for it (that
     // job also fetches the game: one download, shown here as the game's).
     readonly property var job: shell.jobFor(gameId)
+                               || ((game && game.ports) || []).map(id => shell.jobFor(id)).find(j => !!j)
                                || ports.map(p => shell.jobFor(p.gameId)).find(j => !!j)
                                || clients.map(c => shell.jobFor("client:" + c.id + ":" + gameId)).find(j => !!j) || null
     // Its paused download: Play's row resumes it.
@@ -288,6 +289,7 @@ FocusScope {
                    : grey(qsTr("About this game"), qsTr("It is all shown here already")))
 
         // 7. Uninstall (Quit game while it runs, Cancel while it downloads).
+        const hasInstalledPorts = !!(g.ports && g.ports.length > 0)
         if (running)
             items.push({ text: qsTr("Quit game"), danger: true, action: () => shell.quitGame() })
         else if (job || page.pausedJob) {
@@ -299,10 +301,12 @@ FocusScope {
                                  : waiting.kind === "move" ? qsTr("Cancel move") : qsTr("Cancel"), danger: true, busy: Busy.text("job:" + waiting.id),
                            action: () => shell.cancelDownload(confirm, waiting) })
         }
-        else if (g.installed && page.hasOwnInstall && !g.managedInstall && !g.driveDisconnected)
-            items.push({ text: qsTr("Uninstall"), detail: Format.bytes(g.installSize), danger: true, busy: Busy.text("uninstall:" + g.id),
+        else if (g.installed && (page.hasOwnInstall || hasInstalledPorts) && !g.managedInstall && !g.driveDisconnected)
+            items.push({ text: qsTr("Uninstall"), detail: g.installSize > 0 ? Format.bytes(g.installSize) : "", danger: true, busy: Busy.text("uninstall:" + g.id),
                          action: () => confirm.ask(qsTr("Uninstall %1?").arg(g.title),
-                                                   qsTr("Your saves stay on the console."), qsTr("Uninstall"),
+                                                   page.hasOwnInstall ? qsTr("Your saves stay on the console.")
+                                                                      : qsTr("Removes the installed native version. Your saves stay on the console."),
+                                                   qsTr("Uninstall"),
                                                    () => Busy.run("uninstall:" + g.id, qsTr("Uninstalling…"), "library.uninstall", { gameId: g.id })) })
         else
             items.push(grey(qsTr("Uninstall"), g.installed && g.driveDisconnected ? qsTr("Reconnect %1 first").arg(g.storageName || qsTr("its drive"))

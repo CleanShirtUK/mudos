@@ -26,7 +26,7 @@ from .mod_metadata import https_image, names, plain_text, summary
 from .providers.base import ProviderError
 from .rpc import RpcError
 
-OVERLAY_PROVIDERS = {"battlenet", "ea", "epic", "gog", "ports", "ubisoft"}
+OVERLAY_PROVIDERS = {"battlenet", "ea", "epic", "gog", "local", "ports", "ubisoft"}
 MAX_FILES = 20_000
 MAX_BYTES = 2 << 30
 WORKSHOP_PACKAGE = re.compile(r"workshop:([1-9][0-9]{0,19})")
@@ -41,8 +41,17 @@ def _workshop_app(game: dict) -> str:
     return app_id if game.get("provider") == "steam" and not extra.get("desktopSteam") and app_id.isdecimal() else ""
 
 
+def _overlay_target(game: dict) -> Path:
+    if game.get("provider") == "local" and (mod_path := (game.get("extra") or {}).get("modPath")):
+        return Path(mod_path)
+    return Path(game["install_path"])
+
+
 def supported(game: dict) -> bool:
     if not game.get("installed") or not game.get("install_path"):
+        return False
+    extra = game.get("extra") or {}
+    if game.get("provider") == "local" and extra.get("needsSetup"):
         return False
     system = system_for(game)
     return (bool(_workshop_app(game)) or system in emulator_mods.PATCH_SYSTEMS or system in emulator_mods.TEXTURE_IDS
@@ -616,7 +625,7 @@ class Mods:
         if not active and not runtime.is_dir():
             return
         bwrap = shutil.which("bwrap")
-        install = Path(game["install_path"])
+        install = _overlay_target(game)
         if not bwrap or not install.is_dir():
             raise RpcError("Could not apply this game's mod profile. Check the game files and bubblewrap.", code=412)
         # The writable layer retains any files the game creates in its own
@@ -630,7 +639,10 @@ class Mods:
         argv.extend(["--overlay", str(runtime), str(work), str(install.resolve()), "--"])
         spec.argv = argv + spec.argv
         if game["platform"] == "windows":
-            loaddll = [dll for dll in ("winhttp", "dinput8") if any((p / (dll + ".dll")).is_file() for p in active)]
+            loaddll = [
+                dll for dll in ("winhttp", "dinput8", "version", "dsound")
+                if any(f.is_file() and f.name.lower() == f"{dll}.dll" for p in active for f in p.iterdir())
+            ]
             if loaddll:
                 overrides = spec.env.get("WINEDLLOVERRIDES", "")
                 overrides = ";".join(part for part in overrides.split(";") if part)

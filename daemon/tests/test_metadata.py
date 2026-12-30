@@ -249,6 +249,11 @@ class Tables(unittest.TestCase):
             "Game (USA) v1.2.3": "Game",
             "Super Mario 3D World": "Super Mario 3D World",
             "Half-Life 2": "Half-Life 2",
+            "Need for Speed Carbon PC": "Need for Speed Carbon",
+            "Game Win64 Repack": "Game",
+            "Game Portable": "Game",
+            "Sonic CD": "Sonic CD",
+            "PC Building Simulator": "PC Building Simulator",
         }
         for raw, expected in cases.items():
             self.assertEqual(clean_title(raw), expected, raw)

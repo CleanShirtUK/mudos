@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from mudosd import gamebanana
 from mudosd.jobs import Job
-from mudosd.mods import Mods
+from mudosd.mods import Mods, supported
 from mudosd.paths import Paths
 from mudosd.providers.base import LaunchSpec, ProviderError
 from mudosd.providers.emulation import EmulationProvider, System
@@ -684,3 +684,33 @@ class ModsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(patch_path)
         self.assertEqual(overlays, [present])
         self.assertTrue(any("Missing Textures" in line for line in logged.output))
+
+    def test_local_game_mods_supported_and_uses_mod_path_with_case_insensitive_dlls(self):
+        self.assertEqual(gamebanana._game_title("Need for Speed Carbon PC"), ("need for speed carbon", "pc"))
+        self.assertEqual(gamebanana._game_title("Need for Speed Carbon Windows"), ("need for speed carbon", "windows"))
+        self.assertEqual(gamebanana._game_title("PC Building Simulator"), ("pc building simulator", ""))
+
+        mod_target = self.root / "prefix" / "drive_c" / "Games" / "NFSC"
+        mod_target.mkdir(parents=True)
+        local_game = {
+            "id": "local:nfsc", "provider": "local", "title": "Need for Speed Carbon",
+            "platform": "windows", "installed": True, "install_path": str(self.install),
+            "extra": {"needsSetup": False, "modPath": str(mod_target)},
+        }
+        self.assertTrue(supported(local_game))
+        self.assertFalse(supported({**local_game, "extra": {"needsSetup": True}}))
+
+        profile_dir = self.mods._dir(local_game["id"])
+        mod_dir = profile_dir / "asi"
+        mod_dir.mkdir(parents=True)
+        (mod_dir / "DINPUT8.dll").write_bytes(b"dll")
+        (mod_dir / "Version.DLL").write_bytes(b"dll")
+        (profile_dir / "profile.json").write_text(json.dumps([
+            {"id": "asi", "name": "ASI Loader", "enabled": True},
+        ]))
+        spec = LaunchSpec(["/bin/true"], cwd=str(mod_target))
+        with patch("mudosd.mods.shutil.which", return_value="/usr/bin/bwrap"):
+            self.mods.prepare(local_game, spec)
+        self.assertIn(str(mod_target.resolve()), spec.argv)
+        self.assertNotIn(str(self.install.resolve()), spec.argv)
+        self.assertEqual(spec.env.get("WINEDLLOVERRIDES"), "dinput8,version=native,builtin")

@@ -146,6 +146,17 @@ class LocalGameProvider(Provider):
         return key
 
     # ---- catalogue ---------------------------------------------------------------
+    def _mod_path(self, key: str, folder: Path, m: dict) -> str:
+        if m.get("pendingInstaller") or not m.get("exe"):
+            return ""
+        if m.get("exeRoot") == "prefix":
+            base = self.wine_root(self.prefix(key))
+            exe = (base / str(m["exe"])).resolve()
+            if base.resolve() in exe.parents and exe.is_file():
+                return str(exe.parent)
+            return ""
+        return str(folder)
+
     async def catalogue(self) -> list[dict]:
         await asyncio.to_thread(self._sweep_staging)
         entries = []
@@ -156,6 +167,7 @@ class LocalGameProvider(Provider):
                 "art": {}, "extra": {
                     "localSource": m.get("source") or "",
                     "localExe": m.get("exe") or "",
+                    "modPath": self._mod_path(key, folder, m),
                     "needsSetup": bool(m.get("pendingInstaller")) or not m.get("exe"),
                     "pendingInstaller": bool(m.get("pendingInstaller")),
                     "platform": m.get("platform") or "linux",
@@ -642,6 +654,8 @@ class LocalGameProvider(Provider):
             m["proton_opts"] = {str(k): str(v) for k, v in opts.items()}
         self.write_manifest(folder, m)
         await self.ctx.library.refresh_now(self.id)
+        if "title" in changes and hasattr(self.ctx, "metadata"):
+            self.ctx.metadata.schedule()
         self.ctx.rpc.notify("local.changed", {"gameId": game_id})
         return self._public(key, folder, m)
 

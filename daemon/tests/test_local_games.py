@@ -464,7 +464,11 @@ class LocalProvider(ProviderTestCase):
         zeros.write_bytes(b"\x00" * 65536)
         self.assertEqual(local_import.kind_of(zeros), "unknown")
 
-        self.assertEqual(local_import.title_from_name("Need for Speed Carbon PC.iso"), "Need for Speed Carbon PC")
+        self.assertEqual(local_import.title_from_name("Need for Speed Carbon PC.iso"), "Need for Speed Carbon")
+        self.assertEqual(local_import.title_from_name("Need for Speed Carbon (PC) [Repack].iso"), "Need for Speed Carbon")
+        self.assertEqual(local_import.title_from_name("Need for Speed Carbon (USA) PC.iso"), "Need for Speed Carbon")
+        self.assertEqual(local_import.title_from_name("Sonic CD.zip"), "Sonic CD")
+        self.assertEqual(local_import.title_from_name("PC Building Simulator.zip"), "PC Building Simulator")
 
     @unittest.skipUnless(shutil.which("bsdtar"), "no bsdtar")
     def test_direct_installer_iso_maps_d_drive_and_picks_game_exe(self):
@@ -476,7 +480,7 @@ class LocalProvider(ProviderTestCase):
         })
         key = self.add(iso, "")
         m = self.p.read_manifest(key)
-        self.assertEqual(m["title"], "Need for Speed Carbon PC")
+        self.assertEqual(m["title"], "Need for Speed Carbon")
         self.assertEqual(m["platform"], "windows")
         self.assertEqual(m["exeRoot"], "prefix")
         self.assertEqual(m["source"], "installer")
@@ -504,6 +508,8 @@ class LocalProvider(ProviderTestCase):
         self.assertNotIn("pendingInstaller", m2)
         self.assertFalse((folder / ".installer").exists())
         self.assertFalse(d_link.is_symlink())
+        entry = next(e for e in asyncio.run(self.p.catalogue()) if e["key"] == key)
+        self.assertEqual(entry["extra"]["modPath"], str(drive_c.resolve()))
 
     @unittest.skipUnless(shutil.which("bsdtar"), "no bsdtar")
     def test_direct_portable_iso_sets_game_exe(self):
@@ -517,6 +523,8 @@ class LocalProvider(ProviderTestCase):
         self.assertEqual(m["platform"], "windows")
         self.assertEqual(m["exeRoot"], "game")
         self.assertNotIn("pendingInstaller", m)
+        entry = next(e for e in asyncio.run(self.p.catalogue()) if e["key"] == key)
+        self.assertEqual(entry["extra"]["modPath"], str(self.p.game_dir(key)))
 
     @unittest.skipUnless(shutil.which("bsdtar"), "no bsdtar")
     def test_zip_with_embedded_installer_iso_preserves_siblings(self):

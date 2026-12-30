@@ -57,6 +57,12 @@ def slugify(title: str) -> str:
     return slug[:60].strip("-") or "game"
 
 
+_NAME_TAG = re.compile(
+    r"(?:[\s._-]+(?:pc|windows|win32|win64|x86_64|x64|x86|linux|macos|repack|portable|gog|iso|dvd))+$",
+    re.IGNORECASE,
+)
+
+
 def title_from_name(name: str) -> str:
     """A readable title from a file or folder name ("my_game-v1.2.zip" → "My Game")."""
     stem = name
@@ -66,6 +72,16 @@ def title_from_name(name: str) -> str:
             stem = stem[: -len(ext)]
             break
     stem = re.sub(r"[-_ ]v?\d+(\.\d+)+.*$", "", stem)               # version suffixes
+    while True:
+        prev = stem
+        stripped = re.sub(r"(?:\s*[\(\[][^)\]]*[\)\]])+$", "", stem)
+        if stripped.strip(" _.-"):
+            stem = stripped
+        cleaned = _NAME_TAG.sub("", stem)
+        if cleaned.strip(" _.-"):
+            stem = cleaned
+        if stem == prev:
+            break
     stem = re.sub(r"[_.]+", " ", stem).replace("-", " ")
     stem = re.sub(r"\s+", " ", stem).strip()
     return stem.title() if stem.islower() or stem.isupper() else (stem or name)

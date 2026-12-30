@@ -50,6 +50,9 @@ def _game_title(text: str) -> tuple[str, str]:
     suffix = re.search(r"(?:\(([^()]*)\)|\[([^\[\]]*)\])\s*$", text)
     if suffix and (platform := PLATFORMS.get(_title(suffix[1] or suffix[2] or ""))):
         return _title(text[:suffix.start()]), platform
+    bare = re.search(r"[\s._-]+(pc|windows|linux)\s*$", text, re.IGNORECASE)
+    if bare and (head := _title(text[:bare.start()])):
+        return head, PLATFORMS[bare.group(1).casefold()]
     return _title(text), ""
 
 
