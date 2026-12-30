@@ -124,6 +124,14 @@ class FusionFixProviderTest(unittest.TestCase):
 
         handler = fusionfix._FileRedirects()
         req = urllib.request.Request("https://fusionfix.io/dev/a/b.zip")
+        self.assertIsNotNone(handler.redirect_request(
+            req, None, 302, "Found", {},
+            "https://productionresultssa10.blob.core.windows.net/actions-results/a.zip",
+        ))
+        self.assertIsNotNone(handler.redirect_request(
+            req, None, 302, "Found", {},
+            "https://objects.githubusercontent.com/a.zip",
+        ))
         with self.assertRaisesRegex(ValueError, "unsupported address"):
             handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/a.zip")
         with self.assertRaisesRegex(ValueError, "unsupported address"):
@@ -204,6 +212,7 @@ class FusionFixModsIntegrationTest(unittest.IsolatedAsyncioTestCase):
             spec = LaunchSpec(["/bin/true"], cwd=str(install))
             with patch("mudosd.mods.shutil.which", return_value="/usr/bin/bwrap"):
                 mods.prepare(game, spec)
+            self.assertEqual(spec.argv[:4], ["/usr/bin/bwrap", "--dev-bind", "/", "/"])
             self.assertEqual(spec.env.get("WINEDLLOVERRIDES"), "d3d9,dinput8=native,builtin")
 
 

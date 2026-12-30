@@ -243,6 +243,7 @@ class ModsTests(unittest.IsolatedAsyncioTestCase):
               patch("mudosd.providers.emulation.retroarch_home", return_value=self.root / "retroarch"),
               patch("mudosd.providers.emulation.shutil.which", return_value="/usr/bin/bwrap")):
             spec = emulation.launch_rom(system, rom, game_id=game_id)
+            self.assertEqual(spec.argv[:4], ["/usr/bin/bwrap", "--dev-bind", "/", "/"])
             bound_options = Path(spec.argv[spec.argv.index("--ro-bind") + 1])
             self.assertIn('mupen64plus-EnableEnhancedHighResStorage = "True"', bound_options.read_text())
             self.assertIn(str(self.ctx.paths.bios / "Mupen64plus/cache"), spec.argv)

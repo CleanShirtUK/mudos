@@ -621,7 +621,7 @@ class EmulationProvider(Provider):
         bwrap = shutil.which("bwrap")
         if not bwrap or any(not path.is_dir() for path in packs):
             raise ValueError("Check that the mod files and bubblewrap are installed.")
-        mount = [bwrap, "--bind", "/", "/"]
+        mount = [bwrap, "--dev-bind", "/", "/"]
         if system.flatpak and (relative := emulator_mods.CONTENT_ROOTS.get(system.id)):
             title_id = emulator_mods.title_id_for(system.id, rom)
             if title_id and any(not (pack / title_id).is_dir() for pack in packs):

@@ -694,7 +694,7 @@ class Mods:
         runtime.mkdir(exist_ok=True)
         work = folder / "work"
         work.mkdir(exist_ok=True)
-        argv = [bwrap, "--bind", "/", "/", "--overlay-src", str(install.resolve())]
+        argv = [bwrap, "--dev-bind", "/", "/", "--overlay-src", str(install.resolve())]
         for package in active:
             argv.extend(["--overlay-src", str(package)])
         argv.extend(["--overlay", str(runtime), str(work), str(install.resolve()), "--"])

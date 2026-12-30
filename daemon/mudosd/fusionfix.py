@@ -285,12 +285,20 @@ class FusionFix:
         return info["name"], info["version"], dict(info["artifact"])
 
 
+_ALLOWED_DOWNLOAD_HOSTS = (
+    "fusionfix.io",
+    "blob.core.windows.net",
+    "github.com",
+    "githubusercontent.com",
+)
+
+
 class _FileRedirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         url = urllib.parse.urlparse(newurl)
-        host = url.hostname or ""
-        if (url.scheme != "https" or url.username or url.password or url.port not in (None, 443)
-                or not (host == "fusionfix.io" or host.endswith(".fusionfix.io"))):
+        host = (url.hostname or "").lower()
+        allowed = any(host == domain or host.endswith("." + domain) for domain in _ALLOWED_DOWNLOAD_HOSTS)
+        if url.scheme != "https" or url.username or url.password or url.port not in (None, 443) or not allowed:
             raise ValueError("Fusion Fix redirected the download to an unsupported address.")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
