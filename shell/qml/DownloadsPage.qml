@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Mudos
 
 SubPage {
@@ -58,6 +59,14 @@ SubPage {
         id: list
         anchors { fill: parent; margins: page.inset }
         focus: true
+        clip: true
+        layer.enabled: (list.contentY - list.originY > 2) || (list.contentHeight + list.originY - list.contentY > list.height + 2)
+        layer.effect: MultiEffect {
+            maskEnabled: true
+            maskSource: listFade
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1.0
+        }
         // Liquid: rows on one panel, the chosen one under a lens that flows (RowLens).
         readonly property bool flowing: Theme.gel.material === "liquid"
         highlightFollowsCurrentItem: !flowing
@@ -110,9 +119,6 @@ SubPage {
             }
         }
         delegate: Rectangle {
-            // Never clipped (docs/themes/README.md): shown while all of it is in view.
-            opacity: Ui.fits(y, height, list.contentY, list.height) ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             required property int index
             readonly property var modelData: list.rows[index] || ({})
             readonly property bool current: ListView.isCurrentItem && list.activeFocus
@@ -180,6 +186,12 @@ SubPage {
                 }
             }
         }
+    }
+    EdgeFade {
+        id: listFade
+        target: list
+        topFadeHeight: list.contentY - list.originY > 2 ? 36 : 0
+        fadeHeight: list.contentHeight + list.originY - list.contentY > list.height + 2 ? 48 : 0
     }
     Notice {
         visible: Backend.jobs.length === 0

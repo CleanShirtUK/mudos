@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Mudos
 
 // A game's achievements, from wherever it keeps them (Steam, Epic, GOG,
@@ -96,6 +97,14 @@ SubPage {
         width: page.listWidth - 2 * page.inset
         height: parent.height - y - page.inset
         focus: true
+        clip: true
+        layer.enabled: (list.contentY - list.originY > 2) || (list.contentHeight + list.originY - list.contentY > list.height + 2)
+        layer.effect: MultiEffect {
+            maskEnabled: true
+            maskSource: listFade
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1.0
+        }
         spacing: 10
         MoreBelow { view: list; drop: 18 }
         keyNavigationEnabled: true
@@ -113,9 +122,6 @@ SubPage {
             }
         }
         delegate: Rectangle {
-            // Never clipped (docs/themes/README.md): shown while all of it is in view.
-            opacity: Ui.fits(y, height, list.contentY, list.height) ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             required property var modelData
             readonly property bool current: ListView.isCurrentItem && list.activeFocus
             readonly property bool hiddenOne: page.secret(modelData)
@@ -187,6 +193,12 @@ SubPage {
                 font.pixelSize: Theme.textSmall
             }
         }
+    }
+    EdgeFade {
+        id: listFade
+        target: list
+        topFadeHeight: list.contentY - list.originY > 2 ? 36 : 0
+        fadeHeight: list.contentHeight + list.originY - list.contentY > list.height + 2 ? 48 : 0
     }
     // Until the achievements come: SubPage's empty rows and panel (no pop-in).
     loading: !page.info

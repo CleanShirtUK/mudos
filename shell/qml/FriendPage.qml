@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Mudos
 
 // One friend: the conversation on the right, what to do on the left. Reply
@@ -208,12 +209,17 @@ SubPage {
             id: thread
             anchors { fill: parent; margins: 28; bottomMargin: draftBox.visible ? draftBox.height + 40 : 28 }
             spacing: 14
+            clip: true
+            layer.enabled: (thread.contentY - thread.originY > 2) || (thread.contentHeight + thread.originY - thread.contentY > thread.height + 2)
+            layer.effect: MultiEffect {
+                maskEnabled: true
+                maskSource: threadFade
+                maskThresholdMin: 0.5
+                maskSpreadAtMin: 1.0
+            }
             model: page.messages
             verticalLayoutDirection: ListView.TopToBottom
             delegate: Item {
-                // Never clipped (docs/themes/README.md): shown while all of it is in view.
-                opacity: Ui.fits(y, height, thread.contentY, thread.height) ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                 required property var modelData
                 width: thread.width
                 height: bubble.height
@@ -238,6 +244,12 @@ SubPage {
                     }
                 }
             }
+        }
+        EdgeFade {
+            id: threadFade
+            target: thread
+            topFadeHeight: thread.contentY - thread.originY > 2 ? 36 : 0
+            fadeHeight: thread.contentHeight + thread.originY - thread.contentY > thread.height + 2 ? 48 : 0
         }
         Text {   // empty, loading, chat not offered on this network, or an error
             anchors.centerIn: parent

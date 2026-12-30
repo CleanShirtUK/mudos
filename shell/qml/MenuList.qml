@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Mudos
 
 // A vertical list of actions navigated with the d-pad; A runs the selected one.
@@ -97,10 +98,77 @@ ListView {
     leftMargin: inner
     rightMargin: inner
     onInnerChanged: contentX = -inner
+    EdgeFade {
+        id: listFade
+        parent: list.backingHost
+        offset: list.backingOffset
+        target: list
+        topInset: list.inner + (list.showSticky ? Math.max(0, list.stickyHeight + list.stickyOffset) : 0)
+        topFadeHeight: list.hasTopOverflow ? 36 : 0
+        bottomInset: list.hasBottomOverflow ? list.inner : 0
+        fadeHeight: list.hasBottomOverflow ? 48 : 0
+    }
+    Item {
+        id: pinnedBar
+        parent: list.backingHost
+        x: list.x + list.backingOffset.x + list.inner
+        y: list.y + list.backingOffset.y + list.inner
+        width: Math.max(0, list.width - 2 * list.inner)
+        height: list.stickyHeight
+        z: list.z + 2
+        visible: list.visible && list.showSticky
+        opacity: list.opacity
+        clip: true
+        Text {
+            x: 28 + list.curveShift(list.inner + list.stickyHeight / 2)
+            y: list.stickyOffset + list.stickyHeight - height - 8
+            text: list.pinnedHeading ? list.pinnedHeading.heading : ""
+            color: list.onBlade ? "#444b51" : Theme.accentText
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+            font.weight: Font.DemiBold
+            font.capitalization: Font.AllUppercase
+            font.letterSpacing: 1.5
+        }
+    }
+    readonly property real stickyHeight: 56
+    readonly property real scrollTop: contentY - originY + topMargin
+    readonly property bool hasTopOverflow: scrollTop > 2
+    readonly property bool hasBottomOverflow: contentHeight + originY - contentY - topMargin > band + 2
+    readonly property var headingOffsets: {
+        const out = []
+        let y = 0
+        for (let i = 0; i < items.length; i++) {
+            const it = items[i]
+            const isH = !!(it && it.heading)
+            if (isH) out.push({ index: i, heading: it.heading, y: y })
+            y += (isH ? 56 : list.rowHeight) + list.spacing
+        }
+        return out
+    }
+    readonly property int activeHeadingIdx: {
+        const offs = headingOffsets
+        let found = -1
+        for (let i = 0; i < offs.length; i++) {
+            if (offs[i].y <= scrollTop + 1) found = i
+            else break
+        }
+        return found
+    }
+    readonly property var pinnedHeading: activeHeadingIdx >= 0 ? headingOffsets[activeHeadingIdx] : null
+    readonly property var nextHeading: activeHeadingIdx >= 0 && activeHeadingIdx + 1 < headingOffsets.length ? headingOffsets[activeHeadingIdx + 1] : null
+    readonly property bool showSticky: !!pinnedHeading && scrollTop > pinnedHeading.y + 1
+    readonly property real stickyOffset: (showSticky && nextHeading && (nextHeading.y - scrollTop) < stickyHeight)
+        ? Math.max(-stickyHeight, (nextHeading.y - scrollTop) - stickyHeight) : 0
+    layer.enabled: list.showSticky || list.hasTopOverflow || list.hasBottomOverflow
+    layer.effect: MultiEffect {
+        maskEnabled: true
+        maskSource: listFade
+        maskThresholdMin: 0.5
+        maskSpreadAtMin: 1.0
+    }
     MoreBelow { view: list; drop: list.ownPanel ? 0 : 14; color: list.onBlade ? "#1a2024" : Theme.text }
-    // Scrolled a whole row at a time, never leaving part of one in view (it
-    // would be hidden: Ui.fits), with a row either side of the selection kept
-    // in view where there is room. The list's own tracking is off.
+    // Scrolled with room under pinned headings and smooth edge fades.
     highlightRangeMode: ListView.NoHighlightRange
     readonly property real band: height - topMargin - bottomMargin
     function reveal() {
@@ -109,12 +177,17 @@ ListView {
         if (!itemAtIndex(currentIndex)) positionViewAtIndex(currentIndex, ListView.Contain)
         const cur = itemAtIndex(currentIndex)
         if (!cur) return
+        let hasHeadingAbove = false
+        for (let i = currentIndex - 1; i >= 0; i--) {
+            if (isHeading(i)) { hasHeadingAbove = true; break }
+        }
+        const topPad = (hasHeadingAbove && !isHeading(currentIndex - 1)) ? (list.stickyHeight + 16) : 0
         const prev = itemAtIndex(currentIndex - 1), next = itemAtIndex(currentIndex + 1)
         let from = prev ? prev.y : cur.y, to = next ? next.y + next.height : cur.y + cur.height
         if (to - from > band) { from = cur.y; to = cur.y + cur.height }
         const top = contentY + topMargin
         let y = top
-        if (from < top) y = from
+        if (from < top + topPad) y = from - topPad
         else if (to > top + band) {
             y = to - band
             for (let i = 0; i <= currentIndex; i++) {
@@ -199,14 +272,10 @@ ListView {
             refraction: 46
             aberration: 0.8
             tint: Theme.fade(list.selected && list.selected.danger ? Theme.bad : Theme.accent, 0.38)
-            // A row hidden at the list's edge (Ui.fits) takes the lens with it;
-            // a greyed-out row keeps it (its own opacity is low, but it is there).
-            opacity: live && (!list.currentItem || list.currentItem.shown !== false) ? 1 : 0
+            opacity: live ? 1 : 0
         }
     }
-    // Never clipped: a row shows only while all of it is in the list
-    // (Ui.fits), so none is ever cut in half at the list's edge.
-    clip: false
+    clip: true
 
     Keys.onPressed: (event) => {
         if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
@@ -259,7 +328,7 @@ ListView {
         // Rows cascade in with a page that opens (Liquid).
         Choreo { id: rowEnter; target: row; kinds: ["enter"]; distance: 60 }
         transform: [rowEnter.shift]
-        opacity: (modelData.busy ? 0.6 : modelData.enabled === false ? 0.45 : 1) * (shown ? 1 : 0) * rowEnter.fade
+        opacity: (modelData.busy ? 0.6 : modelData.enabled === false ? 0.45 : 1) * rowEnter.fade
         // A heading shows only with the row under it (never alone at the foot).
         readonly property bool shown: Ui.fits(y, height + (heading && index < list.count - 1 ? list.spacing + list.rowHeight : 0),
                                               list.contentY + list.topMargin, list.band)
@@ -268,7 +337,7 @@ ListView {
         radius: Theme.radius
         color: "transparent"
         Text {
-            visible: row.heading
+            visible: row.heading && !(list.showSticky && list.pinnedHeading && list.pinnedHeading.index === row.index)
             anchors { left: parent.left; leftMargin: 28 + row.shift; bottom: parent.bottom; bottomMargin: 8 }
             text: row.modelData.heading || ""
             color: list.onBlade ? "#444b51" : Theme.accentText

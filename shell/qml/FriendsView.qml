@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Mudos
 
 // Friends from every network in one list: in a game first, then online, then
@@ -142,8 +143,50 @@ FocusScope {
         width: view.listWidth
         height: parent.height
         spacing: 6
+        clip: true
         model: rowModel
         keyNavigationEnabled: true
+        readonly property real stickyHeight: 48
+        readonly property real scrollTop: contentY - originY
+        readonly property bool hasTopOverflow: scrollTop > 2
+        readonly property bool hasBottomOverflow: contentHeight + originY - contentY > height + 2
+        readonly property var sectionOffsets: {
+            const out = []
+            const rs = view.rows
+            let y = 0
+            let last = null
+            for (let i = 0; i < rs.length; i++) {
+                const sec = rs[i].section || ""
+                const hasHead = i === 0 || sec !== last
+                if (hasHead) {
+                    if (sec) out.push({ index: i, section: sec, y: y })
+                    last = sec
+                }
+                y += 96 + (hasHead && sec ? 56 : 0) + list.spacing
+            }
+            return out
+        }
+        readonly property int activeSectionIdx: {
+            const offs = sectionOffsets
+            let found = -1
+            for (let i = 0; i < offs.length; i++) {
+                if (offs[i].y <= scrollTop + 1) found = i
+                else break
+            }
+            return found
+        }
+        readonly property var pinnedSection: activeSectionIdx >= 0 ? sectionOffsets[activeSectionIdx] : null
+        readonly property var nextSection: activeSectionIdx >= 0 && activeSectionIdx + 1 < sectionOffsets.length ? sectionOffsets[activeSectionIdx + 1] : null
+        readonly property bool showSticky: !!pinnedSection && scrollTop > pinnedSection.y + 1
+        readonly property real stickyOffset: (showSticky && nextSection && (nextSection.y - scrollTop) < stickyHeight)
+            ? Math.max(-stickyHeight, (nextSection.y - scrollTop) - stickyHeight) : 0
+        layer.enabled: showSticky || hasTopOverflow || hasBottomOverflow
+        layer.effect: MultiEffect {
+            maskEnabled: true
+            maskSource: listFade
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1.0
+        }
         displaced: Transition { enabled: Motion.full; NumberAnimation { properties: "y"; duration: Motion.ms(Theme.normal); easing.type: Easing.OutCubic } }
         highlightMoveDuration: Theme.fast
         // Liquid: the selection is one lens that flows from friend to friend
@@ -162,11 +205,11 @@ FocusScope {
                 refraction: 46
                 aberration: 0.8
                 tint: Theme.fade(Theme.accent, 0.38)
-                opacity: live && (!list.currentItem || list.currentItem.opacity > 0.5) ? 1 : 0
+                opacity: live ? 1 : 0
             }
         }
-        preferredHighlightBegin: height * 0.3
-        preferredHighlightEnd: height * 0.7
+        preferredHighlightBegin: Math.max(height * 0.28, stickyHeight + 48)
+        preferredHighlightEnd: Math.max(preferredHighlightBegin, height * 0.72)
         highlightRangeMode: ListView.ApplyRange
         Keys.onPressed: (event) => {
             Sounds.step(list, event, true)
@@ -174,9 +217,6 @@ FocusScope {
         }
 
         delegate: Item {
-            // Never clipped (docs/themes/README.md): shown while all of it is in view.
-            opacity: Ui.fits(y, height, list.contentY, list.height) ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             id: row
             required property string key
             required property int index
@@ -192,7 +232,7 @@ FocusScope {
             height: 96 + (heading ? 56 : 0)
 
             Text {
-                visible: !!row.heading
+                visible: !!row.heading && !(list.showSticky && list.pinnedSection && list.pinnedSection.index === row.index)
                 y: 14
                 x: 28
                 text: row.heading
@@ -315,6 +355,35 @@ FocusScope {
                     }
                 }
             }
+        }
+    }
+
+    EdgeFade {
+        id: listFade
+        target: list
+        topInset: list.showSticky ? Math.max(0, list.stickyHeight + list.stickyOffset) : 0
+        topFadeHeight: list.hasTopOverflow ? 38 : 0
+        fadeHeight: list.hasBottomOverflow ? 52 : 0
+    }
+    Item {
+        id: pinnedBar
+        x: list.x
+        y: list.y
+        width: list.width
+        height: list.stickyHeight
+        z: list.z + 2
+        visible: list.visible && list.showSticky
+        opacity: list.opacity
+        clip: true
+        Text {
+            x: 28
+            y: 14 + list.stickyOffset
+            text: list.pinnedSection ? list.pinnedSection.section : ""
+            color: view.onBlade ? "#444b51" : Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+            font.capitalization: Font.AllUppercase
+            font.letterSpacing: 2
         }
     }
 
