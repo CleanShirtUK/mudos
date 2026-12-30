@@ -5,12 +5,14 @@ on:
     branches: [main, dev]
     paths:
       - 'docs-site/**'
+      - 'docs-theme/**'
       - 'mkdocs.yml'
       - 'requirements-docs.txt'
       - '.github/workflows/docs.yml'
   pull_request:
     paths:
       - 'docs-site/**'
+      - 'docs-theme/**'
       - 'mkdocs.yml'
       - 'requirements-docs.txt'
       - '.github/workflows/docs.yml'
