@@ -6,6 +6,7 @@ Bugs and regressions found against **`v2026.12.30-rc.1`** (`a4a2ef85`) to fix in
 |---|---|---|---|---|
 | [RC2-1](#rc2-1-overlapping-friend-entries-after-cycling-friends-network-filter-x) | Overlapping friend entries after cycling Friends network filter (`X`) | High | `shell/qml/FriendsView.qml`, `shell/qml/Ui.qml` | Open |
 | [RC2-2](#rc2-2-x-filter-button-hint-disappears-when-friends-filter-lands-on-a-network-with-0-friends) | `X` filter button hint disappears when Friends filter lands on a network with 0 friends | Medium | `shell/qml/FriendsView.qml` | Open |
+| [RC2-3](#rc2-3-orphaned-game-folders-native-ports-and-wineproton-prefixes-accumulate-after-uninstall-cancel-or-failed-installs) | Orphaned game folders, native ports, and Wine/Proton prefixes accumulate after uninstall, cancel, or failed installs | High | `daemon/mudosd/providers/xodus.py`, `daemon/mudosd/providers/ports.py`, `daemon/mudosd/providers/steam.py`, `daemon/mudosd/library.py`, `daemon/mudosd/storage.py` | Open |
 
 ---
 
@@ -93,3 +94,36 @@ So whenever a filter matches 0 rows, `{ button: "x", text: nextFilterName() }` i
 
 1. Always append `{ button: "x", text: nextFilterName() }` whenever `ready.length > 1`, even when `rows.length === 0`.
 2. Include the active network name in the empty-state `Notice` (`FriendsView.qml:405`) when `filter !== ""` (e.g., `"None of your %1 friends are here yet."`).
+
+---
+
+## RC2-3: Orphaned game folders, native ports, and Wine/Proton prefixes accumulate after uninstall, cancel, or failed installs
+
+- **Status:** Open
+- **Severity:** High
+- **Area:** `daemon/mudosd/providers/xodus.py`, `daemon/mudosd/providers/ports.py`, `daemon/mudosd/providers/steam.py`, `daemon/mudosd/library.py`, `daemon/mudosd/storage.py`
+- **Baseline:** `v2026.12.30-rc.1` (`a4a2ef85`)
+
+### Observed Symptoms (BC-250 RC1 Audit)
+
+Over **105 GB** of orphaned game data accumulated on a 1 TB NVMe with only 18 installed games:
+
+- **36.0 GB** of uninstalled/failed Xbox/Xodus folders in `Games/xodus/` (6 games + 6 stub dirs + 4 stale `.xodus-mounts-*` locks).
+- **26.0 GB** of orphaned Steam game folders in `Games/steam/steamapps/common/` with no `.acf` manifest (`Crash Bandicoot - N Sane Trilogy`, `Indie Game The Movie`).
+- **23.6 GB** across **63** orphaned Steam `compatdata/` Proton prefixes.
+- **9.6 GB** across **29** orphaned per-game Wine prefixes in `Games/prefixes/`.
+- **9.4 GB** across **26** uninstalled, non-pending native port/recomp folders in `Games/ports/`.
+- **3.3 GB** of leftover port/launcher data (`~/.local/share/WiiCompiled`, `~/.cache/tnrp-*`, `~/.paradoxlauncher`).
+
+### Root Cause (verified in daemon source)
+
+1. **`daemon/mudosd/providers/xodus.py:748-770`:** When `xodus-cli streaming` fails, is cancelled, or exits without `.xodus-streaming.msixvc`, `install()` raises `ProviderError` without removing the partial `target` directory (`/home/mudos/Games/xodus/<productId>`).
+2. **`daemon/mudosd/providers/steam.py:802-805`, `xodus.py:794-800`, `epic.py:213`, `gog.py:439`, `library.py:1599-1608`:** Steam uninstalls intentionally omit `--delete-prefix` (to protect saves) and non-Steam providers delete only the game directory. Neither `compatdata/<appId>` nor `Games/prefixes/<provider>-<id>` is reclaimed after `saves.after_uninstall()` completes or when an install fails before launch.
+3. **`daemon/mudosd/providers/ports.py:1533-1553`:** `uninstall()` returns silently when a port slug is absent from `ports.json`, and cancelled/failed installs or port-data directories (`~/.local/share/<port>`) are not swept on removal.
+4. **`daemon/mudosd/storage.py`:** No orphan reconciliation sweep or **Settings → Storage** cleanup action exists for partial downloads, stale mount locks, or unreferenced prefixes.
+
+### Planned RC2 Fix (not yet applied)
+
+1. Clean up partial `target` directories on failed/cancelled Xodus and port installs (retaining resumable state only while actively queued/paused).
+2. After `saves.after_uninstall()` succeeds (or when a prefix has no unsynced saves / the game was never launched), remove the game's `Games/prefixes/<provider>-<id>` and Steam `compatdata/<appId>` (or offer a toggle/storage sweep).
+3. Add a safe orphan-reconciliation sweep in `daemon/mudosd/storage.py` (strictly skipping installed, active, and `pending-installs.json` entries) exposed in **Settings → Storage**.
