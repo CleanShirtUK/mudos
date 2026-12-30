@@ -308,23 +308,35 @@ class Igdb:
 
     def search_many(self, wanted: list[tuple[str, tuple[int, ...]]]) -> list[int]:
         """search() for several titles, ten to a request (IGDB's multiquery):
-        a big library's searches take a tenth of the calls."""
+        a big library's searches take a tenth of the calls.
+
+        IGDB's /v4/multiquery silently returns [] when a sub-query uses
+        ``search``, so batch exact case-insensitive ``name ~`` matches there
+        and fall back to ``search()`` on /v4/games for any misses.
+        """
         out = [0] * len(wanted)
         for i in range(0, len(wanted), 10):
             chunk = wanted[i:i + 10]
+            if len(chunk) == 1:
+                out[i] = self.search(chunk[0][0], chunk[0][1])
+                continue
             parts = []
             for n, (title, platforms) in enumerate(chunk):
-                name = clean_title(title).replace('"', "")
-                if not name:
+                name = clean_title(title).replace("\\", "").replace('"', "")
+                if not name or "*" in name:
                     continue
-                where = f" where platforms = ({','.join(map(str, platforms))});" if platforms else ""
-                parts.append(f'query games "{n}" {{ search "{name}"; fields id,name,alternative_names.name;{where} limit 10; }};')
-            if not parts:
-                continue
-            for answer in self.query("multiquery", "\n".join(parts)):
-                n = int(answer.get("name", -1))
-                if 0 <= n < len(chunk):
-                    out[i + n] = self._pick(chunk[n][0], answer.get("result") or [])
+                cond = f'name ~ "{name}"'
+                if platforms:
+                    cond += f" & platforms = ({','.join(map(str, platforms))})"
+                parts.append(f'query games "{n}" {{ fields id,name,alternative_names.name; where {cond}; limit 10; }};')
+            if parts:
+                for answer in self.query("multiquery", "\n".join(parts)):
+                    n = int(answer.get("name", -1))
+                    if 0 <= n < len(chunk):
+                        out[i + n] = self._pick(chunk[n][0], answer.get("result") or [])
+            for n, (title, platforms) in enumerate(chunk):
+                if out[i + n] == 0 and clean_title(title):
+                    out[i + n] = self.search(title, platforms)
         return out
 
     def details(self, ids: list[int]) -> dict[int, dict]:
