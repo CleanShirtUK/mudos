@@ -19,13 +19,13 @@ RomM is a self-hosted ROM manager and web server you can run on a home server, N
 
 1. Open **System › Files and downloads › Files from phone or computer**.
 2. Pair the device containing the ROM files using the QR or pairing code. See the [file transfer tutorial](../connected/files.md).
-3. From the browser's **Send files** tab, upload your game files. Choose the system when an extension is shared by multiple platforms.
-4. To provide BIOS or firmware, choose **BIOS / firmware** and send the correct files. You can also manage them in **Files**.
-5. After the console sorts the Inbox, go to Ready to install and install the game. If Mudos reports a missing BIOS, key or firmware, send that file and retry.
+3. From the browser's **Send files** tab, select both the **file type** (for example **ROM** or **BIOS / firmware**) and the **target system**, then upload your files. Uploads wait until both are chosen.
+4. After the console places the files, go to **Ready to install** and install the game. If Mudos reports a missing BIOS, key or firmware, send that file and retry.
 
-### Switch example
+### Switch & 3DS examples
 
-For Switch games, supply your console's `prod.keys` (and `title.keys` for titles that need it), plus appropriate Switch firmware. The Switch recipe directs these to `switch/keys` and `switch/firmware` in the BIOS folder. Firmware ZIPs are supported. Keep Switch 2 files separate using the corresponding `switch2` folders or the correct RomM platform.
+- **Switch / Switch 2:** Supply your console's `prod.keys` (and `title.keys` for titles that need it), plus matching firmware ZIPs. Keep Switch 2 files separate under the **Switch 2** system option (or the corresponding RomM platform).
+- **Nintendo 3DS:** Decrypted `.3ds` ROMs are accepted and handled cleanly alongside standard Azahar formats.
 
 ## Supported systems
 

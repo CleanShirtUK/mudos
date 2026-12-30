@@ -83,7 +83,16 @@ It checks a few minutes after start, every six hours, and when asked.
   `/run/mudos/update.json`. When a kernel, driver or similar package changed,
   the page asks for a restart; when only Mudos changed, a session restart is enough.
 - `mudos-update check` (no root) says what an update would bring: the release
-  (GitHub Releases API) and the packages (`checkupdates`).
+  (GitHub Releases API, falling back to `releases.atom` + direct
+  `mudos-release.json` on HTTP `403`/`429` rate limits while preserving
+  downgrade protection and SSH signature verification) and the packages
+  (`checkupdates`). Prebuilt signed `x86_64` bundles allow consoles to apply
+  updates without rebuilding unchanged shell/tooling binaries, presented under
+  an uninterruptible full-screen `UpdateScreen` overlay.
+- **RC channels:** `main` accepts full releases (and `-rc` pre-releases before
+  the first stable release or while already on an RC); `dev` accepts `-dev`,
+  `-rc` and stable releases, sorted by publication time then numeric version
+  (`-dev` < `-rc` < stable).
 
 ## Starting up and recovery
 
@@ -271,16 +280,23 @@ controller. Adding a port is adding a recipe, not code.
 The shell's look is data: themes (`docs/themes/README.md`). `Themes` (C++)
 finds them, lays the chosen one over the built-in default and checks every
 value; `Theme.qml` turns that into named properties. Screens draw materials
-only through `Glass`, `Gel`, `FocusRing`, `Backdrop` and `GameArt`.
+only through `Glass`, `Gel`, `FocusRing`, `Backdrop` and `GameArt`. Artwork
+loads through the multi-threaded C++ `ArtProvider` (`image://art/<url>` in
+`shell/src/artprovider.{h,cpp}`): dedicated HTTP/2 fetcher with deduplication
+and cancel-abort, 4–8 decode/scale worker threads, a 512 MiB pre-scaled
+JPEG/WebP disk cache (`art-thumbs/`), 7-day persistent 404 caching, and
+SteamGridDB `/thumb/<hash>.jpg` fast-path with `/grid/` fallback.
 
 ## Remote files, accounts, and terminal
 
 mudosd serves a companion web app on the LAN (port 8090, RFC1918/link-local/loopback only). Pairing is by a one-time code shown on the TV (also as a QR code). Once paired, the browser can:
 
 - **Send files** to `~/Games/Inbox` with explicit type/system selection for automatic ROM/BIOS/mod sorting.
-- **Files (full file manager)** across `/home/mudos` and mounted game/USB drives (`ctx.storage.drives()`), with quick-jump bookmarks, hidden-files toggle, drag-and-drop file/folder upload, copy/move/batch delete, ZIP download, zip-slip-safe archive extraction, safe raster image preview, and an atomic 2 MiB UTF-8 text/config editor. Containment is enforced per root (preserving legacy `roms` → `romm` links), and root folders plus `library.db` cannot be deleted, renamed, or moved.
+- **Files (full file manager)** across `/home/mudos` and mounted game/USB drives (`ctx.storage.drives()`), with quick-jump bookmarks, hidden-files toggle, drag-and-drop file/folder upload, copy/move/batch delete, **streaming ZIP64 downloads** (`ZIP_STORED`, `Transfer-Encoding: chunked`, single-use `/api/fs/zip-prepare` → `GET /api/fs/zip?token=...` ticket, zero `/tmp` staging, no 4 GiB cap), zip-slip-safe archive extraction, safe raster image preview, and an atomic 2 MiB UTF-8 text/config editor. Containment is enforced per root (preserving legacy `roms` → `romm` links), and root folders plus `library.db` cannot be deleted, renamed, or moved.
 - **Remote access & two-tier user accounts:** `mudos` stays unprivileged and passwordless for games and auto-login (never in `wheel`, no `NOPASSWD` sudo). A separate `admin` user (`wheel,mudos,systemd-journal`, `/home/admin` mode `0700`, `/etc/sudoers.d/10-mudos-admin` with `%wheel ALL=(ALL:ALL) ALL`) is locked by default until the owner sets a password from Companion and approves it on the console TV. SSH (`00-mudos-remote.conf`, `AllowUsers mudos admin`, keys only) and privileged admin actions (`admin-set-password`, `admin-lock`, `admin-sync-keys`) go through `mudos-helper` using strictly validated, `0600` staged files in `/run/user/<uid>/mudos-admin-stage` and state reported via `/var/lib/mudos/admin-state.json`.
-- **Terminal:** An offline-vendored `xterm.js` WebSocket terminal (`/api/terminal/ws`) gated by paired cookie, LAN peer, same-origin `Origin`, and Remote Access enabled. Each shell runs in its own PTY (`TIOCSCTTY`) inside a transient `mudos-terminal-*.scope` user scope via `systemd-run --user --scope` so `mudos-polkit-caller` never trusts it (failing closed inside `mudosd.service`). Turning Remote Access off or removing the paired device closes the session immediately.
+- **Terminal:** An offline-vendored `xterm.js` WebSocket terminal (`/api/terminal/ws`) gated by paired cookie, LAN peer, same-origin `Origin`, and Remote Access enabled. Connects as `admin` once an `admin` password is set (or `mudos` otherwise). Each shell runs in its own PTY (`TIOCSCTTY`) inside a transient `mudos-terminal-*.scope` user scope via `systemd-run --user --scope` so `mudos-polkit-caller` never trusts it (failing closed inside `mudosd.service`). Turning Remote Access off or removing the paired device closes the session immediately.
+
+- **Mods (`daemon/mudosd/mods.py`, `fusionfix.py`, `gamebanana.py`, `thunderstore.py`):** Per-game mod overlays mounted with `bwrap --dev-bind / / --overlay-src ... --overlay ...` across store PC games, manually added `local` PC games (`extra["modPath"]`), ports, and emulators, with Fusion Fix (`fusionfix.io`) SHA-256 verified one-click installs and case-insensitive Windows proxy DLL overrides.
 
 ## What was dropped from the proof of concept
 

@@ -34,7 +34,12 @@ Use **LB / RB** to move between the main sections.
 1. Move to **Ready to install**.
 2. Press **Y** for **Search**. Enter a title on the keyboard.
 3. Choose a result to open its details. Select **Install** or press **X** on an eligible game.
-4. If a game is missing, press **Menu** for **Options**. Choose **Check for new games**.
+4. If a game is missing, press **X** to refresh **Library**, **Ready to install** or **Store** (or press **Menu** for **Options › Check for new games**).
+
+## Manage installed games
+
+- **Move between drives:** Open a game's page and choose **More… › Move to another drive** when an external drive or SD card is connected. If a game's drive is disconnected later, its card says so and blocks uninstalling until you reconnect it.
+- **Duplicate ROM titles:** When several ROMs scrape under the same name, the game's detail page shows its original **ROM file** name so you can tell hacks, regions and revisions apart.
 
 ## Choose a theme
 

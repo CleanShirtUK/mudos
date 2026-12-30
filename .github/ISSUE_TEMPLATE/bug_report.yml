@@ -1,0 +1,59 @@
+name: Bug report
+description: Report a reproducible bug in Mudos OS or Mudos Desktop.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing Mudos! For quick questions or compatibility discussion, hop into the [Mudos Discord](https://discord.gg/AspNDfq5Ku).
+        Please **never** attach passwords, API keys, or account tokens to logs.
+  - type: dropdown
+    id: target
+    attributes:
+      label: Target hardware / app
+      options:
+        - Standard PC (pc)
+        - Steam Deck LCD / OLED (handheld)
+        - ASRock BC-250 (bc250)
+        - Mudos Desktop
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Mudos version / tag
+      description: Found under System › Console › About this console › Version.
+      placeholder: v2026.12.30-rc.1
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open...
+        2. Select...
+        3. See error...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / extra details
+      description: Paste relevant snippets or attach the archive saved via System › Advanced › Remote access › Save logs (download from Companion › Files › Logs).
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Pre-flight checks
+      options:
+        - label: I removed any passwords, API keys, or tokens from attached logs.
+          required: true

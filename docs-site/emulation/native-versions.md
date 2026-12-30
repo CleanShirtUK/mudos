@@ -16,6 +16,7 @@ Mudos adds **Remade classics** to **Ready to install** when a project can use a 
 2. Select a project to see the files it needs.
 3. Open its game page and read which edition or files it needs. Choose **Install** when the title is ready. Mudos installs the native version and, where necessary, downloads the original game from its store.
 4. Once installation finishes, select **Play** or find the game in **Library**.
+5. To remove a native version later, choose **Uninstall** directly on the game's page (if it is only installed through that native version) or manage it under **Other versions**.
 
 <figure markdown>
   ![Ready to install showing Remade classics](../assets/screenshots/available.webp)

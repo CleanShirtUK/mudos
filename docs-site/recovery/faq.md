@@ -56,7 +56,7 @@ Back up the drive first. On **Installation Mode**, choose **Install alongside ex
 2. On the game's page, select **More… › Launch options › Problem log** if available. Turn it on and try to start the game again.
 3. Open **System › Advanced › Remote access** and select **Save logs**.
 4. Pair your phone or computer under **System › Files and downloads › Files from phone or computer**. In the browser, choose **Files › Logs** and download the saved archive.
-5. Review the report and attach relevant logs to a [Mudos issue](https://github.com/CleanShirtUK/mudos/issues), along with what you expected, what happened and the steps to reproduce it. Avoid including passwords, account keys or personal information.
+5. Review the report and share it with the relevant logs in the **[Mudos Discord](https://discord.gg/AspNDfq5Ku)** (best for quick RC1 testing feedback and compatibility notes) or open a structured [GitHub issue](https://github.com/CleanShirtUK/mudos/issues), along with what you expected, what happened and the steps to reproduce it. Avoid including passwords, account keys or personal information.
 
 !!! info "Powered by"
     The compatibility information draws on [AreWeAntiCheatYet](https://github.com/AreWeAntiCheatYet/AreWeAntiCheatYet), [ProtonDB](https://www.protondb.com/), and the wider compatibility and emulation communities.

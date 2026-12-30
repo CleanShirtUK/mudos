@@ -100,6 +100,8 @@ ready": wait ~15 s.
 
 **Recipes** go to `/usr/share/mudos/recipes`.
 
+**Hardened consoles (without dev SSH):** On release/RC images (where `root` SSH login is disabled), stage updated files under `/tmp/` as `mudos@<console>`, then switch to `admin` (`su - admin` + `sudo`) or install via a signed OTA release through `mudos-update`. Do not cut unnecessary GitHub pre-releases during rapid same-day iteration to avoid exhausting GitHub's 60 req/hr unauthenticated API cap (though `mudos-update` also falls back to `releases.atom` + direct `mudos-release.json` manifests).
+
 ### Language and region
 
 The console shell stores regional formats separately from the interface

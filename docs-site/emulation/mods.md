@@ -10,7 +10,10 @@ Use the per-game Mod store to browse supported community content. The catalogues
 4. Confirm the install and let the download finish. For supported Steam Workshop items, installation subscribes to the item.
 5. Open **Manage installed mods**. Check whether the mod is enabled, then launch the game and test it.
 
-Mudos supports catalogues from GameBanana, Thunderstore and Steam Workshop on the console. Mudos Desktop can open the game's Workshop in Steam.
+Mudos supports catalogues from **[Fusion Fix](https://fusionfix.io/)**, **GameBanana**, **Thunderstore** and **Steam Workshop** on the console. Mudos Desktop can open the game's Workshop in Steam.
+
+- **Fusion Fix** appears first on supported PC games with one-click installation, SHA-256 checksum verification and automatic Wine/Proton proxy DLL overrides (`dinput8`, `d3d9`, `winmm`, `version` and more).
+- Both store-installed PC games and manually added **local** PC games (including `.iso` installer titles) support overlay mods without modifying the base game folder.
 
 ## Import your own texture or content packs
 
@@ -19,7 +22,7 @@ Mudos supports catalogues from GameBanana, Thunderstore and Steam Workshop on th
 3. Open **Mods › Manage installed mods**. Select your file under **Files you added** and choose **Install**.
 4. Enable the imported mod if needed and launch the game.
 
-Supported examples include cartridge patches, texture packs for Dolphin, PCSX2, PPSSPP and Mupen64Plus-Next, Eden and Azahar content packs, Cemu graphic packs and compatible ZIP overlays for managed PC games and ports. Match the mod's intended game version and emulator.
+Supported examples include cartridge patches, texture packs for Dolphin, PCSX2, PPSSPP and Mupen64Plus-Next, Eden and Azahar content packs, Cemu graphic packs and compatible ZIP overlays for managed PC games, local PC games and ports. Match the mod's intended game version and emulator.
 
 ## Disable or remove a mod
 
@@ -29,4 +32,4 @@ Quit the game. In **Manage installed mods**, select the mod. Choose **Turn off**
     Mods can be incompatible with updates or one another. Back up your saves before changing content. If a game stops launching, disable the most recent mod first.
 
 !!! info "Powered by"
-    [GameBanana](https://gamebanana.com/), [Thunderstore](https://thunderstore.io/), [Steam Workshop](https://steamcommunity.com/workshop/) and the emulator modding communities provide the content and catalogues.
+    [Fusion Fix](https://fusionfix.io/) (ThirteenAG), [GameBanana](https://gamebanana.com/), [Thunderstore](https://thunderstore.io/), [Steam Workshop](https://steamcommunity.com/workshop/) and the emulator modding communities provide the content and catalogues.

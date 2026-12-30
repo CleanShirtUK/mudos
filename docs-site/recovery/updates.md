@@ -13,8 +13,8 @@ Mudos and the operating system have separate updates. Game and app updates wait 
 | **Update Mudos** | Console shell, services and store tools. |
 | **Update system** | Operating system, drivers and system apps. |
 
-4. Leave the console on during the update. Mudos tries to save a copy of the current system first.
-5. Choose **Restart now** if asked. Check **System › Console › About this console › Version** afterwards.
+4. Leave the console on during the update. A full-screen update overlay keeps the process uninterrupted while Mudos saves a snapshot, downloads signed **prebuilt** components where available, and installs the update.
+5. Wait for the automatic restart or choose **Restart now** if asked. Check **System › Console › About this console › Version** afterwards.
 
 <figure markdown>
   ![Updates page with Update Mudos and Update system](../assets/screenshots/updates.webp)
@@ -23,7 +23,10 @@ Mudos and the operating system have separate updates. Game and app updates wait 
 
 ## Choosing when to get new versions
 
-In **System › Console › Updates**, set **Get early versions** to **Off** for finished versions. Choose **On** to try early versions too. They may have more faults.
+In **System › Console › Updates**, set **Get early versions** to **Off** (the default) for finished releases — before the first stable v1.0 release, this also receives **release candidates (`-rc`)**. Choose **On** to opt into daily `dev` pre-releases as well.
+
+!!! info "Resilient update checks"
+    If GitHub's release API is temporarily rate-limited, Mudos automatically falls back to the repository's public Atom release feed and signed release manifest, keeping full signature verification intact.
 
 ## If an update fails
 

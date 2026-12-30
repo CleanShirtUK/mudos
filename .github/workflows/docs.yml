@@ -32,11 +32,11 @@ jobs:
       - run: python -m pip install -r requirements-docs.txt
       - run: mkdocs build --strict
       - uses: actions/upload-pages-artifact@v3
-        if: github.event_name != 'pull_request' && github.ref_name == 'dev'
+        if: github.event_name != 'pull_request' && github.ref_name == 'main'
         with:
           path: site
   deploy:
-    if: github.event_name != 'pull_request' && github.ref_name == 'dev'
+    if: github.event_name != 'pull_request' && github.ref_name == 'main'
     needs: build
     runs-on: ubuntu-latest
     permissions:

@@ -7,10 +7,13 @@
 
 Mudos is a controller-first Linux console OS and desktop companion. It combines owned PC games, Game Pass, emulation, native ports and community clients in a shared library, with installation, saves, controls, streaming and system recovery built around the gaming experience.
 
-**[Read the web user guide](https://cleanshirtuk.github.io/mudos/)** · [Read it in this checkout](docs-site/index.md) · [Releases](https://github.com/CleanShirtUK/mudos/releases)
+**[Read the web user guide](https://cleanshirtuk.github.io/mudos/)** · [Read it in this checkout](docs-site/index.md) · **[Discord](https://discord.gg/AspNDfq5Ku)** · [Releases](https://github.com/CleanShirtUK/mudos/releases)
 
 > [!WARNING]
 > Mudos is not affiliated with any game store. It uses unofficial community tools, so you connect your store accounts **at your own risk**. Xbox / Game Pass support is **experimental**. Mudos is developed with the help of AI tools. See [Accounts, risk & AI](docs-site/getting-started/safety.md).
+
+> [!NOTE]
+> **RC1 testing:** Join the **[Mudos Discord](https://discord.gg/AspNDfq5Ku)** for community feedback, compatibility reports and troubleshooting with logs.
 
 ## Targets
 
@@ -80,10 +83,10 @@ mkdocs serve
 mkdocs build --strict
 ```
 
-GitHub Pages builds the guide from `docs-site/`. The workflow validates both `dev` and `main`, and publishes the repository’s default branch, `dev`, when GitHub Pages is configured to use GitHub Actions. The generated `site/` is disposable.
+GitHub Pages builds the guide from `docs-site/`. The workflow validates both `main` and `dev` (plus pull requests) with `mkdocs build --strict` and publishes `main` to GitHub Pages. The generated `site/` is disposable.
 
 ## Open-source acknowledgements
 
-Mudos builds on CachyOS and Arch Linux, Gamescope, Qt, SDL, GTK, RetroArch, the emulator communities, Aurelia, Legendary, heroic-gogdl, Comet, Xodus, Optima, Maxima, umu, Proton, Ludusavi, Quiver, the BC-250 hardware community and many other projects. Their work makes this console possible.
+Mudos builds on CachyOS and Arch Linux, Gamescope, Qt, SDL, GTK, RetroArch, the emulator communities, Aurelia, Legendary, heroic-gogdl, Comet, Xodus, Optima, Maxima, umu, Proton, Ludusavi, Quiver, Fusion Fix (ThirteenAG), the BC-250 hardware community and many other projects. Their work makes this console possible.
 
 See the **[Credits & Open-Source Projects](docs-site/credits.md)** page for the full categorized project inventory and upstream links.

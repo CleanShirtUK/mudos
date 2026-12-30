@@ -15,7 +15,7 @@ Some sensible precautions:
 - Turn on two-factor authentication for every store account.
 - Connect only the stores you plan to use.
 - If a store contacts you about unusual activity, sign out of it under **System › Accounts and saves › Accounts** and follow the store's own advice.
-- Ask the Mudos project for help with Mudos problems. The stores cannot support it.
+- Ask the Mudos project for help with Mudos problems. The stores cannot support it. Join the **[Mudos Discord](https://discord.gg/AspNDfq5Ku)** for testing support and compatibility discussion, or file structured bugs on [GitHub Issues](https://github.com/CleanShirtUK/mudos/issues).
 
 ## Xbox / Game Pass is experimental
 

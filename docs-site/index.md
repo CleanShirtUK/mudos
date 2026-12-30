@@ -5,6 +5,11 @@
 
 Mudos OS turns your gaming PC into a controller-first console. Bring your existing PC games, emulation library and native ports together in one place, then play from the sofa, a handheld or another screen in your home.
 
+**[Join the Mudos Discord](https://discord.gg/AspNDfq5Ku)** · [GitHub repository](https://github.com/CleanShirtUK/mudos) · [Releases](https://github.com/CleanShirtUK/mudos/releases)
+
+!!! info "RC1 public testing"
+    Mudos is approaching **RC1** and actively looking for testers across standard PCs, Steam Deck and ASRock BC-250. Join the **[Mudos Discord](https://discord.gg/AspNDfq5Ku)** to share compatibility results, report bugs with logs and follow updates.
+
 !!! warning "Before you connect your accounts"
     Mudos is not affiliated with any game store. It uses unofficial community tools, so you connect your accounts **at your own risk**, and Xbox / Game Pass support is **experimental**. Mudos is developed with the help of AI tools. See [Accounts, risk & AI](getting-started/safety.md).
 

@@ -54,7 +54,7 @@ Mudos also connects to [Steam](https://store.steampowered.com/), [Epic Games](ht
 | [Quiver](https://quiverlauncher.com/) / [Quiver Launcher](https://github.com/QuiverLauncher/quiver-launcher) | Native port and recompilation catalogue. |
 | [Amnesia: The Dark Descent Redux](https://github.com/OSS-Cosmic/AmnesiaTheDarkDescent), [OpenGorky](https://github.com/m1ome/opengorky), [R.E.L.I.V.E.](https://github.com/AliveTeam/alive_reversing), [Burnout 3 Native](https://github.com/u0rhs/burnout3-native), [WiiCompiled](https://github.com/patchzyy/Wiicompiled) | Native versions with game-specific integration recipes. |
 | [ReSkate](https://github.com/Dingo-Shenanigans/ReSkate), [Northstar](https://github.com/R2Northstar/Northstar) | Community client support for skate. and Titanfall 2. |
-| [GameBanana](https://gamebanana.com/), [Thunderstore](https://thunderstore.io/), [Steam Workshop](https://steamcommunity.com/workshop/) | Mod catalogues and community content. |
+| [Fusion Fix](https://fusionfix.io/) ([ThirteenAG](https://github.com/ThirteenAG)), [GameBanana](https://gamebanana.com/), [Thunderstore](https://thunderstore.io/), [Steam Workshop](https://steamcommunity.com/workshop/) | Mod catalogues, widescreen/high-FPS fixes and community content. |
 | [Xonotic](https://xonotic.org/), [SuperTuxKart](https://supertuxkart.net/), [SuperTux](https://www.supertux.org/), [Neverball](https://neverball.org/), [Extreme Tux Racer](https://sourceforge.net/projects/extremetuxracer/) | Free games with curated Flatpak recipes. |
 
 The teams behind each native port and recompilation in the Quiver catalogue deserve individual credit. The catalogue and game detail links identify the projects and their original releases, including projects whose downloads change over time.

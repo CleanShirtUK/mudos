@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Mudos Discord (Testing, Support & Compatibility)
+    url: https://discord.gg/AspNDfq5Ku
+    about: Primary hub for RC1 testing feedback, troubleshooting, game compatibility notes, and quick help.
+  - name: Mudos User Guide
+    url: https://cleanshirtuk.github.io/mudos/
+    about: Setup instructions, controller shortcuts, Companion file transfers, hardware tuning, and FAQ.

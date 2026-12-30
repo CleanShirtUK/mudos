@@ -90,9 +90,7 @@ the same ones on the game's pad; back paddles, stick touch and trackpads to
 nothing; gyro off. Keyboard-and-mouse profiles stay the shell's to play (the
 engine holds the game's pad at rest then).
 
-In the Guide's **Controls** sheet, *Gyro, trackpads and paddles* edits the
-running game's layout (gyro aim as the right stick or as a mouse, when it is
-on, its speed; each trackpad; L4, L5, R4, R5), and *Steam layouts* lists the
+In the Guide's **Controls** sheet, **Remap gamepad** edits per-game button, trigger, stick and rapid-fire **turbo** mappings on the fly (`GameLayoutEditor.qml`, flushing immediately on exit and resetting empty gamepad-mode layouts cleanly to `default` / plain `gamepad` in `gamepad_profiles.py`). **Gyro, trackpads and paddles** edits gyro aim (right stick or mouse, enable condition, speed), trackpads and L4/L5/R4/R5, and is automatically disabled when the active controller does not report those extras (`!hasExtras`). **Steam layouts** lists the
 player's own Steam Input layouts for the game and the Steam Community's, best
 rated first. The community's are found with `PublishedFile.QueryFiles` on app
 241100 for file type 15 and the key-value tag `app=<appid>`, which Mudos's
