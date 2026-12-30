@@ -13,7 +13,7 @@ import Mudos
 Item {
     id: choreo
     property Item target: parent
-    property var kinds: ["boot", "space", "regroup", "enter"]
+    property var kinds: ["boot", "enter"]
     property real distance: 110     // how far it travels in, px
     property real lift: 0.94        // the scale it grows from
     property real extraDelay: 0     // after its place on the front (a header before its cards)

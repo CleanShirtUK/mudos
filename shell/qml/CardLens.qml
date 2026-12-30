@@ -42,6 +42,13 @@ FlowLens {
     readonly property Item chosen: live ? sub || target : null
     onChosenChanged: if (chosen) Motion.chosenCard = chosen
     Component.onDestruction: if (Motion.chosenCard === chosen) Motion.chosenCard = null
+    Connections {
+        target: Motion
+        function onCued(kind) {
+            if (kind === "regroup" && cardLens.live)
+                Qt.callLater(() => { if (cardLens.live && cardLens.target) cardLens.begin() })
+        }
+    }
     FocusRing {
         anchors.fill: parent
         radius: cardLens.radius

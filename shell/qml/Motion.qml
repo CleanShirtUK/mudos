@@ -130,13 +130,13 @@ QtObject {
     function kick(amount) { surge = amount; surgeCount++ }
     function wavesKick(kind, info) {
         const dir = info.direction || "right"
-        if (kind === "space") flow += (dir === "left" ? -1 : 1) * 0.9 * follow
+        if (kind === "space") flow += (dir === "left" ? -1 : 1) * 0.55 * follow
         if (kind === "boot") bootCrest.restart()
-        else if (["space", "regroup", "enter", "launch"].includes(kind)) {
+        else if (["enter", "launch"].includes(kind)) {
             frontAt = Date.now()
             frontDirection = dir
         }
-        const amounts = { boot: 1.0, launch: 1.0, space: 0.45, regroup: 0.5, enter: 0.3, leave: 0.2,
+        const amounts = { boot: 1.0, launch: 1.0, space: 0.25, regroup: 0.15, enter: 0.3, leave: 0.2,
                           install: 0.6, dialog: 0.15, select: 0.08, stir: 0.3 }
         kick((amounts[kind] || 0.1) * react)
     }

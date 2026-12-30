@@ -16,7 +16,7 @@ Item {
     id: lens
     property Item target: null
     property bool live: true
-    property bool handoff: true
+    property bool handoff: false
     property real pad: 0          // past the target's edges, all round
     property real grow: 1         // the target's own scale when chosen
     property real squash: 0.35    // how much it thins across while stretched
@@ -111,30 +111,34 @@ Item {
         onRunningChanged: if (running) lens.lastX = (lens.l + lens.r) / 2
     }
 
-    // Comes and goes by its strength, not by blinking.
+    // Comes and goes in place on the tile, with a gentle bloom.
+    property real bloom: 1
+    transform: Scale {
+        origin.x: lens.width / 2
+        origin.y: lens.height / 2
+        xScale: lens.bloom
+        yScale: lens.bloom
+    }
+    NumberAnimation {
+        id: bloomIn
+        target: lens
+        property: "bloom"
+        from: 0.94
+        to: 1.0
+        duration: Motion.ms(180)
+        easing.type: Easing.OutCubic
+    }
     visible: opacity > 0.01 && !!target
     opacity: live ? 1 : 0
-    // Handing over (Motion.full), it goes at once: the next lens is it, moving on.
-    Behavior on opacity { NumberAnimation { duration: lens.live || !Motion.full ? Motion.ms(Theme.fast) : 0 } }
+    Behavior on opacity { NumberAnimation { duration: Motion.ms(Theme.fast); easing.type: Easing.OutCubic } }
 
-    // Taking over from the lens that had the focus: start where it was.
+    // Always start directly on the focused tile (no cross-screen handoff or
+    // off-screen flight); flow smoothly only within the same list/grid/bar.
     function begin() {
         flowing = false
-        if (handoff && Motion.full && !Motion.lensCut && parent && Motion.lensRect.width > 0 && Date.now() - Motion.lensAt < 1500) {
-            const p = parent.mapFromItem(null, Motion.lensRect.x, Motion.lensRect.y)
-            const q = parent.mapFromItem(null, Motion.lensRect.x + Motion.lensRect.width,
-                                         Motion.lensRect.y + Motion.lensRect.height)
-            l = p.x - shiftX; r = q.x - shiftX; t = p.y - shiftY; b = q.y - shiftY
-        } else if (Motion.full && parent && Motion.lensEntry !== 0 && Date.now() - Motion.lensEntryAt < 900
-                   && Window.window) {
-            // A space coming in: from just past the edge it comes from.
-            const edge = Motion.lensEntry > 0 ? Window.window.width + 40 : -40
-            const e = parent.mapFromItem(null, edge, 0).x
-            l = Motion.lensEntry > 0 ? e : e - tw; r = l + tw; t = ty; b = ty + th
-            Motion.lensEntry = 0
-        } else {
-            l = tx; r = tx + tw; t = ty; b = ty + th
-        }
+        l = tx; r = tx + tw; t = ty; b = ty + th
+        if (Motion.full && live) bloomIn.restart()
+        else { bloomIn.stop(); bloom = 1 }
         settle.restart()
     }
     // Starts flowing a moment later, once laid out. A timer, not callLater: it
@@ -172,26 +176,4 @@ Item {
         hollow: lens.hollow
     }
     Item { id: extra; anchors.fill: parent }
-
-    // Motion blur at speed (a space's lens flying in, a quick run along a
-    // row): the glass is drawn smeared along its way, by as much as it moves
-    // in about a frame, and sharp again as it slows.
-    readonly property real smear: Motion.full ? Math.min(70, Math.abs(velocity) / 60 * 0.8) : 0
-    readonly property bool blurring: smear > 6 && visible
-    readonly property real blurPad: 48
-    ShaderEffectSource {
-        id: shot
-        sourceItem: lens.blurring ? glassItem : null
-        hideSource: lens.blurring
-        live: true
-        visible: false
-        sourceRect: Qt.rect(-lens.blurPad, 0, lens.width + 2 * lens.blurPad, lens.height)
-    }
-    ShaderEffect {
-        visible: lens.blurring
-        x: -lens.blurPad; width: lens.width + 2 * lens.blurPad; height: lens.height
-        property var source: shot
-        property real amount: lens.smear / Math.max(1, width)
-        fragmentShader: "qrc:/shaders/motionblur.frag.qsb"
-    }
 }
