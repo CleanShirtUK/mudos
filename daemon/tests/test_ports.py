@@ -9,12 +9,28 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import io  # noqa: E402
-import tarfile  # noqa: E402
+import io
+import tarfile
 
-from mudosd.providers.ports import (_as_wanted, _data_dir, _holding, _main_file, _overlay, _unpack, check_dump,  # noqa: E402
-                                    find_executable, how, pick_asset, pick_dump, pick_env, supply_kind,
-                                    recomp_ids, suitable, wants)
+from mudosd.providers.ports import (
+    PortsProvider,
+    _as_wanted,
+    _data_dir,
+    _holding,
+    _main_file,
+    _overlay,
+    _unpack,
+    check_dump,
+    find_executable,
+    how,
+    pick_asset,
+    pick_dump,
+    pick_env,
+    recomp_ids,
+    suitable,
+    supply_kind,
+    wants,
+)
 
 ROM = bytes(range(256)) * 64     # 16 KiB, big-endian ("z64")
 ROM = bytes.fromhex("80371240") + ROM[4:]
@@ -209,7 +225,7 @@ class SupplyTest(unittest.TestCase):
 
     def test_pick_env_carries_them(self):
         with tempfile.TemporaryDirectory() as tmp:
-            import mudosd.providers.ports as ports
+            from mudosd.providers import ports
             lib = Path(tmp) / "libmudos-pick.so"
             lib.touch()
             old, ports.PICK_DIR = ports.PICK_DIR, Path(tmp)
@@ -321,6 +337,7 @@ class PlayWithTest(unittest.TestCase):
 
     def test_find_executable_finds_single_nested_elf(self):
         import tempfile
+
         from mudosd.providers.ports import find_executable
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -391,6 +408,123 @@ class PlayWithTest(unittest.TestCase):
             self.assertEqual(spec.argv, [str(exe), f"--data={new_dir}"])
             saved = json.loads((folder / ".mudos-port.json").read_text())
             self.assertEqual(saved["games"]["ao"]["data"], str(new_dir))
+
+
+class Switch2SendRecompTest(unittest.IsolatedAsyncioTestCase):
+    def _mkw_entry(self) -> dict:
+        return {
+            "slug": "mario-kart-world-mkw-recomp",
+            "name": "Mario Kart World",
+            "projectName": "mkw-recomp",
+            "projectType": "port",
+            "consoles": ["switch2"],
+            "supportedOS": ["linux", "windows"],
+            "verified": {"pinned": True, "version": "v0.1.28"},
+            "launcher": {},
+            "games": [{"title": "Mario Kart World"}],
+        }
+
+    async def test_rpc_for_game_matches_switch2_romm_and_local_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game_dir = root / "Mario Kart World"
+            game_dir.mkdir()
+            (game_dir / "game.nup").write_bytes(b"nup")
+            mkw = self._mkw_entry()
+
+            romm_game = {
+                "id": "romm:99", "provider": "romm", "key": "99",
+                "title": "Mario Kart World", "installed": False, "install_path": "",
+                "extra": {"system": "switch2"},
+            }
+            local_game = {
+                "id": "emulation:switch2/mkw", "provider": "emulation", "key": "switch2/mkw",
+                "title": "Mario Kart World", "installed": True, "install_path": str(game_dir),
+                "extra": {"system": "switch2"},
+            }
+            games = {romm_game["id"]: romm_game, local_game["id"]: local_game}
+            fake_romm = type("R", (), {
+                "_auth": lambda _s: True,
+                "rom_index": lambda _s: [{
+                    "id": "99", "name": "Mario Kart World", "file": "Mario Kart World.nup",
+                    "sha1": "", "crc": "", "platform": "switch2",
+                }],
+            })()
+
+            p = PortsProvider.__new__(PortsProvider)
+            p.adapters = {}
+            p._builds = {}
+            p._matches_for = None
+            p._matches = {}
+            p.ctx = type("C", (), {
+                "db": type("D", (), {"game": lambda _s, gid: games.get(gid)})(),
+                "library": type("L", (), {"providers": {"romm": fake_romm}})(),
+                "paths": type("P", (), {"data": root})(),
+            })()
+
+            async def _cat():
+                return [mkw]
+
+            p.catalogue_entries = _cat
+
+            for gid in (romm_game["id"], local_game["id"]):
+                found = await p.rpc_for_game(gid)
+                self.assertEqual(len(found), 1, gid)
+                self.assertEqual(found[0]["slug"], "mario-kart-world-mkw-recomp")
+                self.assertEqual(found[0]["how"], "send")
+
+    async def test_provide_send_uses_installed_copy_or_romm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "port"
+            folder.mkdir()
+            rom_file = root / "Mario Kart World.nup"
+            rom_file.write_bytes(b"mkw-nup-data")
+            mkw = {**self._mkw_entry(), "_plays": "romm:99"}
+            setup = wants(mkw)[0]
+            self.assertIn("nup", setup["extensions"])
+
+            base = {
+                "id": "romm:99", "provider": "romm", "key": "99",
+                "title": "Mario Kart World", "installed": True, "install_path": str(rom_file),
+                "extra": {"system": "switch2"},
+            }
+            p = PortsProvider.__new__(PortsProvider)
+            p.adapters = {}
+            p.ctx = type("C", (), {
+                "db": type("D", (), {"game": lambda _s, gid: base if gid == "romm:99" else None})(),
+                "library": type("L", (), {"providers": {}})(),
+                "paths": type("P", (), {"bios": root / "bios"})(),
+            })()
+            p.held_for = lambda _e, _s: None
+            p.supplied = lambda _e, _s: None
+
+            placed = await p._provide(mkw, setup, folder, job=None)
+            self.assertEqual(Path(placed["path"]).read_bytes(), b"mkw-nup-data")
+
+            # Uninstalled RomM game: fetch_rom supplies it instead of asking for phone upload.
+            base["installed"] = False
+            base["install_path"] = ""
+
+            class FakeRomm:
+                def _auth(self):
+                    return True
+
+                def rom_index(self):
+                    return [{
+                        "id": "99", "name": "Mario Kart World", "file": "Mario Kart World.nup",
+                        "sha1": "", "crc": "", "platform": "switch2",
+                    }]
+
+                async def fetch_rom(self, _rom, temp, _job, unpack=True):
+                    temp.mkdir(parents=True, exist_ok=True)
+                    dst = temp / "Mario Kart World.nup"
+                    dst.write_bytes(b"from-romm")
+                    return [dst]
+
+            p.ctx.library.providers["romm"] = FakeRomm()
+            placed2 = await p._provide(mkw, setup, folder, job=None)
+            self.assertEqual(Path(placed2["path"]).read_bytes(), b"from-romm")
 
 
 if __name__ == "__main__":

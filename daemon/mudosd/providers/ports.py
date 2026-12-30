@@ -66,7 +66,9 @@ ROMM_PLATFORMS = {
     "gba": {"gba"}, "gbc": {"gbc"}, "gb": {"gb"}, "nes": {"nes", "famicom"}, "nds": {"nds"}, "ps2": {"ps2"},
     "psp": {"psp"}, "wii": {"wii"}, "dreamcast": {"dc"}, "arcade": {"arcade", "mame", "neogeoaes", "neogeomvs"},
     "sms": {"sms"}, "segacd": {"segacd"}, "32x": {"sega32"}, "vb": {"virtualboy"}, "3ds": {"3ds"},
-    "x360": {"xbox360"}, "og xbox": {"xbox"}, "ps3": {"ps3"}, "ps4": {"ps4"}, "switch": {"switch"},
+    "x360": {"xbox360"}, "og xbox": {"xbox"}, "ps3": {"ps3"}, "ps4": {"ps4"}, "ps5": {"ps5"},
+    "switch": {"switch"}, "switch2": {"switch2", "switch-2", "nintendo-switch-2", "ns2"},
+    "vita": {"psvita", "vita", "ps-vita", "playstation-vita"},
     "wiiu": {"wiiu"}, "saturn": {"saturn"},
 }
 CONSOLE_NAMES = {
@@ -98,7 +100,7 @@ DISCS = {
 # of file that are the game, best first, for a port that asks for it.
 SENT = {
     "x360": ["iso", "xex", "god"], "og xbox": ["iso", "xbe"], "switch": ["nsp", "xci", "nca"],
-    "switch2": ["nsp", "xci"], "ps3": ["iso", "pkg", "bin"], "ps4": ["pkg", "bin"], "ps5": ["pkg", "bin"],
+    "switch2": ["nsp", "xci", "nup"], "ps3": ["iso", "pkg", "bin"], "ps4": ["pkg", "bin"], "ps5": ["pkg", "bin"],
     "xone": ["xvc"], "xsx": ["xvc"], "wiiu": ["wux", "wud", "rpx"], "vita": ["vpk"], "3ds": ["3ds", "cci", "cia"],
 }
 # A dump's main file by name, when it has one (default.xex, EBOOT.BIN...).
@@ -118,7 +120,8 @@ SYSTEMS = {
     "n64": "n64", "snes": "snes", "nes": "nes", "gb": "gb", "gbc": "gbc", "gba": "gba", "nds": "nds",
     "gen": "genesis", "sms": "mastersystem", "ps1": "psx", "ps2": "ps2", "psp": "psp", "gcn": "gamecube",
     "wii": "wii", "dreamcast": "dreamcast", "arcade": "arcade", "segacd": "segacd", "saturn": "saturn",
-    "switch": "switch", "ps3": "ps3",
+    "switch": "switch", "switch2": "switch2", "ps3": "ps3", "ps4": "ps4", "ps5": "ps5",
+    "wiiu": "wiiu", "3ds": "3ds", "og xbox": "xbox", "x360": "xbox360", "vita": "psvita",
 }
 
 _N64_MAGIC = {bytes.fromhex("37804012"): 2,   # .v64: 16-bit byte-swapped
@@ -294,27 +297,27 @@ class PortsProvider(Provider):
         files = sorted(p for p in where.glob("*") if p.is_file() and not p.name.startswith("."))
         return next((p for p in files if p.suffix.lower() in DISC_SHEETS), files[0] if files else None)
 
-    def romm_match(self, entry: dict, setup: dict, index: list[dict]) -> dict | None:
+    def romm_match(self, entry: dict, setup: dict, index: list[dict], *, allow_send: bool = False) -> dict | None:
         """The RomM ROM that is this port's game: one of the accepted dumps by
         sha1 or CRC32; only when the port publishes neither (sha256 only, or
         any copy), the game by title on the same system, checked once it is
         downloaded."""
-        if setup.get("kind") in ("folder", "any"):
+        if setup.get("kind") in ("folder", "any") and not allow_send:
             return None                              # the player sends these
         # Remembered for as long as RomM's index is the same (it is replaced
         # whole on a refresh): matching by title against every ROM is the
         # Store's slowest work, and its answer only changes with the index.
         if len(index) <= 1:                          # one ROM checked on its own (a download)
-            return self._romm_match(entry, setup, index)
+            return self._romm_match(entry, setup, index, allow_send=allow_send)
         if index is not getattr(self, "_matches_for", None):
             self._matches_for, self._matches = index, {}
         key = (entry.get("slug"), setup.get("id"), tuple(g.get("title", "") for g in entry.get("games") or []),
-               tuple(entry.get("consoles") or []))
+               tuple(entry.get("consoles") or []), allow_send)
         if key not in self._matches:
-            self._matches[key] = self._romm_match(entry, setup, index)
+            self._matches[key] = self._romm_match(entry, setup, index, allow_send=allow_send)
         return self._matches[key]
 
-    def _romm_match(self, entry: dict, setup: dict, index: list[dict]) -> dict | None:
+    def _romm_match(self, entry: dict, setup: dict, index: list[dict], *, allow_send: bool = False) -> dict | None:
         sha1s = {d["value"].lower() for d in setup.get("accepted") or [] if d.get("algo") == "sha1"}
         crcs = {c["value"].lower().zfill(8) for c in setup.get("crc32") or []}
         for rom in index:
@@ -325,11 +328,14 @@ class PortsProvider(Provider):
         slugs = set().union(*(ROMM_PLATFORMS.get(c, set()) for c in entry.get("consoles") or []))
         sheets = {"cue", "gdi"} & {e.lower() for e in setup.get("extensions") or []}
         candidates = [r for r in index if r["platform"] in slugs
-                      and (_right_kind(setup, r["file"]) or (sheets and r.get("folder")))]
+                      and (_right_kind(setup, r["file"]) or ((sheets or allow_send) and r.get("folder")))]
         if not candidates:
             return None
-        for game in entry.get("games") or []:
-            if hit := best_match(game["title"], candidates):
+        titles = [game["title"] for game in entry.get("games") or [] if game.get("title")]
+        if not titles and allow_send and entry.get("name"):
+            titles = [entry["name"]]
+        for title in titles:
+            if hit := best_match(title, candidates):
                 return hit
         return None
 
@@ -755,10 +761,12 @@ class PortsProvider(Provider):
             rom = await asyncio.to_thread(self._as_rom, game)
             consoles = {c for c, slugs in ROMM_PLATFORMS.items() if rom and rom["platform"] in slugs}
             for entry in await self.catalogue_entries():
-                if not consoles & set(entry.get("consoles") or []) or self._how(entry) not in ("auto", "pick"):
+                entry_consoles = entry.get("consoles") or []
+                if not consoles & set(entry_consoles) or self._how(entry) not in ("auto", "pick", "send"):
                     continue
-                setups = wants(entry)
-                if setups and all(self.romm_match(entry, s, [rom]) for s in setups):
+                setups = [s for s in wants(entry)
+                          if not any(supply_kind(c, s) for c in entry_consoles)]
+                if setups and all(self.romm_match(entry, s, [rom], allow_send=True) for s in setups):
                     found.append((entry, f"{self.id}:{entry['slug']}"))
         out = []
         for entry, port_id in sorted(found, key=lambda f: _liked(f[0])):
@@ -778,15 +786,19 @@ class PortsProvider(Provider):
         system = game["extra"].get("system", "")
         path = Path(game.get("install_path") or "")
         console = next((c for c, sysid in SYSTEMS.items() if sysid == system), "")
-        if not console or not path.is_file() or path.stat().st_size > (512 << 20):
+        if not console or not path.exists():
             return None
-        sha1, crc = hashlib.sha1(), 0
-        with open(path, "rb") as fh:
-            while chunk := fh.read(1 << 20):
-                sha1.update(chunk)
-                crc = zlib.crc32(chunk, crc)
-        return {"id": game["key"], "name": game["title"], "file": path.name, "sha1": sha1.hexdigest(),
-                "crc": f"{crc:08x}", "platform": next(iter(ROMM_PLATFORMS[console]))}
+        is_dir = path.is_dir()
+        sha1_hex, crc_hex = "", ""
+        if not is_dir and path.is_file() and path.stat().st_size <= (512 << 20):
+            sha1, crc = hashlib.sha1(), 0
+            with open(path, "rb") as fh:
+                while chunk := fh.read(1 << 20):
+                    sha1.update(chunk)
+                    crc = zlib.crc32(chunk, crc)
+            sha1_hex, crc_hex = sha1.hexdigest(), f"{crc:08x}"
+        return {"id": game["key"], "name": game["title"], "file": path.name, "folder": is_dir,
+                "sha1": sha1_hex, "crc": crc_hex, "platform": next(iter(ROMM_PLATFORMS[console]))}
 
     async def rpc_install_for(self, game_id: str, slug: str) -> dict:
         """Install a port to play a library game (from its own files: RomM's
@@ -1321,10 +1333,27 @@ class PortsProvider(Provider):
                 return await asyncio.to_thread(self._place_supplied, setup, own, folder)
             held = self.held_for(entry, setup)
             if setup.get("kind") in ("folder", "any"):
-                if held is None:
-                    raise ProviderError(f"Needs {setup.get('label') or 'the game'}: send it from your phone or a "
-                                        "computer (the Store shows a link).")
-                return await asyncio.to_thread(self._place_sent, entry, setup, held, folder)
+                if held is not None:
+                    return await asyncio.to_thread(self._place_sent, entry, setup, held, folder)
+                base = self.ctx.db.game(entry.get("_plays") or "")
+                base_path = Path(base.get("install_path") or "") if base and base.get("install_path") else None
+                if base_path and base_path.exists():
+                    return await asyncio.to_thread(self._place_sent, entry, setup, base_path, folder)
+                romm = self._romm()
+                if romm:
+                    index = romm.rom_index()
+                    rom = None
+                    if base and base.get("provider") == "romm":
+                        rom = next((r for r in index if str(r["id"]) == base["key"]), None)
+                    if rom is None:
+                        rom = self.romm_match(entry, setup, index, allow_send=True)
+                    if rom:
+                        files = await romm.fetch_rom(rom, temp, job, unpack=not _takes_zip(setup))
+                        if files:
+                            src_path = files[0] if len(files) == 1 else Path(os.path.commonpath([str(f) for f in files]))
+                            return await asyncio.to_thread(self._place_sent, entry, setup, src_path, folder)
+                raise ProviderError(f"Needs {setup.get('label') or 'the game'}: send it from your phone or a "
+                                    "computer (the Store shows a link).")
             base = self.ctx.db.game(entry.get("_plays") or "") if (entry.get("_plays") or "").startswith("emulation:") else None
             if held is not None:
                 files, source = [p for p in held.parent.iterdir() if p.is_file()], "The copy you sent"
