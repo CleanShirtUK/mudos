@@ -1,3 +1,4 @@
+#include "artprovider.h"
 #include "backend.h"
 #include "boot.h"
 #include "gamepad.h"
@@ -11,6 +12,7 @@
 #include <QGuiApplication>
 #include <QNetworkDiskCache>
 #include <QNetworkAccessManager>
+#include <QNetworkRequest>
 #include <QQmlApplicationEngine>
 #include <QQmlNetworkAccessManagerFactory>
 #include <QQuickWindow>
@@ -19,10 +21,26 @@
 
 namespace {
 // Artwork is fetched once and kept on disk, so the library opens instantly offline.
+class PreferCacheNam : public QNetworkAccessManager {
+public:
+    using QNetworkAccessManager::QNetworkAccessManager;
+
+protected:
+    QNetworkReply *createRequest(Operation op, const QNetworkRequest &request,
+                                 QIODevice *outgoingData = nullptr) override {
+        if (op == GetOperation && !request.hasRawHeader("Cache-Control")) {
+            QNetworkRequest req(request);
+            req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
+            return QNetworkAccessManager::createRequest(op, req, outgoingData);
+        }
+        return QNetworkAccessManager::createRequest(op, request, outgoingData);
+    }
+};
+
 class CachingNamFactory : public QQmlNetworkAccessManagerFactory {
 public:
     QNetworkAccessManager *create(QObject *parent) override {
-        auto *nam = new QNetworkAccessManager(parent);
+        auto *nam = new PreferCacheNam(parent);
         auto *cache = new QNetworkDiskCache(nam);
         cache->setCacheDirectory(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/artwork");
         cache->setMaximumCacheSize(512ll * 1024 * 1024);
@@ -84,6 +102,7 @@ int main(int argc, char *argv[]) {
     QQmlApplicationEngine engine;
     engine.setUiLanguage(Regional::savedLanguage());
     engine.setNetworkAccessManagerFactory(&namFactory);
+    engine.addImageProvider("art", new ArtProvider);
     engine.addImageProvider("qr", new QrProvider);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(3); }, Qt::QueuedConnection);   // 3: the QML did not load

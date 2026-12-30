@@ -26,6 +26,7 @@ endif()
 
 qt_add_executable(mudos-shell
     ${MUDOS_MAIN}
+    src/artprovider.cpp src/artprovider.h
     src/backend.cpp src/backend.h
     src/boot.cpp src/boot.h
     src/gamemodel.cpp src/gamemodel.h

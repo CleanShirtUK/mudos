@@ -6,6 +6,7 @@
 // tools/shell_fuzz.
 //
 // Usage: mudos-shell QML_DIR   (that folder's files must be the ones built in)
+#include "artprovider.h"
 #include "backend.h"
 #include "boot.h"
 #include "gamepad.h"
@@ -65,6 +66,7 @@ int main(int argc, char *argv[]) {
     Gamepad gamepad(nullptr);
     Gamescope gamescope(nullptr);
     QQmlApplicationEngine engine;
+    engine.addImageProvider("art", new ArtProvider);
     engine.addImageProvider("qr", new QrProvider);
 
     // First that faults are heard at all: a name Item keeps for itself (this one

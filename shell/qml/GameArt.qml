@@ -15,6 +15,11 @@ Item {
     // tiles (like Aqua's swelling dock icons) never reload/flicker mid-animation.
     property size decodeSize: kind === "hero" ? Qt.size(1920, 1080) : Qt.size(300, 450)
 
+    function artUrl(u) {
+        if (!u) return ""
+        return (u.startsWith("http://") || u.startsWith("https://"))
+               ? "image://art/" + encodeURIComponent(u) : u
+    }
     // The first choice not known to fail (Ui.missingArt): a 404 is asked for
     // once a session, then the next kind of art, or the placeholder, is used.
     property int failures: 0
@@ -70,7 +75,7 @@ Item {
             anchors.verticalCenterOffset: -parent.height * (hero ? 0.08 : 0.12)
             width: Math.min(parent.width, parent.height) * (hero ? 0.32 : 0.38)
             height: width
-            source: (root.art && root.art.icon) || ""
+            source: root.artUrl((root.art && root.art.icon) || "")
             sourceSize: Qt.size(256, 256)
             fillMode: Image.PreserveAspectFit
             asynchronous: true
@@ -96,7 +101,7 @@ Item {
     Image {
         id: image
         anchors.fill: parent
-        source: root.source
+        source: root.artUrl(root.source)
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         cache: true
