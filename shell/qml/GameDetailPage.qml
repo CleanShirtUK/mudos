@@ -605,6 +605,18 @@ FocusScope {
             maximumLineCount: 4       // far past any real title
             elide: Text.ElideRight
         }
+        Text {
+            visible: !!(page.game && page.game.fileHint)
+            width: parent.width
+            text: qsTr("ROM file: %1").arg((page.game && page.game.fileHint) || "")
+            textFormat: Text.PlainText
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+        }
         Column {
             width: parent.width
             spacing: 10

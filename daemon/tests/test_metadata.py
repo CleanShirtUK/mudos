@@ -130,6 +130,86 @@ class Merge(unittest.TestCase):
         g = public_game(self.game(extra={"source": "RomM \u00b7 Arcade", "subheading": "Harbour \u00b7 Native PC Port"}))
         self.assertEqual((g["source"], g["subheading"]), ("RomM, Arcade", "Harbour, Native PC Port"))
 
+    def test_rom_file_hint_unique_normal_roms(self):
+        for title, fs_name in (
+            ("Super Mario Bros.", "Super Mario Bros. (World).zip"),
+            ("Dr. Mario", "Dr. Mario (World) (Rev 1).zip"),
+            ("Pokémon Blue", "Pokemon - Blue Version (USA).zip"),
+        ):
+            g = public_game(self.game(id="romm:1", provider="romm", platform="nes", title=title,
+                                      extra={"fs_name": fs_name}), duplicate_title=False)
+            self.assertEqual((g["fileHint"], g["subheading"]), ("", ""), title)
+
+    def test_rom_file_hint_mismatched_hack(self):
+        g = public_game(self.game(id="romm:3034", provider="romm", platform="nes",
+                                  title="Super Mario Bros.",
+                                  extra={"fs_name": "Extra Mario Bros.zip"}), duplicate_title=False)
+        self.assertEqual((g["fileHint"], g["subheading"]), ("Extra Mario Bros.zip", "Extra Mario Bros"))
+        g2 = public_game(self.game(id="romm:3016", provider="romm", platform="nes",
+                                   title="Super Mario Bros. 3",
+                                   extra={"fs_name": "Chaos Control.zip"}), duplicate_title=False)
+        self.assertEqual((g2["fileHint"], g2["subheading"]), ("Chaos Control.zip", "Chaos Control"))
+
+    def test_rom_file_hint_nkit_and_emulation_fallback(self):
+        g = public_game(self.game(id="emulation:1", provider="emulation", platform="wii",
+                                  title="Different Game",
+                                  install_path="/games/wii/Cool Hack (USA).nkit.iso",
+                                  extra={}), duplicate_title=False)
+        self.assertEqual((g["fileHint"], g["subheading"]), ("Cool Hack (USA).nkit.iso", "Cool Hack (USA)"))
+
+    def test_rom_file_hint_preserves_explicit_subheading(self):
+        g = public_game(self.game(id="romm:3034", provider="romm", platform="nes",
+                                  title="Super Mario Bros.",
+                                  extra={"fs_name": "Extra Mario Bros.zip", "subheading": "Custom Label"}),
+                        duplicate_title=False)
+        self.assertEqual((g["fileHint"], g["subheading"]), ("Extra Mario Bros.zip", "Custom Label"))
+
+    def test_rom_file_hint_non_rom_provider_ignored(self):
+        g = public_game(self.game(id="steam:1", provider="steam", platform="windows",
+                                  title="Super Mario Bros.",
+                                  extra={"fs_name": "Extra Mario Bros.zip"}), duplicate_title=True)
+        self.assertEqual((g["fileHint"], g["subheading"]), ("", ""))
+
+    def test_rom_file_hint_duplicate_titles_via_library(self):
+        from types import SimpleNamespace
+
+        from mudosd.library import DUPLICATE_ROMS, Library
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "l.db")
+            db.sync_provider("romm", [
+                {"key": "1618", "title": "Super Mario Bros.", "platform": "nes",
+                 "extra": {"fs_name": "Super Mario Bros. (World).zip"}},
+                {"key": "186", "title": "Super Mario Bros.", "platform": "nes",
+                 "extra": {"fs_name": "Super Mario Bros (E).nes"}},
+                {"key": "459", "title": "Dr. Mario", "platform": "gb",
+                 "extra": {"fs_name": "Dr. Mario (World) (Rev 1).zip"}},
+            ])
+            lib = Library(SimpleNamespace(db=db, paths=SimpleNamespace(data=Path(tmp))), [])
+            saved = set(DUPLICATE_ROMS)
+            try:
+                changed = lib.update_duplicate_roms()
+                self.assertEqual(changed, {"romm:1618", "romm:186"})
+                by_id = {g["id"]: g for g in lib.rpc_list()}
+                self.assertEqual(by_id["romm:1618"]["fileHint"], "Super Mario Bros. (World).zip")
+                self.assertEqual(by_id["romm:1618"]["subheading"], "Super Mario Bros. (World)")
+                self.assertEqual(by_id["romm:186"]["fileHint"], "Super Mario Bros (E).nes")
+                self.assertEqual(by_id["romm:186"]["subheading"], "Super Mario Bros (E)")
+                self.assertEqual(by_id["romm:459"]["fileHint"], "")
+                self.assertEqual(by_id["romm:459"]["subheading"], "")
+                # Removing one duplicate clears the flag on the remaining entry.
+                db.sync_provider("romm", [
+                    {"key": "1618", "title": "Super Mario Bros.", "platform": "nes",
+                     "extra": {"fs_name": "Super Mario Bros. (World).zip"}},
+                    {"key": "459", "title": "Dr. Mario", "platform": "gb",
+                     "extra": {"fs_name": "Dr. Mario (World) (Rev 1).zip"}},
+                ])
+                changed2 = lib.update_duplicate_roms()
+                self.assertEqual(changed2, {"romm:1618"})
+                self.assertEqual(public_game(db.game("romm:1618"))["fileHint"], "")
+            finally:
+                DUPLICATE_ROMS.clear()
+                DUPLICATE_ROMS.update(saved)
+
     def test_store_info_wins(self):
         g = self.game(extra={"description": "store says", "info": {"genres": ["RPG"]}},
                       meta={"summary": "igdb says", "genres": ["Action"], "year": 1999})

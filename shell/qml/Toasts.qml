@@ -32,6 +32,7 @@ Item {
         }
     }
     Column {
+        width: 720
         anchors {
             top: root.blade ? undefined : parent.top
             right: root.blade ? undefined : parent.right
@@ -63,6 +64,7 @@ Item {
                 onLeavingChanged: if (leaving && Motion.full) { pouring.stop(); draining.start() }
                 NumberAnimation on pour { id: draining; running: false; to: 0; duration: Motion.ms(340); easing.type: Easing.InCubic }
                 opacity: Math.max(0, Math.min(1, pour * 1.6))
+                anchors.right: root.blade ? undefined : parent.right
                 anchors.horizontalCenter: root.blade ? parent.horizontalCenter : undefined
                 transform: [
                     Scale { origin.x: notice.blade ? notice.width / 2 : notice.width; origin.y: notice.height / 2; xScale: 0.25 + 0.75 * notice.pour; yScale: 0.6 + 0.4 * Math.min(1, notice.pour * 1.3) },
@@ -88,7 +90,7 @@ Item {
                     fillMode: Image.PreserveAspectFit
                 }
                 PanelSurface { anchors.fill: parent; radius: parent.radius; bladeForm: "notice"; z: -1 }
-                width: Math.min(720, label.implicitWidth + 64 + inset)
+                width: Math.min(720, Math.ceil(label.lineCount > 1 && label.paintedWidth > 0 ? label.paintedWidth : label.implicitWidth) + 64 + inset)
                 height: Math.max(label.implicitHeight + 36, inset + 12)
                 // A pill for one line; wrapped text needs corners it fits in.
                 radius: blade ? 4 : label.lineCount > 1 ? Theme.radius : Theme.pill(height)

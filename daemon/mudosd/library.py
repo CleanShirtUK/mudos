@@ -5,8 +5,11 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import re
 import time
+import unicodedata
 from collections.abc import Awaitable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import anticheat, emulator_settings
@@ -94,6 +97,9 @@ PLAY_WITH: dict[str, str] = {}         # game id → "game" or a port's game id
 # play history, saves and per-game Controls. The Game Pass listing links to it.
 PARTNER_STATES: dict[str, dict] = {}
 
+# ROM game IDs that share the same (platform, normalized title) with another ROM.
+DUPLICATE_ROMS: set[str] = set()
+
 # Community clients (community_clients.CommunityClients), once the daemon has
 # them: which a game can use, and whether one plays it when its own client
 # cannot (EA Javelin). Set by use_community_clients().
@@ -133,7 +139,36 @@ def _undotted(text: str) -> str:
     return text.replace(" \u00b7 ", ", ")
 
 
-def public_game(game: dict, storage=None, compat=None) -> dict:
+_ROM_TAG_RE = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]")
+
+
+def _rom_title_words(text: str) -> set[str]:
+    stripped = _ROM_TAG_RE.sub("", text)
+    folded = unicodedata.normalize("NFKD", stripped).encode("ascii", "ignore").decode("ascii")
+    return set(re.findall(r"[a-z0-9]+", folded.lower()))
+
+
+def _rom_file_hint(game: dict, duplicate: bool = False) -> tuple[str, str]:
+    provider = game.get("provider")
+    if provider not in ("romm", "emulation"):
+        return "", ""
+    fs_name = (game.get("extra") or {}).get("fs_name") or ""
+    if not fs_name and provider == "emulation" and game.get("install_path"):
+        fs_name = Path(game["install_path"]).name
+    if not fs_name:
+        return "", ""
+    stem = Path(fs_name).stem
+    if stem.lower().endswith(".nkit"):
+        stem = stem[:-5]
+    title_words = _rom_title_words(game.get("title") or "")
+    stem_words = _rom_title_words(stem)
+    mismatched = bool(title_words and stem_words and not (title_words <= stem_words or stem_words <= title_words))
+    if duplicate or mismatched:
+        return fs_name, stem
+    return "", ""
+
+
+def public_game(game: dict, storage=None, compat=None, *, duplicate_title: bool | None = None) -> dict:
     """The fields the UI needs; provider-private ``extra`` stays in the daemon."""
     info = merged_info(game)
     user = game.get("user") or {}
@@ -182,6 +217,8 @@ def public_game(game: dict, storage=None, compat=None) -> dict:
     else:
         is_console = True if storage is None else (getattr(getattr(storage, "ctx", None), "mode", "console") == "console")
         move_reason = move_block_reason(game, is_console=is_console)
+    is_dup = (game["id"] in DUPLICATE_ROMS) if duplicate_title is None else duplicate_title
+    file_hint, file_subheading = _rom_file_hint(game, duplicate=is_dup)
     return {
         "id": game["id"], "provider": publisher or game["provider"], "title": game["title"],
         # Where the entry comes from, when it is shown under another provider.
@@ -242,7 +279,8 @@ def public_game(game: dict, storage=None, compat=None) -> dict:
         # (emulation: the system, e.g. "Game Boy Color").
         "source": _undotted(game["extra"].get("source", "")),
         "designation": game["extra"].get("designation", ""),
-        "subheading": _undotted(game["extra"].get("subheading", "")),
+        "subheading": _undotted(game["extra"].get("subheading", "")) or _undotted(file_subheading),
+        "fileHint": file_hint,
         # Not a game: a tool the console uses (Lossless Scaling, for frame
         # generation). Kept out of Library and Available.
         "tool": game["id"] in TOOLS,
@@ -407,7 +445,7 @@ class Library:
                 mounted_storage_ids=storage.mounted_ids() if storage else None,
                 resolve_storage_id=storage.storage_id_for_path if storage else None,
             )
-            changed = sorted(set(changed) | self.update_via() | self.update_partners())
+            changed = sorted(set(changed) | self.update_via() | self.update_partners() | self.update_duplicate_roms())
             if changed or removed:
                 log.info("%s: %d changed, %d removed", provider.id, len(changed), len(removed))
                 if not self.quiet:
@@ -536,9 +574,25 @@ class Library:
         # Hidden games too: the shell leaves them out unless asked to show them.
         self.update_via()
         self.update_partners()
+        self.update_duplicate_roms()
         storage = getattr(self.ctx, "storage", None)
         compat = getattr(self.ctx, "compat", None)
         return [public_game(g, storage, compat) for g in self.ctx.db.games()]
+
+    def update_duplicate_roms(self) -> set[str]:
+        """Track ROM entries sharing the same (platform, normalized title)."""
+        before = set(DUPLICATE_ROMS)
+        groups: dict[tuple[str, str], list[str]] = {}
+        for g in self.ctx.db.games():
+            if g.get("provider") not in ("romm", "emulation"):
+                continue
+            key = (g.get("platform") or "", (g.get("title") or "").strip().casefold())
+            groups.setdefault(key, []).append(g["id"])
+        DUPLICATE_ROMS.clear()
+        for ids in groups.values():
+            if len(ids) > 1:
+                DUPLICATE_ROMS.update(ids)
+        return {gid for gid in before ^ DUPLICATE_ROMS if self.ctx.db.game(gid)}
 
     def update_partners(self) -> set[str]:
         """Link Game Pass entries to unambiguous installed publisher games."""
