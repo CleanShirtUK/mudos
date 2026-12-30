@@ -15,7 +15,8 @@ Safety invariants:
   non-UTF-8 content, and write atomically while preserving file permissions.
 - Archive extraction validates every member against zip-slip, escaping
   symlinks/hardlinks, device nodes, and disk-space / size limits BEFORE writing.
-- ZIP downloads enforce a 4 GiB uncompressed cap and skip escaping symlinks.
+- ZIP downloads stream ZIP64 directly with no ``/tmp`` staging or 4 GiB cap,
+  skipping escaping symlinks.
 """
 
 from __future__ import annotations
@@ -23,15 +24,19 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
+import io
 import logging
 import os
 import posixpath
+import queue
 import secrets
 import shutil
 import stat
 import subprocess
 import tarfile
 import tempfile
+import threading
+import time
 import urllib.parse
 import zipfile
 from collections.abc import Callable
@@ -44,7 +49,6 @@ if TYPE_CHECKING:
 log = logging.getLogger("mudosd.companion.fs")
 
 MAX_EDIT_BYTES = 2 * 1024 * 1024
-MAX_ZIP_BYTES = 4 * 1024 * 1024 * 1024
 MAX_EXTRACT_BYTES = 8 * 1024 * 1024 * 1024
 MAX_ARCHIVE_MEMBERS = 50000
 UPLOAD_FREE_MARGIN_INTERNAL = 1 << 30
@@ -161,6 +165,7 @@ class CompanionFileManager:
     def __init__(self, ctx: Context, on_changed: Callable[[Path], None] | None = None) -> None:
         self.ctx = ctx
         self._on_changed = on_changed
+        self._zip_tokens: dict[str, tuple[float, list[dict], str]] = {}
 
     # ---- roots & bookmarks -----------------------------------------------------
     def areas(self) -> dict[str, tuple[str, Path]]:
@@ -665,28 +670,90 @@ class CompanionFileManager:
         return {"ok": True, "names": names}
 
     # ---- zip / extract ---------------------------------------------------------
-    async def zip_download(self, items: list[dict], name: str, writer: asyncio.StreamWriter) -> None:
+    def _prune_zip_tokens(self) -> None:
+        now = time.monotonic()
+        expired = [tok for tok, (exp, _items, _name) in self._zip_tokens.items() if now > exp]
+        for tok in expired:
+            self._zip_tokens.pop(tok, None)
+
+    def _resolve_zip(self, items: list[dict], name: str) -> tuple[list[tuple[str, str, Path]], str]:
         resolved = self._validate_items(items)
         for _rid, rel, src in resolved:
             if not src.exists() or src.is_symlink():
                 raise FileNotFoundError(rel)
-        default_name = (
-            f"{resolved[0][2].name}.zip" if len(resolved) == 1 else "mudos-files.zip"
-        )
+        default_name = f"{resolved[0][2].name}.zip" if len(resolved) == 1 else "mudos-files.zip"
         zip_name = _clean_segment(name, allow_hidden=False) if name else default_name
         if not zip_name.lower().endswith(".zip"):
             zip_name += ".zip"
+        return resolved, zip_name
 
+    def prepare_zip(self, items: list[dict], name: str) -> dict:
+        self._prune_zip_tokens()
+        _resolved, zip_name = self._resolve_zip(items, name)
+        while len(self._zip_tokens) >= 32:
+            oldest = next(iter(self._zip_tokens))
+            self._zip_tokens.pop(oldest, None)
+        token = secrets.token_urlsafe(24)
+        self._zip_tokens[token] = (time.monotonic() + 60.0, list(items), zip_name)
+        return {"token": token, "name": zip_name}
+
+    def consume_zip(self, token: str) -> tuple[list[dict], str]:
+        self._prune_zip_tokens()
+        entry = self._zip_tokens.pop(token, None)
+        if not entry:
+            raise FileNotFoundError("Download link expired. Try again.")
+        _exp, items, zip_name = entry
+        return items, zip_name
+
+    async def zip_download(self, items: list[dict], name: str, writer: asyncio.StreamWriter) -> None:
+        resolved, zip_name = self._resolve_zip(items, name)
         allowed_by_item = [
             self._allowed_resolved_roots(rid, self._base_root(rid)) for rid, _, _ in resolved
         ]
 
-        fd, tmp_name = tempfile.mkstemp(prefix="mudos-zip-", suffix=".zip")
-        os.close(fd)
-        tmp_path = Path(tmp_name)
+        q: queue.Queue[bytes | BaseException | None] = queue.Queue(maxsize=4)
+        stop = threading.Event()
+
+        class _Aborted(Exception):
+            pass
+
+        class _StreamSink(io.RawIOBase):
+            def __init__(self) -> None:
+                self._buf = bytearray()
+
+            def writable(self) -> bool:
+                return True
+
+            def seekable(self) -> bool:
+                return False
+
+            def _emit(self, data: bytes) -> None:
+                while not stop.is_set():
+                    try:
+                        q.put(data, timeout=0.2)
+                        return
+                    except queue.Full:
+                        continue
+                raise _Aborted()
+
+            def write(self, b) -> int:
+                if stop.is_set():
+                    raise _Aborted()
+                self._buf.extend(b)
+                if len(self._buf) >= 512 << 10:
+                    data = bytes(self._buf)
+                    self._buf.clear()
+                    self._emit(data)
+                return len(b)
+
+            def flush(self) -> None:
+                if self._buf:
+                    data = bytes(self._buf)
+                    self._buf.clear()
+                    self._emit(data)
 
         def _build_zip() -> None:
-            total = 0
+            sink = _StreamSink()
             used_arc: set[str] = set()
 
             def _unique_arc(arc: str) -> str:
@@ -701,60 +768,97 @@ class CompanionFileManager:
                         return cand
                 raise ValueError("Too many duplicate entries in archive.")
 
-            with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
-                for (_rid, _rel, src), allowed in zip(resolved, allowed_by_item, strict=True):
-                    if src.is_file():
-                        st = src.stat()
-                        total += st.st_size
-                        if total > MAX_ZIP_BYTES:
-                            raise OverflowError("Selected files exceed the 4 GB ZIP limit.")
-                        zf.write(src, _unique_arc(src.name))
-                    elif src.is_dir():
-                        base_arc = _unique_arc(src.name)
-                        for dirpath, dirnames, filenames in os.walk(src, followlinks=False):
-                            dp = Path(dirpath)
-                            rel_root = dp.relative_to(src)
-                            dirnames[:] = sorted(d for d in dirnames if not (dp / d).is_symlink())
-                            for fn in sorted(filenames):
-                                fp = dp / fn
-                                if fp.is_symlink():
-                                    try:
-                                        r = fp.resolve()
-                                        if not any(r == a or a in r.parents for a in allowed):
+            def _write_file(zf: zipfile.ZipFile, fp: Path, arc: str, st: os.stat_result) -> None:
+                zinfo = zipfile.ZipInfo.from_file(fp, arc)
+                zinfo.compress_type = zipfile.ZIP_STORED
+                force64 = st.st_size >= (1 << 31)
+                with zf.open(zinfo, "w", force_zip64=force64) as dst, fp.open("rb") as src_f:
+                    while chunk := src_f.read(1 << 20):
+                        if stop.is_set():
+                            raise _Aborted()
+                        dst.write(chunk)
+
+            try:
+                with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zf:
+                    for (_rid, _rel, src), allowed in zip(resolved, allowed_by_item, strict=True):
+                        if stop.is_set():
+                            raise _Aborted()
+                        if src.is_file():
+                            _write_file(zf, src, _unique_arc(src.name), src.stat())
+                        elif src.is_dir():
+                            base_arc = _unique_arc(src.name)
+                            for dirpath, dirnames, filenames in os.walk(src, followlinks=False):
+                                dp = Path(dirpath)
+                                rel_root = dp.relative_to(src)
+                                dirnames[:] = sorted(d for d in dirnames if not (dp / d).is_symlink())
+                                for fn in sorted(filenames):
+                                    if stop.is_set():
+                                        raise _Aborted()
+                                    fp = dp / fn
+                                    if fp.is_symlink():
+                                        try:
+                                            r = fp.resolve()
+                                            if not any(r == a or a in r.parents for a in allowed):
+                                                continue
+                                        except OSError:
                                             continue
+                                        continue
+                                    try:
+                                        st = fp.stat()
                                     except OSError:
                                         continue
-                                    continue
-                                try:
-                                    st = fp.stat()
-                                except OSError:
-                                    continue
-                                total += st.st_size
-                                if total > MAX_ZIP_BYTES:
-                                    raise OverflowError("Selected files exceed the 4 GB ZIP limit.")
-                                arc = posixpath.join(base_arc, rel_root.as_posix(), fn) if rel_root.parts else posixpath.join(base_arc, fn)
-                                zf.write(fp, arc)
+                                    arc = (
+                                        posixpath.join(base_arc, rel_root.as_posix(), fn)
+                                        if rel_root.parts
+                                        else posixpath.join(base_arc, fn)
+                                    )
+                                    _write_file(zf, fp, arc, st)
+                sink.flush()
+            except _Aborted:
+                return
+            except BaseException as err:  # noqa: BLE001
+                with contextlib.suppress(queue.Full):
+                    q.put(err, timeout=1.0)
+            finally:
+                while not stop.is_set():
+                    try:
+                        q.put(None, timeout=0.2)
+                        break
+                    except queue.Full:
+                        continue
 
+        quoted = urllib.parse.quote(zip_name)
+        head = [
+            "HTTP/1.1 200 OK",
+            "Content-Type: application/zip",
+            "Transfer-Encoding: chunked",
+            f"Content-Disposition: attachment; filename*=UTF-8''{quoted}",
+            "Connection: close",
+            "Cache-Control: no-store",
+            "X-Content-Type-Options: nosniff",
+        ]
+        writer.write(("\r\n".join(head) + "\r\n\r\n").encode("latin-1"))
+        await writer.drain()
+        task = asyncio.create_task(asyncio.to_thread(_build_zip))
         try:
-            await asyncio.to_thread(_build_zip)
-            size = tmp_path.stat().st_size
-            quoted = urllib.parse.quote(zip_name)
-            head = [
-                "HTTP/1.1 200 OK",
-                "Content-Type: application/zip",
-                f"Content-Length: {size}",
-                f"Content-Disposition: attachment; filename*=UTF-8''{quoted}",
-                "Connection: close",
-                "Cache-Control: no-store",
-                "X-Content-Type-Options: nosniff",
-            ]
-            writer.write(("\r\n".join(head) + "\r\n\r\n").encode("latin-1"))
-            with open(tmp_path, "rb") as f:  # noqa: ASYNC230
-                while chunk := f.read(1 << 20):
-                    writer.write(chunk)
+            while True:
+                item = await asyncio.to_thread(q.get)
+                if item is None:
+                    writer.write(b"0\r\n\r\n")
                     await writer.drain()
+                    break
+                if isinstance(item, BaseException):
+                    raise item
+                writer.write(f"{len(item):x}\r\n".encode("ascii") + item + b"\r\n")
+                await writer.drain()
         finally:
-            tmp_path.unlink(missing_ok=True)
+            stop.set()
+            while not task.done():
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    await asyncio.sleep(0.01)
+            await task
 
     async def extract(self, root_id: str, rel: str, dest_rel: str = "") -> dict:
         archive = self.resolve(root_id, rel)

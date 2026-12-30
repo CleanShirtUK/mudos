@@ -208,7 +208,7 @@ class CompanionFileManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((self.ctx.paths.home / "b.txt").is_file())
         self.assertFalse((self.usb / "folderA" / "b.txt").exists())
 
-        # Download ZIP
+        # Download ZIP (streamed chunked ZIP64, no /tmp staging)
         st, hdrs, zbytes = await request(
             self.port, "POST", "/api/fs/zip",
             json.dumps({"items": [{"root": "home", "path": "folderA"}, {"root": "home", "path": "b.txt"}], "name": "pack"}).encode(),
@@ -216,10 +216,33 @@ class CompanionFileManagerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(st, 200)
         self.assertEqual(hdrs["Content-Type"], "application/zip")
+        self.assertEqual(hdrs.get("Transfer-Encoding"), "chunked")
         with zipfile.ZipFile(io.BytesIO(zbytes)) as zf:
             names = set(zf.namelist())
             self.assertIn("folderA/a.txt", names)
             self.assertIn("b.txt", names)
+
+        # Two-step native browser download via single-use token
+        st, _, prep_body = await request(
+            self.port, "POST", "/api/fs/zip-prepare",
+            json.dumps({"items": [{"root": "home", "path": "folderA"}], "name": "streamed"}).encode(),
+            self.jhdr,
+        )
+        self.assertEqual(st, 200)
+        prep = json.loads(prep_body)
+        self.assertEqual(prep["name"], "streamed.zip")
+        token = prep["token"]
+        st, hdrs, zbytes = await request(self.port, "GET", f"/api/fs/zip?token={token}", headers=self.cookie)
+        self.assertEqual(st, 200)
+        self.assertEqual(hdrs["Content-Type"], "application/zip")
+        self.assertEqual(hdrs.get("Transfer-Encoding"), "chunked")
+        with zipfile.ZipFile(io.BytesIO(zbytes)) as zf:
+            self.assertIn("folderA/a.txt", set(zf.namelist()))
+            self.assertEqual(zf.read("folderA/a.txt"), b"alpha")
+        # Single-use token is rejected on replay
+        st, _, _ = await request(self.port, "GET", f"/api/fs/zip?token={token}", headers=self.cookie)
+        self.assertEqual(st, 404)
+        self.assertEqual(list(Path(tempfile.gettempdir()).glob("mudos-zip-*.zip")), [])
 
         # Batch delete
         st, _, _ = await request(

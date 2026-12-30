@@ -946,6 +946,12 @@ class Companion:
             await _json(writer, await self._fs.move(
                 body.get("items"), str(body.get("destRoot") or ""), str(body.get("destPath") or ""),
             ))
+        elif method == "POST" and action == "zip-prepare":
+            body = await _read_json_large(reader, headers, 256 << 10)
+            await _json(writer, self._fs.prepare_zip(body.get("items"), str(body.get("name") or "")))
+        elif method == "GET" and action == "zip":
+            items, zip_name = self._fs.consume_zip(arg("token"))
+            await self._fs.zip_download(items, zip_name, writer)
         elif method == "POST" and action == "zip":
             body = await _read_json_large(reader, headers, 256 << 10)
             await self._fs.zip_download(body.get("items"), str(body.get("name") or ""), writer)

@@ -29,6 +29,20 @@ async def request(port, method, path, body=b"", headers=None):
     head, _, payload = data.partition(b"\r\n\r\n")
     status = int(head.split(b" ")[1])
     hdrs = dict(l.decode().split(": ", 1) for l in head.split(b"\r\n")[1:] if b": " in l)
+    if hdrs.get("Transfer-Encoding", "").lower() == "chunked":
+        decoded = bytearray()
+        pos = 0
+        while pos < len(payload):
+            end = payload.find(b"\r\n", pos)
+            if end == -1:
+                break
+            size = int(payload[pos:end].split(b";", 1)[0], 16)
+            pos = end + 2
+            if size == 0:
+                break
+            decoded.extend(payload[pos:pos + size])
+            pos += size + 2
+        payload = bytes(decoded)
     return status, hdrs, payload
 
 

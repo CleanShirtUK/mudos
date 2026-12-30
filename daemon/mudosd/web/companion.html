@@ -735,24 +735,22 @@ function fmRender() {
   $('fmStatus').textContent = `${entries.length} item(s)` + (fm.total ? ` · ${size(fm.free)} free of ${size(fm.total)}` : '');
 }
 async function fmZipDownload(items, name) {
-  $('fmStatus').textContent = 'Building ZIP…';
+  $('fmStatus').textContent = 'Starting ZIP download…';
   try {
-    const r = await fetch('/api/fs/zip', {
+    const r = await fetch('/api/fs/zip-prepare', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ items, name: name || '' }),
     });
     if (!r.ok) throw new Error((await r.text()) || r.statusText);
-    const blob = await r.blob();
-    const url = URL.createObjectURL(blob);
+    const data = await r.json();
     const a = document.createElement('a');
-    a.href = url;
-    a.download = name || (items.length === 1 ? items[0].path.split('/').pop() + '.zip' : 'mudos-files.zip');
+    a.href = `/api/fs/zip?token=${encodeURIComponent(data.token)}`;
+    a.download = data.name || name || (items.length === 1 ? items[0].path.split('/').pop() + '.zip' : 'mudos-files.zip');
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-    $('fmStatus').textContent = 'ZIP downloaded.';
+    $('fmStatus').textContent = 'Download started.';
   } catch (e) { $('fmStatus').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
 }
 function fmSelectedItems() {
