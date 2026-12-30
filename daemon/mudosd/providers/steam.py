@@ -506,12 +506,14 @@ class SteamProvider(Provider):
     async def install(self, game: dict, job: Job, install_root=None) -> None:
         app_id = game["extra"]["appId"]
         await self._ensure_ready()
+        target_lib = Path(install_root) if install_root is not None else self.library
         lib_opts: list[str] = []
         if install_root is not None:
-            lib = Path(install_root)
+            lib = target_lib
             (lib / "steamapps").mkdir(parents=True, exist_ok=True)
             if lib.resolve() != self.library.resolve():
                 lib_opts = ["--library", str(lib)]
+        before_common = await asyncio.to_thread(_snapshot_common_dirs, target_lib)
         # Which build: as Steam does, the native one when the game has one.
         # Aurelia's own automatic choice is Windows for every game (Portal,
         # FEZ, Stardew Valley…), which put native games through Proton.
@@ -538,6 +540,11 @@ class SteamProvider(Provider):
                     current = want
                     tried.add(current)
                     continue
+                await asyncio.to_thread(_cleanup_failed_install, target_lib, app_id, before_common)
+                raise
+            except asyncio.CancelledError:
+                if getattr(job, "cancelled_by_player", False):
+                    await asyncio.to_thread(_cleanup_failed_install, target_lib, app_id, before_common)
                 raise
 
     async def builds(self, game: dict) -> list[str]:
@@ -575,15 +582,88 @@ class SteamProvider(Provider):
         return "linux" if "linux" in platforms else None
 
     async def move_game(self, game: dict, target_library: Path, job: Job) -> Path:
-        app_id = game["extra"]["appId"]
+        app_id = str(game["extra"]["appId"])
         await self._ensure_ready()
         (target_library / "steamapps").mkdir(parents=True, exist_ok=True)
-        job.update(stage="Moving Steam game", progress=-1, force=True)
+        resolved_target = str(target_library.resolve())
+        listed: set[str] = set()
         try:
-            await procutil.run([self.exe, "--json", "move", "--restart-steam", app_id, str(target_library)],
-                               env=self._env(), timeout=1800)
-        except procutil.CommandError as err:
-            raise ProviderError(_aurelia_error(err.output) or f"Could not move {game['title']}") from err
+            libs = await self._json("libraries", timeout=30)
+            items = libs.get("libraries", libs) if isinstance(libs, dict) else libs
+            for item in items if isinstance(items, list) else []:
+                if isinstance(item, dict) and item.get("path"):
+                    try:
+                        listed.add(str(Path(item["path"]).resolve()))
+                    except OSError:
+                        listed.add(str(item["path"]))
+        except ProviderError as err:
+            log.info("steam %s: could not list libraries before move: %s", app_id, err)
+        if resolved_target not in listed:
+            client_vdf = self.client_root / "steamapps" / "libraryfolders.vdf"
+            vdf_path = client_vdf if client_vdf.is_file() else self.library / "steamapps" / "libraryfolders.vdf"
+            await asyncio.to_thread(_register_library_folder, vdf_path, target_library.resolve())
+        job.update(stage="Moving Steam game", progress=-1, force=True)
+        proc = await asyncio.create_subprocess_exec(
+            self.exe, "--json", "move", "--restart-steam", app_id, str(target_library),
+            env={**os.environ, **self._env()},
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        assert proc.stdout is not None and proc.stderr is not None
+        tail: list[str] = []
+
+        async def read_progress() -> None:
+            assert proc.stderr is not None
+            while line := await proc.stderr.readline():
+                event = _parse(line)
+                if event.get("event") != "progress":
+                    if text := line.decode(errors="replace").strip():
+                        tail[:] = (tail + [text])[-10:]
+                    continue
+                percent = event.get("percent")
+                job.update(
+                    stage=_stage(event.get("phase") or event.get("state") or "Moving Steam game"),
+                    progress=min(1.0, float(percent) / 100) if isinstance(percent, (int, float)) else -1,
+                    downloaded=_int(event.get("bytes_downloaded") or event.get("downloaded_bytes") or event.get("bytes_moved")),
+                    total=_int(event.get("total_bytes")),
+                    rate=float(event.get("speed_bps") or 0),
+                )
+
+        reader = asyncio.create_task(read_progress())
+        try:
+            out, _ = await asyncio.wait_for(asyncio.gather(proc.stdout.read(), proc.wait()), timeout=3600)
+            await reader
+        except asyncio.CancelledError:
+            reader.cancel()
+            if proc.returncode is None:
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), 10)
+                except TimeoutError:
+                    proc.kill()
+            raise
+        except TimeoutError as err:
+            reader.cancel()
+            if proc.returncode is None:
+                proc.kill()
+            raise ProviderError(f"Timed out moving {game['title']}.") from err
+        stdout_text = out.decode(errors="replace")
+        if proc.returncode != 0:
+            raise ProviderError(
+                _aurelia_error(stdout_text + "\n" + "\n".join(tail)) or f"Could not move {game['title']}"
+            )
+        parsed = _parse(stdout_text.strip().encode()) if stdout_text.strip() else {}
+        for key in ("install_path", "destination"):
+            val = str(parsed.get(key) or "").strip()
+            if val:
+                return Path(val)
+        manifest = target_library / "steamapps" / f"appmanifest_{app_id}.acf"
+        if installdir := await asyncio.to_thread(_read_manifest_installdir, manifest):
+            return target_library / "steamapps" / "common" / installdir
+        raw_old = str(game.get("install_path") or "").strip()
+        if raw_old:
+            return target_library / "steamapps" / "common" / Path(raw_old).name
         return target_library / "steamapps" / "common"
 
     # ---- updates -------------------------------------------------------------
@@ -718,8 +798,11 @@ class SteamProvider(Provider):
         if (self.client_root / "steamapps" / f"appmanifest_{app}.acf").exists():
             raise ProviderError("This game is also installed in the Steam client's own library, "
                                 "so it cannot be uninstalled from here.")
+        raw_path = str(game.get("install_path") or "").strip()
         # Without --delete-prefix: the game's saves are usually in its prefix.
         await self._json("uninstall", app, timeout=600)
+        if raw_path:
+            await asyncio.to_thread(_cleanup_leftover_uninstall, Path(raw_path), str(app))
 
     # ---- Valve's Steam client (DRM, Steamworks) ---------------------------------
     # Some games refuse to start without Valve's own client. The native Linux
@@ -1675,6 +1758,129 @@ def _is_transient_cdn_401(message: str) -> bool:
 def _aurelia_config_dir() -> Path:
     return Path(os.environ.get("AURELIA_CONFIG_DIR")
                 or Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "Aurelia")
+
+def _read_manifest_installdir(manifest: Path) -> str:
+    try:
+        text = manifest.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    m = re.search(r'"installdir"\s+"([^"]+)"', text, re.IGNORECASE)
+    return m.group(1).strip() if m else ""
+
+
+def _manifest_install_dirs(lib: Path) -> set[str]:
+    dirs: set[str] = set()
+    steamapps = lib / "steamapps"
+    if not steamapps.is_dir():
+        return dirs
+    for acf in steamapps.glob("appmanifest_*.acf"):
+        name = _read_manifest_installdir(acf)
+        if name:
+            dirs.add(name)
+    return dirs
+
+
+def _snapshot_common_dirs(lib: Path) -> set[str]:
+    if not isinstance(lib, Path):
+        return set()
+    common = lib / "steamapps" / "common"
+    if not common.is_dir():
+        return set()
+    try:
+        return {p.name for p in common.iterdir()}
+    except OSError:
+        return set()
+
+
+def _cleanup_failed_install(lib: Path, app_id: str, before_common: set[str]) -> None:
+    """Remove unmanifested partial folders created by a failed or cancelled install."""
+    if not isinstance(lib, Path):
+        return
+    steamapps = lib / "steamapps"
+    if (steamapps / f"appmanifest_{app_id}.acf").exists():
+        return
+    downloading = steamapps / "downloading" / str(app_id)
+    if downloading.exists() and not downloading.is_symlink():
+        shutil.rmtree(downloading, ignore_errors=True)
+        log.info("steam %s: removed partial downloading dir %s", app_id, downloading)
+    common = steamapps / "common"
+    if not common.is_dir():
+        return
+    manifested = {n.casefold() for n in _manifest_install_dirs(lib)}
+    before_fold = {n.casefold() for n in before_common}
+    for child in list(common.iterdir()):
+        if child.is_symlink() or not child.is_dir():
+            continue
+        if child.name.casefold() in before_fold or child.name.casefold() in manifested:
+            continue
+        shutil.rmtree(child, ignore_errors=True)
+        log.info("steam %s: removed orphaned install dir %s", app_id, child)
+
+
+def _cleanup_leftover_uninstall(target: Path, app_id: str) -> None:
+    """Remove an unmanifested leftover game directory after `aurelia uninstall`."""
+    if target.is_symlink() or not target.is_dir():
+        return
+    if target.parent.name != "common" or target.parent.parent.name != "steamapps":
+        return
+    steam_root = target.parent.parent.parent
+    if (steam_root / "steamapps" / f"appmanifest_{app_id}.acf").exists():
+        return
+    manifested = {n.casefold() for n in _manifest_install_dirs(steam_root)}
+    if target.name.casefold() in manifested:
+        return
+    shutil.rmtree(target, ignore_errors=True)
+    log.info("steam %s: removed leftover uninstall dir %s", app_id, target)
+
+
+def _register_library_folder(vdf_path: Path, lib_path: Path) -> None:
+    """Register `lib_path` in Steam's `libraryfolders.vdf` atomically if absent."""
+    target = str(lib_path).rstrip("/")
+    vdf_path.parent.mkdir(parents=True, exist_ok=True)
+    if not vdf_path.is_file():
+        text = (
+            '"libraryfolders"\n{\n'
+            '\t"0"\n\t{\n'
+            f'\t\t"path"\t\t"{target}"\n'
+            '\t\t"label"\t\t""\n'
+            '\t\t"totalsize"\t\t"0"\n'
+            '\t\t"apps"\n\t\t{\n\t\t}\n'
+            '\t}\n'
+            '}\n'
+        )
+        tmp = vdf_path.with_suffix(".mudos-tmp")
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(vdf_path)
+        return
+    text = vdf_path.read_text(encoding="utf-8", errors="replace")
+    existing_paths = {m.group(1).rstrip("/") for m in re.finditer(r'"path"\s+"([^"]+)"', text, re.IGNORECASE)}
+    if target in existing_paths:
+        return
+    head = re.search(r'"libraryfolders"\s*\{', text, re.IGNORECASE)
+    if not head:
+        return
+    depth, i = 1, head.end()
+    while i < len(text) and depth:
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        i += 1
+    if depth != 0:
+        return
+    block = text[head.end():i - 1]
+    indices = [int(m.group(1)) for m in re.finditer(r'^\s*"(\d+)"\s*\{', block, re.MULTILINE)]
+    next_idx = (max(indices) + 1) if indices else 0
+    entry = (
+        f'\t"{next_idx}"\n\t{{\n'
+        f'\t\t"path"\t\t"{target}"\n'
+        '\t\t"label"\t\t""\n'
+        '\t\t"totalsize"\t\t"0"\n'
+        '\t\t"apps"\n\t\t{\n\t\t}\n'
+        '\t}\n'
+    )
+    updated = text[:i - 1] + entry + text[i - 1:]
+    tmp = vdf_path.with_suffix(".mudos-tmp")
+    tmp.write_text(updated, encoding="utf-8")
+    tmp.replace(vdf_path)
+
 
 def _aurelia_error(output: str) -> str:
     """Aurelia's --json errors are {"error": "...", "message": "..."}; find the last one."""

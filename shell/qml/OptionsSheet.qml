@@ -60,6 +60,7 @@ FocusScope {
             text: c.text,
             subtitle: c.subtitle || "",
             detail: c.value === row.current && !c.noCheck ? "✓" : (c.detail || ""),
+            enabled: c.enabled !== false,
             action: () => { const pick = row.pick; const val = c.value; sheet.hide(); pick(val) }
         }))
     }

@@ -9,17 +9,24 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import errno
 import io
 import tarfile
+from unittest.mock import patch
 
 from mudosd.providers.ports import (
     PortsProvider,
     _as_wanted,
     _data_dir,
     _holding,
+    _link_or_copy,
+    _link_tree,
     _main_file,
     _overlay,
+    _path_size_no_follow,
+    _read_state,
     _unpack,
+    _write_state,
     check_dump,
     find_executable,
     how,
@@ -525,6 +532,109 @@ class Switch2SendRecompTest(unittest.IsolatedAsyncioTestCase):
             p.ctx.library.providers["romm"] = FakeRomm()
             placed2 = await p._provide(mkw, setup, folder, job=None)
             self.assertEqual(Path(placed2["path"]).read_bytes(), b"from-romm")
+
+
+class CrossDriveAndMovePortsTest(unittest.IsolatedAsyncioTestCase):
+    def test_cross_device_link_or_copy_symlinks_when_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_file = root / "base" / "game.nup"
+            src_file.parent.mkdir(parents=True)
+            src_file.write_bytes(b"big-rom-payload")
+            dest_sym = root / "port" / "sym.nup"
+            dest_copy = root / "port" / "copy.nup"
+            dest_sym.parent.mkdir(parents=True)
+
+            with patch("os.link", side_effect=OSError(errno.EXDEV, "Invalid cross-device link")):
+                _link_or_copy(src_file, dest_sym, allow_symlink=True)
+                _link_or_copy(src_file, dest_copy, allow_symlink=False)
+
+            self.assertTrue(dest_sym.is_symlink())
+            self.assertEqual(dest_sym.resolve(), src_file.resolve())
+            self.assertFalse(dest_copy.is_symlink())
+            self.assertEqual(dest_copy.read_bytes(), b"big-rom-payload")
+
+            # Directory tree keeps real dirs and symlinks leaf files cross-device.
+            src_dir = root / "base_dir"
+            (src_dir / "sub").mkdir(parents=True)
+            (src_dir / "sub" / "data.bin").write_bytes(b"dir-data")
+            dest_dir = root / "port_dir"
+            with patch("os.link", side_effect=OSError(errno.EXDEV, "Invalid cross-device link")):
+                _link_tree(src_dir, dest_dir, allow_symlink=True)
+            self.assertFalse(dest_dir.is_symlink())
+            self.assertTrue((dest_dir / "sub" / "data.bin").is_symlink())
+            self.assertEqual((dest_dir / "sub" / "data.bin").resolve(), (src_dir / "sub" / "data.bin").resolve())
+            # Size without following symlinks does not double-count base payload.
+            self.assertLess(_path_size_no_follow(dest_dir), len(b"dir-data") * 10)
+
+    async def test_uninstall_preserves_symlinked_base_rom(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ports_root = root / "Games" / "ports"
+            ports_root.mkdir(parents=True)
+            base_rom = root / "sd" / "romm" / "switch2" / "3585" / "game.nup"
+            base_rom.parent.mkdir(parents=True)
+            base_rom.write_bytes(b"keep-me")
+            folder = ports_root / "TestPort"
+            (folder / ".mudos-roms" / "game").mkdir(parents=True)
+            link = folder / ".mudos-roms" / "game" / "game.nup"
+            link.symlink_to(base_rom.resolve())
+            _write_state(folder, {"slug": "test-port", "exe": "run", "launch": []})
+
+            chosen = {"test-port": {"slug": "test-port", "launcher": {"folderName": "TestPort"}}}
+            p = PortsProvider.__new__(PortsProvider)
+            p.ctx = type("C", (), {
+                "paths": type("P", (), {"install_root": lambda _s, _id: ports_root, "data": root / "data"})(),
+                "storage": None,
+            })()
+            p._chosen = lambda: dict(chosen)
+            p._save_chosen = lambda c: chosen.clear() or chosen.update(c)
+            await p.uninstall({"key": "test-port"})
+            self.assertFalse(folder.exists())
+            self.assertTrue(base_rom.is_file())
+            self.assertEqual(base_rom.read_bytes(), b"keep-me")
+
+    async def test_folder_discovers_across_roots_and_move_rewrites_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            internal_ports = root / "internal" / "ports"
+            sd_ports = root / "sd" / "ports"
+            internal_ports.mkdir(parents=True)
+            sd_ports.mkdir(parents=True)
+            base_old = root / "internal" / "romm" / "switch2" / "3585"
+            base_new = root / "sd" / "romm" / "switch2" / "3585"
+            base_new.mkdir(parents=True)
+            (base_new / "game.nup").write_bytes(b"moved-rom")
+
+            port_dir = sd_ports / "TestPort"
+            (port_dir / ".mudos-roms" / "game").mkdir(parents=True)
+            link = port_dir / ".mudos-roms" / "game" / "game.nup"
+            link.symlink_to(base_old / "game.nup")
+            _write_state(port_dir, {
+                "slug": "test-port",
+                "exe": "run",
+                "launch": [{"path": str(internal_ports / "TestPort" / ".mudos-roms" / "game" / "game.nup"),
+                            "folder": str(internal_ports / "TestPort" / ".mudos-roms" / "game")}],
+                "games": {"pc": {"data": str(base_old)}},
+            })
+
+            fake_storage = type("S", (), {"provider_roots": lambda _s, _pid: [internal_ports, sd_ports]})()
+            p = PortsProvider.__new__(PortsProvider)
+            p.ctx = type("C", (), {
+                "paths": type("P", (), {"install_root": lambda _s, _id: internal_ports, "data": root / "data"})(),
+                "storage": fake_storage,
+            })()
+            entry_obj = {"slug": "test-port", "launcher": {"folderName": "TestPort"}}
+            self.assertEqual(p._folder(entry_obj), port_dir)
+
+            await p.after_move({"key": "test-port"}, internal_ports / "TestPort", port_dir)
+            state = _read_state(port_dir)
+            self.assertEqual(state["launch"][0]["folder"], str(port_dir / ".mudos-roms" / "game"))
+
+            await p.on_base_game_moved(base_old, base_new)
+            self.assertEqual(link.resolve(), (base_new / "game.nup").resolve())
+            state = _read_state(port_dir)
+            self.assertEqual(state["games"]["pc"]["data"], str(base_new.resolve()))
 
 
 if __name__ == "__main__":

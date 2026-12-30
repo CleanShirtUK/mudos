@@ -141,6 +141,8 @@ FocusScope {
         function onNotification(method, params) {
             if (method === "job.changed" && params.state === "done" && (params.gameId || "").startsWith("ports:"))
                 page.loadPorts()
+            if (method === "job.changed" && params.state === "done" && params.kind === "move")
+                page.loadStorage()
             if (method === "storage.changed" && params)
                 page.storageInfo = params
             if (method === "saves.changed" && params.gameId === page.gameId)
@@ -293,7 +295,8 @@ FocusScope {
             items.push(waiting.kind === "install"
                        ? { text: qsTr("Cancel download"), danger: true, busy: Busy.text("job:" + waiting.id),
                            action: () => shell.cancelDownload(confirm, waiting) }
-                       : { text: waiting.kind === "uninstall" ? qsTr("Cancel uninstall") : qsTr("Cancel"), danger: true, busy: Busy.text("job:" + waiting.id),
+                       : { text: waiting.kind === "uninstall" ? qsTr("Cancel uninstall")
+                                 : waiting.kind === "move" ? qsTr("Cancel move") : qsTr("Cancel"), danger: true, busy: Busy.text("job:" + waiting.id),
                            action: () => shell.cancelDownload(confirm, waiting) })
         }
         else if (g.installed && page.hasOwnInstall && !g.managedInstall)
@@ -394,19 +397,42 @@ FocusScope {
             : { label: qsTr("Game version"), value: qsTr("Original game"), enabled: false,
                 subtitle: qsTr("There is only one version of this game") }]
             const readyDrives = ((page.storageInfo || {}).drives || []).filter(d => d.ready)
-            const movable = g.installed && page.hasOwnInstall && !!g.installPath && !g.driveDisconnected && !g.managedInstall
+            const needBytes = (g.installSize || 0) + 128 * 1024 * 1024
+            const movable = g.installed && page.hasOwnInstall && g.canMove !== false && !g.driveDisconnected && !g.managedInstall
             const otherDrives = movable ? readyDrives.filter(d => d.id !== (g.storageId || "internal")) : []
             const moveRows = [otherDrives.length ? {
                 label: qsTr("Move to another drive"),
                 value: g.storageName || qsTr("Internal Storage"),
                 current: "",
-                choices: otherDrives.map(d => ({
-                    value: d.id, text: d.name, detail: Format.bytes(d.free || 0) + " " + qsTr("free")
-                })),
-                pick: (sid) => change(qsTr("Starting the move…"), "storage.moveGame", { targetStorageId: sid },
-                                      () => shell.toast(qsTr("Moving %1…").arg(g.title), "info"))
+                choices: otherDrives.map(d => {
+                    const fits = !d.free || d.free >= needBytes
+                    return {
+                        value: d.id,
+                        text: d.name,
+                        enabled: fits,
+                        subtitle: fits ? "" : qsTr("Not enough space (%1 free)").arg(Format.bytes(d.free || 0)),
+                        detail: fits ? qsTr("%1 free").arg(Format.bytes(d.free || 0)) : ""
+                    }
+                }),
+                pick: (sid) => {
+                    const dest = otherDrives.find(d => d.id === sid)
+                    if (!dest) return
+                    const size = g.installSize || 0
+                    const srcName = g.storageName || qsTr("Internal Storage")
+                    const afterFree = dest.free ? Math.max(0, dest.free - size) : 0
+                    const body = (size > 0
+                        ? qsTr("Moves %1 from %2 to %3.").arg(Format.bytes(size)).arg(srcName).arg(dest.name)
+                        : qsTr("Moves this game from %1 to %2.").arg(srcName).arg(dest.name))
+                        + (size > 0 && dest.free ? " " + qsTr("About %1 will remain free on %2.").arg(Format.bytes(afterFree)).arg(dest.name) : "")
+                        + " " + qsTr("The original copy is only removed after the copy finishes safely.")
+                    confirm.ask(qsTr("Move %1 to %2?").arg(g.title).arg(dest.name), body, qsTr("Move"),
+                                () => Busy.run("move:" + g.id, qsTr("Starting the move…"), "storage.moveGame",
+                                               { gameId: g.id, targetStorageId: sid },
+                                               () => shell.toast(qsTr("Moving %1 to %2…").arg(g.title).arg(dest.name), "info")))
+                }
             } : { label: qsTr("Move to another drive"), enabled: false,
                   subtitle: !g.installed ? qsTr("Not installed")
+                            : g.moveReason ? g.moveReason
                             : !movable ? qsTr("Its store decides where it is kept")
                             : qsTr("No other drive connected") }]
             more.rows = [
@@ -414,7 +440,7 @@ FocusScope {
               action: () => change(g.favourite ? qsTr("Removing from favourites…") : qsTr("Adding to favourites…"),
                                    "library.setFavourite", { favourite: !g.favourite }, () => {
                   shell.toast(g.favourite ? "Removed from favourites" : "Added to favourites", "good", "", g.favourite ? "" : "favourite")
-              }) },
+              }) }].concat(moveRows, [
             { label: qsTr("Launch options"),
               subtitle: qsTr("If it won't start, or for extra settings"),
               action: () => shell.push(Qt.resolvedUrl("GameLaunchOptionsPage.qml"), {
@@ -493,7 +519,7 @@ FocusScope {
               action: () => change(g.hidden ? qsTr("Showing it again…") : qsTr("Hiding it…"), "library.setHidden", { hidden: !g.hidden }, () => {
                   shell.toast(g.hidden ? g.title + " is back in the library"
                                             : g.title + " is hidden. Options › Show › Hidden games lists it.", "good")
-              }) }].concat(portRows, moveRows)
+              }) }]).concat(portRows)
         more.show()
     }
 
@@ -604,11 +630,12 @@ FocusScope {
             items: {
                 const g = page.game
                 const size = Format.bytes(g.installed ? g.installSize : g.downloadSize || g.installSize)
-                const away = g.installed && g.storageName && g.storageId && g.storageId !== "internal"
+                const readyCount = ((page.storageInfo || {}).drives || []).filter(d => d.ready).length
+                const showDrive = g.installed && g.storageName && (readyCount > 1 || (g.storageId && g.storageId !== "internal"))
                 const known = g.installed ? g.installSize : g.downloadSize || g.installSize
-                return [!known ? (away ? (g.driveDisconnected ? qsTr("On %1, disconnected") : qsTr("On %1")).arg(g.storageName) : "")
+                return [!known ? (showDrive ? (g.driveDisconnected ? qsTr("On %1, disconnected") : qsTr("On %1")).arg(g.storageName) : "")
                         : !g.installed ? qsTr("%1 download").arg(size)
-                        : !away ? qsTr("%1 installed").arg(size)
+                        : !showDrive ? qsTr("%1 installed").arg(size)
                         : (g.driveDisconnected ? qsTr("%1 on %2, disconnected") : qsTr("%1 on %2")).arg(size).arg(g.storageName),
                         g.playtime >= 60 ? qsTr("%1 played").arg(Format.duration(g.playtime)) : "",
                         g.lastPlayed ? qsTr("Last played %1").arg(Format.ago(g.lastPlayed)) : ""]

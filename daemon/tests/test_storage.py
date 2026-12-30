@@ -542,6 +542,7 @@ class StorageTests(unittest.TestCase):
             seen_pending = []
             import json as _json
             import sqlite3 as _sqlite3
+
             from mudosd import storage as storage_mod
             real_copy = storage_mod._move_copy
 
@@ -935,6 +936,149 @@ class StorageTests(unittest.TestCase):
             self.assertTrue((outside / "keep.txt").is_file())
             self.assertTrue((src / "game.bin").is_file())
             self.assertEqual(ctx.db.setting("storage.pendingMove", []), [])
+
+    def test_move_blocks_non_movable_and_exposes_can_move(self):
+        from mudosd.library import public_game
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            ctx, _ = self._make_ctx(tmp)
+            sd = tmp / "sd"
+            sd.mkdir()
+            with patch("mudosd.storage._lsblk", return_value=[]):
+                ctx.storage.rpc_add_folder(str(sd), "SD")
+                sd_id = f"folder:{sd.resolve()}"
+            for pid in ("battlenet", "flatpak"):
+                entry = {
+                    "key": "demo", "title": f"{pid} Demo", "platform": "linux",
+                    "installed": True, "install_path": str(ctx.paths.install_root(pid) / "demo"),
+                    "install_size": 100,
+                }
+                ctx.db.sync_provider(pid, [entry], mounted_storage_ids={"internal"})
+                game = ctx.db.game(f"{pid}:demo")
+                pub = public_game(game, storage=ctx.storage)
+                self.assertFalse(pub["canMove"])
+                self.assertTrue(pub["moveReason"])
+                with self.assertRaises(RpcError):
+                    ctx.storage.rpc_move_game(f"{pid}:demo", sd_id)
+
+    def test_move_calls_after_move_and_on_base_game_moved_and_checks_disk_size(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            ctx, prov = self._make_ctx(tmp)
+            sd = tmp / "sd"
+            sd.mkdir()
+            src = ctx.paths.install_root("fake") / "biggame"
+            src.mkdir(parents=True)
+            (src / "data.bin").write_bytes(b"z" * 4096)
+            entry = {
+                "key": "biggame", "title": "Big Game", "platform": "linux",
+                "installed": True, "install_path": str(src), "install_size": 0,
+            }
+            prov.entries = [entry]
+            ctx.db.sync_provider("fake", [entry], mounted_storage_ids={"internal"})
+
+            after_calls = []
+            base_calls = []
+
+            async def after_move(game, old_p, new_p):
+                after_calls.append((game["id"], old_p, new_p))
+
+            class FakePorts:
+                id = "ports"
+
+                async def available(self):
+                    return False, "stub"
+
+                async def catalogue(self):
+                    return []
+
+                async def on_base_game_moved(self, old_p, new_p):
+                    base_calls.append((old_p, new_p))
+
+            prov.after_move = after_move
+            ctx.library.providers["ports"] = FakePorts()
+
+            async def run_it():
+                with patch("mudosd.storage._lsblk", return_value=[]):
+                    ctx.storage.rpc_add_folder(str(sd), "SD")
+                    sd_id = f"folder:{sd.resolve()}"
+                    # Free space smaller than actual 4096 + 128 MiB margin -> refused.
+                    fake_drive = {**ctx.storage.drive(sd_id), "free": 1000}
+                    with patch.object(ctx.storage, "drive", return_value=fake_drive), \
+                         self.assertRaises(RpcError):
+                        ctx.storage.rpc_move_game("fake:biggame", sd_id)
+                    prov.entries = [{**entry, "install_path": str(sd.resolve() / "fake" / "biggame")}]
+                    ctx.jobs.start()
+                    job = ctx.storage.rpc_move_game("fake:biggame", sd_id)
+                    for _ in range(50):
+                        active = [j for j in ctx.jobs.active() if j["id"] == job["id"]]
+                        if active and active[0]["state"] in ("done", "failed"):
+                            break
+                        await asyncio.sleep(0.05)
+                    return sd_id
+
+            sd_id = asyncio.run(run_it())
+            dst = sd.resolve() / "fake" / "biggame"
+            self.assertEqual(after_calls, [("fake:biggame", src.resolve(), dst)])
+            self.assertEqual(base_calls, [(src.resolve(), dst)])
+            self.assertEqual(ctx.db.game("fake:biggame")["storage_id"], sd_id)
+
+    def test_ubisoft_ea_local_after_move_and_roots(self):
+        from mudosd.providers.ea import EaProvider
+        from mudosd.providers.local import LocalGameProvider
+        from mudosd.providers.ubisoft import UbisoftProvider
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            internal = root / "internal"
+            sd = root / "sd"
+            for d in (internal, sd):
+                (d / "local").mkdir(parents=True, exist_ok=True)
+            cfg = root / "cfg"
+            cfg.mkdir()
+
+            class Paths:
+                home = root
+                games = internal
+                def install_root(self, pid):
+                    return internal / pid
+                def provider_config(self, pid):
+                    return cfg / pid
+
+            ctx = type("C", (), {
+                "paths": Paths(),
+                "storage": type("S", (), {"provider_roots": lambda _s, pid: [internal / pid, sd / pid]})(),
+            })()
+
+            # Ubisoft after_move updates installed.json
+            ubi = UbisoftProvider.__new__(UbisoftProvider)
+            ubi.id = "ubisoft"
+            ubi.ctx = ctx
+            ubi._catalogue_cache = (999.0, [{"key": "42"}])
+            ubi.client_installed = lambda: False
+            ubi._save_installed({"42": {"path": str(internal / "ubisoft" / "G"), "title": "G"}})
+            asyncio.run(ubi.after_move({"key": "42", "title": "G"}, internal / "ubisoft" / "G", sd / "ubisoft" / "G"))
+            self.assertEqual(ubi._load_installed()["42"]["path"], str(sd / "ubisoft" / "G"))
+
+            # EA after_move updates installed.json
+            ea = EaProvider.__new__(EaProvider)
+            ea.id = "ea"
+            ea.ctx = ctx
+            ea._catalogue_cache = (999.0, [])
+            ea._invalidate_catalogue = lambda: None
+            ea._save_installed({"nfs": {"path": str(internal / "ea" / "NFS"), "title": "NFS"}})
+            asyncio.run(ea.after_move({"key": "nfs", "title": "NFS", "extra": {"slug": "nfs"}},
+                                      internal / "ea" / "NFS", sd / "ea" / "NFS"))
+            self.assertEqual(ea._load_installed()["nfs"]["path"], str(sd / "ea" / "NFS"))
+
+            # Local discovers & resolves moved game on SD root
+            game_sd = sd / "local" / "my-game"
+            game_sd.mkdir(parents=True)
+            (game_sd / ".mudos-local.json").write_text('{"title": "My Game", "exe": "run.sh", "platform": "linux"}')
+            loc = LocalGameProvider(ctx)
+            found = {k: folder for k, folder, _ in loc._games()}
+            self.assertEqual(found.get("my-game"), game_sd)
+            self.assertEqual(loc.game_dir("my-game"), game_sd)
 
 
 if __name__ == "__main__":

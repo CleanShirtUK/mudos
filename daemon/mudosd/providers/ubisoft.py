@@ -1557,6 +1557,25 @@ class UbisoftProvider(Provider):
 
         job.update(stage="Installed", progress=1.0, force=True)
 
+    async def after_move(self, game: dict[str, Any], old_path: Path, new_path: Path) -> None:
+        pid_str = str(game.get("key") or "").strip()
+        if not pid_str:
+            return
+        recorded = self._load_installed()
+        existing = recorded.get(pid_str) if isinstance(recorded.get(pid_str), dict) else {}
+        recorded[pid_str] = {
+            **existing,
+            "path": str(new_path),
+            "title": existing.get("title") or str(game.get("title") or pid_str),
+        }
+        self._save_installed(recorded)
+        self._catalogue_cache = (0.0, [])
+        if self.client_installed() and self.connect_prefix.is_dir():
+            try:
+                await self._run_optima("connect", "register", pid_str, "--path", str(new_path), timeout=30.0)
+            except ProviderError as err:
+                log.info("optima connect re-register after move skipped for %s: %s", pid_str, err)
+
     def _uninstall_allowed(self, target: Path) -> bool:
         """target is one game's folder: directly in Mudos's Ubisoft folder
         (any drive's .../ubisoft/<game>), or in Connect's own games folder."""

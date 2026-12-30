@@ -68,6 +68,8 @@ SubPage {
                 page.alwaysAsk = params.alwaysAsk !== undefined ? !!params.alwaysAsk : true
                 if (page.driveIndex >= page.drives.length) page.driveIndex = 0
             }
+            if (method === "job.changed" && params && params.kind === "move" && params.state === "done")
+                page.refresh()
         }
     }
 
@@ -234,24 +236,104 @@ SubPage {
         }
     }
 
+    function moveJobFor(gameId) {
+        return Backend.jobs.find(j => j.gameId === gameId && j.kind === "move"
+                                      && (j.state === "running" || j.state === "queued")) || null
+    }
+    function confirmMoveGame(g, dest) {
+        if (!g || !dest) return
+        const size = g.installSize || 0
+        const srcName = g.storageName || (page.currentDrive ? page.currentDrive.name : qsTr("Internal Storage"))
+        const afterFree = dest.free ? Math.max(0, dest.free - size) : 0
+        const body = (size > 0
+            ? qsTr("Moves %1 from %2 to %3.").arg(Format.bytes(size)).arg(srcName).arg(dest.name)
+            : qsTr("Moves this game from %1 to %2.").arg(srcName).arg(dest.name))
+            + (size > 0 && dest.free ? " " + qsTr("About %1 will remain free on %2.").arg(Format.bytes(afterFree)).arg(dest.name) : "")
+            + " " + qsTr("The original copy is only removed after the copy finishes safely.")
+        confirm.ask(qsTr("Move %1 to %2?").arg(g.title).arg(dest.name), body, qsTr("Move"),
+                    () => Busy.run("move:" + g.id, qsTr("Starting the move…"), "storage.moveGame",
+                                   { gameId: g.id, targetStorageId: dest.id },
+                                   () => page.shell.toast(qsTr("Moving %1 to %2…").arg(g.title).arg(dest.name), "info")))
+    }
+    function openMoveGamesPicker(dest) {
+        const movable = page.driveGames.filter(g => g.canMove !== false && !g.driveDisconnected && !g.managedInstall && !page.moveJobFor(g.id))
+        if (!movable.length) {
+            page.shell.toast(qsTr("No games on this drive can be moved right now"), "info")
+            return
+        }
+        sheet.choose({
+            label: qsTr("Move to %1").arg(dest.name),
+            note: dest.free ? qsTr("%1 free on %2").arg(Format.bytes(dest.free)).arg(dest.name) : "",
+            current: "",
+            choices: movable.map(g => {
+                const needBytes = (g.installSize || 0) + 128 * 1024 * 1024
+                const fits = !dest.free || dest.free >= needBytes
+                return {
+                    value: g.id,
+                    text: g.title,
+                    enabled: fits,
+                    subtitle: fits ? Format.sourceName(g) : qsTr("Not enough space (%1 free)").arg(Format.bytes(dest.free || 0)),
+                    detail: g.installSize ? Format.bytes(g.installSize) : ""
+                }
+            }),
+            pick: (gid) => {
+                const game = movable.find(x => x.id === gid)
+                if (game) page.confirmMoveGame(game, dest)
+            }
+        })
+    }
+    function openMoveWizard() {
+        const d = page.currentDrive
+        if (!d) return
+        const others = page.readyDrives.filter(x => x.id !== d.id)
+        if (!others.length) return
+        if (others.length === 1) { page.openMoveGamesPicker(others[0]); return }
+        sheet.choose({
+            label: qsTr("Move games to…"),
+            current: "",
+            choices: others.map(x => ({
+                value: x.id,
+                text: x.name,
+                detail: qsTr("%1 free").arg(Format.bytes(x.free || 0))
+            })),
+            pick: (sid) => {
+                const dest = others.find(x => x.id === sid)
+                if (dest) Qt.callLater(() => page.openMoveGamesPicker(dest))
+            }
+        })
+    }
     function openGameActions(g) {
+        const activeMove = page.moveJobFor(g.id)
+        if (activeMove) {
+            page.shell.cancelDownload(confirm, activeMove)
+            return
+        }
         const others = page.readyDrives.filter(d => d.id !== (g.storageId || "internal"))
+        const canMove = others.length > 0 && g.canMove !== false && !g.driveDisconnected && !g.managedInstall
+        const needBytes = (g.installSize || 0) + 128 * 1024 * 1024
         const rows = []
-        if (others.length > 0 && !!g.installPath && !g.driveDisconnected && !g.managedInstall) {
+        if (canMove) {
             rows.push({
                 label: qsTr("Move to another drive"),
                 value: others.length === 1 ? others[0].name : qsTr("%1 drives").arg(Format.number(others.length)),
                 current: "",
-                choices: others.map(d => ({
-                    value: d.id,
-                    text: d.name,
-                    subtitle: qsTr("%1 free").arg(Format.bytes(d.free)),
-                })),
+                choices: others.map(d => {
+                    const fits = !d.free || d.free >= needBytes
+                    return {
+                        value: d.id,
+                        text: d.name,
+                        enabled: fits,
+                        subtitle: fits ? qsTr("%1 free").arg(Format.bytes(d.free || 0))
+                                       : qsTr("Not enough space (%1 free)").arg(Format.bytes(d.free || 0)),
+                    }
+                }),
                 pick: (sid) => {
-                    Busy.run("uninstall:" + g.id, qsTr("Starting the move…"), "storage.moveGame", { gameId: g.id, targetStorageId: sid },
-                             () => page.shell.toast(qsTr("Moving %1…").arg(g.title), "info"))
+                    const dest = others.find(d => d.id === sid)
+                    if (dest) page.confirmMoveGame(g, dest)
                 }
             })
+        } else if (others.length > 0 && g.moveReason) {
+            rows.push({ label: qsTr("Move to another drive"), enabled: false, subtitle: g.moveReason })
         }
         if (g.managedInstall) {
             rows.push({ label: qsTr("Manage in Accounts"),
@@ -360,12 +442,23 @@ SubPage {
                 )
             })
         }
+        const movableCount = page.driveGames.filter(g => g.canMove !== false && !g.driveDisconnected && !g.managedInstall && !page.moveJobFor(g.id)).length
+        if (d.ready && page.readyDrives.length > 1 && movableCount > 0) {
+            items.push({
+                text: qsTr("Move games to another drive"),
+                detail: Format.games(movableCount),
+                action: () => page.openMoveWizard()
+            })
+        }
         if (page.driveGames.length) items.push({ heading: qsTr("Games on this drive") })
         for (const g of page.driveGames) {
+            const mv = page.moveJobFor(g.id)
+            const mvText = mv ? (mv.stage || qsTr("Moving…")) + (mv.progress >= 0 ? "  " + qsTr("%1%").arg(Format.number(mv.progress * 100)) : "") : ""
             items.push({
                 text: g.title,
-                subtitle: Format.sourceName(g),
-                detail: g.installSize ? Format.bytes(g.installSize) : "", busy: Busy.text("uninstall:" + g.id),
+                subtitle: mv ? mvText : Format.sourceName(g),
+                detail: g.installSize ? Format.bytes(g.installSize) : "",
+                busy: Busy.text("move:" + g.id) || Busy.text("uninstall:" + g.id),
                 action: () => page.openGameActions(g)
             })
         }

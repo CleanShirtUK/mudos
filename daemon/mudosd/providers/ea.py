@@ -1859,6 +1859,21 @@ class EaProvider(Provider):
         self._invalidate_catalogue()
         job.update(stage="Installed", progress=1.0, force=True)
 
+    async def after_move(self, game: dict[str, Any], old_path: Path, new_path: Path) -> None:
+        extra = game.get("extra") or {}
+        slug = str(extra.get("slug") or game.get("key") or "").strip()
+        if not slug:
+            return
+        recorded = self._load_installed()
+        existing = recorded.get(slug) if isinstance(recorded.get(slug), dict) else {}
+        recorded[slug] = {
+            **existing,
+            "path": str(new_path),
+            "title": existing.get("title") or str(game.get("title") or slug),
+        }
+        self._save_installed(recorded)
+        self._invalidate_catalogue()
+
     def _allowed_install_parents(self) -> list[Path]:
         parents: list[Path] = []
         default_root = self.ctx.paths.install_root(self.id)

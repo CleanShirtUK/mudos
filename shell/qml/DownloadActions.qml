@@ -16,6 +16,12 @@ QtObject {
     }
     function cancel(dialog, job) {
         const stop = () => run("job:" + job.id, qsTr("Cancelling…"), "jobs.cancel", { jobId: job.id })
+        if (job.kind === "move") {
+            dialog.ask(qsTr("Cancel this move?"),
+                       qsTr("%1 stays where it is and the partial copy is removed.").arg(job.title),
+                       qsTr("Cancel move"), stop, true, qsTr("Keep moving"))
+            return
+        }
         if (job.kind !== "install" && job.kind !== "mod") { stop(); return }
         const again = job.kind === "install" && job.resumable !== false
         const running = job.state === "running"

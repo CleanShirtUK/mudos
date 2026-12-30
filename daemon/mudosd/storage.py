@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import json
 import logging
 import os
@@ -24,7 +25,27 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import procutil
+from .providers.base import ProviderError
 from .rpc import RpcError
+
+NON_MOVABLE_PROVIDERS: dict[str, str] = {
+    "flatpak": "Flatpak apps stay on internal storage.",
+    "battlenet": "Battle.net tracks its own install folder; reinstall on the other drive instead.",
+}
+
+
+def move_block_reason(game: dict[str, Any], *, is_console: bool = True) -> str:
+    """Return a human-readable reason why `game` cannot be moved, or '' if movable."""
+    if not game.get("installed"):
+        return "Not installed"
+    if (game.get("extra") or {}).get("managedInstall"):
+        return "Its store decides where it is kept"
+    if reason := NON_MOVABLE_PROVIDERS.get(str(game.get("provider") or "")):
+        return reason
+    is_steam_move = game.get("provider") == "steam" and is_console
+    if not is_steam_move and not str(game.get("install_path") or "").strip():
+        return "No install folder on record yet"
+    return ""
 
 if TYPE_CHECKING:
     from .context import Context
@@ -705,7 +726,7 @@ class StorageManager:
             raise RpcError("Nothing was erased: Mudos can't format this drive.", code=412)
         return dev, id, d
 
-    def rpc_prepare_format(self, device: str = "", id: str = "", total: int = 0) -> dict[str, Any]:  # noqa: A002
+    def rpc_prepare_format(self, device: str = "", id: str = "", total: int = 0) -> dict[str, Any]:
         """Issue a single-use 60s confirmation token bound to the caller and drive."""
         import secrets
         dev, fmt_id, d = self._validate_format_target(device, id, total)
@@ -720,7 +741,7 @@ class StorageManager:
         tokens[token] = (now + 60.0, *self._format_token_key(dev, fmt_id, d["total"]))
         return {"confirmToken": token, "expiresIn": 60}
 
-    async def rpc_format(self, device: str = "", id: str = "", total: int = 0,  # noqa: A002
+    async def rpc_format(self, device: str = "", id: str = "", total: int = 0,
                          label: str = "MUDOS_GAMES", confirm_token: str = "") -> dict[str, Any]:
         """Erase the drive the player was asked about: `id` and `total` are
         the formatId and total the list had for it. The helper checks its size
@@ -744,7 +765,7 @@ class StorageManager:
         self.ctx.rpc.notify("storage.changed", out)
         return out
 
-    async def rpc_mount(self, device: str, id: str = "") -> dict[str, Any]:  # noqa: A002
+    async def rpc_mount(self, device: str, id: str = "") -> dict[str, Any]:
         part = Path(device).name if device.startswith("/dev/") else device.strip()
         if not PART_RE.fullmatch(part):
             raise RpcError(f"Unsupported partition: {device}")
@@ -910,7 +931,8 @@ class StorageManager:
                             and str(item[0]).strip() and str(item[1]).strip()):
                         extras.append((str(item[0]).strip(), str(item[1]).strip()))
 
-            def _dest_base() -> Path | None:
+            def _dest_base(dst_root: str = dst_root, target_sid: str = target_sid,
+                           provider_id: str = provider_id) -> Path | None:
                 root: Path | None = None
                 if dst_root:
                     root = Path(dst_root)
@@ -1073,10 +1095,12 @@ class StorageManager:
 
     def rpc_move_game(self, game_id: str, target_storage_id: str) -> dict[str, Any]:
         game = self.ctx.library.game(game_id)
-        if (game.get("extra") or {}).get("managedInstall"):
-            raise RpcError("Manage this game's installation in its launcher from Accounts.", code=412)
-        if not game.get("installed"):
-            raise RpcError(f"{game['title']} is not installed.", code=412)
+        if block := move_block_reason(game, is_console=self.ctx.mode == "console"):
+            if (game.get("extra") or {}).get("managedInstall"):
+                raise RpcError("Manage this game's installation in its launcher from Accounts.", code=412)
+            if not game.get("installed"):
+                raise RpcError(f"{game['title']} is not installed.", code=412)
+            raise RpcError(block, code=412)
         self.ctx.library.check_not_running(game)
         current_sid = game.get("storage_id") or "internal"
         if current_sid == target_storage_id:
@@ -1086,17 +1110,16 @@ class StorageManager:
             raise RpcError("Target storage drive is not ready.", code=412)
         if not self.is_mounted(current_sid):
             raise RpcError(f"Reconnect {self.drive_name(current_sid)} before moving {game['title']}.", code=412)
+        is_steam_move = game["provider"] == "steam" and self.ctx.mode == "console"
+        src_checked: Path | None = None
+        if not is_steam_move:
+            src_checked = _check_move_source(game.get("install_path"), self._move_roots(game["provider"]),
+                                             self._protected_roots(), game["title"])
         need = int(game.get("install_size") or 0)
+        if not need and src_checked is not None and src_checked.exists():
+            need = _path_size_no_follow(src_checked)
         if need and target["free"] and need > target["free"] - 128 * 1024 * 1024:
             raise RpcError(f"Not enough free space on {target['name']}.", code=412)
-        # P0-1: an install path that is empty (a fresh install before the
-        # store's refresh fills it in), relative, or a store/drive root would
-        # make the move copy the daemon's working directory (~mudos) and then
-        # delete it. Refuse before any job runs; work() re-checks the target.
-        is_steam_move = game["provider"] == "steam" and self.ctx.mode == "console"
-        if not is_steam_move:
-            _check_move_source(game.get("install_path"), self._move_roots(game["provider"]),
-                               self._protected_roots(), game["title"])
 
         async def work(job: Job) -> None:
             # Its turn may come much later, with another drive in that place.
@@ -1113,6 +1136,7 @@ class StorageManager:
                     new_path = await steam.move_game(game, dest_provider_root, job)
                     self.ctx.db.update_game(game_id, install_path=str(new_path), storage_id=target_storage_id)
                     self.ctx.library.touch(game_id)
+                    self._snapshot_and_notify(force=True)
                     self.ctx.library.refresh("steam")
                     return
 
@@ -1120,6 +1144,10 @@ class StorageManager:
                                      self._protected_roots(), game["title"])
             if not src.exists():
                 raise RpcError(f"Could not find installed files for {game['title']}.")
+            move_need = need or await asyncio.to_thread(_path_size_no_follow, src)
+            if move_need and target["free"] and move_need > target["free"] - 128 * 1024 * 1024:
+                raise RpcError(f"Not enough free space on {target['name']}.", code=412)
+            job.update(total=move_need)
             if provider_id == "romm":
                 system_id = game["extra"].get("system", "unknown")
                 rom_id = str(game["extra"].get("rom_id", game["key"]))
@@ -1167,21 +1195,40 @@ class StorageManager:
             except BaseException:
                 self._clear_pending_move(game_id)
                 raise
-            # Update provider metadata where needed (e.g. legendary installed.json)
-            if provider_id == "epic":
-                try:
+            # Update provider metadata where needed (e.g. legendary installed.json,
+            # ubisoft/ea installed.json, ports .mudos-port.json).
+            try:
+                if provider_id == "epic":
                     _update_legendary_path(self.ctx.paths.provider_config("epic") / "installed.json",
                                            game["extra"].get("appName", game["key"]), str(dst))
-                except (OSError, ValueError) as err:    # still played from where it was
-                    await _to_the_end(lambda _stop: shutil.rmtree(dst, True))
-                    self._clear_pending_move(game_id)
-                    raise RpcError(f"{game['title']} was not moved: its record could not be changed.") from err
+                provider = self.ctx.library.provider(provider_id) if hasattr(self.ctx.library, "provider") else None
+                if provider is not None and hasattr(provider, "after_move"):
+                    result = provider.after_move(game, src, dst)
+                    if inspect.isawaitable(result):
+                        await result
+            except (OSError, ValueError, ProviderError) as err:    # still played from where it was
+                await _to_the_end(lambda _stop: _remove_path_safe(dst))
+                self._clear_pending_move(game_id)
+                raise RpcError(f"{game['title']} was not moved: its record could not be changed.") from err
             # The game is there from here on, whatever stops the clean-up.
             self.ctx.db.update_game(game_id, install_path=str(dst), storage_id=target_storage_id)
             self.ctx.library.touch(game_id)
             job.update(stage="Cleaning up old copy", progress=0.98, force=True)
             await _to_the_end(_remove_moved, [src, *(e for e, _ in extras)], self._staging(old_root, src.parent))
             self._clear_pending_move(game_id)
+            if provider_id != "ports" and hasattr(self.ctx.library, "provider"):
+                try:
+                    ports = self.ctx.library.provider("ports")
+                except (KeyError, RpcError):
+                    ports = None
+                if ports is not None and hasattr(ports, "on_base_game_moved"):
+                    try:
+                        res = ports.on_base_game_moved(src, dst)
+                        if inspect.isawaitable(res):
+                            await res
+                    except Exception:
+                        log.warning("could not update port links after moving %s", game_id, exc_info=True)
+            self._snapshot_and_notify(force=True)
             self.ctx.library.refresh(provider_id)
 
         return self.ctx.jobs.submit(game_id, game["title"], "move", work).public()
@@ -1534,6 +1581,25 @@ def _remove_moved(paths: list[Path], staging: Path, _stop: threading.Event) -> N
     except OSError as err:      # it stays, whole: a copy too many, never one too few
         log.warning("the old copy of a moved game stays at %s: %s", paths[0], err)
     shutil.rmtree(staging, ignore_errors=True)
+
+
+def _path_size_no_follow(top: Path) -> int:
+    total = 0
+    if not top.exists() and not top.is_symlink():
+        return 0
+    if top.is_symlink() or not top.is_dir():
+        try:
+            return top.lstat().st_size
+        except OSError:
+            return 0
+    for root, _dirs, files in os.walk(top, followlinks=False):
+        for name in files:
+            p = Path(root) / name
+            try:
+                total += p.lstat().st_size
+            except OSError:
+                continue
+    return total
 
 
 def _update_legendary_path(installed_json: Path, app_name: str, new_path: str) -> None:

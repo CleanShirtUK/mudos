@@ -10,8 +10,8 @@ from collections.abc import Awaitable
 from typing import TYPE_CHECKING, Any
 
 from . import anticheat, emulator_settings
-from .launcher import LaunchCancelled
 from .jobs import BUSY
+from .launcher import LaunchCancelled
 from .mods import supported as mods_supported
 from .providers.base import Provider, ProviderError
 from .providers.managed_launchers import CLIENTS, XBOX_LINK_URLS, partner_title
@@ -163,6 +163,25 @@ def public_game(game: dict, storage=None, compat=None) -> dict:
     publisher = game["extra"].get("partnerLauncher", "") if game["provider"] == "xodus" else ""
     publisher = publisher if publisher in CLIENTS else ""
     entitled = bool(publisher or partner.get("gamePass"))
+    managed = (
+        bool(game["extra"].get("managedInstall"))
+        or (
+            bool(game["extra"].get("partnerLauncher"))
+            and not partner.get("partnerNativeInstall")
+            and not partner.get("partnerGuidedInstall")
+        )
+    )
+    from .storage import move_block_reason
+    move_reason = ""
+    if not game["installed"]:
+        move_reason = "Not installed"
+    elif managed:
+        move_reason = "Its store decides where it is kept"
+    elif drive_disconnected:
+        move_reason = f"Reconnect {storage_name} first"
+    else:
+        is_console = True if storage is None else (getattr(getattr(storage, "ctx", None), "mode", "console") == "console")
+        move_reason = move_block_reason(game, is_console=is_console)
     return {
         "id": game["id"], "provider": publisher or game["provider"], "title": game["title"],
         # Where the entry comes from, when it is shown under another provider.
@@ -180,6 +199,8 @@ def public_game(game: dict, storage=None, compat=None) -> dict:
         "storageId": storage_id,
         "storageName": storage_name,
         "driveDisconnected": drive_disconnected,
+        "canMove": not move_reason,
+        "moveReason": move_reason,
         "compat": compat_badge,
         "art": merged_art(game), "lastPlayed": game["last_played"], "playtime": game["playtime"],
         "addedAt": game["added_at"], "installedAt": game.get("installed_at", 0.0),
@@ -199,14 +220,7 @@ def public_game(game: dict, storage=None, compat=None) -> dict:
         "anticheat": game["extra"].get("anticheat", "") if blocked else "",
         # [{id, name, summary, kind, installed, enabled, version, ...}]
         "communityClients": clients,
-        "managedInstall": (
-            bool(game["extra"].get("managedInstall"))
-            or (
-                bool(game["extra"].get("partnerLauncher"))
-                and not partner.get("partnerNativeInstall")
-                and not partner.get("partnerGuidedInstall")
-            )
-        ),
+        "managedInstall": managed,
         "partnerLauncher": game["extra"].get("partnerLauncher", ""),
         "partnerAccountFlow": partner.get("partnerAccountFlow", False),
         "partnerNativeInstall": partner.get("partnerNativeInstall", False),

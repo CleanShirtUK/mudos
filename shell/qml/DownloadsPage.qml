@@ -143,7 +143,8 @@ SubPage {
                         : modelData.state === "running" ? (modelData.stage || qsTr("Working")) + (modelData.progress >= 0 ? "\u00a0\u00a0\u00a0 " + qsTr("%1%").arg(Format.number(modelData.progress * 100)) : "")
                                                           + (modelData.rate > 0 ? "\u00a0\u00a0\u00a0 " + Format.bytes(modelData.rate) + qsTr("/s") : "")
                                                           + (Format.timeLeft(modelData) ? "\u00a0\u00a0\u00a0 " + Format.timeLeft(modelData) : "")
-                        : modelData.state === "done" ? (modelData.kind === "uninstall" ? qsTr("Removed") : qsTr("Installed"))
+                        : modelData.state === "done" ? (modelData.kind === "uninstall" ? qsTr("Removed")
+                                                       : modelData.kind === "move" ? qsTr("Moved") : qsTr("Installed"))
                         : qsTr("Cancelled")
                     color: busy ? Theme.textDim : modelData.state === "failed" ? Theme.bad : modelData.state === "done" ? Theme.good : Theme.textDim
                     font.family: Theme.font
@@ -154,8 +155,8 @@ SubPage {
                     width: parent.width
                     text: {
                         const j = modelData
-                        const source = ({ steam: "Steam", epic: "Epic Games", gog: "GOG", romm: "RomM",
-                                          flatpak: "Flathub", ports: "Port", local: qsTr("Your games") })[(j.gameId || "").split(":")[0]] || ""
+                        const pid = (j.gameId || "").split(":")[0]
+                        const source = pid === "ports" ? qsTr("Port") : (Format.providerName(pid) || "")
                         const size = j.state === "running" && j.downloaded > 0 && j.total > 0
                             ? qsTr("%1 of %2").arg(Format.bytes(j.downloaded)).arg(Format.bytes(j.total))
                             : j.total > 0 ? Format.bytes(j.total) : ""

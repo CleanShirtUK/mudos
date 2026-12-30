@@ -69,10 +69,23 @@ class LocalGameProvider(Provider):
     def staging(self) -> Path:
         return self.root / ".uploads"
 
+    def _roots(self) -> list[Path]:
+        storage = getattr(self.ctx, "storage", None)
+        return storage.provider_roots(self.id) if storage else [self.root]
+
     def game_dir(self, key: str) -> Path:
-        """A game's folder: always a direct child of the local root, never a link."""
+        """A game's folder: always a direct child of a local root, never a link."""
         if not KEY.fullmatch(key or ""):
             raise ProviderError("That is not one of your games.")
+        for r in self._roots():
+            root = r.resolve()
+            path = r / key
+            if path.is_symlink():
+                if path.resolve().parent == root:
+                    raise ProviderError("That game's folder is not where Mudos keeps your games.")
+                continue
+            if path.is_dir() and path.resolve().parent == root and path.resolve() != root:
+                return path
         root = self.root.resolve()
         path = self.root / key
         if path.is_symlink() or path.resolve().parent != root or path.resolve() == root:
@@ -99,29 +112,35 @@ class LocalGameProvider(Provider):
         write_private(folder / MANIFEST, json.dumps(data, indent=2, sort_keys=True).encode())
 
     def _games(self) -> list[tuple[str, Path, dict]]:
-        if not self.root.is_dir():
-            return []
         out = []
-        for folder in sorted(self.root.iterdir()):
-            if folder.name.startswith(".") or folder.is_symlink() or not folder.is_dir():
+        seen: set[str] = set()
+        for root in self._roots():
+            if not root.is_dir():
                 continue
-            try:
-                data = json.loads((folder / MANIFEST).read_text())
-                with contextlib.suppress(OSError):      # written by an earlier version
-                    if (folder / MANIFEST).stat().st_mode & 0o077:
-                        (folder / MANIFEST).chmod(0o600)
-            except (OSError, ValueError):
-                continue
-            if isinstance(data, dict) and KEY.fullmatch(folder.name):
-                out.append((folder.name, folder, data))
+            for folder in sorted(root.iterdir()):
+                if folder.name.startswith(".") or folder.is_symlink() or not folder.is_dir():
+                    continue
+                if folder.name in seen or not KEY.fullmatch(folder.name):
+                    continue
+                try:
+                    data = json.loads((folder / MANIFEST).read_text())
+                    with contextlib.suppress(OSError):      # written by an earlier version
+                        if (folder / MANIFEST).stat().st_mode & 0o077:
+                            (folder / MANIFEST).chmod(0o600)
+                except (OSError, ValueError):
+                    continue
+                if isinstance(data, dict):
+                    seen.add(folder.name)
+                    out.append((folder.name, folder, data))
         return out
 
     def _new_key(self, title: str) -> str:
         base = local_import.slugify(title)
         key, n = base, 2
+        roots = self._roots()
         # Not one whose old prefix is still there either (kept for its saves).
-        while ((self.root / key).exists() or (self.root / f".import-{key}").exists() or key in self._keys_taken
-               or self.prefix(key).exists()):
+        while (any((r / key).exists() or (r / f".import-{key}").exists() for r in roots)
+               or key in self._keys_taken or self.prefix(key).exists()):
             key, n = f"{base}-{n}", n + 1
         self._keys_taken.add(key)
         return key

@@ -196,8 +196,23 @@ class PortsProvider(Provider):
         tmp.write_text(json.dumps(chosen))
         tmp.replace(self._chosen_file)
 
-    def _folder(self, entry: dict) -> Path:
+    def _roots(self) -> list[Path]:
+        storage = getattr(self.ctx, "storage", None)
+        return storage.provider_roots(self.id) if storage else [self.root]
+
+    def _folder(self, entry: dict, install_root: Path | None = None) -> Path:
         name = re.sub(r"[^A-Za-z0-9._-]+", "", entry["launcher"].get("folderName") or "") or entry["slug"]
+        if install_root is not None:
+            return Path(install_root) / name
+        roots = self._roots()
+        for r in roots:
+            cand = r / name
+            if _read_state(cand) is not None:
+                return cand
+        for r in roots:
+            cand = r / name
+            if cand.is_dir():
+                return cand
         return self.root / name
 
     # ---- Quiver's catalogue ------------------------------------------------------------
@@ -874,6 +889,7 @@ class PortsProvider(Provider):
             entries.append({
                 "key": slug, "title": clean_title, "platform": "linux",
                 "installed": bool(state), "install_path": str(folder),
+                "install_size": _path_size_no_follow(folder) if state else 0,
                 "art": {k: v for k, v in {"cover": art.get("capsule"), "hero": art.get("hero"),
                                           "logo": art.get("logo"), "landscape": art.get("header"),
                                           "icon": entry.get("artwork")}.items() if v},
@@ -898,6 +914,7 @@ class PortsProvider(Provider):
             out.append({
                 "key": f"{entry['slug']}~{spec['id']}", "title": spec["title"], "platform": "linux",
                 "installed": spec["id"] in ((state or {}).get("games") or {}), "install_path": str(folder),
+                "install_size": _path_size_no_follow(folder) if spec["id"] in ((state or {}).get("games") or {}) else 0,
                 "art": art,
                 "extra": {"description": entry.get("description") or "", "project": entry.get("projectName") or "",
                           "version": (state or {}).get("version", ""), "source": entry.get("projectName") or "",
@@ -934,7 +951,7 @@ class PortsProvider(Provider):
     async def update(self, game: dict, job) -> None:
         await self.install(game, job)
 
-    async def install(self, game: dict, job) -> None:
+    async def install(self, game: dict, job, install_root=None) -> None:
         slug, _, part = game["key"].partition("~")
         entry = self._chosen().get(slug)
         if not entry:
@@ -943,8 +960,8 @@ class PortsProvider(Provider):
         try:
             release = await asyncio.to_thread(self._release, entry)
             if part:
-                return await self._install_pc(entry, part, job, release)
-            await self._install_native(entry, job, release)
+                return await self._install_pc(entry, part, job, release, install_root=install_root)
+            await self._install_native(entry, job, release, install_root=install_root)
         except Exception as err:
             version = (release or {}).get("version") or (entry.get("verified") or {}).get("version") or "unknown release"
             stage = job.stage or "Finding the native version"
@@ -952,9 +969,12 @@ class PortsProvider(Provider):
             log.exception("port %s: %s", slug, message)
             raise ProviderError(message) from err
 
-    async def _install_native(self, entry: dict, job, release: dict) -> None:
-        release, settings, exe = await self._fetch(entry, job, release)
-        folder = self._folder(entry)
+    async def _install_native(self, entry: dict, job, release: dict, install_root=None) -> None:
+        if install_root is not None:
+            release, settings, exe = await self._fetch(entry, job, release, install_root=install_root)
+        else:
+            release, settings, exe = await self._fetch(entry, job, release)
+        folder = self._folder(entry, install_root=install_root) if install_root is not None else self._folder(entry)
         job.update(stage="Setting up the game", progress=-1, force=True)
         launch = []
         for setup in wants(entry, settings):
@@ -973,7 +993,8 @@ class PortsProvider(Provider):
             await self._prepare(entry, folder, exe, launch, job)
         _write_state(folder, state)
 
-    async def _install_pc(self, entry: dict, part: str, job, release: dict | None = None) -> None:
+    async def _install_pc(self, entry: dict, part: str, job, release: dict | None = None,
+                          install_root=None) -> None:
         """One game of a port on PC games: the port (once, shared by its
         games), then where the player's installed copy is."""
         spec = next((g for g in self.adapters[entry["slug"]]["games"] if g["id"] == part), None)
@@ -987,11 +1008,14 @@ class PortsProvider(Provider):
             raise ProviderError(f"Needs {spec['title']} from Steam, GOG or Epic.")
         # The port first (small), checked on this processor before a game
         # of several gigabytes is downloaded for it.
-        folder = self._folder(entry)
+        folder = self._folder(entry, install_root=install_root) if install_root is not None else self._folder(entry)
         state = _read_state(folder) or {}
         release = release or await asyncio.to_thread(self._release, entry)
         if state.get("version") != release.get("version") or not (folder / state.get("exe", "-")).is_file():
-            release, _, exe = await self._fetch(entry, job, release)
+            if install_root is not None:
+                release, _, exe = await self._fetch(entry, job, release, install_root=install_root)
+            else:
+                release, _, exe = await self._fetch(entry, job, release)
             state = {**state, "slug": entry["slug"], "version": release.get("version", ""),
                      "exe": str(exe.relative_to(folder))}
         if not store["installed"]:
@@ -1074,7 +1098,8 @@ class PortsProvider(Provider):
                                 f"{spec['title']} on its own first.")
         return got
 
-    async def _fetch(self, entry: dict, job, release: dict | None = None) -> tuple[dict, dict, Path]:
+    async def _fetch(self, entry: dict, job, release: dict | None = None,
+                     install_root=None) -> tuple[dict, dict, Path]:
         """Download the port's release (checked against the catalogue's
         SHA-256) into its folder, over what is there: (release, its
         settings, the program)."""
@@ -1098,7 +1123,7 @@ class PortsProvider(Provider):
         checksum = (asset.get("checksum") or "").removeprefix("sha256:")
         if not checksum:
             raise ProviderError(f"{entry['name']} {release.get('version', '')} is not verified yet. Try again later.")
-        folder = self._folder(entry)
+        folder = self._folder(entry, install_root=install_root) if install_root is not None else self._folder(entry)
         staging = folder.with_name(folder.name + ".new")
         await asyncio.to_thread(shutil.rmtree, staging, True)   # off the loop (P2-33)
         staging.mkdir(parents=True)
@@ -1334,11 +1359,11 @@ class PortsProvider(Provider):
             held = self.held_for(entry, setup)
             if setup.get("kind") in ("folder", "any"):
                 if held is not None:
-                    return await asyncio.to_thread(self._place_sent, entry, setup, held, folder)
+                    return await asyncio.to_thread(self._place_sent, entry, setup, held, folder, allow_symlink=True)
                 base = self.ctx.db.game(entry.get("_plays") or "")
                 base_path = Path(base.get("install_path") or "") if base and base.get("install_path") else None
                 if base_path and base_path.exists():
-                    return await asyncio.to_thread(self._place_sent, entry, setup, base_path, folder)
+                    return await asyncio.to_thread(self._place_sent, entry, setup, base_path, folder, allow_symlink=True)
                 romm = self._romm()
                 if romm:
                     index = romm.rom_index()
@@ -1351,16 +1376,19 @@ class PortsProvider(Provider):
                         files = await romm.fetch_rom(rom, temp, job, unpack=not _takes_zip(setup))
                         if files:
                             src_path = files[0] if len(files) == 1 else Path(os.path.commonpath([str(f) for f in files]))
-                            return await asyncio.to_thread(self._place_sent, entry, setup, src_path, folder)
+                            return await asyncio.to_thread(self._place_sent, entry, setup, src_path, folder, allow_symlink=False)
                 raise ProviderError(f"Needs {setup.get('label') or 'the game'}: send it from your phone or a "
                                     "computer (the Store shows a link).")
             base = self.ctx.db.game(entry.get("_plays") or "") if (entry.get("_plays") or "").startswith("emulation:") else None
+            persistent = False
             if held is not None:
                 files, source = [p for p in held.parent.iterdir() if p.is_file()], "The copy you sent"
+                persistent = True
             elif base and Path(base.get("install_path") or "").is_file():
                 rom = Path(base["install_path"])
                 files = [rom, *_tracks(rom)] if rom.suffix.lower() in DISC_SHEETS else [rom]
                 source = "Your copy on the console"
+                persistent = True
             else:
                 romm = self._romm()
                 rom = self.romm_match(entry, setup, romm.rom_index()) if romm else None
@@ -1381,7 +1409,13 @@ class PortsProvider(Provider):
                 target = folder / ".mudos-roms" / setup["id"] / name
             target.parent.mkdir(parents=True, exist_ok=True)
             for f, to in [(main, target), *((t, target.parent / t.name) for t in extras)]:
-                if not (to.is_file() and _same(f, to)):
+                if persistent and not _in_dir(f, temp):
+                    if to.is_symlink() or to.is_file():
+                        if _same(f, to):
+                            continue
+                        to.unlink()
+                    await asyncio.to_thread(_link_or_copy, f, to, allow_symlink=True)
+                elif not (to.is_file() and _same(f, to)):
                     await asyncio.to_thread(shutil.copyfile, f, to)
         except ProviderError as err:
             # RomM's download cut off part way: what arrived stays to resume.
@@ -1418,7 +1452,8 @@ class PortsProvider(Provider):
                 "positional": bool(setup.get("positional")) and not setup.get("flag"),
                 "input": setup.get("portInput") or "", "supply": True, "pick": False}
 
-    def _place_sent(self, entry: dict, setup: dict, held: Path, folder: Path) -> dict:
+    def _place_sent(self, entry: dict, setup: dict, held: Path, folder: Path,
+                    *, allow_symlink: bool = False) -> dict:
         """What the player sent, where the port wants it: linked (dumps are
         large, and the copy kept for reinstalls stays). How it is told."""
         if setup.get("destination"):
@@ -1431,15 +1466,69 @@ class PortsProvider(Provider):
             shutil.rmtree(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         if held.is_dir():
-            _link_tree(held, target)
+            _link_tree(held, target, allow_symlink=allow_symlink)
         else:
-            _link_or_copy(held, target)
+            _link_or_copy(held, target, allow_symlink=allow_symlink)
         main = _main_file(target, setup) if target.is_dir() else target
         return {"path": str(main), "folder": str(target if target.is_dir() else target.parent),
                 "flag": setup.get("flag") or "", "env": setup.get("env") or "",
                 "positional": bool(setup.get("positional")) and not setup.get("flag"),
                 "input": setup.get("portInput") or "",
                 "pick": bool(setup.get("pick")) or not (deliverable(setup) or _folder_deliverable(setup))}
+
+    async def after_move(self, game: dict, old_path: Path, new_path: Path) -> None:
+        """Rewrite .mudos-port.json paths after a port folder moves to another drive."""
+        state = _read_state(new_path)
+        if not state:
+            return
+        pairs = _path_prefix_pairs(old_path, new_path)
+        changed = False
+        for key in ("launch", "start", "games"):
+            if key in state:
+                updated = _rewrite_paths(state[key], pairs)
+                if updated != state[key]:
+                    state[key] = updated
+                    changed = True
+        if changed:
+            _write_state(new_path, state)
+
+    async def on_base_game_moved(self, old_path: Path, new_path: Path) -> None:
+        """Re-point symlinks and state references in installed ports when a base game moves."""
+        pairs = _path_prefix_pairs(old_path, new_path, resolve_new=True)
+        seen: set[Path] = set()
+        for root in self._roots():
+            if not root.is_dir():
+                continue
+            for folder in list(root.iterdir()):
+                if folder.name.startswith(".") or not folder.is_dir() or folder.is_symlink():
+                    continue
+                resolved_folder = folder.resolve()
+                if resolved_folder in seen:
+                    continue
+                seen.add(resolved_folder)
+                state = _read_state(folder)
+                if state is None:
+                    continue
+                for path in list(folder.rglob("*")):
+                    if not path.is_symlink():
+                        continue
+                    try:
+                        raw_target = os.readlink(path)
+                    except OSError:
+                        continue
+                    new_target = _replace_prefix(raw_target, pairs)
+                    if new_target != raw_target:
+                        path.unlink()
+                        path.symlink_to(new_target)
+                changed = False
+                for key in ("launch", "start", "games"):
+                    if key in state:
+                        updated = _rewrite_paths(state[key], pairs)
+                        if updated != state[key]:
+                            state[key] = updated
+                            changed = True
+                if changed:
+                    _write_state(folder, state)
 
     async def uninstall(self, game: dict) -> None:
         """Removes the port's folder (a port on PC games: once none of its
@@ -1456,7 +1545,10 @@ class PortsProvider(Provider):
             if games:
                 _write_state(folder, {**state, "games": games})
                 return
-        await asyncio.to_thread(shutil.rmtree, folder, True)
+        if folder.is_symlink():
+            folder.unlink(missing_ok=True)
+        else:
+            await asyncio.to_thread(shutil.rmtree, folder, True)
         chosen.pop(slug, None)
         self._save_chosen(chosen)
 
@@ -1739,23 +1831,84 @@ def _main_file(folder: Path, setup: dict) -> Path:
     return folder
 
 
-def _link_or_copy(src: Path, dest: Path) -> None:
+def _link_or_copy(src: Path, dest: Path, *, allow_symlink: bool = False) -> None:
     try:
         os.link(src, dest)
     except OSError:
-        shutil.copy2(src, dest)
+        if allow_symlink:
+            dest.symlink_to(src.resolve())
+        else:
+            shutil.copy2(src, dest)
 
 
-def _link_tree(src: Path, dest: Path) -> None:
-    """``src``'s files at ``dest``, hard-linked where the disk allows."""
+def _link_tree(src: Path, dest: Path, *, allow_symlink: bool = False) -> None:
+    """``src``'s files at ``dest``, hard-linked where the disk allows (or
+    symlinked cross-device when ``allow_symlink`` is set)."""
     for path in src.rglob("*"):
         to = dest / path.relative_to(src)
         if path.is_dir():
             to.mkdir(parents=True, exist_ok=True)
         elif path.is_file():
             to.parent.mkdir(parents=True, exist_ok=True)
-            _link_or_copy(path, to)
+            _link_or_copy(path, to, allow_symlink=allow_symlink)
     dest.mkdir(parents=True, exist_ok=True)
+
+
+def _in_dir(path: Path, directory: Path) -> bool:
+    try:
+        return path.resolve().is_relative_to(directory.resolve())
+    except OSError:
+        return False
+
+
+def _path_size_no_follow(top: Path) -> int:
+    total = 0
+    if not top.exists() and not top.is_symlink():
+        return 0
+    if top.is_symlink() or not top.is_dir():
+        try:
+            return top.lstat().st_size
+        except OSError:
+            return 0
+    for root, _dirs, files in os.walk(top, followlinks=False):
+        for name in files:
+            p = Path(root) / name
+            try:
+                total += p.lstat().st_size
+            except OSError:
+                continue
+    return total
+
+
+def _path_prefix_pairs(old_path: Path, new_path: Path, *, resolve_new: bool = False) -> list[tuple[str, str]]:
+    new_str = str(new_path.resolve() if resolve_new else new_path).rstrip("/")
+    candidates = [str(old_path).rstrip("/")]
+    try:
+        res_old = str(old_path.resolve()).rstrip("/")
+        if res_old not in candidates:
+            candidates.append(res_old)
+    except OSError:
+        pass
+    return [(c, new_str) for c in candidates if c]
+
+
+def _replace_prefix(value: str, pairs: list[tuple[str, str]]) -> str:
+    for old_prefix, new_prefix in pairs:
+        if value == old_prefix:
+            return new_prefix
+        if value.startswith(old_prefix + "/"):
+            return new_prefix + value[len(old_prefix):]
+    return value
+
+
+def _rewrite_paths(obj: Any, pairs: list[tuple[str, str]]) -> Any:
+    if isinstance(obj, str):
+        return _replace_prefix(obj, pairs)
+    if isinstance(obj, list):
+        return [_rewrite_paths(x, pairs) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _rewrite_paths(v, pairs) for k, v in obj.items()}
+    return obj
 
 
 def _data_dir(root: Path, files: list[str], depth: int = 3) -> Path | None:

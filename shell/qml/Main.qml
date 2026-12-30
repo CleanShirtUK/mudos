@@ -1558,9 +1558,15 @@ Window {
                 notices.withdraw(params.title + " was not installed")
                 home.toast(params.title + " is ready to play", "good", gameImage(params.gameId), "install-done")
             }
+            else if (method === "job.changed" && params.state === "done" && params.kind === "move") {
+                notices.withdraw(qsTr("%1 was not moved").arg(params.title))
+                home.toast(qsTr("%1 moved to its new drive").arg(params.title), "good", gameImage(params.gameId))
+            }
             else if (method === "job.changed" && params.state === "failed") {
                 Sounds.play("install-failed")
-                home.notice(params.title + (params.kind === "install" ? " was not installed" : ": something went wrong"),
+                home.notice(params.kind === "install" ? params.title + " was not installed"
+                            : params.kind === "move" ? qsTr("%1 was not moved").arg(params.title)
+                            : params.title + ": something went wrong",
                             params.error)
             }
         }
