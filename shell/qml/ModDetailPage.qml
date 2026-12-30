@@ -95,6 +95,7 @@ SubPage {
     function confirmInstall(fileId, fileName) {
         const action = installed ? qsTr("Update") : qsTr("Install")
         const message = fileName || (mod.source === "Steam Workshop" ? qsTr("It is also added to your Steam Workshop subscriptions.")
+                                    : mod.source === "Fusion Fix" ? qsTr("Applies Fusion Fix to this game when you play.")
                                     : qsTr("Any other mods it needs are installed too."))
         confirm.ask(qsTr("%1 %2?").arg(action).arg(detail.name), message, action, () => {
             working = true

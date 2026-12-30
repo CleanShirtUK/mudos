@@ -63,6 +63,7 @@ class ModsTests(unittest.IsolatedAsyncioTestCase):
             launcher=SimpleNamespace(current=None),
         )
         self.mods = Mods(self.ctx)
+        self.mods.fusionfix.match = lambda *_: None
         self.mods.rpc_status(self.game["id"])
 
     async def _import(self, name, filename, data):
@@ -344,7 +345,7 @@ class ModsTests(unittest.IsolatedAsyncioTestCase):
             self._rom("wiiu", "game.wua", "romm")
             wiiu, = await self._catalogue_page()
             self.game.update(provider="gog", platform="windows", install_path=str(self.install))
-            other, = await self._catalogue_page()
+            _, other = await self._catalogue_page()
         self.assertEqual([mod["id"] for mod in switch["items"]], ["gamebanana:6386"])
         self.assertEqual([mod["id"] for mod in wiiu["items"]], ["gamebanana:5866"])
         self.assertEqual(other["state"], "unmapped")
@@ -413,10 +414,11 @@ class ModsTests(unittest.IsolatedAsyncioTestCase):
         with (patch("mudosd.thunderstore.read_url", side_effect=[
                   io.BytesIO(gzip.compress(json.dumps(data).encode())) for data in responses]) as read,
               patch("mudosd.gamebanana._json", side_effect=OSError("unreachable"))):
-            first, failed = await self._catalogue_page()
+            ff, first, failed = await self._catalogue_page()
+            self.assertEqual((ff["id"], ff["state"]), ("fusionfix", "unmapped"))
             second, = await self._catalogue_page(source=first["id"], cursor=first["nextCursor"])
             last, = await self._catalogue_page(source=second["id"], cursor=second["nextCursor"])
-            search, _ = await self._catalogue_page(query="tribe")
+            _, search, _ = await self._catalogue_page(query="tribe")
             tail, = await self._catalogue_page(source=search["id"], cursor=search["nextCursor"], query="tribe")
         self.assertEqual([call.args[0] for call in read.call_args_list],
                          ["https://thunderstore.io/c/inscryption/api/v1/package-listing-index/", *shards])
@@ -461,9 +463,9 @@ class ModsTests(unittest.IsolatedAsyncioTestCase):
         mapped = banana_page([banana_game(20, "Example")])
         empty = banana_page([])
         with patch("mudosd.gamebanana._json", side_effect=[mapped, empty, empty]):
-            search, = await self._catalogue_page(query="no match")
+            _, search = await self._catalogue_page(query="no match")
             self.game["title"] = "Different Game"
-            missing, = await self._catalogue_page()
+            _, missing = await self._catalogue_page()
         self.assertEqual((search["state"], search["items"]), ("ready", []))
         self.assertEqual((missing["state"], missing["items"]), ("unmapped", []))
 
@@ -474,7 +476,7 @@ class ModsTests(unittest.IsolatedAsyncioTestCase):
         profile = banana_profile(21, 10, "mod.zip")
         with (patch("mudosd.thunderstore.read_url", side_effect=OSError("unreachable")),
               patch("mudosd.gamebanana._json", side_effect=[game, items, profile])):
-            failed, ready = await self._catalogue_page()
+            _, failed, ready = await self._catalogue_page()
         self.assertEqual((failed["name"], failed["state"]), ("Thunderstore", "unavailable"))
         self.assertEqual([item["id"] for item in ready["items"]], ["gamebanana:21"])
 

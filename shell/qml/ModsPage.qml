@@ -47,7 +47,7 @@ SubPage {
     }
 
     function sourceName(source) {
-        return ({ gamebanana: qsTr("GameBanana"), thunderstore: qsTr("Thunderstore"), workshop: qsTr("Steam Workshop") })[source] || source
+        return ({ fusionfix: qsTr("Fusion Fix"), gamebanana: qsTr("GameBanana"), thunderstore: qsTr("Thunderstore"), workshop: qsTr("Steam Workshop") })[source] || source
     }
 
     function loadCategories() {

@@ -19,7 +19,7 @@ import zlib
 from pathlib import Path, PurePosixPath
 from threading import Event
 
-from . import emulator_mods, gamebanana, thunderstore
+from . import emulator_mods, fusionfix, gamebanana, thunderstore
 from .emulator_settings import system_for
 from .jobs import Job
 from .mod_metadata import https_image, names, plain_text, summary
@@ -30,7 +30,12 @@ OVERLAY_PROVIDERS = {"battlenet", "ea", "epic", "gog", "local", "ports", "ubisof
 MAX_FILES = 20_000
 MAX_BYTES = 2 << 30
 WORKSHOP_PACKAGE = re.compile(r"workshop:([1-9][0-9]{0,19})")
-CATALOGUE_NAMES = {"gamebanana": "GameBanana", "thunderstore": "Thunderstore", "workshop": "Steam Workshop"}
+CATALOGUE_NAMES = {
+    "fusionfix": "Fusion Fix",
+    "gamebanana": "GameBanana",
+    "thunderstore": "Thunderstore",
+    "workshop": "Steam Workshop",
+}
 CATALOGUE_PAGE_SIZE = 30
 log = logging.getLogger(__name__)
 
@@ -74,7 +79,13 @@ def _extensions(game: dict) -> set[str]:
 def _sources(game: dict) -> list[str]:
     if _workshop_app(game):
         return ["workshop"]
-    return ["thunderstore", "gamebanana"] if thunderstore.community_for(game) else ["gamebanana"]
+    sources: list[str] = []
+    if game.get("provider") in OVERLAY_PROVIDERS and game.get("platform") in {"linux", "windows"}:
+        sources.append("fusionfix")
+    if thunderstore.community_for(game):
+        sources.append("thunderstore")
+    sources.append("gamebanana")
+    return sources
 
 
 def _workshop_text(text: str) -> str:
@@ -112,6 +123,7 @@ class Mods:
         self._importing: set[str] = set()
         self._fetching: dict[str, tuple[Job, str, str]] = {}    # game: its mod download, and which mod
         self.store = thunderstore.Thunderstore(ctx.paths.data / "thunderstore")
+        self.fusionfix = fusionfix.FusionFix()
         self.gamebanana = gamebanana.GameBanana()
 
     def _game(self, game_id: str) -> dict:
@@ -246,7 +258,11 @@ class Mods:
 
         async def fetch(source: str) -> list[dict]:
             try:
-                if source == "thunderstore":
+                if source == "fusionfix":
+                    categories = await asyncio.to_thread(
+                        self.fusionfix.categories, game["title"], system_for(game) or game["platform"],
+                    )
+                elif source == "thunderstore":
                     catalogue = await self._catalogue(game_id)
                     categories = await asyncio.to_thread(catalogue.categories)
                 elif source == "gamebanana":
@@ -314,6 +330,15 @@ class Mods:
             try:
                 if provider == "workshop":
                     items, next_cursor = await self._workshop_results(app_id, query, cursor, category)
+                elif provider == "fusionfix":
+                    listing = await asyncio.to_thread(
+                        self.fusionfix.search, game["title"], system_for(game) or game["platform"],
+                        query, int(cursor or 1), _extensions(game), category,
+                    )
+                    if listing is None:
+                        return {**result, "state": "unmapped"}
+                    items, _ = listing
+                    next_cursor = ""
                 elif provider == "thunderstore":
                     items, next_cursor = await self._thunderstore_results(game_id, query, int(cursor or 1), category)
                 else:
@@ -375,6 +400,11 @@ class Mods:
                 if not _workshop_matches(item, app_id) or str(item.get("id")) != match[1]:
                     raise ValueError("That Workshop mod belongs to a different game or is unavailable.")
                 detail = _workshop_metadata(item, page)
+            elif not app_id and fusionfix.PACKAGE.fullmatch(package):
+                detail = await asyncio.to_thread(
+                    self.fusionfix.detail, game["title"],
+                    system_for(game) or game["platform"], package, _extensions(game),
+                )
             elif not app_id and gamebanana.PACKAGE.fullmatch(package):
                 detail = await asyncio.to_thread(self.gamebanana.detail, game["title"],
                                                  system_for(game) or game["platform"], package, _extensions(game))
@@ -418,25 +448,30 @@ class Mods:
         game = self._game(game_id)
         self._check_idle(game_id)
         from_workshop = WORKSHOP_PACKAGE.fullmatch(package)
+        from_fusionfix = bool(fusionfix.PACKAGE.fullmatch(package))
         from_gamebanana = bool(gamebanana.PACKAGE.fullmatch(package))
-        if not (from_workshop or from_gamebanana or thunderstore.PACKAGE.fullmatch(package)):
+        if not (from_workshop or from_fusionfix or from_gamebanana or thunderstore.PACKAGE.fullmatch(package)):
             raise RpcError("Choose a mod from the catalogue.", code=412)
         if bool(from_workshop) != bool(_workshop_app(game)):
             raise RpcError("Choose a download from this game's mod catalogue.", code=412)
         if from_gamebanana and not file_id:
             raise RpcError("Choose a file to install.", code=412)
-        if not from_workshop and not from_gamebanana and not thunderstore.community_for(game):
+        if not from_workshop and not from_fusionfix and not from_gamebanana and not thunderstore.community_for(game):
             raise RpcError("There is no Thunderstore catalogue for this game.", code=412)
 
         async def install(job: Job) -> None:
             if from_workshop:
                 await self._install_workshop(game_id, package, from_workshop[1], job)
+            elif from_fusionfix:
+                await self._install_fusionfix(game_id, package, job)
             elif from_gamebanana:
                 await self._install_gamebanana(game_id, package, file_id, job)
             else:
                 await self._install_package(game_id, package, job)
 
-        name = "Mods" if from_gamebanana or from_workshop else package.partition("-")[2].replace("_", " ")
+        name = ("Fusion Fix" if from_fusionfix
+                else "Mods" if from_gamebanana or from_workshop
+                else package.partition("-")[2].replace("_", " "))
         busy = self._fetching.get(game_id)
         if busy and busy[0].state in ("queued", "running", "paused") and busy[1:] != (package, file_id):
             # One at a time: the second was dropped without a word.
@@ -489,6 +524,32 @@ class Mods:
         finally:
             self._importing.discard(game_id)
         return self.rpc_status(game_id)
+
+    async def _install_fusionfix(self, game_id: str, package: str, job: Job) -> None:
+        self._importing.add(game_id)
+        try:
+            game = self._game(game_id)
+            job.update(stage="Checking Fusion Fix", progress=-1, force=True)
+            name, version, artifact = await asyncio.to_thread(
+                self.fusionfix.artifact, game["title"], system_for(game) or game["platform"],
+                package, _extensions(game), fresh=True,
+            )
+            root = self._dir(game_id)
+            root.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix="download-", dir=root) as pending:
+                source = Path(pending) / Path(artifact["name"]).name
+                job.update(stage=f"Downloading {name}", progress=-1, force=True)
+                await _stage_in_thread(fusionfix.download, artifact, source)
+                staged = root / uuid.uuid4().hex
+                job.update(stage=f"Installing {name}", progress=-1, force=True)
+                details = await _stage_in_thread(_stage_payload, game, source, staged)
+                self._publish(game_id, staged, {"name": name, "source": package, "version": version,
+                                                "enabled": True, **details})
+            job.update(stage="Installed", progress=1, force=True)
+        except Exception as err:
+            raise RpcError(f"Could not install Fusion Fix: {err}") from err
+        finally:
+            self._importing.discard(game_id)
 
     async def _install_gamebanana(self, game_id: str, package: str, file_id: str, job: Job) -> None:
         game = self._game(game_id)
@@ -640,7 +701,10 @@ class Mods:
         spec.argv = argv + spec.argv
         if game["platform"] == "windows":
             loaddll = [
-                dll for dll in ("winhttp", "dinput8", "version", "dsound")
+                dll for dll in (
+                    "binkw32", "d3d8", "d3d9", "d3d11", "ddraw", "dinput8", "dsound",
+                    "msacm32", "msvfw32", "version", "vorbisfile", "winhttp", "winmm", "xlive",
+                )
                 if any(f.is_file() and f.name.lower() == f"{dll}.dll" for p in active for f in p.iterdir())
             ]
             if loaddll:
