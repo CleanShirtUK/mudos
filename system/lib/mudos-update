@@ -33,6 +33,7 @@ from __future__ import annotations
 import errno
 import fcntl
 import hashlib
+import html as _html
 import json
 import os
 import platform
@@ -44,11 +45,14 @@ import tarfile
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 REPO = os.environ.get("MUDOS_UPDATE_REPO", "CleanShirtUK/mudos")
 API = f"https://api.github.com/repos/{REPO}"
+WEB = os.environ.get("MUDOS_UPDATE_WEB", f"https://github.com/{REPO}")
 SRC = Path(os.environ.get("MUDOS_UPDATE_SRC", "/opt/mudos"))
 CONF = Path(os.environ.get("MUDOS_UPDATE_CONF", "/etc/mudos/update.conf"))
 STATUS = Path(os.environ.get("MUDOS_UPDATE_STATUS", "/run/mudos/update.json"))
@@ -120,6 +124,83 @@ def _get(url: str, timeout: float = 20) -> object:
         return json.load(resp)
 
 
+def _get_bytes(url: str, *, limit: int = 2 << 20, accept: str = "*/*", timeout: float = 20) -> bytes:
+    req = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = resp.read(limit + 1)
+    if len(data) > limit:
+        raise RuntimeError(f"response from {url} is larger than expected")
+    return data
+
+
+def _releases_from_atom() -> list[dict]:
+    """Read recent releases from GitHub's public Atom feed (not subject to api.github.com's 60/hr cap)."""
+    raw = _get_bytes(f"{WEB}/releases.atom", accept="application/atom+xml,application/xml;q=0.9,*/*;q=0.8")
+    root = ET.fromstring(raw)
+    ns = {"a": "http://www.w3.org/2005/Atom"}
+    out: list[dict] = []
+    for entry in root.findall("a:entry", ns):
+        links = entry.findall("a:link", ns)
+        href = next((lnk.attrib.get("href", "") for lnk in links if lnk.attrib.get("rel") == "alternate"), "")
+        if not href and links:
+            href = links[0].attrib.get("href", "")
+        if "/releases/tag/" not in href:
+            continue
+        tag = urllib.parse.unquote(href.rsplit("/releases/tag/", 1)[1].split("?", 1)[0].split("#", 1)[0])
+        if not tag:
+            continue
+        title = (entry.findtext("a:title", "", ns) or "").strip() or tag
+        updated = (entry.findtext("a:updated", "", ns) or "").strip()
+        raw_content = entry.findtext("a:content", "", ns) or ""
+        body = _html.unescape(re.sub(r"<[^>]+>", "", raw_content)).strip()
+        low = tag.lower()
+        out.append({
+            "tag_name": tag,
+            "name": title,
+            "html_url": href,
+            "published_at": updated,
+            "body": body,
+            "draft": False,
+            "prerelease": ("-dev" in low) or ("-rc" in low),
+            "target_commitish": "dev" if "-dev" in low else "main",
+            "assets": [],
+        })
+    return out
+
+
+def _offer_from_manifest(rel: dict, have: dict) -> dict | None:
+    """Resolve commit and asset URLs directly from the release's mudos-release.json."""
+    tag = str(rel["tag_name"])
+    qtag = urllib.parse.quote(tag, safe="")
+    dl_base = f"{WEB}/releases/download/{qtag}"
+    meta = json.loads(_get_bytes(f"{dl_base}/{MANIFEST}", limit=1 << 20, accept="application/json"))
+    if not isinstance(meta, dict) or meta.get("tag") != tag:
+        raise RuntimeError(f"Mudos {tag}'s release manifest is invalid")
+    commit = str(meta.get("commit") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise RuntimeError(f"Mudos {tag}'s release manifest has an invalid commit")
+    if have.get("commit") == commit and not have.get("unfinished"):
+        return None
+    names: set[str] = {MANIFEST, SIGNATURE}
+    if isinstance(meta.get("assets"), dict):
+        names.update(str(name) for name in meta["assets"] if isinstance(name, str) and name)
+    for key in ("source", "prebuilt"):
+        part = meta.get(key)
+        if isinstance(part, dict) and isinstance(part.get("name"), str) and part["name"]:
+            names.add(part["name"])
+    assets = {name: f"{dl_base}/{urllib.parse.quote(name, safe='')}" for name in names}
+    return {
+        "tag": tag,
+        "commit": commit,
+        "name": str(rel.get("name") or tag),
+        "url": str(rel.get("html_url") or ""),
+        "published": str(rel.get("published_at") or ""),
+        "notes": str(rel.get("body") or "")[:4000],
+        "prerelease": bool(rel.get("prerelease")),
+        "assets": assets,
+    }
+
+
 def _is_rc(rel: dict) -> bool:
     tag = str(rel.get("tag_name") or "").lower()
     return "-rc" in tag and "-dev" not in tag
@@ -164,12 +245,8 @@ def release_order(rel: dict) -> tuple[str, tuple[int, ...], int, tuple[int, ...]
     return published, base_nums, rank, pre_nums
 
 
-def offered(chan: str, have: dict) -> dict | None:
-    """The newest release on the channel, if it is newer than what is installed:
-    {tag, commit, name, url, published, notes}. Failing that, one that was cut
-    off half way, whatever the channel is now: it has to be finished."""
-    releases = _get(f"{API}/releases?per_page=100")
-    releases = [r for r in releases if isinstance(r, dict)] if isinstance(releases, list) else []
+def _select_release(releases: list[dict], chan: str, have: dict, *, fallback: bool = False) -> tuple[dict | None, bool]:
+    """Return (release, is_unfinished_recovery)."""
     allow_rc = False
     if chan == "main":
         has_stable = any(not r.get("draft") and re.match(r"^v\d", str(r.get("tag_name") or "")) and _is_stable(r)
@@ -182,12 +259,40 @@ def offered(chan: str, have: dict) -> dict | None:
     mine = next((r for r in releases if r.get("tag_name") == have.get("tag")), None)
     if rel and mine and release_order(rel) < release_order(mine):
         rel = None
-    if rel and (offer := _offer(rel, have)):
-        return offer
+    elif (fallback and rel and mine is None and re.match(r"^v\d", str(have.get("tag") or ""))
+          and release_order(rel)[1:] <= release_order({"tag_name": have["tag"]})[1:]):
+        rel = None
+    if rel:
+        return rel, False
     if (tag := have.get("unfinished")) and have.get("commit"):
-        rel = next((r for r in releases if r.get("tag_name") == tag and not r.get("draft")), None)
-        return _offer(rel, have, ("ahead",)) if rel else None
-    return None
+        unfinished = next((r for r in releases if r.get("tag_name") == tag and not r.get("draft")), None)
+        if unfinished:
+            return unfinished, True
+    return None, False
+
+
+def offered(chan: str, have: dict) -> dict | None:
+    """The newest release on the channel, if it is newer than what is installed:
+    {tag, commit, name, url, published, notes}. Failing that, one that was cut
+    off half way, whatever the channel is now: it has to be finished."""
+    try:
+        releases = _get(f"{API}/releases?per_page=100")
+        releases = [r for r in releases if isinstance(r, dict)] if isinstance(releases, list) else []
+        rel, is_unfinished = _select_release(releases, chan, have)
+        if rel:
+            offer = _offer(rel, have, ("ahead",) if is_unfinished else ("ahead", "diverged"))
+            if offer or is_unfinished:
+                return offer
+        if (tag := have.get("unfinished")) and have.get("commit") and not is_unfinished:
+            unfinished = next((r for r in releases if r.get("tag_name") == tag and not r.get("draft")), None)
+            return _offer(unfinished, have, ("ahead",)) if unfinished else None
+        return None
+    except urllib.error.HTTPError as err:
+        if err.code not in (403, 429):
+            raise
+        releases = _releases_from_atom()
+        rel, _is_unfinished = _select_release(releases, chan, have, fallback=True)
+        return _offer_from_manifest(rel, have) if rel else None
 
 
 def _offer(rel: dict, have: dict, newer: tuple[str, ...] = ("ahead", "diverged")) -> dict | None:

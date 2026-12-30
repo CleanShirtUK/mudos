@@ -155,6 +155,94 @@ class Choosing(unittest.TestCase):
             self.assertEqual(tool.channel(), "main")
 
 
+class AtomFallback(unittest.TestCase):
+    SAMPLE_ATOM = b"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <updated>2026-12-30T14:36:55Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/CleanShirtUK/mudos/releases/tag/v2026.12.30-dev.13"/>
+    <title>Mudos v2026.12.30-dev.13</title>
+    <content type="html">&lt;p&gt;Mudos dev.13 &amp;amp; fixes&lt;/p&gt;</content>
+  </entry>
+  <entry>
+    <updated>2026-12-30T14:24:35Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/CleanShirtUK/mudos/releases/tag/v2026.12.30-dev.12"/>
+    <title>Mudos v2026.12.30-dev.12</title>
+    <content type="html">&lt;p&gt;Mudos dev.12&lt;/p&gt;</content>
+  </entry>
+</feed>
+"""
+    SAMPLE_MANIFEST = json.dumps({
+        "format": 1,
+        "tag": "v2026.12.30-dev.13",
+        "commit": B,
+        "source": {"name": "mudos-source-v2026.12.30-dev.13.tar.gz", "sha256": "1" * 64},
+        "assets": {
+            "mudos-desktop-v2026.12.30-dev.13.tar.gz": "2" * 64,
+            "mudos-source-v2026.12.30-dev.13.tar.gz": "1" * 64,
+            "mudos-prebuilt-v2026.12.30-dev.13-x86_64.tar.gz": "3" * 64,
+        },
+        "prebuilt": {"name": "mudos-prebuilt-v2026.12.30-dev.13-x86_64.tar.gz", "sha256": "3" * 64, "arch": "x86_64"},
+    }).encode()
+
+    def _rate_limit(self, *args, **kw):
+        raise tool.urllib.error.HTTPError("https://api.github.com/test", 403, "rate limit exceeded", {}, None)
+
+    def _fake_bytes(self, url, *, limit=2 << 20, accept="*/*", timeout=20):
+        if url.endswith("/releases.atom"):
+            return self.SAMPLE_ATOM
+        if url.endswith("/releases/download/v2026.12.30-dev.13/mudos-release.json"):
+            return self.SAMPLE_MANIFEST
+        raise AssertionError(url)
+
+    def test_403_falls_back_to_atom_and_manifest(self):
+        with (mock.patch.object(tool, "_get", side_effect=self._rate_limit),
+              mock.patch.object(tool, "_get_bytes", side_effect=self._fake_bytes)):
+            offer = tool.offered("dev", {"tag": "v2026.12.30-dev.11", "commit": A})
+        self.assertEqual(offer["tag"], "v2026.12.30-dev.13")
+        self.assertEqual(offer["commit"], B)
+        self.assertEqual(offer["notes"], "Mudos dev.13 & fixes")
+        dl = "https://github.com/CleanShirtUK/mudos/releases/download/v2026.12.30-dev.13"
+        self.assertEqual(offer["assets"]["mudos-release.json"], f"{dl}/mudos-release.json")
+        self.assertEqual(offer["assets"]["mudos-release.json.sig"], f"{dl}/mudos-release.json.sig")
+        self.assertEqual(offer["assets"]["mudos-source-v2026.12.30-dev.13.tar.gz"], f"{dl}/mudos-source-v2026.12.30-dev.13.tar.gz")
+        self.assertEqual(offer["assets"]["mudos-prebuilt-v2026.12.30-dev.13-x86_64.tar.gz"],
+                         f"{dl}/mudos-prebuilt-v2026.12.30-dev.13-x86_64.tar.gz")
+
+    def test_fallback_returns_none_when_already_on_commit(self):
+        with (mock.patch.object(tool, "_get", side_effect=self._rate_limit),
+              mock.patch.object(tool, "_get_bytes", side_effect=self._fake_bytes)):
+            self.assertIsNone(tool.offered("dev", {"tag": "v2026.12.30-dev.13", "commit": B}))
+
+    def test_fallback_blocks_downgrade_when_installed_tag_not_in_feed(self):
+        atom = b"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <updated>2026-12-20T00:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/CleanShirtUK/mudos/releases/tag/v2026.12.20"/>
+    <title>Mudos v2026.12.20</title>
+  </entry>
+</feed>
+"""
+        with (mock.patch.object(tool, "_get", side_effect=self._rate_limit),
+              mock.patch.object(tool, "_get_bytes", return_value=atom)):
+            self.assertIsNone(tool.offered("main", {"tag": "v2026.12.30-dev.13", "commit": A}))
+
+    def test_403_on_commit_lookup_falls_back_cleanly(self):
+        rels = releases({"tag_name": "v2026.12.30-dev.13", "prerelease": True, "published_at": "2026-12-30T14:36:55Z"})
+
+        def get(url, timeout=20):
+            if url.endswith("/releases?per_page=100"):
+                return rels
+            raise tool.urllib.error.HTTPError(url, 403, "rate limit exceeded", {}, None)
+
+        with (mock.patch.object(tool, "_get", side_effect=get),
+              mock.patch.object(tool, "_get_bytes", side_effect=self._fake_bytes)):
+            offer = tool.offered("dev", {"tag": "v2026.12.30-dev.11", "commit": A})
+        self.assertEqual(offer["tag"], "v2026.12.30-dev.13")
+        self.assertEqual(offer["commit"], B)
+
+
 class PackageChecks(unittest.TestCase):
     def test_no_updates_is_a_successful_check(self):
         with (mock.patch.object(tool.shutil, "which", return_value="/usr/bin/checkupdates"),
