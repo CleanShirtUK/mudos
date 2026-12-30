@@ -333,6 +333,6 @@ SubPage {
         }
         TapHandler { onTapped: page.closeFull() }
     }
-    OptionsSheet { id: options; anchors.fill: parent; returnFocus: actions }
-    ConfirmDialog { id: confirm; anchors.fill: parent; returnFocus: actions }
+    OptionsSheet { id: options; parent: page; anchors.fill: parent; returnFocus: actions }
+    ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: actions }
 }

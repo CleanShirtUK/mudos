@@ -176,6 +176,7 @@ SubPage {
         }
         OptionsSheet {
             id: options
+            parent: page
             anchors.fill: parent
             returnFocus: grid
         }

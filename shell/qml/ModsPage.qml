@@ -319,6 +319,6 @@ SubPage {
         onClosed: close()
         onEnter: { close(); page.find(page.typed, null) }
     }
-    OptionsSheet { id: options; anchors.fill: parent; returnFocus: menu }
-    ConfirmDialog { id: confirm; anchors.fill: parent; returnFocus: menu }
+    OptionsSheet { id: options; parent: page; anchors.fill: parent; returnFocus: menu }
+    ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: menu }
 }

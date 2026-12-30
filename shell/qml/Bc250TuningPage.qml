@@ -237,6 +237,7 @@ SubPage {
 
     ConfirmDialog {
         id: resetConfirm
+        parent: page
         anchors.fill: parent
         returnFocus: menu
     }

@@ -137,15 +137,6 @@ FocusScope {
         StatusRow {
             anchors.verticalCenter: parent.verticalCenter
         }
-        Image {
-            anchors.verticalCenter: parent.verticalCenter
-            width: 30; height: 30
-            source: "qrc:/qt/qml/Mudos/assets/mudos-mark-white.svg"
-            sourceSize: Qt.size(60, 60)
-            fillMode: Image.PreserveAspectFit
-            opacity: 0.78
-            smooth: true
-        }
     }
     // Hidden behind the boot splash while it waits; the finish brings it in.
     // While a space warms (above) it is drawn, at an opacity nobody can see
