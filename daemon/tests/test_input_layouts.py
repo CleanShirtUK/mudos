@@ -100,6 +100,67 @@ class SanitizeTest(unittest.TestCase):
         kbm = _sanitize_profile({"mode": "kbm", "layout": layout})
         self.assertNotIn("layout", kbm)
 
+    def test_gamepad_remaps_buttons_turbo_triggers_and_sticks(self):
+        raw = {
+            "buttons": {"x": "pad:b", "b": [], "y": {"press": "pad:a", "turbo": 80}},
+            "leftTrigger": {"mode": "button", "soft": "pad:lb", "threshold": 0.45},
+            "rightTrigger": {"mode": "trigger", "target": "left"},
+            "leftStick": {"mode": "dpad"},
+            "rightStick": {"mode": "joystick", "target": "right", "invertY": True},
+        }
+        clean = input_layouts.sanitize(raw)
+        self.assertEqual(clean["buttons"], {"x": "pad:b", "b": [], "y": {"press": "pad:a", "turbo": 80}})
+        self.assertEqual(clean["leftTrigger"], {"mode": "button", "soft": "pad:lb", "threshold": 0.45})
+        self.assertEqual(clean["rightTrigger"], {"mode": "trigger", "target": "left"})
+        self.assertEqual(clean["leftStick"], {"mode": "dpad"})
+        self.assertEqual(clean["rightStick"], {"mode": "joystick", "target": "right", "invertY": True})
+
+    def test_empty_gamepad_layout_resets_game_cleanly(self):
+        from types import SimpleNamespace
+
+        from mudosd.gamepad_profiles import BUILTIN_GAMEPAD, GamepadProfiles
+
+        store: dict = {}
+
+        class FakeDb:
+            def setting(self, key, default=None):
+                return store.get(key, default)
+
+            def set_setting(self, key, value):
+                store[key] = value
+
+        gp = GamepadProfiles(SimpleNamespace(db=FakeDb()))
+        # Emulator game: save a remap, then clear it back to default.
+        saved = gp.rpc_set_game("romm:186", "custom", {
+            "name": "Custom gamepad",
+            "mode": "gamepad",
+            "layout": {"buttons": {"x": "pad:b"}},
+        })
+        self.assertEqual(saved["mode"], "custom")
+        self.assertEqual(gp.resolve_for_game("romm:186")["layout"], {"buttons": {"x": "pad:b"}})
+        cleared = gp.rpc_set_game("romm:186", "custom", {
+            "name": "Custom gamepad",
+            "mode": "gamepad",
+            "layout": {},
+        })
+        self.assertEqual(cleared["mode"], "default")
+        self.assertEqual(gp.resolve_for_game("romm:186")["id"], BUILTIN_GAMEPAD["id"])
+
+        # GAME_DEFAULTS KB/M game: clearing a gamepad layout stays plain gamepad.
+        gp.rpc_set_game("steam:220", "custom", {
+            "name": "Custom gamepad",
+            "mode": "gamepad",
+            "layout": {"buttons": {"x": "pad:b"}},
+        })
+        cleared_kbm_default = gp.rpc_set_game("steam:220", "custom", {
+            "name": "Custom gamepad",
+            "mode": "gamepad",
+            "layout": {},
+        })
+        self.assertEqual(cleared_kbm_default["mode"], "gamepad")
+        self.assertEqual(gp.resolve_for_game("steam:220")["mode"], "gamepad")
+        self.assertNotIn("layout", gp.resolve_for_game("steam:220"))
+
 
 class PadTypeTest(unittest.TestCase):
     def test_a_games_prompts_follow_the_first_players_real_pad(self):

@@ -315,7 +315,13 @@ class GamepadProfiles:
         elif m == "custom":
             base = custom_profile if isinstance(custom_profile, dict) else copy.deepcopy(BUILTIN_KBM)
             clean = _sanitize_profile(base, profile_id=f"game:{game_id}", default_name="Custom")
-            games[game_id] = {"mode": "custom", "customProfile": clean}
+            if clean["mode"] == "gamepad" and not clean.get("layout"):
+                if GAME_DEFAULTS.get(game_id, BUILTIN_GAMEPAD)["id"] == "gamepad":
+                    games.pop(game_id, None)
+                else:
+                    games[game_id] = {"mode": "gamepad"}
+            else:
+                games[game_id] = {"mode": "custom", "customProfile": clean}
         else:
             if not self.by_id(m):
                 raise RpcError(f"Unknown gamepad profile: {m}")

@@ -485,28 +485,54 @@ FocusScope {
                   page.perfGame = r; shell.toast("Overlay for " + g.title + ": " + shell.perfLevelName(r.effective), "good")
               }) },
             { label: qsTr("Controller type"),
-              value: !page.gamepadGame ? "Gamepad (default)"
-                     : page.gamepadGame.mode === "default" ? "Recommended (" + page.gamepadGame.profile.name + ")"
-                     : page.gamepadGame.mode === "custom" ? "Custom (remapped)"
-                     : (page.gamepadGame.profile ? page.gamepadGame.profile.name : page.gamepadGame.mode),
+              value: (() => {
+                  const gg = page.gamepadGame
+                  if (!gg) return qsTr("Gamepad (default)")
+                  if (gg.mode === "default") return qsTr("Recommended (%1)").arg(gg.profile.name)
+                  if (gg.mode === "custom") {
+                      if (gg.profile && gg.profile.name && gg.profile.name !== "Custom" && gg.profile.name !== "Custom gamepad")
+                          return gg.profile.name
+                      return (gg.customProfile && gg.customProfile.mode === "gamepad")
+                             ? qsTr("Custom gamepad") : qsTr("Custom keyboard and mouse")
+                  }
+                  return gg.profile ? gg.profile.name : gg.mode
+              })(),
               current: page.gamepadGame ? page.gamepadGame.mode : "default",
               choices: (() => {
-                  const list = [{ value: "default", text: "Recommended for this game" }]
-                  const profs = (page.gamepadGame && page.gamepadGame.profiles) || (shell && shell.gamepadProfiles) || []
+                  const gg = page.gamepadGame
+                  const hasCustomGamepad = !!(gg && gg.customProfile && gg.customProfile.mode === "gamepad")
+                  const hasCustomKbm = !!(gg && gg.customProfile && gg.customProfile.mode === "kbm")
+                  const list = [{ value: "default", text: qsTr("Recommended for this game") }]
+                  const profs = (gg && gg.profiles) || (shell && shell.gamepadProfiles) || []
                   for (const p of profs)
-                      list.push({ value: p.id, text: p.name, detail: p.builtin ? "Built-in" : "Custom profile" })
-                  list.push({ value: "custom", text: "Custom (remap for this game)…",
-                              detail: page.gamepadGame && page.gamepadGame.customProfile ? "Edit remap" : "Configure" })
+                      list.push({ value: p.id, text: p.name, detail: p.builtin ? qsTr("Built-in") : qsTr("Custom profile") })
+                  list.push({ value: "custom-gamepad", text: qsTr("Remap gamepad for this game…"),
+                              detail: hasCustomGamepad ? qsTr("Edit remap") : qsTr("Buttons, triggers and sticks") })
+                  list.push({ value: "custom-kbm", text: qsTr("Custom keyboard and mouse…"),
+                              detail: hasCustomKbm ? qsTr("Edit remap") : qsTr("Configure") })
                   return list
               })(),
               pick: (v) => {
-                  if (v === "custom") {
-                      const base = (page.gamepadGame && page.gamepadGame.customProfile) || null
+                  const gg = page.gamepadGame
+                  if (v === "custom-gamepad") {
+                      const hasCustomGamepad = !!(gg && gg.customProfile && gg.customProfile.mode === "gamepad")
+                      shell.push(Qt.resolvedUrl("GameLayoutEditor.qml"), {
+                          shell: shell,
+                          gameId: g.id,
+                          gameTitle: g.title || "",
+                          section: "all",
+                          initialProfile: hasCustomGamepad ? gg.customProfile : null,
+                          onSaved: (r) => { page.gamepadGame = r },
+                      })
+                      return
+                  }
+                  if (v === "custom-kbm") {
+                      const hasCustomKbm = !!(gg && gg.customProfile && gg.customProfile.mode === "kbm")
                       shell.push(Qt.resolvedUrl("GamepadProfileEditor.qml"), {
                           shell: shell,
                           gameId: g.id,
                           gameTitle: g.title || "",
-                          initialProfile: base,
+                          initialProfile: hasCustomKbm ? gg.customProfile : null,
                           onSaved: (r) => { page.gamepadGame = r },
                       })
                       return

@@ -124,7 +124,7 @@ Item {
     }
     function stickWords(s, left) {
         if (!s) return ""
-        if (s.mode === "joystick") return (s.target || (left ? "left" : "right")) === "left" ? qsTr("Left stick") : qsTr("Right stick")
+        if (s.mode === "joystick") return ((s.target || (left ? "left" : "right")) === "left" ? qsTr("Left stick") : qsTr("Right stick")) + (s.invertY ? qsTr(" (invert Y)") : "")
         if (s.mode === "dpad" && (s.up || s.down || s.left || s.right))
             return ["up", "down", "left", "right"].map(d => outputs(s[d])).filter(t => t).join(" / ")
         if (s.mode === "menu") return menuWords(s)

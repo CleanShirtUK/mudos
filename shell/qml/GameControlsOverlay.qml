@@ -6,9 +6,11 @@ FocusScope {
     property var shell
     property string gameTitle
     property bool editing: false
-    // Which page is open over the sheet: "kbm" (the keyboard-and-mouse
-    // mapping), "layout" (gyro, trackpads, paddles), "steam" (Steam layouts).
+    // Which page is open over the sheet: "remap" (buttons, triggers, sticks),
+    // "layout" (gyro, trackpads, paddles), "kbm" (keyboard and mouse),
+    // "steam" (Steam layouts), "controllers".
     property string page: ""
+    readonly property bool hasExtras: Gamepad.controllers.some(p => p.gyro || (p.touchpads || 0) > 0 || (p.paddles || 0) > 0)
     property bool saving: false
     property string savingMode: ""      // which of its rows is being saved
     readonly property var profile: shell.activeGamepadProfile
@@ -81,13 +83,18 @@ FocusScope {
             items: root.shell.managedLauncherRunning ? [
                 {text: qsTr("Launcher keyboard and mouse controls"), enabled: false}
             ] : [
+                {text: qsTr("Remap gamepad"), subtitle: qsTr("Buttons, triggers and sticks"),
+                 enabled: !root.saving,
+                 action: () => { root.page = "remap"; root.editing = true }},
                 {text: qsTr("Switch controller type"), subtitle: qsTr("Until you close the game"), action: () => root.shell.cycleGamepadMode()},
                 {text: qsTr("Use this mode for this game"), enabled: !root.saving && !!root.profile,
                  busy: root.saving && root.savingMode !== "default" ? qsTr("Saving…") : "",
                  action: () => {
                      if (!root.profile.id.startsWith("game:")) root.saveMode(root.profile.id)
                  }, subtitle: root.profile && root.profile.id.startsWith("game:") ? qsTr("Custom mapping already saved") : ""},
-                {text: qsTr("Gyro, trackpads and paddles"), enabled: !root.saving,
+                {text: qsTr("Gyro, trackpads and paddles"),
+                 enabled: !root.saving && root.hasExtras,
+                 subtitle: root.hasExtras ? qsTr("Motion aim, touchpads and back buttons") : qsTr("Not supported by this controller"),
                  action: () => { root.page = "layout"; root.editing = true }},
                 {text: qsTr("Shared controls"), enabled: !root.saving && root.shell.runningId.startsWith("steam:"),
                  subtitle: root.shell.runningId.startsWith("steam:") ? qsTr("Made by other Steam players") : qsTr("For Steam games"),
@@ -134,7 +141,7 @@ FocusScope {
         anchors.fill: parent
         active: root.editing
         focus: active
-        sourceComponent: root.page === "layout" ? layoutEditor : root.page === "steam" ? steamLayouts
+        sourceComponent: (root.page === "layout" || root.page === "remap") ? layoutEditor : root.page === "steam" ? steamLayouts
                        : root.page === "controllers" ? controllers : kbmEditor
     }
     Component {
@@ -156,6 +163,7 @@ FocusScope {
             gameId: root.shell.runningId
             gameTitle: root.gameTitle
             initialProfile: root.profile
+            section: root.page === "remap" ? "buttons" : "extras"
             onSaved: result => root.shell.rememberGameControls(result)
             onClose: () => { root.editing = false; Qt.callLater(root.focusMenu) }
         }
