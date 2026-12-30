@@ -87,11 +87,7 @@ SubPage {
         target: Backend
         function onNotification(method, params) {
             if (method !== "updates.changed") return
-            const was = page.run.state
             page.status = params
-            const now = (params.run || {}).state
-            if (was === "running" && now === "done") page.shell.toast(qsTr("Update installed"), "good")
-            else if (was === "running" && now === "failed") page.shell.toast(qsTr("The update did not finish. Try again later."), "bad")
         }
     }
 
@@ -130,7 +126,7 @@ SubPage {
                      : qsTr("The earlier version was restored, so do not restore it again. Only the boot menu update failed. Retry updating the boot menu."))
                   : qsTr("Mudos keeps copies of the system from before updates, and the console started from one of them. Updates wait until you keep this version or go back to the latest one."))
                : page.running
-               ? qsTr("The console stays usable while updating. Keep it powered on.")
+               ? qsTr("The console is updating and will restart automatically when finished.")
                : page.status.restart === "reboot" ? qsTr("The update is installed. Restart the console to start using it.")
                : page.status.restart === "session" ? qsTr("The update is installed. Restart the console's screen to start using it (a few seconds).")
                : (page.mudosAvailable || page.packagesAvailable)
@@ -180,14 +176,14 @@ SubPage {
             !page.running && page.status.restart
                 ? [{ text: qsTr("Restart now"), detail: page.status.restart === "session" ? qsTr("A few seconds") : "",
                      busy: Busy.text("updates.restart"),
-                     action: () => page.call("updates.restart", qsTr("Restarting…"), { kind: page.status.restart }) }] : [],
+                     action: () => page.shell.beginUpdateRestart(page.status.restart) }] : [],
             [{ text: qsTr("Update Mudos"),
                detail: page.release ? page.release.tag
                        : page.nothingNew,
                subtitle: page.mudosAvailable && page.status.playing ? qsTr("Quit the game first") : "",
                enabled: !page.running && page.mudosAvailable && !page.status.playing,
                busy: Busy.text("updates.installMudos"),
-               action: () => page.call("updates.installMudos", qsTr("Starting the update…")) },
+               action: () => page.call("updates.installMudos", qsTr("Starting the update…"), {}, () => page.shell.beginUpdate("mudos")) },
              { text: qsTr("Update system"),
                detail: page.packagesAvailable
                        ? (page.status.packages === 1 ? qsTr("1 update") : qsTr("%1 updates").arg(Format.number(page.status.packages)))
@@ -195,7 +191,7 @@ SubPage {
                subtitle: page.packagesAvailable && page.status.playing ? qsTr("Quit the game first") : qsTr("Drivers and the software under Mudos"),
                enabled: !page.running && page.packagesAvailable && !page.status.playing,
                busy: Busy.text("updates.installSystem"),
-               action: () => page.call("updates.installSystem", qsTr("Starting the update…")) },
+               action: () => page.call("updates.installSystem", qsTr("Starting the update…"), {}, () => page.shell.beginUpdate("system")) },
              { text: qsTr("Check for updates"),
                busy: page.status.checking ? qsTr("Checking…") : Busy.text("updates.check"),
                enabled: !page.running,

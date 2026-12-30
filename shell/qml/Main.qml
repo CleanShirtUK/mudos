@@ -283,6 +283,7 @@ Window {
         guideMenu.openSubPanel("achievements")
     }
     function openQuickSettings() {
+        if (updateScreen.visible) return
         if (runningId !== "") {
             if (!guideOpen) openGuide()
             guideMenu.openSubPanel("quickSettings")
@@ -943,7 +944,7 @@ Window {
     // the panel is open (a list refreshing its data), its list will not be.
     property var quickReturn: []
     function openHomeQuick() {
-        if (quickOpen) return
+        if (quickOpen || updateScreen.visible) return
         // A keyboard left open would keep every button (P2-29).
         homeKeyboardOpen = false
         Gamepad.closeKeyboards()
@@ -973,7 +974,7 @@ Window {
         focusContent()
     }
     function openGuide() {
-        if (startCover) return      // starting: nothing opens behind its screen
+        if (startCover || updateScreen.visible) return      // starting or updating: nothing opens behind its screen
         if (runningId !== "") {
             refreshEmulatorSettings()
             closeHomeQuick()
@@ -1168,16 +1169,14 @@ Window {
         bootSplash.homeReady = true
         if (Backend.previewValue("TAB") || Backend.previewValue("OPEN") || Backend.previewValue("SEQ")) previewOpen.start()
     }
-    // Ambient motion pauses after a minute without input (Ui.ambient): the
-    // focus glow and animated backdrops otherwise redraw the whole screen 60
-    // times a second on an idle console (~12% of a BC-250 core for the shell
-    // alone, plus the compositor). Any input wakes it: pad buttons, and keys,
-    // clicks and touches (main.cpp's ActivityFilter emits Gamepad.anyInput).
+    // Ambient motion pauses while the screen is dimmed/blanked (idleStage > 0)
+    // or a game is in front (Gamescope.gameInFront), so waves stay animated the
+    // whole time you are using or viewing the console menus with zero impact on
+    // game performance. Any input wakes it (main.cpp emits Gamepad.anyInput).
     function wake() {
         // Back from idle: a small swell runs through the waves as they pick up.
         if (!Ui.ambient) Motion.cue("stir", { sound: false })
         Ui.ambient = true
-        ambientIdle.restart()
         idleSince = Date.now()
         idleSleepAsked = false
         if (idleStage > 0) setIdleStage(0)
@@ -1198,6 +1197,7 @@ Window {
     function setIdleStage(stage) {
         const was = idleStage
         idleStage = stage
+        Ui.ambient = stage === 0
         Gamepad.blanked = stage === 2
         if (stage > 0 && was === 0) {
             Backend.call("handheld.status", {}, (r, e) => {
@@ -1236,12 +1236,6 @@ Window {
             }
         }
     }
-    Timer {
-        id: ambientIdle
-        interval: 60000
-        running: true
-        onTriggered: Ui.ambient = false
-    }
     Connections {
         target: Gamepad
         function onAnyInput() { home.wake(); Motion.settle() }
@@ -1263,7 +1257,8 @@ Window {
         // Nor behind Quick settings or the install questions: a pad that
         // dropped out and came back, or a notice closed over them, left them
         // on screen for good with the controller on the page behind.
-        const over = runningId || homeKeyboardOpen || topModal(home) || noController.visible || bootSplash.showRecovery ? null
+        const over = updateScreen.visible ? updateScreen
+                   : runningId || homeKeyboardOpen || topModal(home) || noController.visible || bootSplash.showRecovery ? null
                    : installChoice.visible ? installChoice : quickOpen ? homeQuick : null
         if (over) {
             for (let it = home.activeFocusItem; it; it = it.parent) if (it === over) return
@@ -1462,6 +1457,7 @@ Window {
                          "shown", Gamescope.gameShown, "guideOpen", home.guideOpen,
                          "overlay", Gamescope.available, "powerMenu", powerMenu.visible, "overlayPower", home.overlayPowerOpen)
             if (home.overlayPowerOpen) home.closeOverlayPowerMenu()
+            if (updateScreen.visible) return
             // The game is closing behind its cover: Guide must not hand the
             // controller back to it (resumeGame passes input through: P2-24).
             else if (home.runningId !== "" && (home.quitting || home.isStopping)) return
@@ -1686,18 +1682,19 @@ Window {
             shell: home
             readyToShow: Backend.connected && bootSplash.done && !home.runningId && !home.quickOpen
                          && !powerMenu.visible && !pairing.visible && !notices.visible
-                         && !installChoice.visible
+                         && !installChoice.visible && !updateScreen.visible
         }
         NoControllerOverlay {
             id: noController
             anchors.fill: parent
             shell: home
             active: noControllerGraceDone && Gamepad.ready && Gamepad.controllers.length === 0
-                    && !home.runningId && Backend.connected && !Backend.previewValue("SEQ")
+                    && !home.runningId && Backend.connected && !updateScreen.visible && !Backend.previewValue("SEQ")
                     && !Backend.previewValue("TAB") && !Backend.previewValue("OPEN")
         }
         // A BC-250 tuning test, while it runs: its own full screen (F2).
         Bc250TestScreen { anchors.fill: parent; shell: home }
+        UpdateScreen { id: updateScreen; anchors.fill: parent; shell: home }
         Toasts { id: toasts; anchors.fill: parent }
         VolumeOsd { id: homeVolumeOsd; anchors.fill: parent; z: 1000 }
         Rectangle {   // idle, where gamescope's notifier window is not there to draw it
@@ -1714,7 +1711,7 @@ Window {
         // services afresh (v1 review P1-4).
         Timer {
             interval: 60000
-            running: !Backend.connected && !bootSplash.showRecovery
+            running: !Backend.connected && !bootSplash.showRecovery && !updateScreen.visible
             onTriggered: {
                 console.warn("boot: console services unreachable for 60 s; showing recovery")
                 bootSplash.showRecovery = true
@@ -1722,7 +1719,7 @@ Window {
         }
         Rectangle {   // daemon not reachable: say so instead of showing an empty library
             anchors.fill: parent
-            visible: !Backend.connected
+            visible: !Backend.connected && !updateScreen.visible
             color: Theme.scrim
             Column {
                 anchors.centerIn: parent
@@ -1739,7 +1736,11 @@ Window {
         }
     }
 
+    function beginUpdate(scope) { updateScreen.begin(scope) }
+    function beginUpdateRestart(kind) { updateScreen.beginRestart(kind) }
+    function showRecovery() { bootSplash.showRecovery = true }
     function openPowerMenu() {
+        if (updateScreen.visible) return
         if (runningId !== "") openOverlayPowerMenu()
         else powerMenu.open()
     }
