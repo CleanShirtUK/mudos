@@ -10,6 +10,7 @@ Bugs and regressions found against **`v2026.12.30-rc.1`** (`a4a2ef85`) to fix in
 | [RC2-4](#rc2-4-downloads-queue-and-achievements-list-scrolls-selection-offscreen-in-liquid-theme) | Downloads queue (and Achievements list) scrolls selection offscreen in Liquid theme | High | `shell/qml/DownloadsPage.qml`, `shell/qml/AchievementsPage.qml`, `shell/qml/RowLens.qml` | Open |
 | [RC2-5](#rc2-5-port-installs-reject-multi-file-romm-folders-eg-mk8dx-without-explaining-why) | Port installs reject multi-file RomM folders (e.g. MK8DX) without explaining why | High | `daemon/mudosd/providers/ports.py` | Open |
 | [RC2-6](#rc2-6-failed-installs-look-like-completion-and-lose-tmpmudos-installlog-on-reboot) | Failed installs look like completion (no distinct error state) and lose `/tmp/mudos-install.log` on reboot | Medium | `builds/common/mudos-installer-ui`, `builds/common/mudos-live-installer` | Open |
+| [RC2-7](#rc2-7-bc-250-cu-unlock-hardcodes-0x07-stock-mask-enabling-defective-wgps-on-some-boards) | BC-250 CU unlock hardcodes `0x07` stock mask, enabling defective WGPs on some boards | High | `daemon/mudosd/hardware/bc250.py`, `builds/bc250/bc250-cu-apply`, `shell/qml/HardwarePage.qml` | Open |
 
 ---
 
@@ -221,6 +222,32 @@ During RC1 testing on BC-250 (`mircoho`), when `install.sh` failed mid-install, 
 
 1. Make the failure state visually unmistakable (red alert icon/heading, explicit `"Installation did not finish — Mudos is not installed yet"` copy, prominent error line + scrollable log, and direct **Try Again** / **Shut Down** buttons).
 2. Write `/mnt/var/log/mudos-install.log` (via a `keep_failed_log()` helper that does **not** mark the install finished for `dualboot.finished_install`) *before* calling `release_target()` whenever `/mnt/var/log` is mounted.
+
+---
+
+## RC2-7: BC-250 CU unlock hardcodes `0x07` stock mask, enabling defective WGPs on some boards
+
+- **Status:** Open
+- **Severity:** High
+- **Area:** `daemon/mudosd/hardware/bc250.py`, `builds/bc250/bc250-cu-apply`, `shell/qml/HardwarePage.qml`
+- **Baseline:** `v2026.12.30-rc.1` (`fc161f25`)
+- **Discord:** https://discord.com/channels/1585910682686070857/1588019655212269588
+
+### Observed Symptoms
+
+During Guided Tuning on a real BC-250 (`mircoho`), the **stock 24 CUs** baseline check (`memtest_vulkan`) panicked the GPU. Different BC-250 dies have different factory-harvested (defective) WGPs fused off — the 3 good WGPs per shader array are not always bits 0–2 (`0x07`). Even `linux-cachyos-bc250`'s `modinfo amdgpu` example uses `bc250_cc_wgp_mask: 0x1d,0x1f,0x0f,0x1f` (WGP 1 defective; WGPs 0, 2, 3, 4 good).
+
+### Root Cause (verified in source)
+
+1. **`daemon/mudosd/hardware/bc250.py:65-72, 671`:** hardcodes `CU_LADDER[0]` to `(24, "0x07,0x07,0x07,0x07")` and calls `bc250-cu-apply:0x07,0x07,0x07,0x07` even during the Step 0 stock baseline check.
+2. **`builds/bc250/bc250-cu-apply:45, 63, 114-125`:** clears `mmCC_GC_SHADER_ARRAY_CONFIG = 0` (wiping the board's factory harvest mask) and writes hardcoded `0x07` to `mmSPI_PG_ENABLE_STATIC_WGP_MASK` in every shader array — turning off a good WGP and turning on a factory-defective one on boards whose good WGPs aren't bits 0–2. Line 63 also rejects valid custom masks like `0x1d` because `STOCK` is hardcoded to `0x07`.
+
+### Planned RC2 Fix (not yet applied)
+
+1. Run the stock baseline check unmodified without calling `bc250-cu-apply`.
+2. Read each shader array's true factory WGP harvest mask before clearing `mmCC_GC_SHADER_ARRAY_CONFIG`.
+3. Probe spare WGPs individually/per-array on top of the board's real factory mask (skipping defective WGPs cleanly instead of falling back to 24 CUs).
+4. Remove the hardcoded `m & 0x07 != 0x07` restriction in `bc250-cu-apply` and expose an optional per-WGP enable/disable table in **Settings › BC-250 Hardware**.
 
 ---
 
