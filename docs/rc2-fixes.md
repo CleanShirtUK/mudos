@@ -9,6 +9,7 @@ Bugs and regressions found against **`v2026.12.30-rc.1`** (`a4a2ef85`) to fix in
 | [RC2-3](#rc2-3-orphaned-game-folders-native-ports-and-wineproton-prefixes-accumulate-after-uninstall-cancel-or-failed-installs) | Orphaned game folders, native ports, and Wine/Proton prefixes accumulate after uninstall, cancel, or failed installs | High | `daemon/mudosd/providers/xodus.py`, `daemon/mudosd/providers/ports.py`, `daemon/mudosd/providers/steam.py`, `daemon/mudosd/library.py`, `daemon/mudosd/storage.py` | Open |
 | [RC2-4](#rc2-4-downloads-queue-and-achievements-list-scrolls-selection-offscreen-in-liquid-theme) | Downloads queue (and Achievements list) scrolls selection offscreen in Liquid theme | High | `shell/qml/DownloadsPage.qml`, `shell/qml/AchievementsPage.qml`, `shell/qml/RowLens.qml` | Open |
 | [RC2-5](#rc2-5-port-installs-reject-multi-file-romm-folders-eg-mk8dx-without-explaining-why) | Port installs reject multi-file RomM folders (e.g. MK8DX) without explaining why | High | `daemon/mudosd/providers/ports.py` | Open |
+| [RC2-6](#rc2-6-failed-installs-look-like-completion-and-lose-tmpmudos-installlog-on-reboot) | Failed installs look like completion (no distinct error state) and lose `/tmp/mudos-install.log` on reboot | Medium | `builds/common/mudos-installer-ui`, `builds/common/mudos-live-installer` | Open |
 
 ---
 
@@ -199,6 +200,30 @@ However, **Mario Kart 8 Deluxe** *is* present on the connected RomM server (`id:
 
 ---
 
+## RC2-6: Failed installs look like completion and lose `/tmp/mudos-install.log` on reboot
+
+- **Status:** Open
+- **Severity:** Medium
+- **Area:** `builds/common/mudos-installer-ui`, `builds/common/mudos-live-installer`
+- **Baseline:** `v2026.12.30-rc.1` (`fc161f25`)
+- **Discord:** https://discord.com/channels/1585910682686070857/1588015354507034727
+
+### Observed Symptoms
+
+During RC1 testing on BC-250 (`mircoho`), when `install.sh` failed mid-install, Screen 4 stayed at ~80–90% progress with muted error styling and only `Back to Drive Selection` (no reboot or shut-down button). The tester mistook it for a completed install with a missing reboot button, backed out to page 1 to power off, and booted into a half-installed Arch TTY. Because `keep_log()` only runs after a successful install, `/tmp/mudos-install.log` was lost on reboot instead of being preserved on `/mnt/var/log/mudos-install.log`.
+
+### Root Cause
+
+1. **`builds/common/mudos-installer-ui:1619-1628` (`_finish_install(ok=False)`):** mutates `inst_stage` / `inst_detail` in place on Screen 4 without an unmistakable error banner/icon or direct power/log actions, leaving the partially filled progress bar visible.
+2. **`builds/common/mudos-live-installer:934, 1160-1165`:** `keep_log()` is only called at the end of `install_system()`; the `except BaseException:` block immediately calls `release_target()` (`umount -R /mnt`) without saving `/tmp/mudos-install.log` to `/mnt/var/log/mudos-install.log` first.
+
+### Planned RC2 Fix (not yet applied)
+
+1. Make the failure state visually unmistakable (red alert icon/heading, explicit `"Installation did not finish — Mudos is not installed yet"` copy, prominent error line + scrollable log, and direct **Try Again** / **Shut Down** buttons).
+2. Write `/mnt/var/log/mudos-install.log` (via a `keep_failed_log()` helper that does **not** mark the install finished for `dualboot.finished_install`) *before* calling `release_target()` whenever `/mnt/var/log` is mounted.
+
+---
+
 ## Feature Requests
 
 ### FR-1: Trigger KytyPS5-Native menu directly from Guide › Game settings
@@ -214,3 +239,10 @@ However, **Mario Kart 8 Deluxe** *is* present on the connected RomM server (`id:
 - **Area:** `daemon/mudosd/metadata.py`, `shell/qml/Toasts.qml`, `shell/qml/Main.qml`
 - **Discord:** https://discord.com/channels/1585910682686070857/1587986677895536903
 - **Summary:** Game-related toasts (e.g. `"is ready to play"` in `Main.qml:1555` / `Toasts.qml`) and other small thumbnail slots currently display portrait `cover` art, which crops poorly at square sizes. `daemon/mudosd/metadata.py:66-68` already defines `SGDB_PATHS["icon"] = "icons"` and `SGDB_QUERY["icon"] = "types=static"` — add `"icon"` to `ART_KINDS`, persist/expose it with fallback to `cover`, and prefer square icons in `Toasts.qml` and other compact game-image slots.
+
+### FR-3: Keyboard & mouse detection and dismissible "No controller connected" overlay
+
+- **Status:** Planned
+- **Area:** `shell/qml/NoControllerOverlay.qml`, `shell/qml/Main.qml`
+- **Discord:** https://discord.com/channels/1585910682686070857/1588015356126175375
+- **Summary:** During first-boot onboarding, testers who want to use a keyboard & mouse are blocked by the full-screen **No controller connected** overlay. `shell/qml/NoControllerOverlay.qml:98-105` already has an undocumented `Esc`/`Backspace` (`Buttons.b`) escape hatch — detect attached keyboard/mouse devices, show an explicit on-screen hint when KB/M is present, allow dismissing cleanly on keypress or click, and optionally auto-hide or remember a Settings preference to suppress the prompt when KB/M is connected (while keeping controller auto-pairing as the default experience).
