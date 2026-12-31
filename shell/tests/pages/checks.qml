@@ -7,7 +7,7 @@ import Mudos
 // order it likes. daemon/tests/test_shell_pages.py puts the module together.
 Item {
     id: root
-    width: 1280; height: 720
+    width: 1920; height: 1080      // the console's stage, on every screen (Main.qml scales it)
     readonly property Item shellItem: shell
 
     // What pages use of Main.qml.
@@ -598,6 +598,91 @@ Item {
                 Themes.tokens = was
             }
             Backend.games = null
+        }
+
+        // ---- spacing and motion (in every theme offered) -------------------------
+        function test_covers_are_spaced_alike() {
+            for (const gap of [32, 40]) for (let w = 700; w <= 2400; w += 37) for (const h of [330, 420, 560, 640, 700, 860, 1000]) {
+                const f = Ui.gridFit(w, h, gap), at = [w, h, gap].join(" ")
+                verify(f.gapX >= gap - 0.01 && f.gapY >= gap - 0.01, at + ": crowded " + f.gapX + " " + f.gapY)
+                verify(Math.abs(f.gapX - f.gapY) <= 12.01, at + ": uneven " + f.gapX + " " + f.gapY)
+                verify(Math.abs(f.columns * f.cardWidth + (f.columns - 1) * f.gapX - w) < 0.01, at + ": not flush with the sides")
+                verify(f.height <= h + 0.01, at + ": taller than its space")
+                verify(Math.abs(f.cardHeight - f.cardWidth * 1.5) < 0.01, at + ": covers are 2:3")
+                compare(Math.floor(f.width / f.cellWidth), f.columns, at)
+            }
+        }
+        Component { id: cover; GameCard { game: ({ title: "One", provider: "steam", installed: true }) } }
+        function test_a_chosen_card_grows_in_place() {
+            const card = createTemporaryObject(cover, root, { x: 200, y: 100 })
+            const kicks = Motion.surgeCount, flow = Motion.flow
+            compare(card.scale, 1)
+            card.selected = true
+            let most = 0
+            for (let i = 0; i < 30; i++) { most = Math.max(most, card.scale); compare(card.x, 200); wait(10) }
+            tryCompare(card, "scale", card.chosenScale)
+            verify(card.chosenScale > 1 && card.chosenScale <= 1.03)
+            verify(most <= card.chosenScale + 0.0001, "past the end: " + most)
+            compare(Motion.surgeCount, kicks)      // the backdrop does not answer a step
+            compare(Motion.flow, flow)
+        }
+        Component { id: entrance; Item { width: 10; height: 10; property alias enter: enter; Choreo { id: enter; kinds: ["regroup"] } } }
+        function test_what_comes_in_settles_quickly() {
+            verify(Motion.settleTime >= 120 && Motion.settleTime <= 160)
+            verify(Motion.moveTime >= 100 && Motion.moveTime <= 180)
+            compare(Motion.curve, Easing.OutCubic)
+            const things = [0, 1, 2, 3].map(i => createTemporaryObject(entrance, root, { x: i * 20 }))
+            Motion.cue("regroup", { sound: false })
+            for (const t of things) { verify(t.enter.dy >= 0 && t.enter.dy <= 12, t.enter.dy); compare(t.enter.dy, things[0].enter.dy) }
+            tryVerify(() => things.every(t => t.enter.dy === 0 && t.enter.fade === 1))
+            Motion.reduced = true
+            compare(Motion.settleTime, 0)
+            compare(Motion.moveTime, 0)
+            Motion.cue("regroup", { sound: false })
+            for (const t of things) { compare(t.enter.dy, 0); compare(t.enter.fade, 1) }
+            Motion.reduced = false
+        }
+        Component { id: question; ConfirmDialog { width: 1280; height: 720 } }
+        function test_a_dialog_fades_in_place() {
+            const dialog = createTemporaryObject(question, root)
+            dialog.ask("Sure?", "It cannot be undone.", "Do it", null)
+            const panel = find(dialog, i => i.hasOwnProperty("backsContent") && i.hasOwnProperty("bladeForm"))
+            verify(panel)
+            for (let i = 0; i < 20; i++) {
+                for (let p = panel; p && p !== root; p = p.parent) { compare(p.scale, 1); compare(p.transform.length, 0) }
+                wait(10)
+            }
+            const title = find(dialog, i => i.text === "Sure?"), row = find(dialog, i => i.text === "Cancel")
+            const box = title.mapToItem(panel, 0, 0)
+            compare(box.x % 8, 0); compare(box.y % 8, 0)
+            compare(row.mapToItem(panel, 0, 0).x, box.x)        // the rows' words in line with the question's
+            verify(box.x >= 24)
+            dialog.close()
+        }
+        Component { id: side; DetailPanel { width: 600; detail: ({ title: "Title", about: "Words", facts: [{ label: "A", value: "B" }], note: "Note" }) } }
+        function test_a_panel_has_the_same_room_all_round() {
+            const panel = createTemporaryObject(side, root)
+            panel.height = panel.implicitHeight
+            const top = find(panel, i => i.text === "Title"), foot = find(panel, i => i.text === "Note")
+            tryVerify(() => panel.height === panel.implicitHeight)
+            const a = top.mapToItem(panel, 0, 0), b = foot.mapToItem(panel, 0, foot.height)
+            compare(a.x, 32); compare(a.y, 32)
+            verify(Math.abs(panel.height - b.y - 32) <= 1, panel.height - b.y)
+        }
+        function test_words_read_on_the_selection() {
+            if (!Themes.tokens.gel.autoText) return
+            const lin = v => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+            const light = c => 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+            const ratio = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05)
+            const was = Theme.flavour
+            for (const f of Theme.flavours) {
+                Theme.flavour = f.id
+                for (const on of [Theme.accent, Theme.bad])      // a row, and one that erases something
+                    verify(ratio(Theme.selectedText, on) >= 4.5, f.id + ": " + ratio(Theme.selectedText, on))
+                verify(ratio(Theme.accentText, Theme.glass) >= 4.5, f.id + " as words")
+                verify(ratio(Theme.accent, Theme.background) >= 3, f.id + " as an edge")
+            }
+            Theme.flavour = was
         }
     }
 }

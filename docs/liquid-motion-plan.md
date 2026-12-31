@@ -1,6 +1,8 @@
 # Liquid motion plan
 
-Status: proposal, 2026-12-23. Scope: the **Liquid** layout. Blades keeps its
+Status: superseded, 2026-12-31. Its travelling, staggered and springing
+motion was built, then taken out after a UX review: see *Motion* in
+`docs/themes/README.md`. Kept for the history. Was: proposal, 2026-12-23. Scope: the **Liquid** layout. Blades keeps its
 current, plainer motion (see "Blades" below). Performance comes second for now:
 we get the presentation right first, then run an optimisation pass (Phase 6).
 

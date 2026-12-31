@@ -12,6 +12,7 @@
 #include "gamepad.h"
 #include "gamescope.h"
 #include "qrprovider.h"
+#include "themes.h"
 
 #include <QDirIterator>
 #include <QElapsedTimer>
@@ -21,6 +22,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
 
 #include <cstdio>
@@ -81,6 +83,26 @@ int main(int argc, char *argv[]) {
         return 2;
     }
     s_faults.clear();
+
+    // A console set to a theme that has gone gets the default, and says so.
+    s_file = "themes";
+    const QString themeKey = QStringLiteral("appearance/theme");
+    for (const QString &saved : {QString(), QStringLiteral("metalheart"), QStringLiteral("aqua-glass"),
+                                 QStringLiteral("crossbar"), QStringLiteral("blades"), QStringLiteral("liquid")}) {
+        if (saved.isEmpty()) QSettings().remove(themeKey);
+        else QSettings().setValue(themeKey, saved);
+        const Themes themes;
+        QStringList offered;
+        for (const QVariant &t : themes.available()) offered << t.toMap().value("id").toString();
+        if (offered != QStringList{"neubrutalism", "blades", "crossbar", "liquid"})
+            fault("offers " + offered.join(", "));
+        const QString want = offered.contains(saved) ? saved : QStringLiteral("neubrutalism");
+        const QString layout = want == "neubrutalism" ? "tabs" : want == "crossbar" ? "xmb" : want;
+        if (themes.current() != want || themes.tokens().value("layout").toString() != layout)
+            fault(QStringLiteral("saved \"%1\" gives %2 (%3)").arg(saved, themes.current(), themes.tokens().value("layout").toString()));
+        if (!themes.problems().isEmpty()) fault(want + ": " + themes.problems().join("; "));
+    }
+    QSettings().remove(themeKey);
 
     s_file = "Main.qml";
     engine.loadFromModule("Mudos", "Main");
