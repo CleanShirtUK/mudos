@@ -383,6 +383,22 @@ class RommProvider(Provider):
             got.unlink(missing_ok=True)
         return [p for p in folder.rglob("*") if p.is_file()]
 
+    def rom_files(self, rom: dict) -> list[dict] | None:
+        """What a folder on the server holds: [{name (its path in it), sha1,
+        crc}], or None when RomM does not say (away, or an older one)."""
+        try:
+            detail = self._get_json(f"/api/roms/{rom['id']}")
+        except ProviderError as err:
+            log.info("files of %s: %s", rom.get("file"), err)
+            return None
+        files = detail.get("files") if isinstance(detail, dict) else None
+        if not isinstance(files, list):
+            return None
+        out = [{"name": f"{f.get('file_path') or ''}/{f['file_name']}".lstrip("/"),
+                "sha1": str(f.get("sha1_hash") or "").lower(), "crc": str(f.get("crc_hash") or "").lower()}
+               for f in files if isinstance(f, dict) and isinstance(f.get("file_name"), str)]
+        return out or None
+
     # ---- lifecycle ---------------------------------------------------------
     def _system(self, game: dict):
         system = self._emulation.system_for(game["extra"]["system"])

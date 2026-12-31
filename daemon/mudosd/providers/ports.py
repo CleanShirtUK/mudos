@@ -345,19 +345,94 @@ class PortsProvider(Provider):
                 return rom
         if sha1s or crcs:
             return None          # the server has no copy it takes (perhaps another revision)
+        # A folder on the server (a disc's tracks, a Switch game with its
+        # updates) may hold the kind of file asked for: looked into before it
+        # is downloaded (_check_folder). Not for a port that takes the zip
+        # itself (an arcade set): a folder comes as a zip of its own.
+        # The copies that are one file first, of two that match alike.
+        # Nor for the console's keys or firmware, which are no part of a game.
+        folders = allow_send or not (_takes_zip(setup) or any(supply_kind(c, setup) for c in entry.get("consoles") or []))
+        candidates = sorted((r for r in self._on_console(entry, index)
+                             if (_right_kind(setup, r["file"]) or (folders and r.get("folder")))
+                             and not self._rejected(entry, setup, r)),
+                            key=lambda r: bool(r.get("folder")))
+        return self._by_title(entry, candidates, named=allow_send)
+
+    @staticmethod
+    def _on_console(entry: dict, index: list[dict]) -> list[dict]:
         slugs = set().union(*(ROMM_PLATFORMS.get(c, set()) for c in entry.get("consoles") or []))
-        sheets = {"cue", "gdi"} & {e.lower() for e in setup.get("extensions") or []}
-        candidates = [r for r in index if r["platform"] in slugs
-                      and (_right_kind(setup, r["file"]) or ((sheets or allow_send) and r.get("folder")))]
+        return [r for r in index if r["platform"] in slugs]
+
+    @staticmethod
+    def _by_title(entry: dict, candidates: list[dict], *, named: bool = False) -> dict | None:
         if not candidates:
             return None
         titles = [game["title"] for game in entry.get("games") or [] if game.get("title")]
-        if not titles and allow_send and entry.get("name"):
+        if not titles and named and entry.get("name"):
             titles = [entry["name"]]
         for title in titles:
             if hit := best_match(title, candidates):
                 return hit
         return None
+
+    def _rejected(self, entry: dict, setup: dict, rom: dict) -> str:
+        """Why this ROM was found not to do for the port, if it was. Only for
+        as long as RomM's list is the same: its rows are new on a refresh."""
+        why, seen = getattr(self, "_no_good", {}).get((entry.get("slug"), setup.get("id"), str(rom.get("id"))), ("", None))
+        return why if seen is rom else ""
+
+    async def _check_folder(self, entry: dict, setup: dict, rom: dict, romm) -> None:
+        """Before a folder of many gigabytes is downloaded: does it hold the
+        kind of file the port takes? If not it is not offered again (the
+        player can send a copy instead), and ProviderError says why."""
+        if not rom.get("folder") or not hasattr(romm, "rom_files"):
+            return
+        files = await asyncio.to_thread(romm.rom_files, rom)
+        if files is None or any(_right_kind(setup, f["name"], loose=True) for f in files):
+            return                      # (RomM does not say: seen once it is here)
+        kinds = sorted({Path(f["name"]).suffix.lower() for f in files} - {""})
+        why = (f"RomM has {rom['name'] or rom['file']} as a folder"
+               + (f" with {', '.join(kinds[:4])} files" if kinds else "")
+               + f", but nothing in it is {_kinds(setup)}.")
+        if not hasattr(self, "_no_good"):
+            self._no_good = {}
+        self._no_good[(entry.get("slug"), setup.get("id"), str(rom.get("id")))] = (why, rom)
+        self._matches_for = None        # match again without it
+        raise ProviderError(self._needs(setup, why))
+
+    def romm_why_not(self, entry: dict, setup: dict, romm) -> str:
+        """Why RomM gives no copy for this file, in a sentence."""
+        if romm is None:
+            return "RomM is not connected."
+        index = romm.rom_index()
+        if not index:
+            return "RomM's list of games is empty or has not been read yet."
+        label = next((g["title"] for g in entry.get("games") or [] if g.get("title")), "") or setup.get("label") or "the game"
+        here = self._on_console(entry, index)
+        rom = self._by_title(entry, here, named=True)
+        if rom is None:
+            console = next((CONSOLE_NAMES[c] for c in entry.get("consoles") or [] if c in CONSOLE_NAMES), "")
+            return f"RomM has no {label}" + (f" for {console}." if console else ".")
+        if why := self._rejected(entry, setup, rom):
+            return why
+        name = rom["name"] or rom["file"]
+        if any(d.get("algo") == "sha1" for d in setup.get("accepted") or []) or setup.get("crc32"):
+            versions = [d["label"] for d in setup.get("accepted") or [] if d.get("label")]
+            takes = f" It takes: {', '.join(versions)}." if versions else ""
+            if rom.get("folder"):
+                return (f"RomM has {name} as a folder of files, which can't be checked against the version "
+                        f"this port takes.{takes}")
+            if not rom.get("sha1") and not rom.get("crc"):
+                return f"RomM has {name}, but no checksum for it, so its version is not known.{takes}"
+            return f"RomM has {name}, but another version than this port takes (its checksum differs).{takes}"
+        if rom.get("folder"):
+            return f"RomM has {name} as a folder of files, and this port takes one {_kinds(setup)} file."
+        return f"RomM has {name} as {Path(rom['file']).suffix.lower() or 'a file of no known kind'}, not {_kinds(setup)}."
+
+    @staticmethod
+    def _needs(setup: dict, why: str) -> str:
+        return (f"Needs {setup.get('label') or 'the game'}. {why} Send it from your phone (the Store shows a link), "
+                "or add a copy it takes to RomM.")
 
     def _how(self, entry: dict) -> str | None:
         return how(entry, self.adapters)
@@ -1405,8 +1480,7 @@ class PortsProvider(Provider):
                         if files:
                             src_path = files[0] if len(files) == 1 else Path(os.path.commonpath([str(f) for f in files]))
                             return await asyncio.to_thread(self._place_sent, entry, setup, src_path, folder, allow_symlink=False)
-                raise ProviderError(f"Needs {setup.get('label') or 'the game'}: send it from your phone or a "
-                                    "computer (the Store shows a link).")
+                raise ProviderError(self._needs(setup, self.romm_why_not(entry, setup, romm)))
             base = self.ctx.db.game(entry.get("_plays") or "") if (entry.get("_plays") or "").startswith("emulation:") else None
             persistent = False
             if held is not None:
@@ -1421,8 +1495,8 @@ class PortsProvider(Provider):
                 romm = self._romm()
                 rom = self.romm_match(entry, setup, romm.rom_index()) if romm else None
                 if not rom:
-                    raise ProviderError(f"Needs {setup.get('label') or 'the game'}: send it from your phone "
-                                        f"(the Store shows a link), or add it to RomM.")
+                    raise ProviderError(self._needs(setup, self.romm_why_not(entry, setup, romm)))
+                await self._check_folder(entry, setup, rom, romm)
                 files = await romm.fetch_rom(rom, temp, job, unpack=not _takes_zip(setup))
                 source = f"RomM's copy of {rom['name'] or rom['file']}"
             job.update(stage="Checking the game", progress=-1, force=True)
@@ -2205,13 +2279,41 @@ def _tracks(sheet: Path) -> list[Path]:
     return [sheet.parent / Path(n).name for n in names if (sheet.parent / Path(n).name).is_file()]
 
 
+_ADDON = re.compile(r"(?<![a-z])(upd|updates?|dlcs?|patch(es)?|mods?|hacks?|demos?|cheats?)(?![a-z])", re.IGNORECASE)
+# A Switch title's id ends in 000; its updates' in 800, its DLC's in others.
+_TITLE_ID = re.compile(r"\[(01[0-9a-f]{14})\]", re.IGNORECASE)
+
+
+def _addon(path: Path) -> bool:
+    """Named as an update, DLC or the like, by its own name or its folder's
+    (RomM keeps them in update/, dlc/...)."""
+    if title := _TITLE_ID.search(path.name):
+        return not title.group(1).endswith("000")
+    return bool(_ADDON.search(path.stem) or _ADDON.fullmatch(path.parent.name))
+
+
+def _bytes(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _kinds(setup: dict) -> str:
+    """".nsp or .xci", for a sentence."""
+    exts = ["." + e.lower().lstrip(".") for e in setup.get("extensions") or []]
+    return " or ".join([", ".join(exts[:-1]), exts[-1]] if len(exts) > 1 else exts) or "the kind of file it takes"
+
+
 def pick_dump(files: list[Path], setup: dict, scratch: Path | None = None) -> tuple[Path | None, list[Path], str]:
     """Among files (a download's, a zip's), the copy the port takes: (its
     main file, the tracks that go with it, "") or (None, [], why not). A disc
     sheet counts when it or one of its tracks is an accepted dump."""
     why = ""
     hashed = bool(setup.get("accepted") or setup.get("crc32"))
-    for path in sorted(files, key=lambda p: p.suffix.lower() not in DISC_SHEETS):
+    # A folder's game before its updates and DLC, which are the same kind of
+    # file; the largest of what is left. (By checksum, the order is no matter.)
+    for path in sorted(files, key=lambda p: (p.suffix.lower() not in DISC_SHEETS, _addon(p), -_bytes(p), p.name)):
         if not _right_kind(setup, path.name, loose=True):
             continue
         tracks = _tracks(path) if path.suffix.lower() in DISC_SHEETS else []
