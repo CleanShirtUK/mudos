@@ -7,6 +7,8 @@ Bugs and regressions found against **`v2026.12.30-rc.1`** (`a4a2ef85`) to fix in
 | [RC2-1](#rc2-1-overlapping-friend-entries-after-cycling-friends-network-filter-x) | Overlapping friend entries after cycling Friends network filter (`X`) | High | `shell/qml/FriendsView.qml`, `shell/qml/Ui.qml` | Open |
 | [RC2-2](#rc2-2-x-filter-button-hint-disappears-when-friends-filter-lands-on-a-network-with-0-friends) | `X` filter button hint disappears when Friends filter lands on a network with 0 friends | Medium | `shell/qml/FriendsView.qml` | Open |
 | [RC2-3](#rc2-3-orphaned-game-folders-native-ports-and-wineproton-prefixes-accumulate-after-uninstall-cancel-or-failed-installs) | Orphaned game folders, native ports, and Wine/Proton prefixes accumulate after uninstall, cancel, or failed installs | High | `daemon/mudosd/providers/xodus.py`, `daemon/mudosd/providers/ports.py`, `daemon/mudosd/providers/steam.py`, `daemon/mudosd/library.py`, `daemon/mudosd/storage.py` | Open |
+| [RC2-4](#rc2-4-downloads-queue-and-achievements-list-scrolls-selection-offscreen-in-liquid-theme) | Downloads queue (and Achievements list) scrolls selection offscreen in Liquid theme | High | `shell/qml/DownloadsPage.qml`, `shell/qml/AchievementsPage.qml`, `shell/qml/RowLens.qml` | Open |
+| [RC2-5](#rc2-5-port-installs-reject-multi-file-romm-folders-eg-mk8dx-without-explaining-why) | Port installs reject multi-file RomM folders (e.g. MK8DX) without explaining why | High | `daemon/mudosd/providers/ports.py` | Open |
 
 ---
 
@@ -127,6 +129,73 @@ Over **105 GB** of orphaned game data accumulated on a 1 TB NVMe with only 18 in
 1. Clean up partial `target` directories on failed/cancelled Xodus and port installs (retaining resumable state only while actively queued/paused).
 2. After `saves.after_uninstall()` succeeds (or when a prefix has no unsynced saves / the game was never launched), remove the game's `Games/prefixes/<provider>-<id>` and Steam `compatdata/<appId>` (or offer a toggle/storage sweep).
 3. Add a safe orphan-reconciliation sweep in `daemon/mudosd/storage.py` (strictly skipping installed, active, and `pending-installs.json` entries) exposed in **Settings → Storage**.
+
+---
+
+## RC2-4: Downloads queue (and Achievements list) scrolls selection offscreen in Liquid theme
+
+- **Status:** Open
+- **Severity:** High
+- **Area:** `shell/qml/DownloadsPage.qml`, `shell/qml/AchievementsPage.qml`, `shell/qml/RowLens.qml`
+- **Baseline:** `v2026.12.30-rc.1` (`f17fcf34`)
+
+### Observed Symptoms
+
+When the **Downloads** queue holds more items than fit inside the visible panel in the Liquid theme, pressing D-pad down/up moves the selection (and `RowLens`) past the bottom/top edge of the panel without scrolling the list to keep the selected row in view. The same defect exists on **Achievements**.
+
+### Root Cause
+
+Both `ListView`s disable Qt Quick's automatic scroll-to-current-item behavior when using `RowLens`:
+
+- `shell/qml/DownloadsPage.qml:71-74`:
+  ```qml
+  readonly property bool flowing: Theme.gel.material === "liquid"
+  highlightFollowsCurrentItem: !flowing
+  highlight: flowing ? rowLens : null
+  Component { id: rowLens; RowLens { view: list } }
+  ```
+- `shell/qml/AchievementsPage.qml:91-94`: identical pattern.
+
+Unlike `FriendsView.qml` (which sets `preferredHighlightBegin` / `preferredHighlightEnd` and `highlightRangeMode: ListView.ApplyRange`) or `MenuList.qml` (which calls `positionViewAtIndex` / `reveal()` on `onCurrentIndexChanged`), neither page configures highlight range clamping or scrolls in `onCurrentIndexChanged`. With `highlightFollowsCurrentItem: false` and `keyNavigationEnabled: true`, `currentIndex` advances offscreen while `contentY` stays frozen.
+
+### Planned RC2 Fix (not yet applied)
+
+1. Add `preferredHighlightBegin` / `preferredHighlightEnd` + `highlightRangeMode: ListView.ApplyRange` (or explicit `positionViewAtIndex(currentIndex, ListView.Contain)` in `onCurrentIndexChanged`, preserving scroll on in-place progress updates) to `shell/qml/DownloadsPage.qml` and `shell/qml/AchievementsPage.qml`.
+2. Audit all other `ListView`s setting `highlightFollowsCurrentItem: false` (e.g. any other `RowLens` consumer) to ensure selection never leaves the viewport.
+
+---
+
+## RC2-5: Port installs reject multi-file RomM folders (e.g. MK8DX) without explaining why
+
+- **Status:** Open
+- **Severity:** High
+- **Area:** `daemon/mudosd/providers/ports.py`
+- **Baseline:** `v2026.12.30-rc.1` (`f17fcf34`)
+
+### Observed Symptoms (BC-250)
+
+Installing **Racing 8 DX Recomp** (`ports:mario-kart-8-deluxe-racing-8-dx-recomp`, `v0.2.9`) on BC-250 failed with:
+
+> `Racing 8 DX Recomp v0.2.9 — Setting up the game: Needs Mario Kart 8 Deluxe: send it from your phone (the Store shows a link), or add it to RomM.`
+
+However, **Mario Kart 8 Deluxe** *is* present on the connected RomM server (`id: 366`, `platform: "switch"`, `file: "Mario Kart 8"`, `folder: true`, `12,067,292,358` bytes). The error gives no indication that the game was found in RomM and rejected.
+
+### Root Cause (verified in daemon source)
+
+1. **`daemon/mudosd/providers/ports.py:335-355` (`_romm_match()`):**
+   ```python
+   sheets = {"cue", "gdi"} & {e.lower() for e in setup.get("extensions") or []}
+   candidates = [r for r in index if r["platform"] in slugs
+                 and (_right_kind(setup, r["file"]) or ((sheets or allow_send) and r.get("folder")))]
+   ```
+   When `_provide()` calls `self.romm_match(entry, setup, romm.rom_index())` (`ports.py:1394`), `allow_send` defaults to `False`. Because Racing 8 DX Recomp's `game` setup expects `extensions: ["nsp"]`, `sheets` is empty, so RomM entries stored as `folder: true` are silently dropped from `candidates` and `_romm_match()` returns `None`.
+2. **`daemon/mudosd/providers/ports.py:1395-1397` (`_provide()`):**
+   Whenever `romm_match()` returns `None`, `_provide()` always raises the same generic `"Needs <label>: send it from your phone (the Store shows a link), or add it to RomM."` error — hiding whether the game was absent from RomM, stored as a multi-file folder, had the wrong file extension, or failed SHA-1/CRC32 matching (another revision/region).
+
+### Planned RC2 Fix (not yet applied)
+
+1. Update `_romm_match()` (and the download/unpack path if needed) so multi-file RomM folders are accepted when they match a title on the target platform and can contain the required extension(s) (not only `cue`/`gdi` disc sheets or `allow_send`).
+2. Have `_romm_match()` (or a companion diagnostic helper) report *why* RomM matching failed (not connected vs. not found vs. folder/multi-file mismatch vs. wrong extension vs. checksum/revision mismatch), and surface that reason in the `ProviderError` raised by `_provide()`.
 
 ---
 
