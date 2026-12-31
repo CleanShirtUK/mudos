@@ -50,4 +50,26 @@ TestCase {
         verify(!Ui.nobodySignedIn(undefined))
         verify(!Ui.nobodySignedIn([store({ needsAccount: false }), store({ available: false })]))
     }
+
+    // The model of a list, in the order of its keys.
+    ListModel { id: keyed }
+    SignalSpy { id: removals; target: keyed; signalName: "rowsRemoved" }
+    function keysNow() { const out = []; for (let i = 0; i < keyed.count; i++) out.push(keyed.get(i).key); return out.join("") }
+    function test_sync_keys_data() {
+        return [{ tag: "runs", from: "abcdefgh", to: "adh", removals: 2 },
+                { tag: "ends", from: "abcdef", to: "cd", removals: 2 },
+                { tag: "nothing kept", from: "abc", to: "xyz", removals: 1 },
+                { tag: "emptied", from: "abc", to: "", removals: 1 },
+                { tag: "from empty", from: "", to: "abc", removals: 0 },
+                { tag: "moved and new", from: "abcd", to: "dxab", removals: 1 },
+                { tag: "same", from: "abc", to: "abc", removals: 0 }]
+    }
+    function test_sync_keys(row) {
+        keyed.clear()
+        for (const k of row.from) keyed.append({ key: k })
+        removals.clear()
+        Ui.syncKeys(keyed, row.to.split("").filter(k => k))
+        compare(keysNow(), row.to)
+        compare(removals.count, row.removals)
+    }
 }

@@ -8,6 +8,7 @@ import Mudos
 Item {
     id: root
     width: 1280; height: 720
+    readonly property Item shellItem: shell
 
     // What pages use of Main.qml.
     Item {
@@ -392,6 +393,75 @@ Item {
             compare(dialog.request.id, "b")
             Backend.notification("streaming.changed", { pending: [] })
             compare(dialog.request, null)
+        }
+
+        // ---- long lists --------------------------------------------------------
+        function theme(material) {
+            const was = Themes.tokens
+            Themes.tokens = Object.assign({}, was, { gel: Object.assign({}, was.gel, { material: material }) })
+            return was
+        }
+        function friend(network, n, state) {
+            return { key: network + ":" + n, id: String(n), network: network, name: network + " " + n, state: state, unread: 0 }
+        }
+        function friendsOf(counts) {
+            const networks = Object.keys(counts).map(id => ({ id: id, state: "ready" }))
+            const friends = []
+            for (const id in counts) for (let n = 0; n < counts[id]; n++)
+                friends.push(friend(id, n, n < 3 ? "online" : n < 5 ? "away" : "offline"))
+            return { networks: networks, friends: friends, unread: 0, ready: true }
+        }
+        Component { id: friendsView; FriendsView { width: 1200; height: 680; shell: root.shellItem } }
+        function listIn(item) { return find(item, i => i.hasOwnProperty("highlightRangeMode") && i.hasOwnProperty("flowing")) }
+        function strays(list) { return list.contentItem.children.filter(c => c.hasOwnProperty("lensBox") && c.index === -1 && c.visible).length }
+        function test_friends_filter_leaves_no_rows_behind() {
+            for (const material of ["gel", "liquid"]) {
+                const was = theme(material)
+                const view = createTemporaryObject(friendsView, root)
+                view.overview = friendsOf({ steam: 60, epic: 32, discord: 26, fluxer: 0, gog: 0 })
+                const list = listIn(view)
+                tryCompare(list, "count", 118)
+                const seen = []
+                for (let round = 0; round < 12; round++) {
+                    list.currentIndex = Math.min(20, list.count - 1)
+                    list.positionViewAtIndex(list.currentIndex, ListView.Center)
+                    wait(20)
+                    // X is always said, on a network with no friends too.
+                    const hint = view.hints.find(h => h.button === "x")
+                    verify(hint, "no way on from " + view.filter)
+                    view.nextFilter()
+                    seen.push(view.filter)
+                    compare(list.count, view.rows.length)
+                    wait(20)
+                    compare(strays(list), 0, material + " " + view.filter)
+                    if (list.count) { compare(list.currentIndex, 0); verify(list.contentY - list.originY < 1, "not at the top") }
+                }
+                verify(seen.includes("fluxer") && seen.includes(""))
+                Themes.tokens = was
+            }
+        }
+        function test_an_empty_network_is_named() {
+            const view = createTemporaryObject(friendsView, root)
+            view.overview = friendsOf({ steam: 3, gog: 0 })
+            view.filter = "gog"
+            compare(view.hints.length, 1)
+            compare(view.hints[0].button, "x")
+            const said = find(view, i => i.text === "None of your %1 friends are here yet.".arg(view.networkName("gog")))
+            verify(said && said.visible)
+        }
+        function test_friends_presence_keeps_the_selection() {
+            const view = createTemporaryObject(friendsView, root)
+            view.overview = friendsOf({ steam: 40 })
+            const list = listIn(view)
+            list.currentIndex = 20
+            const key = list.currentItem.key
+            const next = friendsOf({ steam: 40 })
+            next.friends.splice(6, 5)              // some leave
+            next.friends[30].state = "online"      // one comes on
+            view.overview = next
+            compare(list.count, 35)
+            compare(list.currentItem.key, key)
+            tryVerify(() => strays(list) === 0)
         }
     }
 }

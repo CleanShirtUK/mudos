@@ -162,8 +162,19 @@ QtObject {
     // arrives, and its selection follows its item (no pop-in).
     function syncKeys(model, keys) {
         const want = new Set(keys)
-        for (let i = model.count - 1; i >= 0; i--)
-            if (!want.has(model.get(i).key)) model.remove(i)
+        // Neighbours go together, and all at once when none stay: a scrolled
+        // ListView left delegates behind (index -1, drawn over the live rows)
+        // when rows whose height changes were taken out one by one.
+        let kept = 0
+        for (let i = 0; i < model.count; i++) if (want.has(model.get(i).key)) kept++
+        if (!kept) { if (model.count) model.clear() }
+        else for (let end = model.count - 1; end >= 0; end--) {
+            if (want.has(model.get(end).key)) continue
+            let start = end
+            while (start > 0 && !want.has(model.get(start - 1).key)) start--
+            model.remove(start, end - start + 1)
+            end = start
+        }
         for (let i = 0; i < keys.length; i++) {
             if (i < model.count && model.get(i).key === keys[i]) continue
             let j = -1

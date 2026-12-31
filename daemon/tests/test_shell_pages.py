@@ -24,7 +24,7 @@ def module(folder: Path) -> None:
     tokens = json.loads((SHELL / "themes/aqua-glass/theme.json").read_text())
     (folder / "Themes.qml").write_text(
         "pragma Singleton\nimport QtQuick\nQtObject {\n    property var available: []\n    property string current: \"aqua-glass\"\n"
-        f"    readonly property var tokens: ({json.dumps(tokens)})\n"
+        f"    property var tokens: ({json.dumps(tokens)})\n"
         "    function asset(path) { return \"\" }\n    function assetOrBase(path) { return \"\" }\n}\n")
     # What else is C++ there: no page tested here uses it.
     for name in ("CookieCapture", "GameModel", "RequestHeaders"):

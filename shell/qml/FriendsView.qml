@@ -16,9 +16,9 @@ FocusScope {
     signal friendPicked(var friend)
     // No network to list friends from: A signs in.
     readonly property bool signedOut: overview.ready && ready.length === 0
-    readonly property var hints: rows.length === 0 ? (signedOut && !compact ? [{ button: "a", text: qsTr("Sign in") }] : [])
-        : [{ button: "a", text: selected && selected.kind === "network" && selected.network.state !== "error" ? qsTr("Sign in") : qsTr("Open") }]
-          .concat(ready.length > 1 ? [{ button: "x", text: nextFilterName() }] : [])
+    readonly property var hints: (rows.length === 0 ? (signedOut && !compact ? [{ button: "a", text: qsTr("Sign in") }] : [])
+        : [{ button: "a", text: selected && selected.kind === "network" && selected.network.state !== "error" ? qsTr("Sign in") : qsTr("Open") }])
+          .concat(ready.length > 1 ? [{ button: "x", text: nextFilterName() }] : [])   // an empty network's too: the way out
 
     property var overview: ({ networks: [], friends: [], unread: 0, ready: false })
     property string filter: ""           // "" all, else a network id
@@ -74,7 +74,18 @@ FocusScope {
         return out
     }
     ListModel { id: rowModel }
-    onRowsChanged: Ui.syncKeys(rowModel, rows.map(rowKey))
+    // Another network is another list: made anew, from its top.
+    property string syncedFilter: ""
+    function sync() {
+        const keys = rows.map(rowKey)
+        if (syncedFilter === filter) { Ui.syncKeys(rowModel, keys); return }
+        syncedFilter = filter
+        rowModel.clear()
+        if (keys.length) rowModel.append(keys.map(key => ({ key: key })))
+        list.currentIndex = 0
+        list.positionViewAtBeginning()
+    }
+    onRowsChanged: sync()
 
     function load() { Backend.call("social.overview", {}, (r, err) => { if (!err) view.overview = r }) }
     function openRow(row) {
@@ -95,7 +106,7 @@ FocusScope {
     }
 
     // Checked more often while on screen (repeat every minute).
-    Component.onCompleted: { Ui.syncKeys(rowModel, rows.map(rowKey)); load() }
+    Component.onCompleted: { sync(); load() }
     onVisibleChanged: { Backend.call("social.watch", { on: visible }); if (visible) load() }
     Component.onDestruction: if (visible) Backend.call("social.watch", { on: false })
     Timer { interval: 60000; repeat: true; running: view.visible; triggeredOnStart: true
@@ -227,7 +238,8 @@ FocusScope {
             readonly property var f: modelData.friend || null
             readonly property var prev: index > 0 ? view.rows[index - 1] : null
             // A heading where the section changes: Recents, Playing, Online, Away, Sign in, Offline.
-            readonly property string heading: !prev || prev.section !== modelData.section ? (modelData.section || "") : ""
+            readonly property string heading: index >= 0 && (!prev || prev.section !== modelData.section) ? (modelData.section || "") : ""
+            visible: index >= 0     // never one the list has let go of
             width: list.width
             height: 96 + (heading ? 56 : 0)
 
@@ -402,7 +414,9 @@ FocusScope {
     Notice {   // nothing to show
         anchors.centerIn: list
         visible: view.rows.length === 0 && view.overview.ready
-        text: view.signedOut ? qsTr("Sign in to Steam or Discord to see your friends.") : qsTr("None of your friends are here yet.")
+        text: view.signedOut ? qsTr("Sign in to Steam or Discord to see your friends.")
+            : view.filter ? qsTr("None of your %1 friends are here yet.").arg(view.networkName(view.filter))
+            : qsTr("None of your friends are here yet.")
     }
 
     DetailPanel {
