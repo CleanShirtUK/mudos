@@ -4,7 +4,7 @@
     "description": "Thick glass that bends, splits and frosts the light behind it; a lens that flows between choices.",
     "schema": 1,
     "layout": "liquid",
-    "liquid": { "refraction": 70, "aberration": 1.0 },
+    "liquid": { "refraction": 28, "aberration": 0.2 },
     "flavours": [
         { "id": "ocean", "name": "Ocean", "color": "#2f7bff" },
         { "id": "orchid", "name": "Orchid", "color": "#b45cff" },
@@ -48,8 +48,8 @@
     "gel": { "material": "liquid" },
     "focus": {
         "width": 3,
-        "gap": 8,
-        "glowWidth": 14,
+        "gap": 4,
+        "glowWidth": 10,
         "glowAlpha": 0.3,
         "pulse": 2200,
         "pulseLow": 0.5,
@@ -68,11 +68,9 @@
         "hero": 76
     },
     "motion": {
-        "fast": 160,
-        "normal": 280,
-        "pageSwell": 0.02,
+        "fast": 140,
+        "normal": 180,
         "choreography": "full",
-        "stagger": 34,
         "waves": { "react": 1.0, "follow": 1.0 }
     }
 }

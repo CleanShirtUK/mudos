@@ -25,7 +25,7 @@ FocusScope {
         ? qsTr("The fallback start could not be saved. Recovery may appear again next time.")
         : ""
     property real splashOpacity: done && !playing ? 0 : 1
-    Behavior on splashOpacity { NumberAnimation { duration: splash.liquid ? 150 : 450; easing.type: Easing.InOutQuad } }
+    Behavior on splashOpacity { NumberAnimation { duration: splash.liquid ? 150 : 240; easing.type: Easing.OutCubic } }
     signal finished()
     signal recoveryChosen()
 
@@ -89,9 +89,6 @@ FocusScope {
             Motion.booting = false
             Motion.lines("intro")
             Motion.cue("boot", { direction: "right" })
-            // (An animation group reads its targets as it starts.)
-            const p = barSpot()
-            dropX.to = p.x; dropY.to = p.y
             finale.start()
         }
         finished()
@@ -112,8 +109,7 @@ FocusScope {
     // ---- Liquid: the wait shows the lines, the finish is the boot ------------------
     // Plymouth's frame first, exactly; then the ground clears to show the lines
     // drawing in as the stores settle (home is hidden until the finish). At
-    // the finish the logo melts into a drop of glass that flies to the top
-    // bar and becomes it (LiquidTabs), and home arrives (Motion.cue("boot")).
+    // the finish it all fades together and home arrives (Motion.cue("boot")).
     readonly property bool liquid: Motion.full && Theme.layout === "liquid" && !Boot.reason
     property bool playing: false
     // The lines stay dark and still behind the boot screen, as the splash
@@ -124,25 +120,13 @@ FocusScope {
     }
     readonly property bool waitShown: liquid && homeReady && elapsed > 900 && !done
     readonly property real settledShare: providers.length ? 1 - busy.length / providers.length : 0
-    // Where the top bar's capsule starts, in this item.
-    function barSpot() {
-        const st = Ui.liquidStage
-        if (!st) return Qt.point(width * 0.1, height * 0.08)
-        return st.mapToItem(splash, Theme.margin + 46, 40 + 46)
-    }
     SequentialAnimation {
         id: finale
         ParallelAnimation {
-            NumberAnimation { target: ground; property: "opacity"; to: 0; duration: Motion.ms(380); easing.type: Easing.OutQuad }
-            NumberAnimation { target: logo; property: "opacity"; to: 0; duration: Motion.ms(260) }
-            NumberAnimation { target: drop; property: "size"; to: drop.rest * 1.35; duration: Motion.ms(220); easing.type: Easing.OutCubic }
+            NumberAnimation { target: ground; property: "opacity"; to: 0; duration: Motion.ms(240); easing.type: Motion.curve }
+            NumberAnimation { target: logo; property: "opacity"; to: 0; duration: Motion.ms(240); easing.type: Motion.curve }
+            NumberAnimation { target: drop; property: "opacity"; to: 0; duration: Motion.ms(240); easing.type: Motion.curve }
         }
-        ParallelAnimation {
-            NumberAnimation { id: dropX; target: drop; property: "cx"; duration: Motion.ms(320); easing.type: Easing.InOutCubic }
-            NumberAnimation { id: dropY; target: drop; property: "cy"; duration: Motion.ms(320); easing.type: Easing.InOutCubic }
-            NumberAnimation { target: drop; property: "size"; to: 92 * (splash.height / 1080) ; duration: Motion.ms(320); easing.type: Easing.InOutCubic }
-        }
-        NumberAnimation { target: drop; property: "opacity"; to: 0; duration: Motion.ms(160) }
         PropertyAction { target: splash; property: "playing"; value: false }
     }
     Connections {
@@ -190,24 +174,20 @@ FocusScope {
             opacity: splash.waitShown ? 0 : 1
             Behavior on opacity { enabled: !finale.running; NumberAnimation { duration: 1400; easing.type: Easing.InOutSine } }
         }
-        // The drop the logo becomes (Liquid): it breathes while the console waits.
+        // A drop of glass behind the logo (Liquid): it breathes while the console waits.
         LiquidGlass {
             id: drop
             visible: splash.liquid && opacity > 0
             readonly property real rest: logo.height * 2.1
-            property real size: rest
-            property real cx: splash.width / 2
-            property real cy: splash.height / 2
-            x: cx - width / 2
-            y: cy - height / 2
-            width: size * breath
-            height: size * breath
+            anchors.centerIn: parent
+            width: rest * breath
+            height: width
             radius: width / 2
             bevel: width / 2
-            refraction: 60
-            aberration: 1.2
+            refraction: 32
+            aberration: 0.3
             frost: 3
-            shine: 1.4
+            shine: 1.1
             tint: Theme.fade(Theme.accent, 0.18)
             opacity: splash.waitShown || finale.running ? 1 : 0
             Behavior on opacity { enabled: !finale.running; NumberAnimation { duration: 900 } }

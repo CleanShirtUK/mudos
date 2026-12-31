@@ -154,8 +154,6 @@ SubPage {
                     asynchronous: true
                     sourceComponent: StoreCard {
                         lensed: catGridLens.wanted
-                        lean: catGridLens.velocity
-                        neighbour: Ui.besideChosen(grid, cell.index)
                         game: cell.modelData
                         selected: grid.activeFocus && cell.index === grid.currentIndex
                         onActivated: { grid.currentIndex = cell.index; page.open(cell.modelData) }

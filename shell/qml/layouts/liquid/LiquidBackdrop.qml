@@ -24,14 +24,14 @@ Item {
         if (!url) return
         if (root.useSlotB) {
             if (url === root.heroUrlB) return
-            if (Motion.full ? wipe.running : heroA.opacity > 0.01) return
+            if (heroA.opacity > 0.01) return
             // The hidden slot may hold this art already (A, B, back to A): the
             // source does not change, no status comes, so show it now.
             root.heroUrlA = url
             if (heroA.status === Image.Ready) root.useSlotB = false
         } else {
             if (url === root.heroUrlA) return
-            if (Motion.full ? wipe.running : heroB.opacity > 0.01) return
+            if (heroB.opacity > 0.01) return
             root.heroUrlB = url
             if (heroB.status === Image.Ready) root.useSlotB = true
         }
@@ -56,15 +56,11 @@ Item {
         else if (Ui.liquidScene === source) Ui.liquidScene = null
     }
     onVisibleChanged: claimScene()
-    // A page with art: the lines' light dies (orbit's logout), then the art
-    // fades in. Back from it, the lines come back.
+    // A page with art: it fades in over the lines as their light dies. Back
+    // from it, the lines come back.
     property real artIn: 0
     property bool hadArt: false
-    SequentialAnimation {
-        id: artArrives
-        PauseAnimation { duration: Motion.full ? Motion.ms(800) : 0 }
-        NumberAnimation { target: root; property: "artIn"; to: 1; duration: Motion.full ? Motion.ms(500) : 0; easing.type: Easing.InOutSine }
-    }
+    NumberAnimation { id: artArrives; target: root; property: "artIn"; to: 1; duration: Motion.settleTime; easing.type: Motion.curve }
     Connections {
         target: Ui
         enabled: root.visible
@@ -90,7 +86,7 @@ Item {
             anchors.fill: parent
             // Each space has its own shade of the flavour (Motion.hue).
             property real hue: Motion.hue
-            Behavior on hue { NumberAnimation { duration: Motion.ms(900); easing.type: Easing.InOutSine } }
+            Behavior on hue { NumberAnimation { duration: Motion.ms(300); easing.type: Motion.curve } }
             function turn(c) { return Qt.hsla((c.hslHue + hue + 1) % 1, c.hslSaturation, c.hslLightness, 1) }
             property color accent: turn(Theme.palettePrimary)
             property color accent2: turn(Theme.paletteAnalogous)
@@ -99,45 +95,31 @@ Item {
             property color baseTint: turn(Theme.paletteDeep)
             property real t: linesClock.value
             property real aspect: Math.max(0.5, width / Math.max(1, height))
-            // The player's moves (Motion): each on a spring, so the ribbons
-            // answer like water, not like a switch.
+            // A change of space (Motion): the ribbons drift that way a little.
             property real flow: Motion.flow
-            Behavior on flow { SpringAnimation { spring: Motion.spring(0.9); damping: Motion.damping(0.32); epsilon: 0.001 } }
-            property real swell: Motion.swell
-            Behavior on swell { SpringAnimation { spring: Motion.spring(1.2); damping: Motion.damping(0.4); epsilon: 0.0005 } }
+            Behavior on flow { NumberAnimation { duration: Motion.ms(600); easing.type: Motion.curve } }
             property real surge: 0
             property real front: -1
             property real frontAmp: 0
-            property point focusAt: Motion.focus
-            Behavior on focusAt { PropertyAnimation { duration: Motion.ms(700); easing.type: Easing.OutCubic } }
-            property real focusPull: Motion.focusPull * Motion.react
-            Behavior on focusPull { NumberAnimation { duration: Motion.ms(600) } }
             property real reveal: Motion.reveal
             Behavior on reveal { NumberAnimation { duration: Motion.ms(Motion.booting ? 1100 : 900); easing.type: Easing.InOutSine } }
             SequentialAnimation {
                 id: surging
-                NumberAnimation { target: lines; property: "surge"; to: Motion.surge; duration: Motion.ms(160); easing.type: Easing.OutQuad }
+                NumberAnimation { target: lines; property: "surge"; to: Motion.surge; duration: Motion.ms(160); easing.type: Motion.curve }
                 NumberAnimation { target: lines; property: "surge"; to: 0; duration: Motion.ms(1500); easing.type: Easing.OutCubic }
             }
-            // The crest crosses the screen on the beat's front, a little behind
-            // the cards' start so it passes under each as it lands.
+            // A crest crosses the screen, left to right (the boot, a launch).
             SequentialAnimation {
                 id: cresting
                 PropertyAction { target: lines; property: "frontAmp"; value: 1 }
-                NumberAnimation { id: crestRun; target: lines; property: "front"; easing.type: Easing.InOutSine }
+                NumberAnimation { target: lines; property: "front"; from: -0.15; to: 1.15; duration: Motion.ms(760); easing.type: Easing.InOutSine }
                 PropertyAction { target: lines; property: "front"; value: -1 }
                 PropertyAction { target: lines; property: "frontAmp"; value: 0 }
             }
             Connections {
                 target: Motion
                 function onSurgeCountChanged() { surging.restart() }
-                function onFrontAtChanged() {
-                    const back = Motion.frontDirection === "left"
-                    crestRun.from = back ? 1.15 : -0.15
-                    crestRun.to = back ? -0.15 : 1.15
-                    crestRun.duration = Math.round(Motion.sweep * 1.3 + Motion.ms(320))
-                    cresting.restart()
-                }
+                function onFrontAtChanged() { cresting.restart() }
             }
             fragmentShader: "qrc:/shaders/liquidlines.frag.qsb"
             // One loop every 28 s; eases to a stop when idle, and back.
@@ -156,64 +138,10 @@ Item {
             readonly property bool activeReady: root.useSlotB ? heroB.status === Image.Ready : heroA.status === Image.Ready
             readonly property real targetOpacity: !Ui.liquidHero || Motion.booting || Ui.pagesOpen > 0 || !activeReady ? 0.0 : 1.0
             opacity: targetOpacity
-            Behavior on opacity { NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }
+            Behavior on opacity { NumberAnimation { duration: Motion.ms(180); easing.type: Motion.curve } }
 
-            // Full motion: the two arts change over in a liquid wipe the way
-            // the selection went (herodissolve), each drifting slowly while it
-            // is shown. Otherwise the plain crossfade below.
-            ShaderEffect {
-                id: dissolve
-                anchors.fill: parent
-                visible: Motion.full
-                z: 2
-                property var a: heroA
-                property var b: heroB
-                property real progress: 1
-                property real newIsB: root.useSlotB ? 1 : 0
-                property real dir: Motion.heroDirection >= 0 ? 1 : -1
-                property real aspect: width / Math.max(1, height)
-                property real aspectA: heroA.implicitWidth / Math.max(1, heroA.implicitHeight)
-                property real aspectB: heroB.implicitWidth / Math.max(1, heroB.implicitHeight)
-                property real zoomA: 1
-                property real zoomB: 1
-                property point panA: Qt.point(0, 0)
-                property point panB: Qt.point(0, 0)
-                fragmentShader: "qrc:/shaders/herodissolve.frag.qsb"
-                NumberAnimation on progress {
-                    id: wipe
-                    running: false
-                    from: 0
-                    to: 1
-                    duration: Motion.ms(720)
-                    easing.type: Easing.InOutSine
-                    onRunningChanged: if (!running) root.commitHero()
-                }
-                // The new art drifts in a little, the way the selection went.
-                function drift(isB) {
-                    const p = isB ? "B" : "A"
-                    const anim = isB ? driftB : driftA
-                    anim.stop()
-                    dissolve["zoom" + p] = 1
-                    dissolve["pan" + p] = Qt.point(0, 0)
-                    panTo[p] = Qt.point(-dir * 0.012, -0.004)
-                    anim.start()
-                }
-                property var panTo: ({ A: Qt.point(0, 0), B: Qt.point(0, 0) })
-                ParallelAnimation {
-                    id: driftA
-                    NumberAnimation { target: dissolve; property: "zoomA"; to: 1.045; duration: Motion.ms(22000); easing.type: Easing.OutSine }
-                    PropertyAnimation { target: dissolve; property: "panA"; to: dissolve.panTo.A; duration: Motion.ms(22000); easing.type: Easing.OutSine }
-                }
-                ParallelAnimation {
-                    id: driftB
-                    NumberAnimation { target: dissolve; property: "zoomB"; to: 1.045; duration: Motion.ms(22000); easing.type: Easing.OutSine }
-                    PropertyAnimation { target: dissolve; property: "panB"; to: dissolve.panTo.B; duration: Motion.ms(22000); easing.type: Easing.OutSine }
-                }
-                onNewIsBChanged: { drift(newIsB > 0.5); wipe.restart() }
-            }
             Image {
                 id: heroA
-                visible: !Motion.full
                 anchors.fill: parent
                 source: root.heroUrlA
                 fillMode: Image.PreserveAspectCrop
@@ -226,16 +154,15 @@ Item {
                 opacity: status !== Image.Ready ? 0.0 : !root.useSlotB || heroB.opacity < 1 ? 1.0 : 0.0
                 onStatusChanged: {
                     if (status === Image.Ready && root.heroUrlA === root.pendingHeroUrl && root.useSlotB
-                            && !heroDebounce.running && !(Motion.full && wipe.running))
+                            && !heroDebounce.running)
                         root.useSlotB = false
                     if (status === Image.Error) { Ui.markArtMissing(root.heroUrlA); root.failures++ }
                 }
-                onOpacityChanged: if (!Motion.full && opacity === 0) root.commitHero()
-                Behavior on opacity { NumberAnimation { duration: 460; easing.type: Easing.InOutCubic } }
+                onOpacityChanged: if (opacity === 0) root.commitHero()
+                Behavior on opacity { NumberAnimation { duration: Motion.ms(180); easing.type: Motion.curve } }
             }
             Image {
                 id: heroB
-                visible: !Motion.full
                 anchors.fill: parent
                 source: root.heroUrlB
                 fillMode: Image.PreserveAspectCrop
@@ -246,12 +173,12 @@ Item {
                 opacity: status !== Image.Ready ? 0.0 : root.useSlotB || heroA.opacity < 1 ? 1.0 : 0.0
                 onStatusChanged: {
                     if (status === Image.Ready && root.heroUrlB === root.pendingHeroUrl && !root.useSlotB
-                            && !heroDebounce.running && !(Motion.full && wipe.running))
+                            && !heroDebounce.running)
                         root.useSlotB = true
                     if (status === Image.Error) { Ui.markArtMissing(root.heroUrlB); root.failures++ }
                 }
-                onOpacityChanged: if (!Motion.full && opacity === 0) root.commitHero()
-                Behavior on opacity { NumberAnimation { duration: 460; easing.type: Easing.InOutCubic } }
+                onOpacityChanged: if (opacity === 0) root.commitHero()
+                Behavior on opacity { NumberAnimation { duration: Motion.ms(180); easing.type: Motion.curve } }
             }
             Rectangle {   // shaded as it was when the lines showed through it, but solid
                 anchors.fill: parent
@@ -270,8 +197,8 @@ Item {
             sourceItem: Ui.liquidPageArt
             hideSource: true
             live: !Gamescope.gameInFront
-            // Still: it does not move with the page. It fades in once the
-            // lines have gone dark (Motion.lines("out")), and out as the page goes.
+            // Still: it does not move with the page. It fades in as
+            // the lines go dark (Motion.lines("out")), and out as the page goes.
             opacity: root.artIn * (page ? page.opacity : 1)
             z: 2
         }

@@ -16,12 +16,9 @@ layout(std140, binding = 0) uniform buf {
     float aspect;    // width / height
     // The player's moves (Motion.qml, driven by LiquidBackdrop):
     float flow;      // extra phase: the ribbons drift sideways with a move
-    float swell;     // the whole field rises (fraction of the screen)
     float surge;     // energy: brighter, taller, for a moment
     float front;     // x of a crest sweeping across with the cards (0..1, <0 none)
     float frontAmp;  // its height
-    vec2 focusAt;    // where the selection is (0..1)
-    float focusPull; // how much the ribbons lean towards it
     float reveal;    // 0..1: drawn in from the left (boot); 1 = all there
     float light;     // 0..1: the whole field's luminance (Motion.lineLight)
 };
@@ -29,7 +26,7 @@ layout(std140, binding = 0) uniform buf {
 float ribbon(vec2 uv, float baseY, float amp1, float freq1, float phase1, float speed1,
              float amp2, float freq2, float phase2, float speed2, float thickness) {
     float lift = 1.0 + surge * 0.55;
-    float wave = baseY - swell
+    float wave = baseY
                + lift * amp1 * sin(uv.x * freq1 + t * speed1 + phase1 + flow * speed1)
                + lift * amp2 * sin(uv.x * freq2 - t * speed2 + phase2 - flow * 0.6);
     // The crest that travels with the cards: the ribbons heave up as it passes.
@@ -37,9 +34,6 @@ float ribbon(vec2 uv, float baseY, float amp1, float freq1, float phase1, float 
         float k = (uv.x - front) / 0.11;
         wave -= frontAmp * 0.07 * exp(-k * k) * (0.6 + 0.4 * sin(baseY * 17.0));
     }
-    // Leaning towards the selection, softly, nearest where it is.
-    float near = exp(-pow((uv.x - focusAt.x) / 0.22, 2.0));
-    wave += focusPull * near * (focusAt.y - wave) * 0.12;
     thickness *= 1.0 + surge * 0.35;
     float d = abs(uv.y - wave);
     float core = exp(-pow(d / (thickness * 0.35), 2.0));

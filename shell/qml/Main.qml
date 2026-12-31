@@ -1602,31 +1602,13 @@ Window {
             // Home is built after the first frame, which is the boot splash:
             // the splash is on screen at once, home is ready behind it.
             initialItem: Item {}
-            // Pages settle in like liquid: a fade with a slight swell.
-            pushEnter: Transition {
-                ParallelAnimation {
-                    NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.normal; easing.type: Easing.OutCubic }
-                    NumberAnimation { property: "scale"; from: 1 + Theme.pageSwell; to: 1; duration: Theme.normal; easing.type: Easing.OutCubic }
-                }
-            }
-            pushExit: Transition {
-                ParallelAnimation {
-                    NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.normal; easing.type: Easing.OutCubic }
-                    NumberAnimation { property: "scale"; from: 1; to: 1 - Theme.pageSwell * 0.66; duration: Theme.normal; easing.type: Easing.OutCubic }
-                }
-            }
-            popEnter: Transition {
-                ParallelAnimation {
-                    NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.normal; easing.type: Easing.OutCubic }
-                    NumberAnimation { property: "scale"; from: 1 - Theme.pageSwell * 0.66; to: 1; duration: Theme.normal; easing.type: Easing.OutCubic }
-                }
-            }
-            popExit: Transition {
-                ParallelAnimation {
-                    NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.normal; easing.type: Easing.OutCubic }
-                    NumberAnimation { property: "scale"; from: 1; to: 1 + Theme.pageSwell; duration: Theme.normal; easing.type: Easing.OutCubic }
-                }
-            }
+            // Pages change over with a quick fade, never scaled: the glass on
+            // them (Liquid) bends what is behind it in place.
+            component Fade: NumberAnimation { property: "opacity"; duration: Motion.settleTime; easing.type: Motion.curve }
+            pushEnter: Transition { Fade { from: 0; to: 1 } }
+            pushExit: Transition { Fade { from: 1; to: 0 } }
+            popEnter: Transition { Fade { from: 0; to: 1 } }
+            popExit: Transition { Fade { from: 1; to: 0 } }
         }
 
         // Development (no gamescope): F12 shows the Guide here, to see the theme's.
@@ -1790,9 +1772,9 @@ Window {
         else stack.forceActiveFocus()
     }
     function push(component, props) {
-        // A game's page fades in (its art comes in on the backdrop once the
-        // lines have gone dark, LiquidBackdrop); nothing grows out of its card.
-        Motion.cue("enter", { direction: "down" })
+        // A game's page fades in (its art comes in on the backdrop,
+        // LiquidBackdrop); nothing grows out of its card.
+        Motion.cue("enter")
         return stack.push(component, props || {})
     }
     function pop(expected) {
@@ -1969,7 +1951,7 @@ Window {
             opacity: (home.launchCover || home.switchCover) ? 1 : 0
             visible: opacity > 0 && !home.guideOpen && !home.overlayPowerOpen && !home.overlayGameLink && !home.overlayKeyboardOpen
             // In at once (from clear), out slowly (from black).
-            Behavior on opacity { NumberAnimation { duration: transitionCover.opacity > 0.5 ? 450 : 0; easing.type: Easing.InOutQuad } }
+            Behavior on opacity { NumberAnimation { duration: transitionCover.opacity > 0.5 ? 240 : 0; easing.type: Easing.OutCubic } }
         }
         LaunchScreen {
             visible: (home.launchCover || home.stopCover) && !home.guideOpen && !home.overlayPowerOpen && !home.overlayGameLink && !home.overlayKeyboardOpen

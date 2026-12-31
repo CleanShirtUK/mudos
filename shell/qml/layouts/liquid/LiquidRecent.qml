@@ -21,8 +21,6 @@ FocusScope {
     onFrontChanged: if (front) Ui.liquidHero = current
     onVisibleChanged: if (visible && front) Ui.liquidHero = current
 
-    // The lines lean towards the chosen card while the row has the controller.
-    Binding { target: Motion; property: "focusPull"; value: 0.9; when: tab.visible && row.activeFocus }
     HomeFeed {
         id: feed
         runningId: tab.shell ? tab.shell.runningId : ""
@@ -30,33 +28,7 @@ FocusScope {
     }
 
     // ---- the chosen game: its title, its line, and what there is to know ----
-    // A change of game while the player is moving fast just updates; once
-    // the selection rests between moves, the new words rise in, one after
-    // another, from the way the selection went (Motion).
-    property real changedAt: 0
-    property int travel: 1
-    property int lastShown: 0
-    property bool wordsMoving: false
-    onCurrentEntryChanged: {
-        const now = Date.now()
-        travel = row.currentIndex >= lastShown ? 1 : -1
-        Motion.heroDirection = travel
-        lastShown = row.currentIndex
-        wordsMoving = Motion.full && now - changedAt > 260 && changedAt > 0
-        changedAt = now
-        if (wordsMoving) wordsIn.restart()
-        else { wordsIn.stop(); wordsShift = 0; wordsFade = 1; wordsPlayed = 99 }
-    }
-    property real wordsShift: 0
-    property real wordsFade: 1
-    property real wordsPlayed: 99     // how many words (and facts) are in
-    ParallelAnimation {
-        id: wordsIn
-        NumberAnimation { target: tab; property: "wordsPlayed"; from: 0; to: 30; duration: Motion.ms(30 * 38) }
-        SpringAnimation { target: tab; property: "wordsShift"; from: tab.travel * 26; to: 0; spring: Motion.spring(3); damping: Motion.damping(0.4); epsilon: 0.1 }
-    }
-    // Each word's (or fact's) own share of the entrance.
-    function wordIn(i) { return Math.max(0, Math.min(1, wordsPlayed - i * 0.9)) }
+    // It changes at once with the selection: moving along the row is not an event.
 
     // Readability over the art, at an angle: darker behind the title and
     // facts at the top left and behind the description at the right.
@@ -73,14 +45,13 @@ FocusScope {
     Column {
         id: heroWords
         visible: !!tab.current
-        // At boot the title rises in after the bar, before the cards.
-        Choreo { id: wordsEnter; target: heroWords; kinds: ["boot"]; bootDelay: 760; distance: 50 }
+        Choreo { id: wordsEnter; target: heroWords; kinds: ["boot"] }
         transform: [wordsEnter.shift]
         opacity: wordsEnter.fade
         x: Theme.margin; y: 210
         width: parent.width - 2 * Theme.margin
         spacing: 12
-        Flow {   // the whole title, never cut (F22), a word at a time
+        Flow {   // the whole title, never cut (F22)
             id: titleWords
             width: parent.width
             spacing: Math.round(Theme.textHero * 0.26)
@@ -99,8 +70,6 @@ FocusScope {
                     width: Math.min(implicitWidth, titleWords.width)
                     fontSizeMode: Text.HorizontalFit
                     minimumPixelSize: Theme.textTitle
-                    opacity: tab.wordIn(index)
-                    transform: Translate { x: tab.wordsShift * (1 - tab.wordIn(index)) * 1.5; y: (1 - tab.wordIn(index)) * 22 }
                 }
             }
         }
@@ -118,7 +87,6 @@ FocusScope {
             color: Qt.rgba(1, 1, 1, 0.88)
             font.family: Theme.font
             font.pixelSize: Theme.textBody
-            opacity: tab.wordIn(titleWords.children.length)
         }
     }
 
@@ -141,7 +109,7 @@ FocusScope {
     readonly property int factsMost: Math.max(0, Math.min(5, Math.floor(aboutRoom / factHeight)))
     readonly property real aboutTextTop: heroWords.y + subheading.y
     readonly property real aboutTextBottom: aboutTop + factsMost * factHeight
-    readonly property real aboutPad: 20   // the panel's room around the words, top and bottom (28 at the sides)
+    readonly property real aboutPad: 24   // the panel's room around the words, top and bottom (32 at the sides)
     readonly property int aboutLines: Math.max(0, Math.floor((aboutTextBottom - aboutTextTop - 2 * aboutPad) / lineHeight))
     // Whole sentences only, as on the game's page (F22): as many as fit in
     // those lines. Only when the first alone is too long is it cut short.
@@ -202,7 +170,7 @@ FocusScope {
         y: tab.aboutTop
         width: parent.width - 2 * Theme.margin
         height: Math.max(0, tab.aboutRoom)
-        Choreo { id: aboutEnter; target: about; kinds: ["boot"]; bootDelay: 860; distance: 50 }
+        Choreo { id: aboutEnter; target: about; kinds: ["boot"] }
         transform: [aboutEnter.shift]
         opacity: aboutEnter.fade
 
@@ -217,8 +185,6 @@ FocusScope {
                     required property int index
                     height: tab.factHeight
                     spacing: tab.factGap
-                    opacity: tab.wordIn(index + 2)
-                    transform: Translate { x: tab.wordsShift * (1 - tab.wordIn(index + 2)) }
                     Text {
                         width: tab.factLabelWidth
                         anchors.verticalCenter: parent.verticalCenter
@@ -257,33 +223,27 @@ FocusScope {
         }
         Glass {   // the description has a panel behind it (owner, 2026-12-23); the facts do not
             id: aboutPanel
+            // In place and at its size as it comes: only its opacity changes.
+            opacity: tab.aboutShown !== "" ? 1 : 0
             visible: opacity > 0.01
-            x: aboutText.x + aboutText.width - aboutText.contentWidth - 28
+            Behavior on opacity { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
+            x: aboutText.x + aboutText.width - aboutText.contentWidth - 32
             y: aboutText.y - tab.aboutPad
-            width: aboutText.contentWidth + 56
+            width: aboutText.contentWidth + 64
             height: aboutText.contentHeight + 2 * tab.aboutPad
             radius: Theme.radiusLarge
-            opacity: tab.aboutPanelIn
-            scale: 0.96 + 0.04 * tab.aboutPanelIn
-            transformOrigin: Item.TopRight
-            // Its size eases to new words (as the side panels do), but not
-            // while it comes or goes: it appears at its size.
-            readonly property bool easing: Motion.full && tab.aboutPanelIn > 0.99
-            Behavior on height { enabled: aboutPanel.easing; NumberAnimation { duration: Motion.ms(260); easing.type: Easing.OutCubic } }
-            Behavior on x { enabled: aboutPanel.easing; NumberAnimation { duration: Motion.ms(260); easing.type: Easing.OutCubic } }
-            Behavior on width { enabled: aboutPanel.easing; NumberAnimation { duration: Motion.ms(260); easing.type: Easing.OutCubic } }
         }
         Text {   // what it is: whole lines only (never clip)
             id: aboutText
-            visible: tab.aboutDisplayed !== ""
+            visible: tab.aboutShown !== ""
             // At the right, set to the right edge: it balances the title and
             // facts at the left.
             width: Math.min(820, parent.width - (tab.factsShown > 0 ? tab.factsWidth + 80 : 0))
             onWidthChanged: refit.restart()
-            x: parent.width - width - 28   // inside its panel, which ends at the margin
+            x: parent.width - width - 32   // inside its panel, which ends at the margin
             horizontalAlignment: Text.AlignRight
             y: tab.aboutTextTop - tab.aboutTop + tab.aboutPad
-            text: tab.aboutDisplayed
+            text: tab.aboutShown
             color: Qt.rgba(1, 1, 1, 0.9)
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
@@ -293,50 +253,8 @@ FocusScope {
             maximumLineCount: Math.max(1, tab.aboutLines)
             elide: Text.ElideRight
             style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.3)
-            opacity: tab.aboutTextIn * tab.aboutPanelIn
         }
     }
-    // The description's panel comes and goes, and its words change, as the
-    // side panels' do (DetailPanel): it fades and grows in when there is a
-    // description, fades out when there is none; between two, the words fade
-    // out, the panel eases to the new size, and the new words fade in.
-    property string aboutDisplayed: ""
-    property real aboutPanelIn: 0
-    property real aboutTextIn: 1
-    onAboutShownChanged: aboutSwap.go()
-    QtObject {
-        id: aboutSwap
-        function go() {
-            const next = tab.aboutShown
-            aboutChange.stop(); aboutSpawn.stop(); aboutDespawn.stop()
-            if (!Motion.full) {
-                tab.aboutDisplayed = next; tab.aboutPanelIn = next ? 1 : 0; tab.aboutTextIn = 1
-                return
-            }
-            if (next === tab.aboutDisplayed) { if (next) aboutSpawn.start(); return }
-            if (!next) { aboutDespawn.start(); return }
-            if (tab.aboutDisplayed === "" || tab.aboutPanelIn < 0.5) {
-                tab.aboutDisplayed = next; tab.aboutTextIn = 1; aboutSpawn.start()
-            } else aboutChange.start()
-        }
-    }
-    NumberAnimation { id: aboutSpawn; target: tab; property: "aboutPanelIn"; to: 1; duration: Motion.ms(280); easing.type: Easing.OutCubic }
-    SequentialAnimation {
-        id: aboutDespawn
-        NumberAnimation { target: tab; property: "aboutPanelIn"; to: 0; duration: Motion.ms(200); easing.type: Easing.InCubic }
-        PropertyAction { target: tab; property: "aboutDisplayed"; value: "" }
-    }
-    SequentialAnimation {
-        id: aboutChange
-        ParallelAnimation {
-            NumberAnimation { target: tab; property: "aboutTextIn"; to: 0; duration: Motion.ms(120); easing.type: Easing.InQuad }
-            NumberAnimation { target: tab; property: "aboutPanelIn"; to: 1; duration: Motion.ms(120) }
-        }
-        ScriptAction { script: tab.aboutDisplayed = tab.aboutShown }
-        PauseAnimation { duration: Motion.ms(80) }
-        NumberAnimation { target: tab; property: "aboutTextIn"; to: 1; duration: Motion.ms(240); easing.type: Easing.OutCubic }
-    }
-
     ListView {
         id: row
         focus: true
@@ -349,8 +267,8 @@ FocusScope {
         spacing: 48
         model: feed.model
         // A game that moves (just played) or arrives: the others slide over.
-        displaced: Transition { enabled: Motion.full; NumberAnimation { properties: "x"; duration: Motion.ms(Theme.normal); easing.type: Easing.OutCubic } }
-        move: Transition { enabled: Motion.full; NumberAnimation { properties: "x"; duration: Motion.ms(Theme.normal); easing.type: Easing.OutCubic } }
+        displaced: Transition { enabled: Motion.full; NumberAnimation { properties: "x"; duration: Motion.moveTime; easing.type: Motion.curve } }
+        move: Transition { enabled: Motion.full; NumberAnimation { properties: "x"; duration: Motion.moveTime; easing.type: Motion.curve } }
         // Keep LiquidGlass cards out of an offscreen FBO so screen-space refraction
         // stays aligned and never drops cards on Liquid Home.
         clip: false
@@ -360,14 +278,10 @@ FocusScope {
         highlightMoveDuration: Theme.normal
         keyNavigationEnabled: true
         cacheBuffer: 1200
-        // The selection flows along the row; the ribbons drift with it.
         CardLens { id: homeLens; view: row }
         property int lastIndex: 0
         onCurrentIndexChanged: {
-            if (activeFocus && currentIndex !== lastIndex) {
-                Motion.nudge(currentIndex - lastIndex)
-                Sounds.play("move")
-            }
+            if (activeFocus && currentIndex !== lastIndex) Sounds.play("move")
             lastIndex = currentIndex
         }
         delegate: Item {
@@ -384,8 +298,6 @@ FocusScope {
                 id: homeCard
                 anchors.verticalCenter: parent.verticalCenter
                 lensed: homeLens.wanted
-                lean: homeLens.velocity
-                neighbour: row.activeFocus && Math.abs(slot.index - row.currentIndex) === 1 ? slot.index - row.currentIndex : 0
                 game: slot.modelData.game
                 badge: slot.modelData.badge === "Installed" ? "" : slot.modelData.badge   // said under the title
                 badgeTone: slot.modelData.badgeTone
@@ -434,7 +346,7 @@ FocusScope {
     HintBar {
         id: homeHints
         docked: !tab.ownHints
-        Choreo { id: hintsEnter; target: homeHints; kinds: ["boot"]; bootDelay: 1300; distance: 30 }
+        Choreo { id: hintsEnter; target: homeHints; kinds: ["boot"] }
         transform: [hintsEnter.shift]
         opacity: hintsEnter.fade
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 48 }

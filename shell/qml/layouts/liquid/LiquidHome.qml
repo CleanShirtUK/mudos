@@ -11,26 +11,17 @@ FocusScope {
     function showTab(i) {
         const was = tab
         tab = (i + tabs.length) % tabs.length
-        Motion.lensCut = true
         content.children[tab].forceActiveFocus()
-        Motion.lensCut = false
-        if (tab !== was) Motion.lensAt = 0
         if (tab !== 0) Ui.liquidHero = null
         if (tab === was) return
+        changeOver()
         // Which way: the way the lens went (wrapping round goes on round).
-        dir = i > was ? 1 : -1
-        changeOver(was)
-        Motion.cue("space", { direction: dir > 0 ? "right" : "left" })
+        Motion.cue("space", { direction: i > was ? "right" : "left" })
     }
-    // ---- changing space: the old one leaves the way you went, the new one
-    // arrives from the other side and its cards land in order (Choreo) ----
-    property int dir: 1
-    property int leavingTab: -1
-    property real outX: 0
-    property real outFade: 1
-    property real inX: 0
+    // ---- changing space: the old one goes at once, the new one fades in where
+    // it stands. Nothing slides: its glass bends what is behind it from the start.
     property real inFade: 1
-    function shows(i) { return tab === i || leavingTab === i || warming === i }
+    function shows(i) { return tab === i || warming === i }
     // Behind the boot screen (Motion.booting: it covers everything), each
     // other space is shown in turn for a moment: drawn once (its shaders,
     // its textures, its cards) and its data asked for, so a first visit costs
@@ -52,26 +43,12 @@ FocusScope {
         }
         onRunningChanged: if (!running) page.warming = -1
     }
-    function changeOver(was) {
-        changing.stop()
-        if (!Motion.full) { leavingTab = -1; inX = 0; inFade = 1; return }
-        leavingTab = was
-        outX = 0; outFade = 1
-        inX = dir * 90; inFade = 0
-        changing.start()
+    function changeOver() {
+        if (!Motion.full) { inFade = 1; return }
+        inFade = 0
+        arriving.restart()
     }
-    ParallelAnimation {
-        id: changing
-        SequentialAnimation {
-            ParallelAnimation {
-                NumberAnimation { target: page; property: "outX"; to: -page.dir * 170; duration: Motion.ms(230); easing.type: Easing.InCubic }
-                NumberAnimation { target: page; property: "outFade"; to: 0; duration: Motion.ms(200); easing.type: Easing.InQuad }
-            }
-            PropertyAction { target: page; property: "leavingTab"; value: -1 }
-        }
-        SpringAnimation { target: page; property: "inX"; to: 0; spring: Motion.spring(Motion.springs.page.spring); damping: Motion.damping(Motion.springs.page.damping); epsilon: 0.2 }
-        NumberAnimation { target: page; property: "inFade"; to: 1; duration: Motion.ms(260); easing.type: Easing.OutCubic }
-    }
+    NumberAnimation { id: arriving; target: page; property: "inFade"; to: 1; duration: Motion.settleTime; easing.type: Motion.curve }
     // Each space has its own shade of the flavour in the lines (Motion.hue).
     readonly property var hues: [0, -0.025, -0.012, 0.055, 0.025, -0.045]
     Binding { target: Motion; property: "hue"; value: page.hues[page.tab] || 0 }
@@ -89,30 +66,24 @@ FocusScope {
         id: content
         anchors.fill: parent
         LiquidRecent { anchors.fill: parent; ownHints: false; shell: page.shell; visible: page.shows(0); front: page.tab === 0
-            opacity: page.tab === 0 ? page.inFade : page.outFade
-            transform: Translate { x: page.tab === 0 ? page.inX : page.outX } }
+            opacity: page.inFade }
         LibraryTab { anchors.fill: parent; ownHints: false; shell: page.shell; topInset: 170; visible: page.shows(1)
-            opacity: page.tab === 1 ? page.inFade : page.outFade
-            transform: Translate { x: page.tab === 1 ? page.inX : page.outX } }
+            opacity: page.inFade }
         AvailableTab { anchors.fill: parent; ownHints: false; shell: page.shell; topInset: 170; visible: page.shows(2)
-            opacity: page.tab === 2 ? page.inFade : page.outFade
-            transform: Translate { x: page.tab === 2 ? page.inX : page.outX } }
+            opacity: page.inFade }
         StoreTab { anchors.fill: parent; ownHints: false; shell: page.shell; topInset: 170; visible: page.shows(3)
-            opacity: page.tab === 3 ? page.inFade : page.outFade
-            transform: Translate { x: page.tab === 3 ? page.inX : page.outX } }
+            opacity: page.inFade }
         FriendsTab { anchors.fill: parent; ownHints: false; shell: page.shell; topInset: 190; visible: page.shows(4)
-            opacity: page.tab === 4 ? page.inFade : page.outFade
-            transform: Translate { x: page.tab === 4 ? page.inX : page.outX } }
+            opacity: page.inFade }
         SystemTab { anchors.fill: parent; ownHints: false; shell: page.shell; topInset: 190; showTitle: false; visible: page.shows(5)
-            opacity: page.tab === 5 ? page.inFade : page.outFade
-            transform: Translate { x: page.tab === 5 ? page.inX : page.outX } }
+            opacity: page.inFade }
     }
     // One hint bar for every space: changing space, its labels roll to the
-    // new space's instead of two bars crossing as the spaces slide.
+    // new space's instead of two bars crossing.
     HintBar {
         id: spaceHints
         readonly property Item front: content.children[page.tab] || null
-        Choreo { id: spaceHintsEnter; target: spaceHints; kinds: ["boot"]; bootDelay: 1300; distance: 30 }
+        Choreo { id: spaceHintsEnter; target: spaceHints; kinds: ["boot"] }
         transform: [spaceHintsEnter.shift]
         opacity: spaceHintsEnter.fade
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 48 }
@@ -125,13 +96,13 @@ FocusScope {
         tabs: page.tabs
         current: page.tab
         room: status.x - Theme.margin - 40
-        opacity: Ui.sheetsOpen > 0 ? 0 : 1
+        opacity: Ui.sheetsOpen > 0 ? 0 : entrance
     }
     Row {
         id: status
         anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 70 }
         spacing: 22
-        Choreo { id: statusEnter; target: status; kinds: ["boot"]; bootDelay: 1250; distance: 40 }
+        Choreo { id: statusEnter; target: status; kinds: ["boot"] }
         transform: [statusEnter.shift]
         opacity: Ui.sheetsOpen > 0 ? 0 : statusEnter.fade
         StatusRow {

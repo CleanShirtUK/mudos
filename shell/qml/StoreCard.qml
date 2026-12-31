@@ -16,15 +16,10 @@ Item {
 
     width: 240
     height: 360
-    // Where it is beside the chosen card (-1, 1), and the selection's speed
-    // (the view's lens): Liquid's cards step aside and lean (CardMotion).
-    property int neighbour: 0
-    property real lean: 0
-    // The view draws the focus as a lens flowing between cards (CardLens).
+    // The view draws the focus as a lens sliding between cards (CardLens).
     property bool lensed: false
-    readonly property real chosenScale: 1.06
-    CardMotion { id: moves; selected: card.selected; neighbour: card.neighbour; lean: card.lean; chosenScale: card.chosenScale }
-    readonly property real moveX: moves.dx
+    readonly property real chosenScale: 1.03
+    CardMotion { id: moves; selected: card.selected; chosenScale: card.chosenScale }
     readonly property real moveY: moves.dy
     scale: moves.scale
     transform: moves.transforms
@@ -54,7 +49,7 @@ Item {
         Rectangle {   // bottom title/price band
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
             height: card.selected ? Math.max(92, infoCol.implicitHeight + 66) : 56
-            Behavior on height { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
+            Behavior on height { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
             gradient: Gradient {
                 GradientStop { position: 0; color: "transparent" }
                 GradientStop { position: 0.42; color: Theme.fade(Theme.scrim, 0.84) }
@@ -162,7 +157,7 @@ Item {
             font.weight: Font.Bold
         }
     }
-    CardChosen { anchors.fill: parent; selected: card.selected; lensed: card.lensed; lean: card.lean }
+    CardChosen { anchors.fill: parent; selected: card.selected; lensed: card.lensed }
     TapHandler {
         onTapped: {
             Ui.touchMode = true

@@ -1,9 +1,8 @@
 import QtQuick
 import Mudos
 
-// Text that rolls when it changes (Liquid, Full motion): the old words go up
-// and out, the new come up from below. The clock's minutes, a button hint's
-// label. Otherwise it simply changes.
+// Text that fades over when it changes (Liquid, Full motion): the clock's
+// minutes, a button hint's label. Otherwise it simply changes.
 Item {
     id: roll
     property string text: ""
@@ -16,7 +15,6 @@ Item {
     implicitHeight: now.implicitHeight
     width: implicitWidth
     height: implicitHeight
-    Behavior on implicitWidth { enabled: roll.rolls; NumberAnimation { duration: Motion.ms(Theme.normal); easing.type: Easing.OutCubic } }
 
     property real p: 1
     onTextChanged: {
@@ -26,7 +24,7 @@ Item {
         rolling.restart()
     }
     Component.onCompleted: now.text = text
-    NumberAnimation on p { id: rolling; running: false; from: 0; to: 1; duration: Motion.ms(320); easing.type: Easing.OutCubic }
+    NumberAnimation on p { id: rolling; running: false; from: 0; to: 1; duration: Motion.moveTime; easing.type: Motion.curve }
 
     Text {
         id: was
@@ -35,12 +33,10 @@ Item {
         color: now.color
         style: now.style
         styleColor: now.styleColor
-        y: -roll.height * 0.6 * roll.p
         opacity: 1 - roll.p
     }
     Text {
         id: now
-        y: roll.height * 0.6 * (1 - roll.p)
         opacity: roll.p
     }
 }

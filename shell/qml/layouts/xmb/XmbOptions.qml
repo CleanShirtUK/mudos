@@ -70,5 +70,5 @@ FocusScope {
         }
     }
     states: State { name: "open"; PropertyChanges { panel.x: root.width - panel.width } }
-    transitions: Transition { NumberAnimation { property: "x"; duration: Theme.normal; easing.type: Easing.OutCubic } }
+    transitions: Transition { NumberAnimation { property: "x"; duration: Motion.settleTime; easing.type: Motion.curve } }
 }

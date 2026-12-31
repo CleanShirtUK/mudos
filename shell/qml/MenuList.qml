@@ -257,7 +257,7 @@ ListView {
     currentIndex: 0
     keyNavigationEnabled: false      // step() does it, over headings
     highlightMoveDuration: Theme.fast
-    // Liquid glass: one lens that flows from row to row (FlowLens), not a
+    // Liquid glass: one lens that slides from row to row (FlowLens), not a
     // selection that blinks from one row to the next.
     readonly property bool flowing: Theme.gel.material === "liquid" && !onBlade
     highlightFollowsCurrentItem: !flowing
@@ -269,8 +269,6 @@ ListView {
             live: list.activeFocus && !!list.currentItem && !list.isHeading(list.currentIndex)
             z: 0
             radius: Theme.radius
-            refraction: 46
-            aberration: 0.8
             tint: Theme.fade(list.selected && list.selected.danger ? Theme.bad : Theme.accent, 0.38)
             opacity: live ? 1 : 0
         }
@@ -325,10 +323,7 @@ ListView {
         readonly property real inset: list.curveInset(y - list.contentY + height / 2)
         readonly property real shift: list.curveShift(y - list.contentY + height / 2)
         width: list.width - 2 * list.inner - inset
-        // Rows cascade in with a page that opens (Liquid).
-        Choreo { id: rowEnter; target: row; kinds: ["enter"]; distance: 60 }
-        transform: [rowEnter.shift]
-        opacity: (modelData.busy ? 0.6 : modelData.enabled === false ? 0.45 : 1) * rowEnter.fade
+        opacity: modelData.busy ? 0.6 : modelData.enabled === false ? 0.45 : 1
         // A heading shows only with the row under it (never alone at the foot).
         readonly property bool shown: Ui.fits(y, height + (heading && index < list.count - 1 ? list.spacing + list.rowHeight : 0),
                                               list.contentY + list.topMargin, list.band)

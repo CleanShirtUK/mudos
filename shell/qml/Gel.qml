@@ -24,10 +24,10 @@ Item {
         visible: gel.material === "liquid"
         anchors.fill: parent
         radius: gel.radius
-        refraction: 46
-        aberration: 0.8
+        refraction: 24
+        aberration: 0.25
         frost: 2
-        shine: 1.3
+        shine: 1.1
         tint: Theme.fade(gel.tint, 0.38)
     }
     // "flat": a solid block of the colour, square (teletext).

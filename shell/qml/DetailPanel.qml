@@ -31,10 +31,10 @@ Glass {
     // Grows and shrinks to the new content rather than jumping; what does
     // not fit yet is clipped while it grows.
     Behavior on height { enabled: Motion.full && panel.visible
-        NumberAnimation { id: sizing; duration: Motion.ms(260); easing.type: Easing.OutCubic } }
+        NumberAnimation { id: sizing; duration: Motion.moveTime; easing.type: Motion.curve } }
     clip: sizing.running
     NumberAnimation { id: contentIn; target: panel; property: "contentOpacity"; from: 0.2; to: 1
-                      duration: Motion.ms(220); easing.type: Easing.OutCubic }
+                      duration: Motion.settleTime; easing.type: Motion.curve }
     readonly property int factHeight: {
         const roomy = compact ? 44 : 64
         if (maxHeight <= 0 || facts.length === 0) return roomy

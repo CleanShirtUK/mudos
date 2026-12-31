@@ -281,17 +281,15 @@ FocusScope {
                 shape: "panel"
                 visible: !view.spot
             }
-            scale: selected ? 1.015 : 1
-            Behavior on scale { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
             LiquidGlass {
                 visible: Theme.surfaceStyle.material === "liquid" && !!view.spot
                 anchors { fill: parent; margins: -8 }
                 radius: Theme.radiusLarge + 8
-                bevel: 18
-                refraction: spotlight.selected ? 64 : 36
-                aberration: spotlight.selected ? 1.1 : 0.6
+                bevel: 10
+                refraction: spotlight.selected ? 28 : 18
+                aberration: spotlight.selected ? 0.3 : 0.15
                 frost: 2
-                shine: spotlight.selected ? 1.3 : 0.8
+                shine: spotlight.selected ? 1.1 : 0.7
                 tint: spotlight.selected ? Theme.fade(Theme.accent, 0.16) : Qt.rgba(1, 1, 1, 0.05)
             }
             Rounded {
@@ -401,8 +399,6 @@ FocusScope {
                     id: catCard
                     visible: !slot.modelData.wait
                     lensed: catLens.wanted
-                    lean: catLens.velocity
-                    neighbour: Ui.besideChosen(categories, parent.index)
                     anchors.centerIn: parent
                     width: parent.width - categories.gap
                     height: parent.height - categories.gap
@@ -508,8 +504,6 @@ FocusScope {
             StoreCard {
                 id: resultCard
                 lensed: resultLens.wanted
-                lean: resultLens.velocity
-                neighbour: Ui.besideChosen(grid, parent.index)
                 anchors.centerIn: parent
                 game: parent.modelData
                 selected: grid.activeFocus && parent.index === grid.currentIndex

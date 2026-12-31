@@ -65,9 +65,9 @@ Item {
         onCurrentIndexChanged: Qt.callLater(reveal)
         onWidthChanged: Qt.callLater(reveal)
         onContentWidthChanged: Qt.callLater(reveal)
-        Behavior on contentX { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
+        Behavior on contentX { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
         highlightFollowsCurrentItem: false
-        // Liquid: the chosen chip's lens flows to the next one.
+        // Liquid: the chosen chip's lens slides to the next one.
         readonly property bool flowing: Theme.gel.material === "liquid"
         highlight: flowing ? chipLens : null
         Component {
@@ -76,7 +76,6 @@ Item {
                 target: chipList.currentItem
                 sub: chipList.currentItem ? chipList.currentItem.chip : null
                 live: !!chipList.currentItem
-                handoff: false
                 z: 0
             }
         }

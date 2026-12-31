@@ -20,7 +20,7 @@ LiquidGlass {
         enabled: bezel.held
         function onLensMovingChanged() { if (!Motion.lensMoving) bezel.held = false }
     }
-    Timer { id: release; interval: 1200; onTriggered: bezel.held = false }   // in case the lens never moved
+    Timer { id: release; interval: 400; onTriggered: bezel.held = false }   // in case the lens never moved
     readonly property bool givenWay: lensed && (selected || held)
     // Driven here, not by a Behavior switched by the same flag (which of the
     // two updated first decided whether it faded or popped back).
@@ -31,17 +31,17 @@ LiquidGlass {
         else opacity = 1
     }
     Component.onCompleted: if (givenWay) opacity = 0
-    NumberAnimation { id: comeBack; target: bezel; property: "opacity"; to: 1; duration: Motion.ms(360); easing.type: Easing.InOutSine }
+    NumberAnimation { id: comeBack; target: bezel; property: "opacity"; to: 1; duration: Motion.settleTime; easing.type: Motion.curve }
     visible: Theme.surfaceStyle.material === "liquid" && opacity > 0.01
     radius: Theme.radius + 8
-    bevel: 18
-    refraction: selected ? 64 : 36
-    aberration: selected ? 1.1 : 0.6
+    bevel: 10
+    refraction: selected ? 28 : 18
+    aberration: selected ? 0.3 : 0.15
     frost: 2
-    shine: selected ? 1.3 : 0.8
+    shine: selected ? 1.1 : 0.7
     tint: selected ? Theme.fade(Theme.accent, 0.16) : Qt.rgba(1, 1, 1, 0.05)
-    Behavior on refraction { NumberAnimation { duration: Motion.ms(Theme.normal); easing.type: Easing.OutCubic } }
-    Behavior on aberration { NumberAnimation { duration: Motion.ms(Theme.normal); easing.type: Easing.OutCubic } }
-    Behavior on shine { NumberAnimation { duration: Motion.ms(Theme.normal); easing.type: Easing.OutCubic } }
-    Behavior on tint { ColorAnimation { duration: Motion.ms(Theme.normal) } }
+    Behavior on refraction { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
+    Behavior on aberration { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
+    Behavior on shine { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
+    Behavior on tint { ColorAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
 }

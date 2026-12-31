@@ -198,7 +198,7 @@ FocusScope {
             maskThresholdMin: 0.5
             maskSpreadAtMin: 1.0
         }
-        displaced: Transition { enabled: Motion.full; NumberAnimation { properties: "y"; duration: Motion.ms(Theme.normal); easing.type: Easing.OutCubic } }
+        displaced: Transition { enabled: Motion.full; NumberAnimation { properties: "y"; duration: Motion.moveTime; easing.type: Motion.curve } }
         highlightMoveDuration: Theme.fast
         // Liquid: the selection is one lens that flows from friend to friend
         // (FlowLens, as System's menu), not a highlight that blinks across.
@@ -213,8 +213,6 @@ FocusScope {
                 live: list.activeFocus && !!list.currentItem
                 z: 0
                 radius: Theme.radius
-                refraction: 46
-                aberration: 0.8
                 tint: Theme.fade(Theme.accent, 0.38)
                 opacity: live ? 1 : 0
             }

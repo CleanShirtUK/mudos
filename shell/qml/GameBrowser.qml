@@ -313,8 +313,6 @@ FocusScope {
                 asynchronous: true
                 sourceComponent: StoreCard {
                     lensed: itemLens.wanted
-                    lean: itemLens.velocity
-                    neighbour: Ui.besideChosen(itemGrid, itemCell.index)
                     game: itemCell.modelData
                     selected: itemGrid.activeFocus && itemCell.index === itemGrid.currentIndex
                     onActivated: { itemGrid.currentIndex = itemCell.index; browser.itemOpened(itemCell.modelData) }
@@ -386,8 +384,6 @@ FocusScope {
                 id: cellCard
                 anchors.centerIn: parent
                 lensed: gridLens.wanted
-                lean: gridLens.velocity
-                neighbour: Ui.besideChosen(grid, cell.index)
                 height: Math.max(1, Math.min(360, grid.cellHeight - 40 - 2 * browser.panelRoom))
                 width: height * 2 / 3
                 game: cell.game

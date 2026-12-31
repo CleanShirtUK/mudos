@@ -88,7 +88,7 @@ Item {
 
     // Shown again (or anew) on a frame drawn by its host: its words fade in.
     function contentIn() { if (Motion.full) { words.opacity = 0; fading.restart() } }
-    NumberAnimation { id: fading; target: words; property: "opacity"; to: 1; duration: Motion.ms(220); easing.type: Easing.OutCubic }
+    NumberAnimation { id: fading; target: words; property: "opacity"; to: 1; duration: Motion.settleTime; easing.type: Motion.curve }
     onVisibleChanged: if (visible && !drawFrame) contentIn()
     Component.onCompleted: if (visible && !drawFrame) contentIn()
 }

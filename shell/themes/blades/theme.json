@@ -71,5 +71,5 @@
         "title": 46,
         "hero": 68
     },
-    "motion": { "fast": 110, "normal": 220, "pageSwell": 0.0 }
+    "motion": { "fast": 120, "normal": 160 }
 }

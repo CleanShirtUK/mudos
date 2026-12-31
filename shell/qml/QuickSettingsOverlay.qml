@@ -33,7 +33,7 @@ FocusScope {
     // glass under a lens that flows between them, its sliders liquid strips.
     readonly property bool liquid: Theme.layout === "liquid"
     function fadeIn() { if (liquid && Motion.full && visible) { opacity = 0; arriving.restart() } }
-    NumberAnimation { id: arriving; target: root; property: "opacity"; to: 1; duration: Motion.ms(220); easing.type: Easing.OutCubic }
+    NumberAnimation { id: arriving; target: root; property: "opacity"; to: 1; duration: Motion.settleTime; easing.type: Motion.curve }
     onVisibleChanged: fadeIn()
     Component.onCompleted: fadeIn()
     readonly property var activeTile: blade ? bladeList.selected && bladeList.selected.tile : mainList.tile
@@ -458,10 +458,7 @@ FocusScope {
                     // new model): the chosen one says so itself.
                     target: grid.chosen
                     live: root.liquid && mainList.activeFocus && !!target
-                    handoff: false
                     radius: Theme.radius
-                    refraction: 46
-                    aberration: 0.8
                     tint: Theme.fade(Theme.accent, 0.38)
                 }
                 Repeater {

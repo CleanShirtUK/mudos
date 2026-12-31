@@ -120,7 +120,7 @@ SubPage {
         height: Math.min(parent.height, previewCol.height + 64)
         Behavior on height {
             enabled: Motion.full && previewCard.visible
-            NumberAnimation { id: cardSizing; duration: Motion.ms(260); easing.type: Easing.OutCubic }
+            NumberAnimation { id: cardSizing; duration: Motion.moveTime; easing.type: Motion.curve }
         }
         clip: cardSizing.running || previewCol.height + 64 > previewCard.height
 
@@ -137,8 +137,8 @@ SubPage {
             property: "contentOpacity"
             from: 0.25
             to: 1
-            duration: Motion.ms(200)
-            easing.type: Easing.OutCubic
+            duration: Motion.settleTime
+            easing.type: Motion.curve
         }
 
         Column {
@@ -391,7 +391,7 @@ SubPage {
                                 color: swItem.modelData.color
                                 border.width: 1
                                 border.color: Theme.fade(Theme.text, 0.22)
-                                Behavior on width { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
+                                Behavior on width { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
                                 Text {
                                     anchors.centerIn: parent
                                     visible: swItem.chosen

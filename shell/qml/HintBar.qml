@@ -20,42 +20,18 @@ Item {
     implicitHeight: row.height + 2 * padY
     width: implicitWidth
     height: implicitHeight
-    // While the buttons change over, the pill eases to its new width.
-    Behavior on width { enabled: swap.running; NumberAnimation { duration: Motion.ms(200); easing.type: Easing.OutCubic } }
     visible: hints.length > 0 && !docked
     // A sheet or a question over this page is open: these buttons do nothing now.
     readonly property bool behind: Ui.modals.length > 0 && Ui.behindModal(bar)
-    // Keyed by button (Ui.syncKeys): a hint that stays stays still, a new
-    // label for its button rolls in, and only new buttons arrive.
-    // A different set of buttons (another space, page or row) changes over
-    // the same way every time: the row fades out, the pill eases to its new
-    // width, the new row fades in. The same buttons keep their places and
-    // only a changed label rolls.
+    // Keyed by button (Ui.syncKeys): a hint that stays stays still, and only
+    // new buttons arrive. They change at once with the selection.
     ListModel { id: hintModel }
     property var shownHints: []
     function hintFor(key) { return shownHints.find(h => h.button === key) || ({ button: key, text: "" }) }
     function keysOf(list) { return list.map(h => h.button) }
     function show() { shownHints = hints; Ui.syncKeys(hintModel, keysOf(hints)) }
-    onHintsChanged: {
-        const same = keysOf(hints).join("|") === keysOf(shownHints).join("|")
-        const animated = Theme.surfaceStyle.material === "liquid" && Motion.full && visible && shownHints.length > 0
-        if (same || !animated) { if (!swap.running) show(); return }
-        // One on its way shows whatever the hints are by then. Starting it over
-        // each time would leave the pill empty while they keep changing.
-        if (swap.running && !swapped) return
-        swapped = false
-        swap.restart()
-    }
-    property bool swapped: true
+    onHintsChanged: show()
     Component.onCompleted: show()
-    SequentialAnimation {
-        id: swap
-        NumberAnimation { target: row; property: "opacity"; to: 0; duration: Motion.ms(90); easing.type: Easing.InQuad }
-        ScriptAction { script: { bar.swapped = true; bar.show() } }
-        PauseAnimation { duration: Motion.ms(60) }
-        NumberAnimation { target: row; property: "opacity"; to: 1; duration: Motion.ms(200); easing.type: Easing.OutCubic }
-    }
-
     Rectangle {
         visible: bar.pill && !bar.behind
         anchors.fill: parent

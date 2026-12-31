@@ -103,8 +103,6 @@ SubPage {
             StoreCard {
                 id: portCard
                 lensed: portLens.wanted
-                lean: portLens.velocity
-                neighbour: Ui.besideChosen(grid, parent.index)
                 anchors.centerIn: parent
                 game: modelData
                 selected: parent.GridView.isCurrentItem && grid.activeFocus

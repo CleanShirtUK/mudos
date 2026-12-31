@@ -77,7 +77,7 @@ FocusScope {
         z: 5
         opacity: bar.level ? 0 : 1
         visible: opacity > 0.01
-        Behavior on opacity { NumberAnimation { duration: Theme.normal } }
+        Behavior on opacity { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
         Repeater {
             model: bar.categories
             Item {
@@ -91,9 +91,9 @@ FocusScope {
                 x: bar.anchorX + (index - bar.cat) * 196 - width / 2
                 y: bar.rowY - height / 2
                 opacity: chosen ? 1.0 : Math.max(0.28, 0.62 - Math.abs(index - bar.cat) * 0.1)
-                Behavior on x { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
-                Behavior on size { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
-                Behavior on opacity { NumberAnimation { duration: Theme.normal } }
+                Behavior on x { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
+                Behavior on size { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
+                Behavior on opacity { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
                 Image {
                     id: catIcon
                     anchors.fill: parent
@@ -124,7 +124,7 @@ FocusScope {
         anchors.fill: parent
         visible: opacity > 0.01
         opacity: bar.level ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: Theme.normal } }
+        Behavior on opacity { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
 
         // Dimmed parent category icon to the left
         Image {
@@ -182,7 +182,7 @@ FocusScope {
         highlightRangeMode: ListView.StrictlyEnforceRange
         preferredHighlightBegin: bar.selectedTop
         preferredHighlightEnd: bar.selectedTop + 120
-        highlightMoveDuration: Theme.normal
+        highlightMoveDuration: Motion.moveTime
         cacheBuffer: 600
         layer.enabled: true
         layer.effect: MultiEffect { maskEnabled: true; maskSource: listFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
@@ -205,7 +205,7 @@ FocusScope {
             // Next items sit cleanly BELOW the selected row with breathing room.
             transform: Translate {
                 y: entryItem.offset < 0 ? -248 : entryItem.offset > 0 ? 28 : 0
-                Behavior on y { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
+                Behavior on y { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
             }
             // Only show at most 1-2 items above the bar (fading out cleanly before top edge)
             // and cascade items below without clutter.
@@ -214,7 +214,7 @@ FocusScope {
                    : offset < -1 ? 0.0
                    : Math.max(0.0, 0.78 - (offset - 1) * 0.14)
             visible: opacity > 0.01
-            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
+            Behavior on opacity { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
 
             Item {
                 id: tile
@@ -223,7 +223,7 @@ FocusScope {
                 width: 208; height: 112
                 scale: entryItem.chosen ? 1.12 : 0.84
                 transformOrigin: Item.Center
-                Behavior on scale { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
+                Behavior on scale { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
                 Rounded {
                     visible: !!entryItem.entry.game
                     anchors.fill: parent
@@ -248,7 +248,7 @@ FocusScope {
                 anchors { left: tile.right; leftMargin: entryItem.chosen ? 44 : 28; verticalCenter: parent.verticalCenter }
                 width: parent.width - 280
                 spacing: 5
-                Behavior on anchors.leftMargin { NumberAnimation { duration: Theme.normal } }
+                Behavior on anchors.leftMargin { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
                 Text {
                     width: parent.width
                     text: bar.titleOf(entryItem.entry)

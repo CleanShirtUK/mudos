@@ -42,10 +42,9 @@ FocusScope {
     // A flip, as on the original (measured from footage at 60 fps): the
     // page's content goes at once; the blade being opened sweeps across over
     // the open one, leading with its metal edge, its face pale and shaded as
-    // if turned away and filling with colour as it lands: from the right in
-    // about 11 frames easing out (forward), from the left in about 10 at an
-    // even pace (back). On landing the page's bands appear, then its content
-    // fades in over about 5 frames.
+    // if turned away and filling with colour as it lands: in about 11 frames
+    // either way, on the console's one curve. On landing the page's bands
+    // appear, then its content fades in over about 5 frames.
     property bool sweeping: false
     property bool forward: true
     property int sweepOld: 0
@@ -57,6 +56,7 @@ FocusScope {
     NumberAnimation {
         id: sweepAnim
         target: stack; property: "sweepP"; from: 0; to: 1
+        duration: Motion.ms(180); easing.type: Motion.curve
         onFinished: stack.land()
     }
     NumberAnimation { id: revealAnim; target: stack; property: "reveal"; from: 0; to: 1; duration: 90 }
@@ -79,8 +79,7 @@ FocusScope {
         sweepP = 0
         sweeping = true
         current = i
-        sweepAnim.duration = forward ? 183 : 167
-        sweepAnim.easing.type = forward ? Easing.OutSine : Easing.Linear
+        if (Motion.reduced) { land(); Qt.callLater(focusCurrent); return }
         sweepAnim.restart()
         Qt.callLater(focusCurrent)
     }

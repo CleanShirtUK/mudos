@@ -46,12 +46,11 @@ FocusScope {
         event.accepted = true   // modal: nothing reaches the page behind
     }
 
-    Pour { id: pour; shown: root.visible; card: pourCard }
-    Rectangle { anchors.fill: parent; color: Theme.scrim; opacity: pour.dim }
+    Pour { id: pour; shown: root.visible }
+    Rectangle { anchors.fill: parent; color: Theme.scrim; opacity: pour.fade }
     Rectangle {
         id: pourCard
         anchors.centerIn: parent
-        transform: pour.scale
         opacity: pour.fade
         width: 720
         height: column.implicitHeight + 96

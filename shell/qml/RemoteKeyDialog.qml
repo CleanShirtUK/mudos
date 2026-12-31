@@ -78,12 +78,11 @@ FocusScope {
         event.accepted = true
     }
 
-    Pour { id: pour; shown: dialog.visible; card: pourCard }
-    Rectangle { anchors.fill: parent; color: Theme.scrim; opacity: pour.dim }
+    Pour { id: pour; shown: dialog.visible }
+    Rectangle { anchors.fill: parent; color: Theme.scrim; opacity: pour.fade }
     Item {
         id: pourCard
         anchors.centerIn: parent
-        transform: pour.scale
         opacity: pour.fade
         width: 960
         height: col.implicitHeight + 96
