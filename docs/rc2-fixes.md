@@ -1,22 +1,22 @@
 # RC2 Fix List
 
-Bugs and regressions found against **`v2026.12.30-rc.1`** (`a4a2ef85`) to fix in RC2. Nothing in this log is patched yet on `dev`.
+Bugs and regressions found against **`v2026.12.30-rc.1`** (`a4a2ef85`) to fix in RC2. All seven are fixed on `dev` and none is in an image yet.
 
 | ID | Summary | Severity | Area | Status |
 |---|---|---|---|---|
-| [RC2-1](#rc2-1-overlapping-friend-entries-after-cycling-friends-network-filter-x) | Overlapping friend entries after cycling Friends network filter (`X`) | High | `shell/qml/FriendsView.qml`, `shell/qml/Ui.qml` | Open |
-| [RC2-2](#rc2-2-x-filter-button-hint-disappears-when-friends-filter-lands-on-a-network-with-0-friends) | `X` filter button hint disappears when Friends filter lands on a network with 0 friends | Medium | `shell/qml/FriendsView.qml` | Open |
-| [RC2-3](#rc2-3-orphaned-game-folders-native-ports-and-wineproton-prefixes-accumulate-after-uninstall-cancel-or-failed-installs) | Orphaned game folders, native ports, and Wine/Proton prefixes accumulate after uninstall, cancel, or failed installs | High | `daemon/mudosd/providers/xodus.py`, `daemon/mudosd/providers/ports.py`, `daemon/mudosd/providers/steam.py`, `daemon/mudosd/library.py`, `daemon/mudosd/storage.py` | Open |
-| [RC2-4](#rc2-4-downloads-queue-and-achievements-list-scrolls-selection-offscreen-in-liquid-theme) | Downloads queue (and Achievements list) scrolls selection offscreen in Liquid theme | High | `shell/qml/DownloadsPage.qml`, `shell/qml/AchievementsPage.qml`, `shell/qml/RowLens.qml` | Open |
-| [RC2-5](#rc2-5-port-installs-reject-multi-file-romm-folders-eg-mk8dx-without-explaining-why) | Port installs reject multi-file RomM folders (e.g. MK8DX) without explaining why | High | `daemon/mudosd/providers/ports.py` | Open |
-| [RC2-6](#rc2-6-failed-installs-look-like-completion-and-lose-tmpmudos-installlog-on-reboot) | Failed installs look like completion (no distinct error state) and lose `/tmp/mudos-install.log` on reboot | Medium | `builds/common/mudos-installer-ui`, `builds/common/mudos-live-installer` | Open |
-| [RC2-7](#rc2-7-bc-250-cu-unlock-hardcodes-0x07-stock-mask-enabling-defective-wgps-on-some-boards) | BC-250 CU unlock hardcodes `0x07` stock mask, enabling defective WGPs on some boards | High | `daemon/mudosd/hardware/bc250.py`, `builds/bc250/bc250-cu-apply`, `shell/qml/HardwarePage.qml` | Open |
+| [RC2-1](#rc2-1-overlapping-friend-entries-after-cycling-friends-network-filter-x) | Overlapping friend entries after cycling Friends network filter (`X`) | High | `shell/qml/FriendsView.qml`, `shell/qml/Ui.qml` | Fixed (21473bcc) |
+| [RC2-2](#rc2-2-x-filter-button-hint-disappears-when-friends-filter-lands-on-a-network-with-0-friends) | `X` filter button hint disappears when Friends filter lands on a network with 0 friends | Medium | `shell/qml/FriendsView.qml` | Fixed (21473bcc) |
+| [RC2-3](#rc2-3-orphaned-game-folders-native-ports-and-wineproton-prefixes-accumulate-after-uninstall-cancel-or-failed-installs) | Orphaned game folders, native ports, and Wine/Proton prefixes accumulate after uninstall, cancel, or failed installs | High | `daemon/mudosd/providers/xodus.py`, `daemon/mudosd/providers/ports.py`, `daemon/mudosd/providers/steam.py`, `daemon/mudosd/library.py`, `daemon/mudosd/storage.py` | Fixed (4288c1d1) |
+| [RC2-4](#rc2-4-downloads-queue-and-achievements-list-scrolls-selection-offscreen-in-liquid-theme) | Downloads queue (and Achievements list) scrolls selection offscreen in Liquid theme | High | `shell/qml/DownloadsPage.qml`, `shell/qml/AchievementsPage.qml`, `shell/qml/RowLens.qml` | Fixed (20715eee) |
+| [RC2-5](#rc2-5-port-installs-reject-multi-file-romm-folders-eg-mk8dx-without-explaining-why) | Port installs reject multi-file RomM folders (e.g. MK8DX) without explaining why | High | `daemon/mudosd/providers/ports.py` | Fixed (b83bed49) |
+| [RC2-6](#rc2-6-failed-installs-look-like-completion-and-lose-tmpmudos-installlog-on-reboot) | Failed installs look like completion (no distinct error state) and lose `/tmp/mudos-install.log` on reboot | Medium | `builds/common/mudos-installer-ui`, `builds/common/mudos-live-installer` | Fixed (5f7c73df) |
+| [RC2-7](#rc2-7-bc-250-cu-unlock-hardcodes-0x07-stock-mask-enabling-defective-wgps-on-some-boards) | BC-250 CU unlock hardcodes `0x07` stock mask, enabling defective WGPs on some boards | High | `daemon/mudosd/hardware/bc250.py`, `builds/bc250/bc250-cu-apply`, `shell/qml/HardwarePage.qml` | Fixed (969ce4d9) |
 
 ---
 
 ## RC2-1: Overlapping friend entries after cycling Friends network filter (`X`)
 
-- **Status:** Open
+- **Status:** Fixed (21473bcc)
 - **Severity:** High
 - **Area:** `shell/qml/FriendsView.qml`, `shell/qml/Ui.qml`
 - **Baseline:** `v2026.12.30-rc.1` (`a4a2ef85`)
@@ -56,7 +56,7 @@ Confirmed live on BC-250 (`mudos-bc250`, Liquid theme, 118 friends across Steam 
 - **Stray teal circle on empty filters:** With `index === -1`, the leaked delegate stays parented to `list.contentItem`. `view.rowsByKey[key]` misses on the empty filtered view and falls back to `{ kind: "network", network: ({ id: "" }) }`, rendering the placeholder avatar with `Theme.providerColor("")`.
 - **Overlapping rows with duplicate `OFFLINE` headings:** When `filter` cycles back to `""` (`Everyone`), `view.rowsByKey[key]` matches each leaked delegate's retained `key` again, resurrecting it at its frozen `y` coordinate over the live rows. Because `index === -1`, `prev = index > 0 ? view.rows[index - 1] : null` evaluates to `null`, so `heading` evaluates to `modelData.section` (`"Offline"`) on **every** zombie delegate.
 
-### Planned RC2 Fix (not yet applied)
+### RC2 Fix (21473bcc)
 
 1. In `shell/qml/FriendsView.qml`, when `filter` changes, reset `rowModel` cleanly (`rowModel.clear()` then append) and reset `list.currentIndex = 0` / `list.positionViewAtBeginning()` instead of running element-by-element `Ui.syncKeys` across disjoint network filters.
 2. In `shell/qml/Ui.qml`, harden `Ui.syncKeys()` to coalesce contiguous removals into batched `model.remove(start, count)` calls (and use `model.clear()` when `want.size === 0` or zero keys overlap).
@@ -73,7 +73,7 @@ Captured from BC-250 (kept outside git to avoid committing large PNGs; `docs/uat
 
 ## RC2-2: `X` filter button hint disappears when Friends filter lands on a network with 0 friends
 
-- **Status:** Open
+- **Status:** Fixed (21473bcc)
 - **Severity:** Medium
 - **Area:** `shell/qml/FriendsView.qml`
 - **Baseline:** `v2026.12.30-rc.1` (`a4a2ef85`)
@@ -94,7 +94,7 @@ readonly property var hints: rows.length === 0 ? (signedOut && !compact ? [{ but
 
 So whenever a filter matches 0 rows, `{ button: "x", text: nextFilterName() }` is omitted even though `ready.length > 1`.
 
-### Planned RC2 Fix (not yet applied)
+### RC2 Fix (21473bcc)
 
 1. Always append `{ button: "x", text: nextFilterName() }` whenever `ready.length > 1`, even when `rows.length === 0`.
 2. Include the active network name in the empty-state `Notice` (`FriendsView.qml:405`) when `filter !== ""` (e.g., `"None of your %1 friends are here yet."`).
@@ -103,7 +103,7 @@ So whenever a filter matches 0 rows, `{ button: "x", text: nextFilterName() }` i
 
 ## RC2-3: Orphaned game folders, native ports, and Wine/Proton prefixes accumulate after uninstall, cancel, or failed installs
 
-- **Status:** Open
+- **Status:** Fixed (4288c1d1)
 - **Severity:** High
 - **Area:** `daemon/mudosd/providers/xodus.py`, `daemon/mudosd/providers/ports.py`, `daemon/mudosd/providers/steam.py`, `daemon/mudosd/library.py`, `daemon/mudosd/storage.py`
 - **Baseline:** `v2026.12.30-rc.1` (`a4a2ef85`)
@@ -126,17 +126,19 @@ Over **105 GB** of orphaned game data accumulated on a 1 TB NVMe with only 18 in
 3. **`daemon/mudosd/providers/ports.py:1533-1553`:** `uninstall()` returns silently when a port slug is absent from `ports.json`, and cancelled/failed installs or port-data directories (`~/.local/share/<port>`) are not swept on removal.
 4. **`daemon/mudosd/storage.py`:** No orphan reconciliation sweep or **Settings → Storage** cleanup action exists for partial downloads, stale mount locks, or unreferenced prefixes.
 
-### Planned RC2 Fix (not yet applied)
+### RC2 Fix (4288c1d1)
 
 1. Clean up partial `target` directories on failed/cancelled Xodus and port installs (retaining resumable state only while actively queued/paused).
 2. After `saves.after_uninstall()` succeeds (or when a prefix has no unsynced saves / the game was never launched), remove the game's `Games/prefixes/<provider>-<id>` and Steam `compatdata/<appId>` (or offer a toggle/storage sweep).
 3. Add a safe orphan-reconciliation sweep in `daemon/mudosd/storage.py` (strictly skipping installed, active, and `pending-installs.json` entries) exposed in **Settings → Storage**.
 
+**As built:** *Storage › Clean up leftover files* lists what it found and asks before removing it. It is on the console only, not in Mudos Desktop. A Windows prefix whose saves are not known to be safe elsewhere is kept and counted, and so is a port's data folder with anything in it, since saves live there.
+
 ---
 
 ## RC2-4: Downloads queue (and Achievements list) scrolls selection offscreen in Liquid theme
 
-- **Status:** Open
+- **Status:** Fixed (20715eee)
 - **Severity:** High
 - **Area:** `shell/qml/DownloadsPage.qml`, `shell/qml/AchievementsPage.qml`, `shell/qml/RowLens.qml`
 - **Baseline:** `v2026.12.30-rc.1` (`f17fcf34`)
@@ -160,16 +162,18 @@ Both `ListView`s disable Qt Quick's automatic scroll-to-current-item behavior wh
 
 Unlike `FriendsView.qml` (which sets `preferredHighlightBegin` / `preferredHighlightEnd` and `highlightRangeMode: ListView.ApplyRange`) or `MenuList.qml` (which calls `positionViewAtIndex` / `reveal()` on `onCurrentIndexChanged`), neither page configures highlight range clamping or scrolls in `onCurrentIndexChanged`. With `highlightFollowsCurrentItem: false` and `keyNavigationEnabled: true`, `currentIndex` advances offscreen while `contentY` stays frozen.
 
-### Planned RC2 Fix (not yet applied)
+### RC2 Fix (20715eee)
 
 1. Add `preferredHighlightBegin` / `preferredHighlightEnd` + `highlightRangeMode: ListView.ApplyRange` (or explicit `positionViewAtIndex(currentIndex, ListView.Contain)` in `onCurrentIndexChanged`, preserving scroll on in-place progress updates) to `shell/qml/DownloadsPage.qml` and `shell/qml/AchievementsPage.qml`.
 2. Audit all other `ListView`s setting `highlightFollowsCurrentItem: false` (e.g. any other `RowLens` consumer) to ensure selection never leaves the viewport.
+
+**As built:** the test for it could fail on a busy machine; it waits for the list to come to rest since c2cf1fae.
 
 ---
 
 ## RC2-5: Port installs reject multi-file RomM folders (e.g. MK8DX) without explaining why
 
-- **Status:** Open
+- **Status:** Fixed (b83bed49)
 - **Severity:** High
 - **Area:** `daemon/mudosd/providers/ports.py`
 - **Baseline:** `v2026.12.30-rc.1` (`f17fcf34`)
@@ -194,7 +198,7 @@ However, **Mario Kart 8 Deluxe** *is* present on the connected RomM server (`id:
 2. **`daemon/mudosd/providers/ports.py:1395-1397` (`_provide()`):**
    Whenever `romm_match()` returns `None`, `_provide()` always raises the same generic `"Needs <label>: send it from your phone (the Store shows a link), or add it to RomM."` error — hiding whether the game was absent from RomM, stored as a multi-file folder, had the wrong file extension, or failed SHA-1/CRC32 matching (another revision/region).
 
-### Planned RC2 Fix (not yet applied)
+### RC2 Fix (b83bed49)
 
 1. Update `_romm_match()` (and the download/unpack path if needed) so multi-file RomM folders are accepted when they match a title on the target platform and can contain the required extension(s) (not only `cue`/`gdi` disc sheets or `allow_send`).
 2. Have `_romm_match()` (or a companion diagnostic helper) report *why* RomM matching failed (not connected vs. not found vs. folder/multi-file mismatch vs. wrong extension vs. checksum/revision mismatch), and surface that reason in the `ProviderError` raised by `_provide()`.
@@ -203,7 +207,7 @@ However, **Mario Kart 8 Deluxe** *is* present on the connected RomM server (`id:
 
 ## RC2-6: Failed installs look like completion and lose `/tmp/mudos-install.log` on reboot
 
-- **Status:** Open
+- **Status:** Fixed (5f7c73df)
 - **Severity:** Medium
 - **Area:** `builds/common/mudos-installer-ui`, `builds/common/mudos-live-installer`
 - **Baseline:** `v2026.12.30-rc.1` (`fc161f25`)
@@ -218,16 +222,18 @@ During RC1 testing on BC-250 (`mircoho`), when `install.sh` failed mid-install, 
 1. **`builds/common/mudos-installer-ui:1619-1628` (`_finish_install(ok=False)`):** mutates `inst_stage` / `inst_detail` in place on Screen 4 without an unmistakable error banner/icon or direct power/log actions, leaving the partially filled progress bar visible.
 2. **`builds/common/mudos-live-installer:934, 1160-1165`:** `keep_log()` is only called at the end of `install_system()`; the `except BaseException:` block immediately calls `release_target()` (`umount -R /mnt`) without saving `/tmp/mudos-install.log` to `/mnt/var/log/mudos-install.log` first.
 
-### Planned RC2 Fix (not yet applied)
+### RC2 Fix (5f7c73df)
 
 1. Make the failure state visually unmistakable (red alert icon/heading, explicit `"Installation did not finish — Mudos is not installed yet"` copy, prominent error line + scrollable log, and direct **Try Again** / **Shut Down** buttons).
 2. Write `/mnt/var/log/mudos-install.log` (via a `keep_failed_log()` helper that does **not** mark the install finished for `dualboot.finished_install`) *before* calling `release_target()` whenever `/mnt/var/log` is mounted.
+
+**As built:** `dualboot.finished_install` went by the log's name alone, so a kept log now ends in "install did not finish", and a log that ends so does not count as a finished install.
 
 ---
 
 ## RC2-7: BC-250 CU unlock hardcodes `0x07` stock mask, enabling defective WGPs on some boards
 
-- **Status:** Open
+- **Status:** Fixed (969ce4d9)
 - **Severity:** High
 - **Area:** `daemon/mudosd/hardware/bc250.py`, `builds/bc250/bc250-cu-apply`, `shell/qml/HardwarePage.qml`
 - **Baseline:** `v2026.12.30-rc.1` (`fc161f25`)
@@ -242,12 +248,14 @@ During Guided Tuning on a real BC-250 (`mircoho`), the **stock 24 CUs** baseline
 1. **`daemon/mudosd/hardware/bc250.py:65-72, 671`:** hardcodes `CU_LADDER[0]` to `(24, "0x07,0x07,0x07,0x07")` and calls `bc250-cu-apply:0x07,0x07,0x07,0x07` even during the Step 0 stock baseline check.
 2. **`builds/bc250/bc250-cu-apply:45, 63, 114-125`:** clears `mmCC_GC_SHADER_ARRAY_CONFIG = 0` (wiping the board's factory harvest mask) and writes hardcoded `0x07` to `mmSPI_PG_ENABLE_STATIC_WGP_MASK` in every shader array — turning off a good WGP and turning on a factory-defective one on boards whose good WGPs aren't bits 0–2. Line 63 also rejects valid custom masks like `0x1d` because `STOCK` is hardcoded to `0x07`.
 
-### Planned RC2 Fix (not yet applied)
+### RC2 Fix (969ce4d9)
 
 1. Run the stock baseline check unmodified without calling `bc250-cu-apply`.
 2. Read each shader array's true factory WGP harvest mask before clearing `mmCC_GC_SHADER_ARRAY_CONFIG`.
 3. Probe spare WGPs individually/per-array on top of the board's real factory mask (skipping defective WGPs cleanly instead of falling back to 24 CUs).
 4. Remove the hardcoded `m & 0x07 != 0x07` restriction in `bc250-cu-apply` and expose an optional per-WGP enable/disable table in **Settings › BC-250 Hardware**.
+
+**As built:** the per-WGP choice is *BC-250 hardware › Choose graphics cores* (`shell/qml/Bc250CoresPage.qml`; there is no `HardwarePage.qml`). A WGP the console hung on is left out of the next run. The factory's masks come from bits 16 and up of `mmCC_GC_SHADER_ARRAY_CONFIG` and are kept in `/var/lib/mudos/bc250-factory-wgp.json`. **Not yet run on a real BC-250:** check first that `bc250-cu-apply --factory` gives a plausible mask after a full power-off, on a board other than `0x07` if there is one.
 
 ---
 
