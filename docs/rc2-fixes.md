@@ -11,6 +11,7 @@ Bugs and regressions found against **`v2026.12.30-rc.1`** (`a4a2ef85`) to fix in
 | [RC2-5](#rc2-5-port-installs-reject-multi-file-romm-folders-eg-mk8dx-without-explaining-why) | Port installs reject multi-file RomM folders (e.g. MK8DX) without explaining why | High | `daemon/mudosd/providers/ports.py` | Fixed (b83bed49) |
 | [RC2-6](#rc2-6-failed-installs-look-like-completion-and-lose-tmpmudos-installlog-on-reboot) | Failed installs look like completion (no distinct error state) and lose `/tmp/mudos-install.log` on reboot | Medium | `builds/common/mudos-installer-ui`, `builds/common/mudos-live-installer` | Fixed (5f7c73df) |
 | [RC2-7](#rc2-7-bc-250-cu-unlock-hardcodes-0x07-stock-mask-enabling-defective-wgps-on-some-boards) | BC-250 CU unlock hardcodes `0x07` stock mask, enabling defective WGPs on some boards | High | `daemon/mudosd/hardware/bc250.py`, `builds/bc250/bc250-cu-apply`, `shell/qml/HardwarePage.qml` | Fixed (969ce4d9) |
+| **Display** | Expose refresh rate picker in **System › Display & sleep** (live Gamescope switching + persistence) | Feature (RC2) | `shell/src/gamescope.{h,cpp}`, `daemon/mudosd/system.py`, `shell/qml/DisplaySleepPage.qml`, `shell/qml/SystemTab.qml`, `shell/qml/Main.qml` | Fixed (64759c67) |
 
 ---
 
@@ -281,3 +282,18 @@ During Guided Tuning on a real BC-250 (`mircoho`), the **stock 24 CUs** baseline
 - **Area:** `shell/qml/NoControllerOverlay.qml`, `shell/qml/Main.qml`
 - **Discord:** https://discord.com/channels/1585910682686070857/1588015356126175375
 - **Summary:** During first-boot onboarding, testers who want to use a keyboard & mouse are blocked by the full-screen **No controller connected** overlay. `shell/qml/NoControllerOverlay.qml:98-105` already has an undocumented `Esc`/`Backspace` (`Buttons.b`) escape hatch — detect attached keyboard/mouse devices, show an explicit on-screen hint when KB/M is present, allow dismissing cleanly on keypress or click, and optionally auto-hide or remember a Settings preference to suppress the prompt when KB/M is connected (while keeping controller auto-pairing as the default experience).
+- **Addendum (keyboard tab switching & Steam Controller 2):** Also expose keyboard tab-switching aliases (e.g. `F15`/`F16` aliases in `Buttons.qml` and `Buttons.is()` in Home layouts) for users navigating with a keyboard or Lizard Mode input. For **Steam Controller 2** (*Triton* / *Ibex*; public VID/PIDs `28de:1302` wired USB, `28de:1303` Bluetooth LE, `28de:1304` 2.4 GHz Puck dongle), testers confirmed holding **Start** switches out of Lizard Mode into Gamepad mode and LB/RB tab switching works out of the box.
+
+### FR-4: Replace standalone `lsfg-vk` frame generation with MAKO (with optional `lsfg-vk` wiring)
+
+- **Status:** Planned
+- **Area:** `daemon/mudosd/framegen.py`, `shell/qml/GuideOverlay.qml`, `shell/qml/SystemTab.qml`
+- **Discord:** https://discord.com/channels/1585910682686070857/1588026265779048499
+- **Summary:** Swap the current standalone `lsfg-vk` frame-generation integration for a more comprehensive **MAKO** Vulkan layer build, with optional `lsfg-vk` wiring kept inside it.
+
+### FR-5: BC-250 Hardware — Visual 4×5 WGP grid, factory CU map & live test-before-save
+
+- **Status:** Planned
+- **Area:** `shell/qml/Bc250CoresPage.qml`, `daemon/mudosd/hardware/bc250.py`, `builds/bc250/bc250-cu-apply`
+- **Discord:** https://discord.com/channels/1585910682686070857/1588028146572329141
+- **Summary:** Post-RC2 upgrade building on `RC2-7` using `WinnieLV/bc250-cu-live-manager`'s UX as a blueprint (native MIT implementation — we do not bundle the upstream bash script because it has no licence): (1) show the board's real `amdgpu` factory topology with per-WGP live state (`D+` factory-active, `S+` unlocked spare, `D!` disabled factory, `--` off), (2) render an interactive 4×5 WGP grid (`SE0.SH0`..`SE1.SH1` × `WGP0`..`WGP4` = `CU0–1`..`CU8–9`) with a live `Active & routed: X / 40 CUs` readout and **Factory 24 CUs** / **Full 40 CUs** / **Custom** presets, and (3) separate temporary **Test live** (with confirmation/revert) from **Save for boot** (`/etc/bc250-cu-live-manager.conf`).
