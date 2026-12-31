@@ -138,3 +138,10 @@ Over **105 GB** of orphaned game data accumulated on a 1 TB NVMe with only 18 in
 - **Area:** `shell/qml/GuideOverlay.qml`, `daemon/mudosd/emulator_settings.py`, `daemon/mudosd/providers/kyty_ps5.py`
 - **Discord:** https://discord.com/channels/1585910682686070857/1587984627811754036
 - **Summary:** Because `daemon/mudosd/sdl_pads.py` strips the `Guide` button from KytyPS5-Native's SDL mapping (preventing both overlays from opening at once), Kyty's in-game menu is only accessible via the non-obvious `Share + Options` (`Back + Start`) combo. Add an **Open Kyty menu** action inside **Guide → Game settings** while a `kyty_ps5` game is running to close Mudos's Guide and trigger Kyty's native in-game menu cleanly.
+
+### FR-2: Use SteamGridDB square icons for game toasts and small thumbnails
+
+- **Status:** Planned
+- **Area:** `daemon/mudosd/metadata.py`, `shell/qml/Toasts.qml`, `shell/qml/Main.qml`
+- **Discord:** https://discord.com/channels/1585910682686070857/1587986677895536903
+- **Summary:** Game-related toasts (e.g. `"is ready to play"` in `Main.qml:1555` / `Toasts.qml`) and other small thumbnail slots currently display portrait `cover` art, which crops poorly at square sizes. `daemon/mudosd/metadata.py:66-68` already defines `SGDB_PATHS["icon"] = "icons"` and `SGDB_QUERY["icon"] = "types=static"` — add `"icon"` to `ART_KINDS`, persist/expose it with fallback to `cover`, and prefer square icons in `Toasts.qml` and other compact game-image slots.
