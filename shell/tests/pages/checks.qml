@@ -179,6 +179,51 @@ Item {
             verify(!find(page, i => typeof i.ask === "function").visible)
         }
 
+        // ---- BC-250 graphics cores ------------------------------------------------
+        function coresPage(cu) {
+            const page = open("Bc250CoresPage.qml")
+            answer("bc250.cuFactory", { cu: Object.assign({ mask: "0x1d,0x1f,0x0f,0x1f", factory: "0x1d,0x1f,0x0f,0x1f",
+                                                           failed: "0x02,0x00,0x00,0x00", activeCus: 36 }, cu || {}) })
+            return page
+        }
+        function test_cores_start_as_the_board_has_them_and_are_tested_as_chosen() {
+            const page = coresPage()
+            compare(page.count, 36)
+            verify(!page.isOn(0, 1) && page.isOn(0, 2) && !page.isOn(2, 4))
+            page.askTest()                              // nothing chosen: nothing to test
+            compare(asked("bc250.cuUnlockTest").length, 0)
+            page.row = 2; page.column = 4
+            const grid = find(page, i => i.objectName === "cores")
+            grid.forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            compare(page.count, 38)
+            keyClick(Qt.Key_F13)
+            const dialog = find(page, i => typeof i.ask === "function")
+            verify(dialog.visible)
+            compare(asked("bc250.cuUnlockTest").length, 0)
+            dialog.onConfirm()
+            compare(asked("bc250.cuUnlockTest")[0].params.targetMask, "0x1d,0x1f,0x1f,0x1f")
+        }
+        function test_cores_that_failed_are_said_and_no_group_goes_empty() {
+            const page = coresPage()
+            page.toggle(0, 1)
+            page.askTest()
+            const dialog = find(page, i => typeof i.ask === "function")
+            verify(dialog.danger)
+            verify(dialog.body.includes("did not pass a test before"))
+            dialog.close()
+            for (let c = 0; c < 4; c++) page.toggle(2, c)
+            compare(page.masks[2], 0x08)
+            keyClick(Qt.Key_F14)
+            compare(page.text(page.masks), "0x1d,0x1f,0x0f,0x1f")
+        }
+        function test_cores_not_read_offer_no_choice() {
+            const page = coresPage({ mask: "", factory: "", activeCus: 24 })
+            verify(!page.known)
+            verify(!find(page, i => i.objectName === "cores").visible)
+            compare(page.hints.length, 1)
+        }
+
         // ---- first setup ------------------------------------------------------
         function lastStep() {
             const page = open("OnboardingPage.qml")

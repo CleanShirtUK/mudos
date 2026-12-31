@@ -180,13 +180,13 @@ write_atomic 644 /etc/modules-load.d/bc250-fan.conf <<<'nct6687'
 modprobe nct6687 2>/dev/null || true
 
 # 1. Default hardware configs (only created if not already tuned). Stock
-#    graphics cores (0x07 = 24 of 40) and no processor overclock (no
+#    graphics cores (those this board's factory left on) and no processor overclock (no
 #    /etc/bc250-smu-oc.conf): BC-250 Hardware's guided tuning raises them,
 #    keeping only what passes its stress tests.
 if [[ ! -f /etc/bc250-cu-live-manager.conf ]]; then
     write_atomic 644 /etc/bc250-cu-live-manager.conf <<'EOF'
 # Managed by Mudos BC-250 Hardware Tuning
-BC250_WGP_MASKS=0x07,0x07,0x07,0x07
+BC250_WGP_MASKS=stock
 EOF
 fi
 

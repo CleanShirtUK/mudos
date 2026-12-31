@@ -37,7 +37,7 @@ Inventoried on `lulu` (CachyOS, kernel 7.3.7-2.478-cachyos-bc250) on 2026-12-13.
 |---|---|---|
 | `umr` 1.0.11-2 | `[mudos-bc250]` package | AUR PKGBUILD, built with `UMR_NO_LLVM=ON` (an LLVM update cannot break it; the console never disassembles shaders). MIT. |
 | `cyan-skillfish-governor-smu` 0.4.15-1 | `[mudos-bc250]` package | AUR PKGBUILD unchanged (filippor/cyan-skillfish-governor `v0.4.15`). MIT. |
-| CU unlock | `builds/bc250/bc250-cu-apply` + `bc250-cu-apply.service` | **Mudos's own** (~150 lines of Python). `bc250-cu-live-manager` (WinnieLV) has **no licence**, so it is not redistributed. Same register procedure through `umr`: `mmCC_GC_SHADER_ARRAY_CONFIG` = 0 (global, then per shader array), `mmSPI_PG_ENABLE_STATIC_WGP_MASK` per array, `mmRLC_PG_ALWAYS_ON_WGP_MASK` = union (a failed write is an error). Same config file (`/etc/bc250-cu-live-manager.conf`). At start-up stock masks are not written. |
+| CU unlock | `builds/bc250/bc250-cu-apply` + `bc250-cu-apply.service` | **Mudos's own** (~250 lines of Python). `bc250-cu-live-manager` (WinnieLV) has **no licence**, so it is not redistributed. Same register procedure through `umr`: `mmCC_GC_SHADER_ARRAY_CONFIG` = 0 (global, then per shader array), `mmSPI_PG_ENABLE_STATIC_WGP_MASK` per array, `mmRLC_PG_ALWAYS_ON_WGP_MASK` = union (a failed write is an error). Same config file (`/etc/bc250-cu-live-manager.conf`). The factory's own masks differ from board to board: they are read from the harvest bits (16 and up) of `mmCC_GC_SHADER_ARRAY_CONFIG` before those are cleared, and kept in `/var/lib/mudos/bc250-factory-wgp.json`. `BC250_WGP_MASKS=stock` (and the old default, `0x07` in all four) means those; at start-up stock is not written. |
 | `bc250_smu_oc` | vendored in `builds/bc250/vendor/bc250_smu_oc` (commit `17294cb`), installed to `/usr/lib/bc250-smu-oc` with `bc250-smu-oc.service` | bc250-collective, MIT. Newer than lulu's copy: SMU mailbox calls hold the transport's transaction lock. Runs only when `/etc/bc250-smu-oc.conf` exists. |
 
 `[mudos-bc250]` is a GitHub release (`bc250-repo`) of this repository, built by
@@ -47,7 +47,7 @@ trust is GitHub's HTTPS and write access to this repository. Signing with a
 Mudos key is still to do. The updater and USB Creator only take `v*` tags as
 releases, so the repository's release is never offered as one.
 
-**Defaults are stock now:** a fresh install has 24 cores (`0x07` masks) and no
+**Defaults are stock now:** a fresh install has the cores its factory left on (`stock`) and no
 `/etc/bc250-smu-oc.conf`; *Reset to safe settings* and `bc250-trial-check`'s
 fallback go back to that. (They used to say `0x0f`, 32 cores, which would have
 unlocked untested cores on every fresh install once an applier was present.)

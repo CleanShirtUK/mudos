@@ -256,7 +256,7 @@ FocusScope {
           facts: [
               { label: qsTr("What it does"), value: qsTr("More graphics cores, faster speeds") },
               { label: qsTr("How"), value: qsTr("Each step is tested") },
-              { label: qsTr("Takes"), value: qsTr("About 15 minutes") },
+              { label: qsTr("Takes"), value: qsTr("About 20 minutes") },
           ],
           note: qsTr("It is also in System › Advanced › BC-250 hardware.") },
         ready: { title: qsTr("Good to know"),

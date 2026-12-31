@@ -853,9 +853,15 @@ trial-fallback-ok)
 # ---- ASRock BC-250 allow-listed hardware tuning actions ----------------------
 bc250-cu-apply:*)
     mask=${action#bc250-cu-apply:}
-    [[ "$mask" =~ ^0x[0-9a-fA-F]{1,2}(,0x[0-9a-fA-F]{1,2}){3}$ ]] || { echo "invalid WGP mask" >&2; exit 2; }
+    # "stock" (what this board's factory left on), or four masks 0x01-0x1f.
+    wgp='0x(0?[1-9a-fA-F]|1[0-9a-fA-F])'
+    [[ "$mask" == stock || "$mask" =~ ^$wgp(,$wgp){3}$ ]] || { echo "invalid WGP mask" >&2; exit 2; }
     printf '# Managed by Mudos BC-250 Hardware Tuning\nBC250_WGP_MASKS=%s\n' "$mask" > /etc/bc250-cu-live-manager.conf
     /usr/lib/mudos/bc250-cu-apply
+    ;;
+bc250-cu-factory)
+    # Reads which graphics cores the factory left on; changes none.
+    /usr/lib/mudos/bc250-cu-apply --factory
     ;;
 bc250-cores:*)
     # The two spare CPU cores (/usr/lib/mudos/bc250-cores): trial, keep,
@@ -986,9 +992,9 @@ bc250-mem-apply:*)
     fi
     ;;
 bc250-safe-defaults)
-    # Stock: 24 graphics cores now; no processor overclock from the next start
+    # Stock: the factory's graphics cores now; no processor overclock from the next start
     # (the SMU keeps the current speed until then).
-    printf '# Managed by Mudos BC-250 Hardware Tuning\nBC250_WGP_MASKS=0x07,0x07,0x07,0x07\n' > /etc/bc250-cu-live-manager.conf
+    printf '# Managed by Mudos BC-250 Hardware Tuning\nBC250_WGP_MASKS=stock\n' > /etc/bc250-cu-live-manager.conf
     /usr/lib/mudos/bc250-cu-apply || true
     rm -f /etc/bc250-smu-oc.conf
     printf '# Managed by Mudos BC-250 Hardware Tuning\nPRESET=balanced\nCURVE=45:75,55:100,65:135,75:185,82:235,88:255\nHYSTERESIS_SEC=15\nEMERGENCY_TEMP=88\n' > /etc/bc250-fancurve.conf

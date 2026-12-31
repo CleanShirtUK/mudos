@@ -22,7 +22,7 @@ SubPage {
     readonly property bool canGraphics: !!page.tools.cuUnlock && !!page.tools.gpuStress
     readonly property bool canSpeeds: (!!page.tools.cpuOc || !!page.tools.gpuGovernor) && (!!page.tools.gpuStress || !!page.tools.cpuStress)
     readonly property bool needsRestart: page.canCpuCores && (page.cores.cpus || 12) < 16
-    readonly property int minutes: Math.round(((page.canCpuCores ? 300 : 0) + (page.canGraphics ? 240 : 0)
+    readonly property int minutes: Math.round(((page.canCpuCores ? 300 : 0) + (page.canGraphics ? 540 : 0)
                                                + (page.canSpeeds ? 270 : 0)) / 60) + 2
 
     hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
@@ -56,7 +56,7 @@ SubPage {
 
     readonly property var parts: [].concat(
         page.canCpuCores ? [{ label: qsTr("Spare processor cores"), value: qsTr("5 min") }] : [],
-        page.canGraphics ? [{ label: qsTr("Graphics cores"), value: qsTr("4 min") }] : [],
+        page.canGraphics ? [{ label: qsTr("Graphics cores"), value: qsTr("Up to 9 min") }] : [],
         page.canSpeeds ? [{ label: qsTr("Faster speeds"), value: qsTr("5 min") }] : [])
 
     aside: ({

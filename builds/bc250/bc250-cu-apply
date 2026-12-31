@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """bc250-cu-apply: turn the BC-250's spare graphics cores on (or back off).
 
-Reads BC250_WGP_MASKS=<se0sh0>,<se0sh1>,<se1sh0>,<se1sh1> from
-/etc/bc250-cu-live-manager.conf: one 5-bit mask per shader array, a bit per
-WGP (2 CUs). 0x07 in all four is the stock 24 CUs; 0x1f in all four is 40.
+Reads BC250_WGP_MASKS from /etc/bc250-cu-live-manager.conf: "stock" (the cores
+the factory left on), or <se0sh0>,<se0sh1>,<se1sh0>,<se1sh1>: one 5-bit mask
+per shader array, a bit per WGP (2 CUs). 0x1f in all four is 40 CUs. Which WGPs
+the factory turned off differs from board to board, so there is no stock mask
+to write down: 0x07 in all four, which Mudos once took for it, is "stock" too.
 
 Through umr (AMD's register tool), on cyan_skillfish's graphics block:
+  0. mmCC_GC_SHADER_ARRAY_CONFIG is read in each shader array: its harvest
+     bits (16 and up, a bit per WGP turned off) are the factory's, until step
+     1 clears them. Kept in /var/lib/mudos/bc250-factory-wgp.json; a mark in
+     /run says that this start's registers are no longer the factory's.
   1. mmCC_GC_SHADER_ARRAY_CONFIG = 0, globally and in each shader array
      (clears the harvest bits, so the masks below can enable WGPs),
   2. mmSPI_PG_ENABLE_STATIC_WGP_MASK = the array's mask, in each array
@@ -13,9 +19,11 @@ Through umr (AMD's register tool), on cyan_skillfish's graphics block:
   3. mmRLC_PG_ALWAYS_ON_WGP_MASK = the union of the masks, globally
      (keeps them from being power-gated off again when idle). If this one
      fails, the cores may drop away later: it is an error, not a warning.
+Stock on registers nothing has changed writes nothing at all.
 
-  bc250-cu-apply          apply the file's masks now (BC-250 Hardware, via mudos-helper)
-  bc250-cu-apply --boot   the same at start-up, except stock masks are left alone
+  bc250-cu-apply            apply the file's masks now (BC-250 Hardware, via mudos-helper)
+  bc250-cu-apply --boot     the same at start-up, except stock is left alone
+  bc250-cu-apply --factory  only read and record the factory's masks
   bc250-cu-apply --dry-run
 
 Mudos's own implementation (MIT, like the rest of Mudos) of the procedure
@@ -26,6 +34,7 @@ unlock is rolled back by bc250-trial-check before this runs again.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -35,6 +44,9 @@ import time
 from pathlib import Path
 
 CONF = Path(os.environ.get("BC250_CU_CONF", "/etc/bc250-cu-live-manager.conf"))
+FACTORY = Path(os.environ.get("BC250_CU_FACTORY", "/var/lib/mudos/bc250-factory-wgp.json"))
+# In /run, so gone at the next start, as the registers' changes are.
+CHANGED = Path(os.environ.get("BC250_CU_CHANGED", "/run/mudos-bc250-cu-changed"))
 # On the hardware umr names the graphics block from IP discovery (gfx1013, as
 # the community tools use); its offline database calls it gfx1010. The first
 # that answers is used.
@@ -42,7 +54,9 @@ ASICS = [os.environ["UMR_ASIC"]] if os.environ.get("UMR_ASIC") else ["cyan_skill
 REG_CC = "mmCC_GC_SHADER_ARRAY_CONFIG"
 REG_SPI = "mmSPI_PG_ENABLE_STATIC_WGP_MASK"
 REG_RLC = "mmRLC_PG_ALWAYS_ON_WGP_MASK"
-STOCK = 0x07
+FULL = 0x1F
+HARVEST_SHIFT = 16                              # INACTIVE_WGPS in mmCC_GC_SHADER_ARRAY_CONFIG
+OLD_STOCK = [0x07] * 4                          # what Mudos wrote for stock until RC2
 ROWS = [(0, 0), (0, 1), (1, 0), (1, 1)]        # (shader engine, shader array) per mask
 FAILED = re.compile(r"\[ERROR\]|error|failed|invalid|unknown|cannot|no such", re.I)
 HEX = re.compile(r"0x[0-9a-fA-F]+")
@@ -52,18 +66,47 @@ def log(msg: str) -> None:
     print(f"bc250-cu-apply: {msg}", flush=True)
 
 
-def read_masks(path: Path = CONF) -> list[int]:
+def valid(masks: object) -> bool:
+    return isinstance(masks, list) and len(masks) == 4 and all(isinstance(m, int) and 0 < m <= FULL for m in masks)
+
+
+def text_of(masks: list[int]) -> str:
+    return ",".join(f"0x{m:02x}" for m in masks)
+
+
+def read_masks(path: Path = CONF) -> list[int] | None:
+    """The file's masks; None is stock."""
     text = path.read_text(encoding="utf-8", errors="replace")
     line = next((ln.split("=", 1)[1].strip().strip('"') for ln in text.splitlines()
                  if ln.strip().startswith("BC250_WGP_MASKS=")), "")
+    if line == "stock":
+        return None
     parts = [p.strip() for p in line.split(",")]
     if len(parts) != 4 or not all(re.fullmatch(r"0x[0-9a-fA-F]{1,2}", p) for p in parts):
-        raise ValueError(f"BC250_WGP_MASKS in {path} must be four masks like 0x07,0x07,0x07,0x07")
+        raise ValueError(f'BC250_WGP_MASKS in {path} must be "stock" or four masks like 0x1f,0x1f,0x0f,0x0f')
     masks = [int(p, 16) for p in parts]
-    if any(m > 0x1F or m & STOCK != STOCK for m in masks):
-        # Every array keeps its stock WGPs: a mask that drops one is a typo, not an unlock.
-        raise ValueError(f"masks out of range in {path}: {line}")
-    return masks
+    if not valid(masks):
+        raise ValueError(f"masks out of range in {path} (0x01 to 0x1f each): {line}")
+    return None if masks == OLD_STOCK else masks
+
+
+def recorded_factory() -> list[int] | None:
+    try:
+        masks = json.loads(FACTORY.read_text(encoding="utf-8"))["masks"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return masks if valid(masks) else None
+
+
+def write_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.new")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
 
 
 def cus(masks: list[int]) -> int:
@@ -78,12 +121,18 @@ class Umr:
     def _run(self, *args: str) -> str:
         if self.dry:
             log("would run: umr " + " ".join(args))
-            return "0x00000007"
+            return "0x00000000"
         proc = subprocess.run([self.exe, *args], capture_output=True, text=True, timeout=30)
         return proc.stdout + proc.stderr
 
-    def read(self, reg: str) -> int | None:
-        found = HEX.findall(self._run("-r", f"{self.asic}.{reg}"))
+    def read(self, reg: str, bank: tuple[int, int] | None = None) -> int | None:
+        args = ["-r", f"{self.asic}.{reg}"]
+        if bank is not None:
+            args += ["-b", str(bank[0]), str(bank[1]), "0xffffffff"]
+        out = self._run(*args)
+        if "[ERROR]" in out:
+            return None
+        found = HEX.findall(out)
         return int(found[-1], 16) if found else None
 
     def write(self, reg: str, value: int, bank: tuple[int, int] | None = None) -> bool:
@@ -97,20 +146,38 @@ class Umr:
         return True
 
 
-def apply(masks: list[int], umr: Umr, attempts: int = 60, delay: float = 1.0) -> None:
+def wait_ready(umr: Umr, attempts: int = 60, delay: float = 1.0) -> None:
     # The render node can exist before the GPU answers register reads.
     for attempt in range(1, attempts + 1):
-        ready = False
         for asic in ASICS:
             umr.asic = asic
             if umr.read(REG_SPI) is not None:
-                ready = True
-                break
-        if ready:
-            break
-        if attempt == attempts:
-            raise RuntimeError(f"the GPU did not answer register reads after {attempts} tries")
-        time.sleep(delay)
+                return
+        if attempt < attempts:
+            time.sleep(delay)
+    raise RuntimeError(f"the GPU did not answer register reads after {attempts} tries")
+
+
+def factory_masks(umr: Umr) -> list[int] | None:
+    """The WGPs the factory left on in each array; None if nothing says. Read
+    from the registers only while they are untouched since the start; all of
+    them on is no reading (something else cleared the harvest bits: every
+    BC-250 has some turned off)."""
+    if not CHANGED.exists():
+        raw = [umr.read(REG_CC, bank) for bank in ROWS]
+        if None not in raw:
+            masks = [~(r >> HARVEST_SHIFT) & FULL for r in raw]
+            if valid(masks) and masks != [FULL] * 4:
+                if masks != recorded_factory() and not umr.dry:
+                    write_atomic(FACTORY, json.dumps({"masks": masks, "registers": [f"0x{r:08x}" for r in raw]}) + "\n")
+                return masks
+        log("the factory's harvest bits could not be read: " + ", ".join("?" if r is None else f"0x{r:08x}" for r in raw))
+    return recorded_factory()
+
+
+def apply(masks: list[int], umr: Umr) -> None:
+    if not umr.dry:
+        write_atomic(CHANGED, "")
     if not umr.write(REG_CC, 0):
         log(f"could not clear {REG_CC} globally; trying each shader array")
     union = 0
@@ -127,27 +194,47 @@ def apply(masks: list[int], umr: Umr, attempts: int = 60, delay: float = 1.0) ->
 def main(argv: list[str]) -> int:
     boot = "--boot" in argv
     dry = "--dry-run" in argv
-    try:
-        masks = read_masks()
-    except FileNotFoundError:
-        log(f"no {CONF}: stock 24 CUs")
-        return 0
-    except ValueError as err:
-        log(str(err))
-        return 2
-    if boot and all(m == STOCK for m in masks):
-        log("stock 24 CUs: nothing to apply")
-        return 0
+    only_read = "--factory" in argv
+    masks = None
+    if not only_read:
+        try:
+            masks = read_masks()
+        except FileNotFoundError:
+            log(f"no {CONF}: stock graphics cores")
+            return 0
+        except ValueError as err:
+            log(str(err))
+            return 2
+        if masks is None and (boot or not CHANGED.exists()):
+            log("stock graphics cores: nothing to apply")
+            return 0
+        if boot and masks == recorded_factory():
+            log("the factory's own graphics cores: nothing to apply")
+            return 0
     exe = shutil.which("umr")
     if not exe and not dry:
         log("umr is not installed")
         return 1
+    umr = Umr(exe or "umr", dry)
     try:
-        apply(masks, Umr(exe or "umr", dry), attempts=1 if dry else 60)
-    except RuntimeError as err:
+        wait_ready(umr, attempts=1 if dry else 60)
+        factory = factory_masks(umr)           # before anything below clears it
+        if only_read:
+            if factory is None:
+                log("which graphics cores the factory turned off is unknown: turn the console fully off and on, then try again")
+                return 1
+            log(f"the factory left {cus(factory)} of 40 CUs on ({text_of(factory)})")
+            return 0
+        if masks is None:
+            if factory is None:
+                log("which graphics cores are stock is unknown: they are back once the console has been turned fully off and on")
+                return 1
+            masks = factory
+        apply(masks, umr)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as err:
         log(str(err))
         return 1
-    log(f"{cus(masks)} of 40 CUs active ({','.join(f'0x{m:02x}' for m in masks)})")
+    log(f"{cus(masks)} of 40 CUs active ({text_of(masks)})")
     return 0
 
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import shutil
 import time
@@ -62,14 +63,14 @@ FAN_PRESETS: dict[str, dict[str, Any]] = {
     },
 }
 
-CU_LADDER: list[tuple[int, str]] = [
-    (24, "0x07,0x07,0x07,0x07"),
-    (32, "0x0f,0x0f,0x0f,0x0f"),
-    # 36: two shader arrays at five WGPs, two at four (10+10+8+8). Not 0x17 x4:
-    # that is four WGPs per array again, 32 CUs (the step before, tested twice).
-    (36, "0x1f,0x1f,0x0f,0x0f"),
-    (40, "0x1f,0x1f,0x1f,0x1f"),
-]
+# Graphics cores: a 5-bit mask per shader array, a bit per WGP (2 cores). Which
+# WGPs the factory turned off differs from board to board, so stock is a word,
+# not a mask; bc250-cu-apply reads this board's own from its registers and
+# records it here. OLD_STOCK is what Mudos wrote for stock until RC2.
+CU_STOCK = "stock"
+CU_OLD_STOCK = "0x07,0x07,0x07,0x07"
+CU_FACTORY_FILE = Path("/var/lib/mudos/bc250-factory-wgp.json")
+WGPS_PER_ARRAY = 5
 
 # The processor's stock speed is 3,500 MHz, and the overclock tool sets
 # 3,500-4,500 (below that it refuses). Faster than 3,500 needs a voltage
@@ -108,14 +109,33 @@ OC_LADDER: list[dict[str, Any]] = [
 ]
 
 MEM_SPLITS_GB = [4, 8, 12, 14]
-WGP_MASK_RE = re.compile(r"^0x[0-9a-fA-F]{1,2}(,0x[0-9a-fA-F]{1,2}){3}$")
-
-
 def _cpu_label(prof: dict[str, Any]) -> str:
     """A speed-test step's processor setting, in words."""
     if not prof.get("cpuMhz"):
         return f"stock {STOCK_MHZ} MHz CPU"
     return f"{prof['cpuMhz']} MHz CPU, undervolt {prof['scale']}"
+
+
+def parse_wgp_masks(text: Any) -> list[int] | None:
+    """Four masks of 0x01-0x1f, or None (no array may be left without a WGP)."""
+    parts = [p.strip() for p in text.split(",")] if isinstance(text, str) else []
+    if len(parts) != 4 or not all(re.fullmatch(r"0x[0-9a-fA-F]{1,2}", p) for p in parts):
+        return None
+    masks = [int(p, 16) for p in parts]
+    return masks if all(0 < m <= 0x1F for m in masks) else None
+
+
+def format_wgp_masks(masks: list[int]) -> str:
+    return ",".join(f"0x{m:02x}" for m in masks)
+
+
+def factory_wgp_masks() -> list[int] | None:
+    """The WGPs this board's factory left on; None until they were read."""
+    masks = (_read_json(CU_FACTORY_FILE) or {}).get("masks")
+    try:
+        return parse_wgp_masks(format_wgp_masks(masks)) if masks else None
+    except (TypeError, ValueError):
+        return None
 
 
 def count_cus_from_wgp_mask(mask_str: str) -> int:
@@ -329,6 +349,7 @@ class Bc250Hardware:
             "summary": "",
         }
         self._reboot_required = False
+        self._factory_asked = False
         self._baseline: tuple[float, float] | None = None    # (°C, monotonic time taken)
         # Guided tuning interrupted by its own restart (the spare cores turn
         # on at a start) carries on as the console comes back.
@@ -373,12 +394,12 @@ class Bc250Hardware:
     def current_fan_preset(self) -> str:
         return (parse_kv_file(FAN_CONF).get("PRESET") or "balanced").lower()
 
-    def _arm_trial(self, kind: str, rollback: dict[str, Any]) -> None:
+    def _arm_trial(self, kind: str, rollback: dict[str, Any], **more: Any) -> None:
         self._state_dir.mkdir(parents=True, exist_ok=True)
-        self._trial_file.write_text(
-            json.dumps({"kind": kind, "rollback": rollback, "startedAt": time.time()}, indent=2),
-            encoding="utf-8",
-        )
+        with open(self._trial_file, "w", encoding="utf-8") as fh:
+            json.dump({"kind": kind, "rollback": rollback, "startedAt": time.time(), **more}, fh, indent=2)
+            fh.flush()
+            os.fsync(fh.fileno())      # the hang it is for would lose it from memory
 
     def _clear_trial(self) -> None:
         self._trial_file.unlink(missing_ok=True)
@@ -392,8 +413,6 @@ class Bc250Hardware:
 
     # ---- RPCs --------------------------------------------------------------
     def rpc_status(self) -> dict[str, Any]:
-        cu_kv = parse_kv_file(CU_CONF)
-        wgp_mask = cu_kv.get("BC250_WGP_MASKS", "0x07,0x07,0x07,0x07")
         smu = parse_smu_conf(SMU_CONF)
         if smu.get("stale") and not self._stale_cleared:
             # A below-stock speed from before (it never applied and failed
@@ -415,14 +434,7 @@ class Bc250Hardware:
             "guideDone": bool(self.ctx.db.setting("bc250.guideDone", False)),
             "rollback": _read_json(ROLLBACK_FILE),
             "cores": cores_status(),
-            "cu": {
-                "mask": wgp_mask,
-                # Without the unlock tool the masks in the file are not applied:
-                # the board runs its stock 24.
-                "activeCus": count_cus_from_wgp_mask(wgp_mask) if tools["cuUnlock"] else 24,
-                "maxCus": 40,
-                "available": tools["cuUnlock"],
-            },
+            "cu": self._cu_status(tools["cuUnlock"]),
             "cpu": smu,
             "gpu": gpu,
             "fan": {
@@ -627,7 +639,70 @@ class Bc250Hardware:
         self._set_test(running=False, stage="Cancelled", passed=False, summary="Stress test cancelled by user.")
         return self.rpc_status()
 
-    # ---- Automated CU Unlock & Vulkan Stress Test --------------------------
+    # ---- Graphics cores (WGPs of 2) and their stress test ---------------------
+    CU_BAD_KEY = "bc250.badWgps"
+
+    def _cu_setting(self) -> str:
+        """The masks in the config, or CU_STOCK."""
+        masks = parse_wgp_masks(parse_kv_file(CU_CONF).get("BC250_WGP_MASKS", CU_STOCK))
+        text = format_wgp_masks(masks) if masks else CU_STOCK
+        return CU_STOCK if text == CU_OLD_STOCK else text
+
+    def _cu_status(self, available: bool) -> dict[str, Any]:
+        factory = factory_wgp_masks()
+        # Without the unlock tool the masks in the file are not applied.
+        setting = self._cu_setting() if available else CU_STOCK
+        masks = factory if setting == CU_STOCK else parse_wgp_masks(setting)
+        return {
+            "mask": format_wgp_masks(masks) if masks else "",       # "": not read yet
+            "stock": setting == CU_STOCK or masks == factory,
+            "factory": format_wgp_masks(factory) if factory else "",
+            "failed": format_wgp_masks(self._bad_wgps()),           # did not pass a test here
+            "activeCus": count_cus_from_wgp_mask(format_wgp_masks(masks)) if masks else 24,
+            "maxCus": 40,
+            "available": available,
+        }
+
+    def _bad_wgps(self) -> list[int]:
+        """The WGPs that failed a test on this board, a mask per array. With
+        those a test hung on, which the start after it reports."""
+        known = self.ctx.db.setting(self.CU_BAD_KEY, {}) or {}
+        masks = [int(m) & 0x1F for m in known.get("masks") or [0] * 4]
+        hung = _read_json(ROLLBACK_FILE) or {}
+        if hung.get("trying") and hung.get("rolledBackAt") != known.get("rollback"):
+            tried = parse_wgp_masks(hung["trying"])
+            kept = (hung.get("restored") or {}).get("mask")
+            was = factory_wgp_masks() if kept == CU_STOCK else parse_wgp_masks(kept)
+            if tried and was:
+                new = [t & ~w for t, w in zip(tried, was, strict=True)]
+                # Only one says which it was; a choice of several does not.
+                if sum(m.bit_count() for m in new) == 1:
+                    masks = [m | n for m, n in zip(masks, new, strict=True)]
+                self.ctx.db.set_setting(self.CU_BAD_KEY, {"masks": masks, "rollback": hung.get("rolledBackAt")})
+        return masks
+
+    def _set_bad_wgps(self, masks: list[int]) -> None:
+        known = self.ctx.db.setting(self.CU_BAD_KEY, {}) or {}
+        self.ctx.db.set_setting(self.CU_BAD_KEY, {**known, "masks": masks})
+
+    async def _read_factory(self) -> list[int] | None:
+        """This board's own stock masks, or None. Asked anew each time: the
+        tool reads the registers (changing none) while they still say it, so a
+        drive moved to another board does not bring the old one's along."""
+        try:
+            await self._run_helper("bc250-cu-factory")
+        except RpcError as err:
+            log.warning("the graphics cores the factory left on could not be read: %s", err)
+            return None
+        return factory_wgp_masks()
+
+    async def rpc_cu_factory(self) -> dict[str, Any]:
+        """For the page that shows every core: status, once this board's own
+        stock masks have been read."""
+        if self.tools()["cuUnlock"] and not self._factory_asked and not (self._test_task and not self._test_task.done()):
+            self._factory_asked = await self._read_factory() is not None
+        return self.rpc_status()
+
     async def rpc_cu_unlock_test(self, duration_sec: int = 15, target_mask: str = "") -> dict[str, Any]:
         if self._test_task and not self._test_task.done():
             raise RpcError("A BC-250 tuning or stress test is already running.")
@@ -637,84 +712,153 @@ class Bc250Hardware:
             raise RpcError("Unlocking graphics cores needs the BC-250 unlock tool, which this console does not have yet.")
         if not tools["gpuStress"]:
             raise RpcError("Testing graphics cores needs memtest_vulkan, which is missing: update the console.")
-        if target_mask and not WGP_MASK_RE.match(target_mask.strip()):
-            raise RpcError("Invalid WGP mask format (expected e.g. 0x1f,0x1f,0x1f,0x1f).")
+        target = target_mask.strip()
+        if target and target != CU_STOCK:
+            masks = parse_wgp_masks(target)
+            if masks is None:
+                raise RpcError("Every group needs at least one pair of graphics cores (masks from 0x01 to 0x1f).")
+            target = format_wgp_masks(masks)
+            factory = factory_wgp_masks()
+            if masks == factory:
+                target = CU_STOCK
+            elif target == CU_OLD_STOCK:
+                # In the config this one means stock (see CU_OLD_STOCK).
+                raise RpcError("This exact choice can't be used on this console. Turn one more pair on or off.")
         self._note_baseline()
         self._test_state.pop("guide", None)       # a test on its own: no guide result on screen
-        self._test_task = asyncio.create_task(self._run_cu_unlock_wizard(dur, target_mask.strip()))
+        self._test_task = asyncio.create_task(self._run_cu_unlock_wizard(dur, target))
         return self.rpc_status()
 
-    async def _run_cu_unlock_wizard(self, duration_sec: int, target_mask: str) -> None:
-        initial = self.rpc_status()["cu"]["mask"]
-        steps = [(count_cus_from_wgp_mask(target_mask), target_mask)] if target_mask else CU_LADDER
-        best_mask = initial
-        best_cus = count_cus_from_wgp_mask(initial)
+    async def _run_cu_unlock_wizard(self, duration_sec: int, target: str) -> None:
+        """With a target, that choice alone: kept if it passes. Without: the
+        board as it is, untouched, and then each spare WGP by itself on top of
+        what passed, so that a faulty one is left out and the rest still used."""
+        best = self._cu_setting()                 # what to go back to
+        applied = best                            # what the registers were last told
         self._set_test(
-            running=True, kind="cu-unlock", stage="Preparing CU unlock trial…",
+            running=True, kind="cu-unlock", stage="Preparing the graphics core test…",
             progress=0.05, passed=None, summary="",
         )
+
+        async def apply(setting: str) -> None:
+            nonlocal applied
+            applied = "?"                         # until it worked
+            await self._run_helper(f"bc250-cu-apply:{setting}")
+            applied = setting
+
+        def finish(passed: bool, stage: str, summary: str) -> None:
+            self._clear_trial()
+            self._set_test(running=False, stage=stage, progress=1.0, passed=passed, summary=summary)
+            self._push()
+
         try:
             # Cool first: started hot (after another test), the 88 °C limit
             # trips on heat that is not this test's.
             await self._settle({"name": "the graphics test"}, 0.0)
-            for idx, (cus, mask) in enumerate(steps):
-                base = idx / max(1, len(steps))
-                self._set_test(
-                    # The first step is stock: a stability check of the board
-                    # itself, so a later failure is the unlock's, not the board's.
-                    stage=(f"Stability check at stock ({cus} CUs)…" if cus <= 24
-                           else f"Testing {cus} CUs ({mask})…"),
-                    progress=base + 0.05,
-                    summary=f"Arming boot-trial guard and validating {cus} CUs",
-                )
-                self._arm_trial("cu-unlock", {"mask": best_mask})
-                await self._run_helper(f"bc250-cu-apply:{mask}")
+            if target:
+                cus = self._cus(target)
+                self._set_test(stage=f"Testing {cus} graphics cores…", progress=0.1, summary="")
+                self._arm_trial("cu-unlock", {"mask": best}, trying=target)
+                await apply(target)
                 ok, reason = await self._stress_gpu_and_check(duration_sec, max_temp_c=88.0)
                 if not ok:
-                    log.warning("bc250 CU test failed at %d CUs (%s): %s — rolling back to %s", cus, mask, reason, best_mask)
-                    await self._run_helper(f"bc250-cu-apply:{best_mask}")
-                    self._clear_trial()
-                    if idx == 0 and cus <= 24:
-                        # The stability check at stock failed: nothing was
-                        # tested, and that is not a pass.
-                        self._set_test(
-                            running=False, stage="Stability check failed", progress=1.0, passed=False,
-                            summary=f"The check at stock {cus} cores failed ({reason}), so no more were tried. "
-                                    f"The graphics cores are unchanged ({best_cus}).",
-                        )
-                    else:
-                        self._set_test(
-                            running=False, stage=f"Stabilized at {best_cus} CUs",
-                            progress=1.0, passed=True,
-                            summary=f"Stopped at {cus} CUs ({reason}); rolled back to known-good {best_cus} CUs ({best_mask}).",
-                        )
-                    self._push()
+                    await apply(best)
+                    finish(False, "The test did not pass",
+                           f"{cus} graphics cores did not pass ({reason}). Back to {self._cus(best)}.")
                     return
-                best_mask, best_cus = mask, cus
-                known = dict(self.ctx.db.setting("bc250.knownGood", {}) or {})
-                known["cuMask"] = best_mask
-                known["activeCus"] = best_cus
-                self.ctx.db.set_setting("bc250.knownGood", known)
-            self._clear_trial()
-            self._set_test(
-                running=False, stage=f"Passed: {best_cus} CUs unlocked & verified",
-                progress=1.0, passed=True,
-                summary=f"All {best_cus} CUs ({best_mask}) passed Vulkan + dmesg stability validation.",
-            )
-            self._push()
+                best = target
+                self._keep_cus(best)
+                finish(True, f"Passed: {cus} graphics cores", f"{cus} graphics cores passed the test and are in use.")
+                return
+
+            # The board itself first, exactly as it runs now: nothing is
+            # written, so a failure here is the board's and not the unlock's.
+            self._set_test(stage=f"Checking the {self._cus(best)} graphics cores in use now…", progress=0.06)
+            self._arm_trial("cu-unlock", {"mask": CU_STOCK})
+            ok, reason = await self._stress_gpu_and_check(duration_sec, max_temp_c=88.0)
+            if not ok:
+                after = "The graphics cores are unchanged."
+                if best != CU_STOCK and not _too_hot(reason):
+                    await apply(CU_STOCK)
+                    best = CU_STOCK
+                    after = "The spare ones are off again."
+                finish(False, "Stability check failed",
+                       f"The graphics cores in use did not pass ({reason}), so no more were tried. {after}")
+                return
+            factory = await self._read_factory()
+            self._keep_cus(best)
+            if factory is None:
+                finish(False, "The spare cores could not be found",
+                       f"The {self._cus(best)} graphics cores in use passed. Which others this board has could not be "
+                       "read: turn the console fully off and on, then try again.")
+                return
+
+            masks = list(factory if best == CU_STOCK else parse_wgp_masks(best) or factory)
+            bad = self._bad_wgps()
+            spares = [(a, 1 << w) for w in range(WGPS_PER_ARRAY) for a in range(4)
+                      if not (masks[a] | bad[a]) & (1 << w)]
+            for idx, (array, bit) in enumerate(spares):
+                tried = list(masks)
+                tried[array] |= bit
+                mask = format_wgp_masks(tried)
+                cus = count_cus_from_wgp_mask(mask)
+                self._set_test(stage=f"Testing {cus} graphics cores ({idx + 1} of {len(spares)})…",
+                               progress=(idx + 1) / (len(spares) + 1),
+                               summary=f"{self._cus(best)} graphics cores have passed so far")
+                self._arm_trial("cu-unlock", {"mask": best}, trying=mask)
+                await apply(mask)
+                ok, reason = await self._stress_gpu_and_check(duration_sec, max_temp_c=88.0)
+                if ok:
+                    masks, best = tried, mask
+                    self._keep_cus(best)
+                    continue
+                log.warning("bc250: WGP %d of shader array %d failed (%s); back to %s",
+                            bit.bit_length() - 1, array, reason, best)
+                await apply(best)
+                if _too_hot(reason):               # the cooling's limit, no fault of this one
+                    finish(True, f"Passed: {self._cus(best)} graphics cores",
+                           f"Stopped at {cus} graphics cores ({reason}). {self._cus(best)} passed and are in use.")
+                    return
+                bad[array] |= bit
+                self._set_bad_wgps(bad)
+            total = self._cus(best)
+            faulty = 2 * sum((b & ~m).bit_count() for b, m in zip(bad, masks, strict=True))
+            finish(True, f"Passed: {total} graphics cores",
+                   f"{total} of 40 graphics cores passed the test and are in use."
+                   + (f" {faulty} are faulty and stay off." if faulty else ""))
         except asyncio.CancelledError:
-            try:
-                await self._run_helper(f"bc250-cu-apply:{best_mask}")
-            except RpcError:
-                pass
-            self._clear_trial()
+            await self._cus_back(best, applied)
             raise
         except Exception as err:  # noqa: BLE001
             log.exception("bc250 CU unlock wizard failed")
+            await self._cus_back(best, applied)
             self._set_test(running=False, stage="Failed", progress=1.0, passed=False, summary=str(err))
             self._push()
-        finally:
-            self._clear_trial()
+
+    async def _cus_back(self, best: str, applied: str) -> None:
+        """A test that ended early: what last passed, if anything else is on.
+        If that fails the trial stays armed, and the next start does it."""
+        if applied != best:
+            try:
+                await self._run_helper(f"bc250-cu-apply:{best}")
+            except RpcError as err:
+                log.warning("could not put the graphics cores back to %s: %s", best, err)
+                return
+        self._clear_trial()
+
+    def _cus(self, setting: str) -> int:
+        masks = factory_wgp_masks() if setting == CU_STOCK else parse_wgp_masks(setting)
+        return count_cus_from_wgp_mask(format_wgp_masks(masks)) if masks else 24
+
+    def _keep_cus(self, setting: str) -> None:
+        """This setting passed: on record as good, and none of it as faulty."""
+        known = dict(self.ctx.db.setting("bc250.knownGood", {}) or {})
+        known.update(cuMask=setting, activeCus=self._cus(setting))
+        self.ctx.db.set_setting("bc250.knownGood", known)
+        bad = self._bad_wgps()
+        masks = parse_wgp_masks(setting) or factory_wgp_masks()
+        if masks and any(b & m for b, m in zip(bad, masks, strict=True)):
+            self._set_bad_wgps([b & ~m for b, m in zip(bad, masks, strict=True)])
 
     # ---- Automated CPU/GPU Overclock & Stress Test -------------------------
     async def rpc_auto_oc_test(self, duration_sec: int = 20) -> dict[str, Any]:
@@ -1006,6 +1150,10 @@ THERMAL_SUSTAIN_SEC = 10.0
 THERMAL_CEILING_C = 95.0
 
 
+def _too_hot(reason: str) -> bool:
+    return reason.startswith("thermal limit")
+
+
 class ThermalWatch:
     def __init__(self, limit_c: float) -> None:
         self.limit = limit_c
@@ -1043,7 +1191,6 @@ def cores_status() -> dict[str, Any]:
     with 8 cores not yet confirmed; fellBack: the last one never was, so this
     start has 6; refused: the board's mask suggests faulty cores; failed: the
     unlock did not take), and the threads running now (12, or 16 unlocked)."""
-    import os
     try:
         data = CORES_VAR.read_bytes()[4:] + b"\0\0\0"
         mode, state, mask, known = data[0], data[1], data[2], True
@@ -1088,7 +1235,6 @@ async def _stop_group(proc: asyncio.subprocess.Process | None) -> None:
     """End a stress tool and everything it started (see _spawn_group)."""
     if proc is None:
         return
-    import os
     import signal
 
     def alive() -> bool:

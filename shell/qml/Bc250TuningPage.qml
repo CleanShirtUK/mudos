@@ -159,6 +159,10 @@ SubPage {
               if (hw.test && hw.test.running) page.stopTest("unlock")
               else page.change("unlock", qsTr("Starting the test…"), "bc250.cuUnlockTest", { durationSec: 15 })
           } },
+        { text: qsTr("Choose graphics cores"),
+          enabled: tools.cuUnlock !== false && !(hw.test && hw.test.running),
+          subtitle: qsTr("Turn each pair on or off yourself"),
+          action: () => page.shell.push(Qt.resolvedUrl("Bc250CoresPage.qml"), { shell: page.shell }) },
         Object.assign(coresItem(), { key: "cores" }),
         { key: "overclock", text: hw.test && hw.test.running && hw.test.kind === "auto-oc" ? qsTr("Stop the speed test") : qsTr("Find faster speeds"),
           detail: tools.cpuOc === false && tools.gpuGovernor === false ? qsTr("Needs an update") : "",
