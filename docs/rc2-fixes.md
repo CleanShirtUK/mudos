@@ -297,3 +297,10 @@ During Guided Tuning on a real BC-250 (`mircoho`), the **stock 24 CUs** baseline
 - **Area:** `shell/qml/Bc250CoresPage.qml`, `daemon/mudosd/hardware/bc250.py`, `builds/bc250/bc250-cu-apply`
 - **Discord:** https://discord.com/channels/1585910682686070857/1588028146572329141
 - **Summary:** Post-RC2 upgrade building on `RC2-7` using `WinnieLV/bc250-cu-live-manager`'s UX as a blueprint (native MIT implementation — we do not bundle the upstream bash script because it has no licence): (1) show the board's real `amdgpu` factory topology with per-WGP live state (`D+` factory-active, `S+` unlocked spare, `D!` disabled factory, `--` off), (2) render an interactive 4×5 WGP grid (`SE0.SH0`..`SE1.SH1` × `WGP0`..`WGP4` = `CU0–1`..`CU8–9`) with a live `Active & routed: X / 40 CUs` readout and **Factory 24 CUs** / **Full 40 CUs** / **Custom** presets, and (3) separate temporary **Test live** (with confirmation/revert) from **Save for boot** (`/etc/bc250-cu-live-manager.conf`).
+
+### FR-6: Expose a built-in web browser
+
+- **Status:** Planned
+- **Area:** `shell/qml/WebSignIn.qml`, `shell/qml/SystemTab.qml`, new browser page QML
+- **Discord:** https://discord.com/channels/1585910682686070857/1588043070518333440
+- **Summary:** Expose a general-purpose console web browser reusing `WebSignIn.qml`'s controller-friendly `QtWebEngine` surface (D-pad spatial navigation, `X` virtual pointer + right-stick scroll, on-screen keyboard on text fields) with its own isolated `WebEngineProfile` (separate from store OAuth/SSO credentials), an address/search bar, Back/Forward/Reload controls, basic bookmarks/quick links, and optional download handoff into Mudos's file manager / manual-install flow.
