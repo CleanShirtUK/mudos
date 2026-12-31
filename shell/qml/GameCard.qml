@@ -62,7 +62,7 @@ Item {
             visible: card.markMissing && card.game.installed === false && card.progress < -1
             color: Theme.dim
             Rectangle {
-                anchors { right: parent.right; top: parent.top; margins: 12 }
+                anchors { right: parent.right; top: parent.top; margins: 8 }
                 width: 40; height: 40; radius: 20
                 color: Theme.fade(Theme.background, 0.82)
                 Text { anchors.centerIn: parent; text: "↓"; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.textBody; font.bold: true }
@@ -91,11 +91,11 @@ Item {
     // under its publisher, Battle.net, Ubisoft or the EA app).
     readonly property bool gamePass: !!(card.game && card.game.entitlement === "gamepass")
     Column {
-        anchors { left: frame.left; top: frame.top; margins: 12 }
-        spacing: 6
+        anchors { left: frame.left; top: frame.top; margins: 8 }
+        spacing: 8
         Rectangle {
             visible: card.effectiveBadge !== ""
-            width: badgeLabel.implicitWidth + 22
+            width: badgeLabel.implicitWidth + 24
             height: 32
             radius: Theme.pill(32)
             color: card.effectiveBadgeTone === "good" ? Theme.good
@@ -114,9 +114,9 @@ Item {
         }
         Rectangle {
             visible: card.gamePass
-            width: gamePassLabel.implicitWidth + 18
-            height: 26
-            radius: 13
+            width: gamePassLabel.implicitWidth + 16
+            height: 24
+            radius: Theme.pill(24)
             color: "#107c10"          // Xbox green: the subscription's own colour
             Text {
                 id: gamePassLabel
@@ -136,21 +136,21 @@ Item {
     readonly property string compatTone: !compatInfo ? "" : (compatInfo.plainTone || compatInfo.tone || "")
     // No room for both pills' words: the warning matters more than the store.
     readonly property bool pillsTight: compatPill.visible
-        && sourceText.implicitWidth + 18 + compatWords.implicitWidth + 32 + 24 > frame.width
+        && sourceText.implicitWidth + 16 + compatWords.implicitWidth + 32 + 24 > frame.width
     Rectangle {
         id: compatPill
         visible: (card.compatTone === "warn" || card.compatTone === "bad") && !(card.caption && card.selected) && card.progress < -1
-        anchors { right: frame.right; bottom: frame.bottom; margins: 10 }
-        width: compatRow.width + 18
-        height: 26
-        radius: 13
+        anchors { right: frame.right; bottom: frame.bottom; margins: 8 }
+        width: compatRow.width + 16
+        height: 24
+        radius: Theme.pill(24)
         color: Theme.fade(Theme.background, 0.84)
         border.width: 1
         border.color: Qt.rgba(1, 1, 1, 0.16)
         Row {
             id: compatRow
             anchors.centerIn: parent
-            spacing: 6
+            spacing: 8
             Rectangle {
                 width: 8; height: 8; radius: 4
                 anchors.verticalCenter: parent.verticalCenter
@@ -192,16 +192,16 @@ Item {
     Rectangle {
         id: sourcePill
         visible: card.showSource && card.sourceLabel !== "" && !card.pillsTight && !(card.caption && card.selected) && card.progress < -1
-        anchors { left: frame.left; bottom: frame.bottom; margins: 10 }
-        width: Math.min(sourceText.implicitWidth + 18, frame.width - (compatPill.visible ? compatPill.width + 24 : 20))
-        height: 26
-        radius: 13
+        anchors { left: frame.left; bottom: frame.bottom; margins: 8 }
+        width: Math.min(sourceText.implicitWidth + 16, frame.width - (compatPill.visible ? compatPill.width + 24 : 16))
+        height: 24
+        radius: Theme.pill(24)
         color: Theme.fade(Theme.background, 0.84)
         border.width: 1
         border.color: Qt.rgba(1, 1, 1, 0.16)
         Text {
             id: sourceText
-            anchors { fill: parent; leftMargin: 9; rightMargin: 9 }
+            anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
             verticalAlignment: Text.AlignVCenter
             horizontalAlignment: Text.AlignHCenter
             text: card.sourceLabel
@@ -232,7 +232,7 @@ Item {
         }
         Column {
             id: captionCol
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 14 }
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 16 }
             spacing: 4
             // Laid out only while shown (fitting a wrapped title is the
             // costliest text on a card, and only the chosen card shows it).

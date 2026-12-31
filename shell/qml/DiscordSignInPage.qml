@@ -54,7 +54,7 @@ SubPage {
     Backing { target: discordBody; padding: 28 }
     Column {
         id: discordBody
-        readonly property int inset: Theme.bareWallpaper ? 28 : 0   // the panel's edge in line with the title
+        readonly property int inset: Theme.bareWallpaper ? 24 : 0   // the panel's edge in line with the title
         x: inset; y: inset
         width: page.listWidth - 2 * inset
         spacing: 28

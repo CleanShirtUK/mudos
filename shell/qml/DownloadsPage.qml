@@ -53,7 +53,7 @@ SubPage {
                && !Backend.jobs.some(j => j.gameId === job.gameId && page.live(j))
     }
 
-    readonly property int inset: Theme.bareWallpaper ? 14 : 0   // the lens clear of the panel's edge
+    readonly property int inset: Theme.bareWallpaper ? 16 : 0   // the lens clear of the panel's edge
     Backing { target: list; padding: page.inset; targetHeight: Math.min(list.height, list.contentHeight) }
     ListView {
         id: list
@@ -99,7 +99,7 @@ SubPage {
             currentIndex = i >= 0 ? i : Math.max(0, Math.min(currentIndex, rows.length - 1))
         }
         Component.onCompleted: { model = rows.length; currentIndex = 0 }
-        spacing: flowing ? 6 : 12
+        spacing: flowing ? 8 : 16
         MoreBelow { view: list; drop: 18 }
         keyNavigationEnabled: true
         Keys.onPressed: (event) => {
@@ -136,7 +136,7 @@ SubPage {
             border.color: Theme.accent
             Column {
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 32 }
-                spacing: 12
+                spacing: 8
                 Text {
                     width: parent.width
                     text: modelData.title || ""

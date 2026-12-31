@@ -375,13 +375,13 @@ FocusScope {
         width: root.blade ? Math.round(parent.width * 0.415) : 780
         bladeForm: "guide"
         bladeLabel: root.heading
-        readonly property int inset: root.blade ? 72 : 44
+        readonly property int inset: root.blade ? 72 : 40
 
         Column {
             id: header
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.inset; topMargin: 42
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.inset; topMargin: 40
                       rightMargin: root.blade ? panel.bladeRightInset : panel.inset }
-            spacing: 6
+            spacing: 8
             Text {
                 text: root.heading
                 color: root.blade ? "white" : Theme.text
@@ -397,7 +397,7 @@ FocusScope {
             id: mainList
             visible: root.view === "main" && !root.blade
             focus: visible && !kb.visible
-            anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: qHints.top; margins: 44; topMargin: 24; bottomMargin: 20 }
+            anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: qHints.top; margins: 40; topMargin: 24; bottomMargin: 24 }
             interactive: false
             contentHeight: grid.height
             property int sel: 0
@@ -587,7 +587,7 @@ FocusScope {
             onBlade: root.blade
             curveRef: root.blade ? panel : null
             anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: qHints.top
-                      margins: panel.inset; topMargin: root.blade ? 60 : 24; bottomMargin: 20
+                      margins: panel.inset; topMargin: root.blade ? 60 : 24; bottomMargin: 24
                       rightMargin: root.blade ? panel.spineGap + panel.spineStrip : panel.inset }
             rowHeight: 84
             items: root.view === "wifi" ? root.wifiItems : root.view === "downloads" ? root.downloadItems : root.btItems
@@ -597,7 +597,7 @@ FocusScope {
             id: qHints
             pill: !root.blade
             anchors { left: parent.left; bottom: parent.bottom; leftMargin: panel.inset
-                      bottomMargin: root.blade ? Math.round((panel.bladeFooter - height) / 2) : 44 }
+                      bottomMargin: root.blade ? Math.round((panel.bladeFooter - height) / 2) : 40 }
             hints: root.view === "main"
                 ? (root.activeTile && root.activeTile.kind === "slider" && root.activeTile.enabled !== false
                    ? [{ button: "lr", text: "Adjust" }] : [])

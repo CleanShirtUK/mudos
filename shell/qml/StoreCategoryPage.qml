@@ -72,17 +72,16 @@ SubPage {
         // The chips and the cards on one panel, as the Library's and
         // Available's (GameBrowser): Liquid only for now.
         readonly property bool panelled: Theme.layout === "liquid" && Theme.bareWallpaper
-        readonly property real panelInset: Math.max(0, Theme.margin - 26)
-        readonly property real panelRoom: panelled ? 18 : 0
-        readonly property real panelDrop: panelled ? 14 : 0
+        readonly property real panelInset: Math.max(0, Theme.margin - 32)
+        readonly property real panelDrop: panelled ? 16 : 0
         Backing {
             target: band
             lensOwners: [chips]
             shade: 0.3
             padding: 0
-            offset: Qt.point(parent.panelInset, parent.panelDrop - 16 - band.y)
+            offset: Qt.point(parent.panelInset, parent.panelDrop - 24 - band.y)
             targetWidth: band.width - 2 * parent.panelInset
-            targetHeight: band.height + band.y - (parent.panelDrop - 16)
+            targetHeight: grid.y + grid.height + band.y - (parent.panelDrop - 24) + 8
             wanted: parent.panelled
         }
         ChipBar {
@@ -112,17 +111,19 @@ SubPage {
             id: band
             clip: true
             // On the panel: it ends clear of the hints below it.
-            anchors { left: parent.left; right: parent.right; top: chips.bottom; bottom: parent.bottom; topMargin: 6
-                      bottomMargin: parent.panelled ? 20 : 0 }
+            anchors { left: parent.left; right: parent.right; top: chips.bottom; bottom: parent.bottom; topMargin: 8
+                      bottomMargin: parent.panelled ? 24 : 0 }
         GridView {
             id: grid
             focus: true
-            readonly property real room: band.parent.panelRoom
-            anchors { fill: parent; topMargin: 16; leftMargin: Theme.margin - 20 + room; rightMargin: Theme.margin - 20 + room }
+            readonly property var fit: Ui.gridFit(band.width - 2 * Theme.margin, band.height - 8, Theme.cardGap)
+            x: Theme.margin - fit.gapX / 2
+            y: 8
+            width: fit.width
+            height: fit.height
             model: page.shown
-            cellWidth: width / Math.max(1, Math.floor((width + 2 * room) / (Theme.surfaceStyle.material === "liquid" ? 292 : 268)))
-            readonly property int rowsVisible: Math.max(1, Math.round(height / 400))
-            cellHeight: Math.max(1, Math.floor(height / rowsVisible))
+            cellWidth: fit.cellWidth
+            cellHeight: fit.cellHeight
             snapMode: GridView.SnapToRow
             keyNavigationEnabled: true
             highlightRangeMode: GridView.ApplyRange
@@ -141,7 +142,7 @@ SubPage {
                 Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                 width: grid.cellWidth
                 height: grid.cellHeight
-                readonly property real cardH: Math.max(1, Math.min(360, grid.cellHeight - 40 - 2 * grid.room))
+                readonly property real cardH: grid.fit.cardHeight
                 // The page's cards are made over a few frames, not all in the
                 // one it opens in (a grid's worth held a frame for ~90 ms):
                 // each shows its empty shape until it is there (no pop-in).

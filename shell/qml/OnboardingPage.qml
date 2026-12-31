@@ -275,15 +275,15 @@ FocusScope {
         y: page.area.y
         width: page.area.width
         height: page.area.height
-        Backing { target: column; padding: 28 }
+        Backing { target: column; padding: 24 }
         // Inset, so the panel's edge is in line with the title, the list under
         // it and the panel beside it.
-        readonly property int inset: Theme.bareWallpaper ? 28 : 0
+        readonly property int inset: Theme.bareWallpaper ? 24 : 0
         Column {
             id: column
             x: body.inset; y: body.inset
             width: Theme.hubListWidth - 2 * body.inset
-            spacing: 28
+            spacing: 24
             Image {
                 visible: page.at === "welcome"
                 source: "qrc:/qt/qml/Mudos/assets/mudos-lockup-color-on-dark.svg"
@@ -342,7 +342,7 @@ FocusScope {
         AccountsMenu {
             id: accounts
             visible: page.at === "accounts"
-            anchors { left: parent.left; top: column.bottom; topMargin: 28 + body.inset }
+            anchors { left: parent.left; top: column.bottom; topMargin: 24 + body.inset }
             width: Theme.hubListWidth
             height: parent.height - y
             shell: page.shell
@@ -359,7 +359,7 @@ FocusScope {
 
         PinEntry {
             id: pinEntry
-            anchors { left: column.left; top: column.bottom; topMargin: 28 + body.inset }
+            anchors { left: column.left; top: column.bottom; topMargin: 24 + body.inset }
             visible: page.at === "pin"
             focus: page.at === "pin"
             busy: page.unlocking || page.pinWait > 0 || Busy.on("seed-discard")
@@ -370,7 +370,7 @@ FocusScope {
 
         MenuList {
             id: buttons
-            anchors { left: parent.left; top: column.bottom; topMargin: 28 + body.inset }
+            anchors { left: parent.left; top: column.bottom; topMargin: 24 + body.inset }
             width: Theme.hubListWidth
             visible: page.at !== "accounts" && page.at !== "pin"
             focus: page.at !== "accounts" && page.at !== "pin"

@@ -92,7 +92,7 @@ Item {
                 readonly property bool on: slot.index === bar.current
                 anchors.verticalCenter: parent.verticalCenter
                 height: 52
-                width: chipText.implicitWidth + 44
+                width: chipText.implicitWidth + 48
                 radius: Theme.pill(height)
                 color: on ? "transparent" : Theme.glass
                 border.width: on ? 0 : 1

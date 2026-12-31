@@ -52,7 +52,7 @@ FocusScope {
     Column {
         id: column
         visible: !keyboard.visible
-        readonly property int inset: Theme.bareWallpaper ? 28 : 0   // the panel's edge in line with the page's
+        readonly property int inset: Theme.bareWallpaper ? 24 : 0   // the panel's edge in line with the page's
         anchors { top: parent.top; topMargin: inset; horizontalCenter: parent.horizontalCenter }
         width: Math.min(1100, parent.width - 2 * inset)
         spacing: 32

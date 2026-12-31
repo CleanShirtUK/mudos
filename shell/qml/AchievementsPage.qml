@@ -98,7 +98,7 @@ SubPage {
         highlightRangeMode: ListView.ApplyRange
         highlightMoveDuration: Theme.fast
         x: page.inset
-        y: (summary.visible ? summary.height + 2 * page.inset + 28 : 0) + page.inset
+        y: (summary.visible ? summary.height + 2 * page.inset + 24 : 0) + page.inset
         width: page.listWidth - 2 * page.inset
         height: parent.height - y - page.inset
         focus: true
@@ -110,7 +110,7 @@ SubPage {
             maskThresholdMin: 0.5
             maskSpreadAtMin: 1.0
         }
-        spacing: 10
+        spacing: 8
         MoreBelow { view: list; drop: 18 }
         keyNavigationEnabled: true
         model: page.shown
@@ -190,7 +190,7 @@ SubPage {
             }
             Text {
                 id: status
-                anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
+                anchors { right: parent.right; rightMargin: 24; verticalCenter: parent.verticalCenter }
                 text: modelData.unlocked ? (modelData.unlockedAt ? "✓  " + Format.ago(modelData.unlockedAt) : "✓")
                     : modelData.rarity >= 0 ? qsTr("%1% have it").arg(Format.number(modelData.rarity, 1)) : ""
                 color: modelData.unlocked ? Theme.good : Theme.textDim

@@ -143,17 +143,21 @@ FocusScope {
     } : null
 
     Backing {   // its rows are a menu: never on the bare wallpaper
+        id: backed
         target: list
-        padding: 12
+        padding: 16
         wanted: !view.onBlade && !view.compact   // in the Guide, the sheet is its panel
         targetHeight: Math.min(list.height, list.contentHeight)
     }
     ListView {
         id: list
         focus: true
-        width: view.listWidth
-        height: parent.height
-        spacing: 6
+        // Inside its panel, whose edge is in line with the page's.
+        readonly property int inset: backed.wanted && Theme.bareWallpaper ? backed.padding : 0
+        x: inset; y: inset
+        width: view.listWidth - 2 * inset
+        height: parent.height - 2 * inset
+        spacing: 8
         clip: true
         model: rowModel
         keyNavigationEnabled: true
@@ -243,8 +247,8 @@ FocusScope {
 
             Text {
                 visible: !!row.heading && !(list.showSticky && list.pinnedSection && list.pinnedSection.index === row.index)
-                y: 14
-                x: 28
+                y: 16
+                x: 24
                 text: row.heading
                 color: view.onBlade ? "#444b51" : Theme.textDim
                 font.family: Theme.font
@@ -273,7 +277,7 @@ FocusScope {
 
                 Rectangle {   // the picture, or the initial on the network's colour
                     id: avatar
-                    x: 20
+                    x: 16
                     anchors.verticalCenter: parent.verticalCenter
                     width: 64; height: 64
                     radius: Theme.pill(64)
@@ -316,7 +320,7 @@ FocusScope {
                     border.color: Theme.glass
                 }
                 Column {
-                    anchors { left: avatar.right; leftMargin: 22; right: badge.left; rightMargin: 16
+                    anchors { left: avatar.right; leftMargin: 24; right: badge.left; rightMargin: 16
                               verticalCenter: parent.verticalCenter }
                     spacing: 4
                     Text {
@@ -386,8 +390,8 @@ FocusScope {
         opacity: list.opacity
         clip: true
         Text {
-            x: 28
-            y: 14 + list.stickyOffset
+            x: 24
+            y: 16 + list.stickyOffset
             text: list.pinnedSection ? list.pinnedSection.section : ""
             color: view.onBlade ? "#444b51" : Theme.textDim
             font.family: Theme.font
@@ -402,7 +406,7 @@ FocusScope {
         x: list.x
         y: list.y
         width: list.width
-        spacing: 6
+        spacing: 8
         visible: friendsWait.shown
         Repeater {
             model: 5
@@ -419,7 +423,7 @@ FocusScope {
 
     DetailPanel {
         visible: !view.compact && !!view.aside
-        x: list.width + 48
+        x: view.listWidth + 48
         width: view.width - x
         height: Math.min(view.height, implicitHeight)
         detail: view.aside || {}

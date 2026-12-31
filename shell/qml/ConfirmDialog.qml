@@ -47,13 +47,13 @@ FocusScope {
         anchors.centerIn: parent
         opacity: pour.fade
         width: 760
-        height: col.implicitHeight + 96 + keys.height + 8
+        height: 40 + col.implicitHeight + 24 + keys.height + 32
         color: "transparent"
         PanelSurface { anchors.fill: parent; solid: true }
         Column {
             id: col
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 48 }
-            spacing: 20
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 40 }
+            spacing: 16
             Text {
                 width: parent.width
                 text: dialog.title
@@ -75,9 +75,10 @@ FocusScope {
                 wrapMode: Text.WordWrap
             }
             Item { width: 1; height: 8 }
-            MenuList {
+            MenuList {   // its rows' words in line with the question's
                 id: menu
-                width: parent.width
+                x: -24
+                width: parent.width + 48
                 backed: false   // the card is its panel
                 items: [
                     { text: dialog.cancelText || qsTr("Cancel"), action: () => dialog.close() },
@@ -90,7 +91,7 @@ FocusScope {
         }
         HintBar {
             id: keys
-            anchors { right: parent.right; bottom: parent.bottom; margins: 48; bottomMargin: 40 }
+            anchors { right: parent.right; bottom: parent.bottom; margins: 32 }
             hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
         }
     }

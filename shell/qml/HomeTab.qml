@@ -51,43 +51,48 @@ FocusScope {
     onPendingHeroUrlChanged: heroDebounce.restart()
     Component.onCompleted: if (pendingHeroUrl) { heroUrlA = pendingHeroUrl; useSlotB = false }
 
-    Image {
-        id: heroA
+    // In an item of their own: which is on top is between the two of them
+    // (their z), and neither may cover the shade, the cards or the words.
+    Item {
         anchors.fill: parent
-        source: tab.heroUrlA
-        fillMode: Image.PreserveAspectCrop
-        asynchronous: true
-        cache: true
-        sourceSize: Qt.size(1920, 1080)
-        z: tab.useSlotB ? 0 : 1
-        opacity: status !== Image.Ready ? 0.0 : !tab.useSlotB || heroB.opacity < 1 ? 1.0 : 0.0
-        onStatusChanged: {
-            if (status === Image.Ready && tab.heroUrlA === tab.pendingHeroUrl && tab.useSlotB
-                    && !heroDebounce.running && heroA.opacity <= 0.01)
-                tab.useSlotB = false
-            if (status === Image.Error) { Ui.markArtMissing(tab.heroUrlA); tab.heroFailures++ }
+        Image {
+            id: heroA
+            anchors.fill: parent
+            source: tab.heroUrlA
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            cache: true
+            sourceSize: Qt.size(1920, 1080)
+            z: tab.useSlotB ? 0 : 1
+            opacity: status !== Image.Ready ? 0.0 : !tab.useSlotB || heroB.opacity < 1 ? 1.0 : 0.0
+            onStatusChanged: {
+                if (status === Image.Ready && tab.heroUrlA === tab.pendingHeroUrl && tab.useSlotB
+                        && !heroDebounce.running && heroA.opacity <= 0.01)
+                    tab.useSlotB = false
+                if (status === Image.Error) { Ui.markArtMissing(tab.heroUrlA); tab.heroFailures++ }
+            }
+            onOpacityChanged: if (opacity === 0) tab.commitHero()
+            Behavior on opacity { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
         }
-        onOpacityChanged: if (opacity === 0) tab.commitHero()
-        Behavior on opacity { NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }
-    }
-    Image {
-        id: heroB
-        anchors.fill: parent
-        source: tab.heroUrlB
-        fillMode: Image.PreserveAspectCrop
-        asynchronous: true
-        cache: true
-        sourceSize: Qt.size(1920, 1080)
-        z: tab.useSlotB ? 1 : 0
-        opacity: status !== Image.Ready ? 0.0 : tab.useSlotB || heroA.opacity < 1 ? 1.0 : 0.0
-        onStatusChanged: {
-            if (status === Image.Ready && tab.heroUrlB === tab.pendingHeroUrl && !tab.useSlotB
-                    && !heroDebounce.running && heroB.opacity <= 0.01)
-                tab.useSlotB = true
-            if (status === Image.Error) { Ui.markArtMissing(tab.heroUrlB); tab.heroFailures++ }
+        Image {
+            id: heroB
+            anchors.fill: parent
+            source: tab.heroUrlB
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            cache: true
+            sourceSize: Qt.size(1920, 1080)
+            z: tab.useSlotB ? 1 : 0
+            opacity: status !== Image.Ready ? 0.0 : tab.useSlotB || heroA.opacity < 1 ? 1.0 : 0.0
+            onStatusChanged: {
+                if (status === Image.Ready && tab.heroUrlB === tab.pendingHeroUrl && !tab.useSlotB
+                        && !heroDebounce.running && heroB.opacity <= 0.01)
+                    tab.useSlotB = true
+                if (status === Image.Error) { Ui.markArtMissing(tab.heroUrlB); tab.heroFailures++ }
+            }
+            onOpacityChanged: if (opacity === 0) tab.commitHero()
+            Behavior on opacity { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
         }
-        onOpacityChanged: if (opacity === 0) tab.commitHero()
-        Behavior on opacity { NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }
     }
 
     Rectangle {
@@ -107,7 +112,7 @@ FocusScope {
         orientation: ListView.Horizontal
         leftMargin: Theme.margin
         rightMargin: Theme.margin
-        spacing: Theme.gap
+        spacing: Theme.cardGap
         model: feed.model
         highlightRangeMode: ListView.ApplyRange
         preferredHighlightBegin: Theme.margin

@@ -12,8 +12,10 @@ Glass {
     readonly property var facts: detail.facts || []
     light: true
     readonly property bool compact: !!detail.compact
+    readonly property int pad: compact ? 24 : 32          // inside its edge
+    readonly property int apart: compact ? 16 : 24        // between its parts
     // What the content needs: lists beside it size the panel from this.
-    implicitHeight: body.height + (compact ? 56 : 96) + (noteText.visible ? noteText.height + 56 : 0)
+    implicitHeight: body.height + 2 * pad + (noteText.visible ? noteText.height + apart : 0)
     // The height it must fit in (0: none). Fact rows get shorter to fit, so
     // a long list never runs into the hint bar (Ready to play, onboarding).
     property real maxHeight: 0
@@ -39,7 +41,7 @@ Glass {
         const roomy = compact ? 44 : 64
         if (maxHeight <= 0 || facts.length === 0) return roomy
         const parts = [titleText, imageBox, aboutText, qrRow].filter(item => item.visible)
-        const others = (compact ? 56 : 96) + (noteText.visible ? noteText.height + 56 : 0)
+        const others = 2 * pad + (noteText.visible ? noteText.height + apart : 0)
             + parts.reduce((sum, item) => sum + item.height, 0) + parts.length * body.spacing
         return Math.max(compact ? 32 : 40, Math.min(roomy, Math.floor((maxHeight - others) / facts.length)))
     }
@@ -47,8 +49,8 @@ Glass {
     Column {
         id: body
         opacity: panel.contentOpacity
-        anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.compact ? 28 : 48 }
-        spacing: panel.compact ? 16 : 28
+        anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.pad }
+        spacing: panel.apart
 
         Text {
             id: titleText
@@ -207,8 +209,8 @@ Glass {
     Text {   // a closing remark, kept to the bottom, but never over the facts
         id: noteText
         opacity: panel.contentOpacity
-        anchors { left: parent.left; right: parent.right; leftMargin: 48; rightMargin: 48 }
-        y: Math.max(body.y + body.height + 28, panel.height - 48 - height)
+        anchors { left: parent.left; right: parent.right; leftMargin: panel.pad; rightMargin: panel.pad }
+        y: Math.max(body.y + body.height + panel.apart, panel.height - panel.pad - height)
         visible: text !== ""
         text: panel.detail.note || ""
         color: Theme.textDim

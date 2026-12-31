@@ -319,9 +319,9 @@ FocusScope {
             // the words: outside the rounded layer, on its shade
             Column {
                 visible: !!view.spot
-                anchors { left: parent.left; leftMargin: 48; verticalCenter: parent.verticalCenter }
+                anchors { left: parent.left; leftMargin: 40; verticalCenter: parent.verticalCenter }
                 width: Math.min(760, parent.width * 0.55)
-                spacing: 10
+                spacing: 8
                 Text {
                     text: view.spot ? view.spot.kicker.toUpperCase() : ""
                     color: Theme.accentText
@@ -370,7 +370,7 @@ FocusScope {
             width: spotlight.width + gap
             y: spotlight.y + spotlight.height + (spotlight.visible ? 32 : 0) - gap / 2
             height: Math.max(0, parent.height - y - view.footRoom + gap / 2)
-            readonly property real gap: 44   // room for the chosen tile's lens beside its neighbours' glass
+            readonly property real gap: Theme.cardGap
             readonly property int columns: width / 4 - gap < 340 ? 3 : 4
             // Rows as many as last time (remembered): the cards keep their size
             // as the stores answer.
@@ -434,19 +434,20 @@ FocusScope {
         visible: view.searching
     GridView {
         id: grid
-        anchors { fill: parent; leftMargin: Math.max(0, view.sideMargin - 16); rightMargin: Math.max(0, view.sideMargin - 16) }
+        // Under its heading, as many whole rows as the Library's.
+        readonly property var fit: Ui.gridFit(resultsBand.width - 2 * view.sideMargin, resultsBand.height - 56, Theme.cardGap)
+        x: view.sideMargin - fit.gapX / 2
+        width: fit.width
+        height: parent.height
         visible: view.searching
         focus: view.searching
-        topMargin: 12
-        bottomMargin: 20
         model: view.results || []
-        readonly property int columns: Math.max(1, Math.floor(width / (Theme.surfaceStyle.material === "liquid" ? 292 : 270)))
-        cellWidth: Math.floor(width / columns)
-        cellHeight: Theme.surfaceStyle.material === "liquid" ? 426 : 408
+        cellWidth: fit.cellWidth
+        cellHeight: fit.cellHeight
         keyNavigationEnabled: true
         highlightRangeMode: GridView.ApplyRange
         preferredHighlightBegin: 56
-        preferredHighlightEnd: Math.max(56 + cellHeight, height - 20)
+        preferredHighlightEnd: Math.max(56 + cellHeight, height)
         highlightMoveDuration: Theme.normal
         cacheBuffer: 1200
         header: Item {
@@ -457,8 +458,7 @@ FocusScope {
             id: resultsFor
             width: grid.width
             height: 56
-            leftPadding: 16
-
+            leftPadding: grid.fit.gapX / 2
             verticalAlignment: Text.AlignVCenter
             text: view.loading ? qsTr("Searching for “%1”…").arg(view.query)
                   : view.results && view.results.length ? qsTr("Results for “%1”").arg(view.query) : qsTr("Nothing found for “%1”").arg(view.query)
@@ -477,17 +477,17 @@ FocusScope {
             parent: grid.contentItem
             visible: view.loading && grid.count === 0
             y: 56
-            columns: grid.columns
+            columns: grid.fit.columns
             Repeater {
-                model: grid.columns * Math.max(1, Math.floor((grid.height - 56) / grid.cellHeight))
+                model: grid.fit.columns * grid.fit.rows
                 Item {
                     width: grid.cellWidth
                     height: grid.cellHeight
                     Placeholder {
                         anchors.centerIn: parent
                         shape: "card"
-                        width: parent.width - 32
-                        height: parent.height - 36
+                        width: grid.fit.cardWidth
+                        height: grid.fit.cardHeight
                     }
                 }
             }
@@ -505,6 +505,8 @@ FocusScope {
                 id: resultCard
                 lensed: resultLens.wanted
                 anchors.centerIn: parent
+                width: grid.fit.cardWidth
+                height: grid.fit.cardHeight
                 game: parent.modelData
                 selected: grid.activeFocus && parent.index === grid.currentIndex
             }

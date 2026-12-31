@@ -157,7 +157,7 @@ SubPage {
     Backing { target: driveBar; padding: 0 }
     Item {
         id: driveBar
-        readonly property int inset: Theme.bareWallpaper ? 28 : 0
+        readonly property int inset: Theme.bareWallpaper ? 24 : 0
         readonly property var drive: page.currentDrive
         // Only a drive that says how full it is (not one still to be set up).
         readonly property bool measured: !!drive && drive.total > 0 && !!drive.ready
@@ -169,7 +169,7 @@ SubPage {
             x: driveBar.inset
             width: parent.width - 2 * driveBar.inset
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 14
+            spacing: 16
             Item {
                 width: parent.width
                 height: Math.max(driveName.height, place.height, page.drives.length > 1 ? 56 : 0)
@@ -225,8 +225,8 @@ SubPage {
             Rectangle {
                 visible: driveBar.measured
                 width: parent.width
-                height: 14
-                radius: 7
+                height: 16
+                radius: 8
                 color: Theme.fade(Theme.text, 0.18)
                 ProgressStrip {
                     anchors.fill: parent

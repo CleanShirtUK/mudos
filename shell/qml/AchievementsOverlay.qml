@@ -91,13 +91,13 @@ FocusScope {
         bladeForm: "guide"
         bladeLabel: "Achievements"
         bladeHeader: 160
-        readonly property int inset: root.blade ? 72 : 44
+        readonly property int inset: root.blade ? 72 : 40
 
         Column {
             id: header
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.inset; topMargin: 32
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.inset; topMargin: 40
                       rightMargin: root.blade ? panel.bladeRightInset : panel.inset }
-            spacing: 10
+            spacing: 8
             Text {
                 width: parent.width
                 text: "Achievements"
@@ -132,7 +132,7 @@ FocusScope {
             id: viewport
             anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: hints.top
                       leftMargin: panel.inset; rightMargin: root.blade ? panel.bladeRightInset : panel.inset
-                      topMargin: 24; bottomMargin: 20 }
+                      topMargin: 24; bottomMargin: 24 }
         Item {
             id: list
             width: parent.width
@@ -235,7 +235,7 @@ FocusScope {
 
         HintBar {
             id: hints
-            anchors { left: parent.left; bottom: parent.bottom; leftMargin: panel.inset; bottomMargin: root.blade ? 33 : 44 }
+            anchors { left: parent.left; bottom: parent.bottom; leftMargin: panel.inset; bottomMargin: root.blade ? 33 : 40 }
             pill: !root.blade
             hints: [{ button: "x", text: root.show === "all" ? "Unlocked only" : root.show === "unlocked" ? "Locked only" : "Show all" },
                     { button: "y", text: "Check again" }, { button: "b", text: "Back to Guide" }]

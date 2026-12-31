@@ -64,13 +64,13 @@ FocusScope {
         anchors.centerIn: parent
         opacity: pour.fade
         width: 860
-        height: col.implicitHeight + 96
+        height: col.implicitHeight + 80
         color: "transparent"
         PanelSurface { anchors.fill: parent; solid: true }
         Column {
             id: col
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 48 }
-            spacing: 20
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 40 }
+            spacing: 16
             Text {
                 width: parent.width
                 text: dialog.title

@@ -216,17 +216,15 @@ FocusScope {
     // layout floats its pages on it, Theme.bareWallpaper): the same light
     // glass as a menu's (Backing), its lenses bending it. It follows its
     // area (the grids' band) and moves with the space.
-    readonly property real panelInset: browser.footer > 0 ? 0 : Math.max(0, Theme.margin - 26)
+    readonly property real panelInset: browser.footer > 0 ? 0 : Math.max(0, Theme.margin - 32)
     // Liquid only for now (its ribbons cut vividly between the cards).
     readonly property bool panelled: Theme.layout === "liquid" && Theme.bareWallpaper && browser.footer <= 0
-    // Room between the cards and the panel's edge (the chosen card's glow).
-    readonly property real panelRoom: panelled ? 18 : 0
     // Lighter than a menu's: it carries artwork, not text.
     readonly property real panelShade: 0.3
     // The chips sit inside it, along its top: moved down a little so the
     // panel clears the top bar.
-    readonly property real panelDrop: panelled ? 14 : 0
-    readonly property real panelTop: browser.topInset + panelDrop - 16
+    readonly property real panelDrop: panelled ? 16 : 0
+    readonly property real panelTop: browser.topInset + panelDrop - 24
     Backing {
         target: gridBand
         lensOwners: [chipBar]
@@ -234,7 +232,7 @@ FocusScope {
         padding: 0
         offset: Qt.point(browser.panelInset, browser.panelTop - gridBand.y)
         targetWidth: gridBand.width - 2 * browser.panelInset
-        targetHeight: gridBand.height + gridBand.y - browser.panelTop
+        targetHeight: (browser.cover ? gridBand.height : grid.y + grid.height) + gridBand.y - browser.panelTop + 8
         wanted: browser.panelled
     }
 
@@ -271,8 +269,7 @@ FocusScope {
             left: parent.left; right: parent.right
             top: refinements.visible ? refinements.bottom : (chipBar.visible ? chipBar.bottom : countLabel.bottom)
             bottom: browserHints.top
-            // On the panel: a little more clear of the hints below it.
-            topMargin: 6; bottomMargin: browser.panelled ? 9 : 6
+            topMargin: 8; bottomMargin: browser.panelled ? 16 : 8
             leftMargin: browser.footer > 0 ? -16 : 0
             rightMargin: browser.footer > 0 ? -16 : 0
         }
@@ -301,7 +298,7 @@ FocusScope {
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             width: itemGrid.cellWidth
             height: itemGrid.cellHeight
-            readonly property real cardH: Math.max(1, Math.min(360, itemGrid.cellHeight - 40 - 2 * browser.panelRoom))
+            readonly property real cardH: grid.fit.cardHeight
             // Made over a few frames, not all in the one the chip changes in;
             // each shows its empty shape until it is there (no pop-in).
             Placeholder { anchors.centerIn: parent; shape: "card"; height: itemCell.cardH; width: height * 2 / 3; visible: !itemCard.item }
@@ -330,13 +327,13 @@ FocusScope {
         visible: coverWait.shown
         x: grid.x
         y: grid.y
-        columns: Math.max(1, Math.round(grid.width / grid.cellWidth))
+        columns: grid.fit.columns
         Repeater {
-            model: parent.columns * grid.rowsVisible
+            model: parent.columns * grid.fit.rows
             Item {
                 width: grid.cellWidth
                 height: grid.cellHeight
-                Placeholder { anchors.centerIn: parent; shape: "card"; height: Math.max(1, Math.min(360, grid.cellHeight - 40 - 2 * browser.panelRoom)); width: height * 2 / 3 }
+                Placeholder { anchors.centerIn: parent; shape: "card"; height: grid.fit.cardHeight; width: grid.fit.cardWidth }
             }
         }
     }
@@ -344,18 +341,16 @@ FocusScope {
         id: grid
         visible: !browser.cover && !browser.items
         focus: !browser.cover && !browser.items
-        anchors {
-            fill: parent
-            topMargin: 16; bottomMargin: 6
-            leftMargin: browser.footer > 0 ? 0 : Theme.margin - 20 + browser.panelRoom
-            rightMargin: browser.footer > 0 ? 0 : Theme.margin - 20 + browser.panelRoom
-        }
-        // As many columns as fit, spread to the full width (no ragged gap on the right).
-        // (The panel's room is not counted: as many columns with it as without.)
-        cellWidth: width / Math.max(1, Math.floor((width + 2 * browser.panelRoom) / (Theme.surfaceStyle.material === "liquid" ? 292 : 268)))
-        // Leave enough room at the edge of each row for the focused card's bezel.
-        readonly property int rowsVisible: Math.max(1, Math.round(height / 400))
-        cellHeight: Math.max(1, Math.floor(height / rowsVisible))
+        // The covers run from margin to margin, the same gap all round each
+        // (Ui.gridFit); half of it is above the first row, for its focus.
+        readonly property var fit: Ui.gridFit(gridBand.width - 2 * bandSide, gridBand.height - 8, Theme.cardGap)
+        readonly property real bandSide: browser.side - gridBand.anchors.leftMargin
+        x: bandSide - fit.gapX / 2
+        y: 8
+        width: fit.width
+        height: fit.height
+        cellWidth: fit.cellWidth
+        cellHeight: fit.cellHeight
         model: games
         snapMode: GridView.SnapToRow
         keyNavigationEnabled: true
@@ -384,8 +379,8 @@ FocusScope {
                 id: cellCard
                 anchors.centerIn: parent
                 lensed: gridLens.wanted
-                height: Math.max(1, Math.min(360, grid.cellHeight - 40 - 2 * browser.panelRoom))
-                width: height * 2 / 3
+                height: grid.fit.cardHeight
+                width: grid.fit.cardWidth
                 game: cell.game
                 markMissing: !browser.availableMode   // there, none is installed
                 // A chip (or the page) of one store or one system says it already.

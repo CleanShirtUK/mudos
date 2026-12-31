@@ -49,7 +49,7 @@ SubPage {
         visible: page.ports.length === 0
         anchors.centerIn: parent
         width: Math.min(parent.width - 2 * Theme.margin, 760)
-        spacing: 12
+        spacing: 8
         Text {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
@@ -78,15 +78,19 @@ SubPage {
         id: grid
         focus: true
         visible: page.ports.length > 0
-        anchors { fill: parent; topMargin: 16 }
-        cellWidth: 264
-        cellHeight: 384
+        readonly property var fit: Ui.gridFit(parent.width, parent.height, Theme.cardGap)
+        x: -fit.gapX / 2
+        width: fit.width
+        height: fit.height
+        cellWidth: fit.cellWidth
+        cellHeight: fit.cellHeight
+        snapMode: GridView.SnapToRow
         model: page.ports
         clip: true
         keyNavigationEnabled: true
         highlightRangeMode: GridView.ApplyRange
-        preferredHighlightBegin: 20
-        preferredHighlightEnd: height - 60
+        preferredHighlightBegin: 0
+        preferredHighlightEnd: Math.max(0, height - cellHeight)
         highlightMoveDuration: Theme.fast
         cacheBuffer: 1200
         CardLens { id: portLens; view: grid }
@@ -104,6 +108,8 @@ SubPage {
                 id: portCard
                 lensed: portLens.wanted
                 anchors.centerIn: parent
+                width: grid.fit.cardWidth
+                height: grid.fit.cardHeight
                 game: modelData
                 selected: parent.GridView.isCurrentItem && grid.activeFocus
                 onActivated: {

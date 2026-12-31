@@ -38,14 +38,14 @@ FocusScope {
         width: root.activeFriend ? 980 : root.blade ? Math.round(parent.width * 0.415) : 760
         bladeForm: "guide"
         bladeLabel: "Friends"
-        readonly property int inset: root.blade ? 72 : 44
+        readonly property int inset: root.blade ? 72 : 40
         Behavior on width { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
 
         Column {
             id: header
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.inset; topMargin: 34
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.inset; topMargin: 40
                       rightMargin: root.blade ? panel.bladeRightInset : panel.inset }
-            spacing: 6
+            spacing: 8
             Text {
                 text: root.activeFriend ? (root.activeFriend.name || "Chat") : "Friends"
                 color: root.blade ? "white" : Theme.text
@@ -74,7 +74,7 @@ FocusScope {
 
         FocusScope {
             anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: overlayHints.top
-                      margins: panel.inset; topMargin: root.blade ? 68 : 24; bottomMargin: 20
+                      margins: panel.inset; topMargin: root.blade ? 68 : 24; bottomMargin: 24
                       rightMargin: root.blade ? panel.bladeRightInset : panel.inset }
             focus: true
 
@@ -116,7 +116,7 @@ FocusScope {
 
         HintBar {
             id: overlayHints
-            anchors { left: parent.left; bottom: parent.bottom; leftMargin: panel.inset; bottomMargin: root.blade ? 33 : 44 }
+            anchors { left: parent.left; bottom: parent.bottom; leftMargin: panel.inset; bottomMargin: root.blade ? 33 : 40 }
             pill: !root.blade
             hints: [{ button: "a", text: "Select" }, { button: "b", text: root.activeFriend ? "Back to Friends" : "Back to Guide" }]
         }

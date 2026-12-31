@@ -578,9 +578,9 @@ FocusScope {
         Rectangle {
             id: actionsPanel
             x: page.width - Theme.margin - page.actionsWidth
-            y: page.contentTop - 24
+            y: page.contentTop - 16
             width: page.actionsWidth
-            height: Math.min(page.height - y - page.bottomRoom + 24, actions.height + 48)
+            height: Math.min(page.height - y - page.bottomRoom + 16, actions.height + 32)
             radius: Theme.radius
             color: Theme.fade(Theme.background, 0.62)
             border.width: 1
@@ -600,9 +600,9 @@ FocusScope {
         id: info
         anchors { left: parent.left; top: parent.top; leftMargin: Theme.margin; topMargin: page.contentTop }
         width: Math.min(960, actionsPanel.x - Theme.margin - 64)
-        spacing: 22
+        spacing: 24
         Row {
-            spacing: 28
+            spacing: 24
             Text {
                 text: Format.sourceName(page.game)
                 color: Theme.accentText
@@ -649,7 +649,7 @@ FocusScope {
         }
         Column {
             width: parent.width
-            spacing: 10
+            spacing: 8
             Facts {   // what the game is
                 width: parent.width
                 items: [page.game.year ? String(page.game.year) : "", (page.game.genres || []).slice(0, 3).join(", "), page.game.developer || ""]
@@ -700,13 +700,13 @@ FocusScope {
         Rectangle {   // a Game Pass title under its publisher: how it is played
             visible: !!(page.game.entitlement === "gamepass")
             width: parent.width
-            height: gamePassText.implicitHeight + 40
+            height: gamePassText.implicitHeight + 48
             radius: Theme.radius
             color: Theme.fade("#107c10", 0.22)
             border.color: "#107c10"
             Text {
                 id: gamePassText
-                anchors { fill: parent; margins: 20 }
+                anchors { fill: parent; margins: 24 }
                 readonly property string launcher: Format.providerName(page.game.partnerLauncher || page.game.provider)
                 text: {
                     const g = page.game
@@ -737,13 +737,13 @@ FocusScope {
         Rectangle {   // its own client cannot run here; a community client plays it
             visible: page.rescued
             width: parent.width
-            height: rescueText.implicitHeight + 40
+            height: rescueText.implicitHeight + 48
             radius: Theme.radius
             color: Theme.fade(Theme.good, 0.16)
             border.color: Theme.good
             Text {
                 id: rescueText
-                anchors { fill: parent; margins: 20 }
+                anchors { fill: parent; margins: 24 }
                 text: {
                     const c = page.clients.find(x => x.replacesVanilla) || {}
                     const lead = page.game.vanillaUnsupported + " "
@@ -761,13 +761,13 @@ FocusScope {
         Rectangle {   // anti-cheat or disconnected drive warning
             visible: !!(page.game.unsupported || page.game.warning || page.game.driveDisconnected)
             width: parent.width
-            height: unsupportedText.implicitHeight + 40
+            height: unsupportedText.implicitHeight + 48
             radius: Theme.radius
             color: Theme.fade(page.game.unsupported ? Theme.bad : Theme.warn, 0.2)
             border.color: page.game.unsupported ? Theme.bad : Theme.warn
             Text {
                 id: unsupportedText
-                anchors { fill: parent; margins: 20 }
+                anchors { fill: parent; margins: 24 }
                 text: (page.game.unsupported
                        ? qsTr("This game cannot run here. %1").arg(page.game.unsupported) : "")
                       || page.game.warning
@@ -781,7 +781,7 @@ FocusScope {
         Column {   // install progress
             visible: !!page.job
             width: parent.width
-            spacing: 10
+            spacing: 8
             Text {
                 text: page.job ? page.job.stage + (page.job.progress >= 0 ? "\u00a0\u00a0\u00a0 " + qsTr("%1%").arg(Format.number(page.job.progress * 100)) : "")
                                  + (page.job.rate > 0 ? "\u00a0\u00a0\u00a0 " + Format.bytes(page.job.rate) + "/s" : "") : ""
@@ -800,9 +800,9 @@ FocusScope {
         readonly property real room: page.height - page.contentTop - page.bottomRoom
         readonly property int rows: Math.max(1, page.actionItems.length)
         // On the panel (in PageArt, so placed by its coordinates: the art fills the page).
-        x: actionsPanel.x + 24
-        y: actionsPanel.y + 24
-        width: actionsPanel.width - 48
+        x: actionsPanel.x + 16
+        y: actionsPanel.y + 16
+        width: actionsPanel.width - 32
         backed: false   // actionsPanel is its panel
         rowHeight: Math.max(64, Math.min(84, Math.floor((room - spacing * (rows - 1)) / rows)))
         height: Math.min(implicitHeight, room)

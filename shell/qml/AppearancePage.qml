@@ -175,7 +175,7 @@ SubPage {
                     // Schematic fallback for custom themes without preview.jpg.
                     Row {
                         visible: !shotFrame.hasShot
-                        x: 24; y: 24; spacing: 10
+                        x: 24; y: 24; spacing: 8
                         Repeater {
                             model: 4
                             Rectangle {
@@ -222,7 +222,7 @@ SubPage {
                 // Active badge in the top-right corner when viewing the theme in use.
                 Rectangle {
                     visible: page.shownInUse
-                    anchors { top: parent.top; right: parent.right; margins: 14 }
+                    anchors { top: parent.top; right: parent.right; margins: 16 }
                     width: inUseLabel.implicitWidth + 24
                     height: 32
                     radius: 16
@@ -231,7 +231,7 @@ SubPage {
                     border.color: Theme.fade(Theme.good, 0.65)
                     Row {
                         anchors.centerIn: parent
-                        spacing: 7
+                        spacing: 8
                         Rectangle {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 8; height: 8; radius: 4
@@ -326,7 +326,7 @@ SubPage {
             Column {
                 visible: page.selectedKind === "colour" && Theme.flavours.length > 1
                 width: previewCol.width
-                spacing: 18
+                spacing: 16
 
                 Item {
                     width: parent.width

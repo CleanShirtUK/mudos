@@ -60,12 +60,30 @@ QtObject {
     // "Never clip"): in a scrolling view an item shows only while all of it is
     // inside the view, and fades out as a whole once it is not. True when the
     // span [pos, pos + size] lies within [viewPos, viewPos + viewSize].
-    // Cards on a shelf (Library, Available, Store): small enough that two
-    // shelves, titles and all, are in view at once; the row leaves room for
-    // the chosen card to grow (1.06).
-    readonly property real shelfCardWidth: 172
-    readonly property real shelfCardHeight: 258
-    readonly property real shelfRowHeight: 280
+    // A grid of 2:3 covers in a space `w` by `h`: whole rows, as near 400 px
+    // each as they come, and as many columns as leave the same gap (`gap`,
+    // Theme.cardGap) beside a card as under it, to within 12 px. The first and
+    // last cards end flush with the space's sides, so the view is `gapX` wider
+    // than it (`width`, starting `gapX / 2` before it). `height` is what the
+    // rows take: never part of a row more.
+    function gridFit(w, h, gap) {
+        const rows = Math.max(1, Math.round(h / 400)), rowH = Math.max(gap + 1, h / rows)
+        const tall = Math.min(360, rowH - gap)
+        let cardW = tall * 2 / 3
+        let cols = Math.max(1, Math.floor((w + gap) / (cardW + gap)))
+        let gapX = cols > 1 ? (w - cols * cardW) / (cols - 1) : gap
+        if (cols > 1 && gapX > gap + 12) {   // one more column, its cards a little smaller
+            cols += 1
+            cardW = (w - (cols - 1) * gap) / cols
+            gapX = gap
+        }
+        const cardH = cardW * 1.5
+        const gapY = Math.max(gap, Math.min(rowH - cardH, gapX + 12))
+        return { columns: cols, rows: rows, cardWidth: cardW, cardHeight: cardH, gapX: gapX, gapY: gapY,
+                 cellWidth: cardW + gapX, cellHeight: cardH + gapY,
+                 // (A hair more, or rounding would lose the last column.)
+                 width: cols * (cardW + gapX) + 0.5, height: rows * (cardH + gapY) }
+    }
     function fits(pos, size, viewPos, viewSize) {
         return pos >= viewPos - 1 && pos + size <= viewPos + viewSize + 1
     }

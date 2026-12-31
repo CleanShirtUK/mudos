@@ -53,12 +53,12 @@ FocusScope {
         anchors.centerIn: parent
         opacity: pour.fade
         width: 720
-        height: column.implicitHeight + 96
+        height: column.implicitHeight + 80
         color: "transparent"
         Glass { anchors.fill: parent; solid: true }
         Column {
             id: column
-            anchors { fill: parent; margins: 48 }
+            anchors { fill: parent; margins: 40 }
             spacing: 24
             Text {
                 text: qsTr("Power")

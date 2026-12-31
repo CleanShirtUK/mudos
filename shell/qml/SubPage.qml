@@ -114,14 +114,16 @@ FocusScope {
         Grid {   // the cards to come
             visible: wait.shown && !page.loadError && page.waitCards
             y: page.waitTop
-            readonly property real cell: Theme.surfaceStyle.material === "liquid" ? 292 : 268
-            columns: Math.max(1, Math.floor(parent.width / cell))
+            id: waitGrid
+            readonly property var fit: Ui.gridFit(waiting.width, waiting.height - y, Theme.cardGap)
+            x: -fit.gapX / 2
+            columns: fit.columns
             Repeater {
-                model: parent.columns * Math.max(1, Math.floor((parent.parent.height - parent.y) / 400))
+                model: waitGrid.fit.columns * waitGrid.fit.rows
                 Item {
-                    width: parent.cell
-                    height: 400
-                    Placeholder { anchors.centerIn: parent; shape: "card"; width: 240; height: 360 }
+                    width: waitGrid.fit.cellWidth
+                    height: waitGrid.fit.cellHeight
+                    Placeholder { anchors.centerIn: parent; shape: "card"; width: waitGrid.fit.cardWidth; height: waitGrid.fit.cardHeight }
                 }
             }
         }
@@ -129,7 +131,7 @@ FocusScope {
             visible: wait.shown && !page.loadError && !page.waitCards
             y: page.waitTop
             width: page.listWidth
-            spacing: 6
+            spacing: 8
             Repeater {
                 model: page.waitRows
                 Placeholder { width: parent.width; height: 84; opacity: 1 - index * 0.12 }

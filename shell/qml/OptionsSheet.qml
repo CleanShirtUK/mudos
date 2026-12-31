@@ -106,10 +106,10 @@ FocusScope {
         height: Math.min(parent.height - 48,
             heading.y + heading.height
             + (noteText.visible ? noteText.implicitHeight + 16 : 0)
-            + 36 + list.contentHeight + 24 + hints.height + 56)
+            + 24 + list.contentHeight + 24 + hints.height + 32)
         Text {
             id: heading
-            x: 56; y: 96
+            x: 40; y: 40   // in line with the rows' words
             text: sheet.open >= 0 ? sheet.rows[sheet.open].label : sheet.title
             textFormat: Text.PlainText
             color: Theme.text
@@ -129,7 +129,7 @@ FocusScope {
             id: noteText
             readonly property string value: sheet.open >= 0 && sheet.rows[sheet.open] ? (sheet.rows[sheet.open].note || "") : ""
             visible: !!value
-            x: 56
+            x: 40
             anchors.top: heading.bottom
             anchors.topMargin: 16
             width: parent.width - 2 * x
@@ -142,7 +142,7 @@ FocusScope {
         MenuList {
             id: list
             anchors { left: parent.left; right: parent.right; top: noteText.visible ? noteText.bottom : heading.bottom; bottom: hints.top
-                      leftMargin: 40; rightMargin: 40; topMargin: 36; bottomMargin: 24 }
+                      leftMargin: 16; rightMargin: 16; topMargin: 24; bottomMargin: 24 }
             interactive: true
             backed: false   // the card is its panel
             focus: true
@@ -150,7 +150,7 @@ FocusScope {
         }
         HintBar {
             id: hints
-            anchors { right: parent.right; bottom: parent.bottom; margins: 56 }
+            anchors { right: parent.right; bottom: parent.bottom; margins: 32 }
             hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
         }
     }

@@ -103,7 +103,7 @@ SubPage {
     Backing { target: cloudStatus; padding: 28 }
     Text {
         id: cloudStatus
-        readonly property int inset: Theme.bareWallpaper ? 28 : 0   // the panel's edge in line with the title
+        readonly property int inset: Theme.bareWallpaper ? 24 : 0   // the panel's edge in line with the title
         x: inset; y: inset
         visible: !form.visible
         width: page.listWidth - 2 * inset

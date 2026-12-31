@@ -10,7 +10,7 @@ import Mudos
 Glass {
     id: backing
     property Item target: null
-    property real padding: 20
+    property real padding: 24
     // The height to cover, when not the target's (a list shorter than its box).
     property real targetHeight: target ? target.height : 0
     property real targetWidth: target ? target.width : 0

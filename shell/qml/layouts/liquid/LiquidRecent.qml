@@ -264,7 +264,7 @@ FocusScope {
         leftMargin: Theme.margin
         rightMargin: Theme.margin
         // Generous gap: 240px card + 8px glass margin each side + 1.06 scale leaves >20px crisp gap.
-        spacing: 48
+        spacing: Theme.cardGap
         model: feed.model
         // A game that moves (just played) or arrives: the others slide over.
         displaced: Transition { enabled: Motion.full; NumberAnimation { properties: "x"; duration: Motion.moveTime; easing.type: Motion.curve } }

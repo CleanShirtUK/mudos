@@ -92,7 +92,7 @@ ListView {
     readonly property bool ownPanel: backed && items.length > 0 && !onPanel && !onBlade && Theme.bareWallpaper
     // Room inside its own panel, all round, so the rows (and the selection's
     // rim) sit well clear of the panel's edge.
-    readonly property real inner: ownPanel ? 20 : 0
+    readonly property real inner: ownPanel ? 16 : 0
     topMargin: inner
     bottomMargin: inner
     leftMargin: inner
@@ -120,7 +120,7 @@ ListView {
         opacity: list.opacity
         clip: true
         Text {
-            x: 28 + list.curveShift(list.inner + list.stickyHeight / 2)
+            x: 24 + list.curveShift(list.inner + list.stickyHeight / 2)
             y: list.stickyOffset + list.stickyHeight - height - 8
             text: list.pinnedHeading ? list.pinnedHeading.heading : ""
             color: list.onBlade ? "#444b51" : Theme.accentText
@@ -253,7 +253,7 @@ ListView {
     implicitHeight: contentHeight + topMargin + bottomMargin
     interactive: true
     boundsBehavior: Flickable.StopAtBounds
-    spacing: 6
+    spacing: 8
     currentIndex: 0
     keyNavigationEnabled: false      // step() does it, over headings
     highlightMoveDuration: Theme.fast
@@ -333,7 +333,7 @@ ListView {
         color: "transparent"
         Text {
             visible: row.heading && !(list.showSticky && list.pinnedHeading && list.pinnedHeading.index === row.index)
-            anchors { left: parent.left; leftMargin: 28 + row.shift; bottom: parent.bottom; bottomMargin: 8 }
+            anchors { left: parent.left; leftMargin: 24 + row.shift; bottom: parent.bottom; bottomMargin: 8 }
             text: row.modelData.heading || ""
             color: list.onBlade ? "#444b51" : Theme.accentText
             font.family: Theme.font
@@ -368,7 +368,7 @@ ListView {
 
         Rectangle {   // how far a slider is ({level: 0 to 1}), along the foot of its row
             visible: row.modelData.level !== undefined && !row.heading
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 28 + row.shift; rightMargin: 28; bottomMargin: 8 }
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 24 + row.shift; rightMargin: 24; bottomMargin: 8 }
             height: 6; radius: 3
             color: list.onBlade ? "#38000000" : Theme.fade(Theme.text, 0.16)
             Rectangle {
@@ -380,8 +380,8 @@ ListView {
         }
         Column {
             visible: !row.heading
-            anchors { left: parent.left; leftMargin: 28 + row.shift
-                      right: swatchDot.visible ? swatchDot.left : detailText.left; rightMargin: 20; verticalCenter: parent.verticalCenter }
+            anchors { left: parent.left; leftMargin: 24 + row.shift
+                      right: swatchDot.visible ? swatchDot.left : detailText.left; rightMargin: 24; verticalCenter: parent.verticalCenter }
             Text {
                 width: parent.width
                 text: row.modelData.busy || row.modelData.text || ""
@@ -414,13 +414,13 @@ ListView {
         Placeholder {
             visible: !!row.modelData.pending && !row.heading
             shape: "line"
-            anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
+            anchors { right: parent.right; rightMargin: 24; verticalCenter: parent.verticalCenter }
             width: 72
             height: 12
         }
         BusyDots {
             visible: !!row.modelData.busy && !row.heading
-            anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
+            anchors { right: parent.right; rightMargin: 24; verticalCenter: parent.verticalCenter }
             transformOrigin: Item.Right
             scale: 0.6
         }
@@ -435,7 +435,7 @@ ListView {
         }
         Text {
             id: detailText
-            anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
+            anchors { right: parent.right; rightMargin: 24; verticalCenter: parent.verticalCenter }
             width: Math.min(implicitWidth, parent.width * 0.45)
             visible: !row.heading && !row.modelData.pending && !row.modelData.busy
             text: row.modelData.detail || ""

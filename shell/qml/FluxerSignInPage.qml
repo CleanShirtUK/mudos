@@ -66,7 +66,7 @@ SubPage {
     Backing { target: fluxerBody; padding: 28 }
     Column {
         id: fluxerBody
-        readonly property int inset: Theme.bareWallpaper ? 28 : 0   // the panel's edge in line with the title
+        readonly property int inset: Theme.bareWallpaper ? 24 : 0   // the panel's edge in line with the title
         x: inset; y: inset
         width: (page.aside ? page.listWidth : Math.min(parent.width, 1050)) - 2 * inset
         spacing: 32

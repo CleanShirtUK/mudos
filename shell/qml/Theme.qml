@@ -105,6 +105,9 @@ QtObject {
     readonly property int listWidth: 1000   // menus and settings lists, on every page
     readonly property int hubListWidth: 760 // a list with a detail panel beside it (Tools, System)
     readonly property int gap: 24
+    // Between two covers, side by side and one above the other: glass has a
+    // bezel round each card, so it needs more to leave the same air.
+    readonly property int cardGap: surfaceStyle.material === "liquid" ? 40 : 32
     readonly property int radius: t.shape.radius
     readonly property int radiusLarge: t.shape.radiusLarge
     readonly property var shape: t.shape

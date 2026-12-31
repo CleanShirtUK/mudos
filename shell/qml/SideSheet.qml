@@ -17,7 +17,7 @@ Item {
     // Where things go on the panel (the same numbers Quick settings uses).
     readonly property real margin: 24
     readonly property real panelWidth: 780
-    readonly property real inset: 44
+    readonly property real inset: 40
     default property alias content: body.data
     anchors.fill: parent
 
@@ -45,7 +45,7 @@ Item {
         Column {
             id: header
             visible: sheet.title !== ""
-            x: sheet.margin + sheet.inset; y: sheet.margin + 42
+            x: sheet.margin + sheet.inset; y: sheet.margin + 40
             width: sheet.panelWidth - 2 * sheet.inset
             spacing: 6
             Text {
