@@ -106,7 +106,7 @@ FocusScope {
                 }
                 Text {
                     visible: catItem.chosen
-                    anchors { horizontalCenter: parent.horizontalCenter; top: parent.bottom; topMargin: 12 }
+                    anchors { horizontalCenter: parent.horizontalCenter; top: parent.bottom; topMargin: 16 }
                     text: catItem.modelData.name
                     color: Theme.text
                     font.family: Theme.font
@@ -204,7 +204,7 @@ FocusScope {
             // Previous items lift cleanly ABOVE the horizontal category row (rowY=280, top=224).
             // Next items sit cleanly BELOW the selected row with breathing room.
             transform: Translate {
-                y: entryItem.offset < 0 ? -248 : entryItem.offset > 0 ? 28 : 0
+                y: entryItem.offset < 0 ? -248 : entryItem.offset > 0 ? 24 : 0
                 Behavior on y { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
             }
             // Only show at most 1-2 items above the bar (fading out cleanly before top edge)
@@ -227,7 +227,7 @@ FocusScope {
                 Rounded {
                     visible: !!entryItem.entry.game
                     anchors.fill: parent
-                    radius: 8
+                    radius: Theme.radius
                     GameArt {
                         anchors.fill: parent
                         kind: "hero"
@@ -245,10 +245,9 @@ FocusScope {
                 }
             }
             Column {
-                anchors { left: tile.right; leftMargin: entryItem.chosen ? 44 : 28; verticalCenter: parent.verticalCenter }
+                anchors { left: tile.right; leftMargin: 40; verticalCenter: parent.verticalCenter }
                 width: parent.width - 280
-                spacing: 5
-                Behavior on anchors.leftMargin { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
+                spacing: 8
                 Text {
                     width: parent.width
                     text: bar.titleOf(entryItem.entry)

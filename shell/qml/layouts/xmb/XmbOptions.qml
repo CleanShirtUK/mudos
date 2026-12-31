@@ -47,7 +47,7 @@ FocusScope {
         Rectangle { width: 1; height: parent.height; color: Theme.fade("#ffffff", 0.35) }
         ListView {
             id: menu
-            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 64 }
+            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 32 }
             height: contentHeight
             model: root.items
             interactive: false
@@ -56,11 +56,11 @@ FocusScope {
             delegate: Item {
                 required property var modelData
                 required property int index
-                width: menu.width - 64
+                width: menu.width - 32
                 height: 72
                 Gel { anchors.fill: parent; visible: parent.ListView.isCurrentItem; material: "glow" }
                 Text {
-                    anchors { left: parent.left; leftMargin: 28; verticalCenter: parent.verticalCenter }
+                    anchors { left: parent.left; leftMargin: 24; verticalCenter: parent.verticalCenter }
                     text: modelData.text
                     color: modelData.danger ? Theme.bad : Theme.text
                     font.family: Theme.font

@@ -7,13 +7,13 @@ import Mudos
 Item {
     id: frame
     property var page
-    readonly property rect area: Qt.rect(Theme.margin + 40, 250, width - 2 * Theme.margin - 40, height - 250 - 170)
+    readonly property rect area: Qt.rect(Theme.margin, 248, width - 2 * Theme.margin, height - 248 - 144)
 
     Backdrop { anchors.fill: parent }
     Text {
         id: heading
-        x: Theme.margin + 40
-        y: 120
+        x: Theme.margin
+        y: 112
         text: frame.page ? frame.page.title : ""
         color: Theme.text
         font.family: Theme.font
@@ -24,7 +24,7 @@ Item {
                                     shadowHorizontalOffset: 0; shadowVerticalOffset: 0; shadowOpacity: 0.45 }
     }
     Rectangle {   // a thread of light under the name
-        x: heading.x; y: heading.y + heading.height + 18
+        x: heading.x; y: heading.y + heading.height + 16
         width: frame.width - 2 * heading.x; height: 1
         gradient: Gradient {
             orientation: Gradient.Horizontal

@@ -3,7 +3,6 @@
     "author": "Mudos",
     "description": "Icons across, games down, ribbons of light; the colour changes with the month.",
     "schema": 1,
-    "archived": true,
     "layout": "xmb",
     "flavours": [
         { "id": "jan", "name": "January", "color": "#8e9aa8" },
@@ -38,7 +37,8 @@
         "glyph": "#ffffff",
         "good": "#4ade80",
         "warn": "#fbbf24",
-        "bad": "#ff6b6b"
+        "bad": "#ff8f8f",
+        "accentText": "#ffffff"
     },
     "tint": 0.35,
     "surface": {
