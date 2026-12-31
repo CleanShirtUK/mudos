@@ -651,12 +651,14 @@ CONSOLE_USER=mudos
 ADMIN_STATE_FILE=${MUDOS_ADMIN_STATE_FILE:-/var/lib/mudos/admin-state.json}
 
 ensure_admin_account() {
+    local groups="wheel,systemd-journal"
+    getent group "$CONSOLE_USER" >/dev/null 2>&1 && groups="wheel,$CONSOLE_USER,systemd-journal"
     if ! id "$ADMIN_USER" >/dev/null 2>&1; then
-        useradd --create-home --user-group --groups "wheel,$CONSOLE_USER,systemd-journal" \
+        useradd --create-home --user-group --groups "$groups" \
             --shell /bin/bash --comment "Mudos administrator" "$ADMIN_USER"
         passwd -l "$ADMIN_USER" >/dev/null
     else
-        usermod -aG "wheel,$CONSOLE_USER,systemd-journal" "$ADMIN_USER"
+        usermod -aG "$groups" "$ADMIN_USER"
         [[ "$(getent passwd "$ADMIN_USER" | cut -d: -f7)" == /usr/bin/nologin ]] && usermod --shell /bin/bash "$ADMIN_USER"
     fi
     local ahome

@@ -70,6 +70,19 @@ case "$PROFILE" in
 esac
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
 log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+live_systemd() {
+    # True only when running against a booted host's systemd, never inside a
+    # chroot (arch-chroot bind-mounts /run, so /run/systemd/system exists and
+    # systemctl is-active exits 0 while printing "Running in chroot").
+    [[ -d /run/systemd/system && -z "${SYSTEMD_IN_CHROOT:-}" ]] || return 1
+    if [[ -r /proc/1/root/. ]]; then
+        [[ "$(stat -c %d:%i / 2>/dev/null)" == "$(stat -c %d:%i /proc/1/root/. 2>/dev/null)" ]] || return 1
+    fi
+    if command -v systemd-detect-virt >/dev/null 2>&1; then
+        ! systemd-detect-virt -r --quiet 2>/dev/null || return 1
+    fi
+    return 0
+}
 log "installing Mudos console profile: $PROFILE"
 
 # --- a power cut or a kill at any point ---------------------------------------
@@ -172,6 +185,9 @@ DEPS+=(retroarch libretro-mesen libretro-snes9x libretro-mupen64plus-next libret
        libretro-kronos libretro-mame libretro-picodrive libretro-beetle-supergrafx)
 # Prefer FBNeo for Arcade when available (e.g. CachyOS repo provides libretro-fbneo-git).
 pacman -Si libretro-fbneo-git >/dev/null 2>&1 && DEPS+=(libretro-fbneo-git)
+# GCC 16 split libatomic.so.1 (needed by libdiscord_partner_sdk.so / mudos-discord)
+# into its own package; without it prebuilt check-bin fails and mudos-discord cannot run.
+pacman -Si libatomic >/dev/null 2>&1 && DEPS+=(libatomic)
 # Steam games that need Valve's client: Aurelia (AUR, built separately)
 # starts the native Steam client hidden for them (multilib).
 DEPS+=(steam xdotool xorg-xprop)   # Console keyboard actions and game focus checks
@@ -608,11 +624,6 @@ sync "$SRC/.mudos-files-committed"
 rm -f "$SRC/.mudos-files-swapping"
 # Gone: raw HID for every app (the input engine owns the pads now).
 rm -f /etc/udev/rules.d/70-mudos-controllers.rules
-# Refresh the managed SSH policy for consoles that already have Remote access
-# on. (In an image's chroot, systemctl says yes to every is-active.)
-if [[ -d /run/systemd/system ]] && systemctl is-active --quiet sshd.service; then
-    "$PREFIX/lib/mudos/mudos-helper" remote-on
-fi
 
 # --- console user ------------------------------------------------------------
 if ! id "$CONSOLE_USER" >/dev/null 2>&1; then
@@ -657,6 +668,11 @@ else
     mv -f "$sudoers_tmp" /etc/sudoers.d/10-mudos-admin
 fi
 "$PREFIX/lib/mudos/mudos-helper" admin-refresh-state >/dev/null 2>&1 || true
+# Refresh the managed SSH policy for live consoles that already have Remote
+# access on (never inside a chroot, where systemctl is-active exits 0).
+if live_systemd && systemctl is-active --quiet sshd.service; then
+    "$PREFIX/lib/mudos/mudos-helper" remote-on
+fi
 
 # --- boot into the console -----------------------------------------------------
 # No visible boot loader: Limine starts its default entry quietly with a 1s
@@ -705,13 +721,13 @@ if grep -qs '^ENABLE_ENROLL_LIMINE_CONFIG=yes' /etc/default/limine && command -v
 fi
 
 log "enabling the console session"
-if [[ -d /run/systemd/system ]]; then
+if live_systemd; then
     systemctl daemon-reload
     udevadm control --reload || true
     udevadm trigger --subsystem-match=hidraw --action=change || true
 fi
 # Apply kernel security defaults once staged files have been committed.
-if [[ -d /run/systemd/system && -f /etc/sysctl.d/90-mudos-security.conf ]]; then
+if live_systemd && [[ -f /etc/sysctl.d/90-mudos-security.conf ]]; then
     sysctl -q -p /etc/sysctl.d/90-mudos-security.conf 2>/dev/null || true
 fi
 # InputPlumber owns every controller on every console build, so nothing but
@@ -720,7 +736,7 @@ fi
 # Check for active games BEFORE restarting either InputPlumber or mudos-inputd;
 # if the user manager query fails while a session socket exists, defer restarts.
 input_game_running=0
-if [[ -d /run/systemd/system ]]; then
+if live_systemd; then
     console_uid=$(id -u "$CONSOLE_USER" 2>/dev/null || true)
     if [[ -n $console_uid && -S "/run/user/$console_uid/systemd/private" ]]; then
         if units_out=$(sudo -u "$CONSOLE_USER" env XDG_RUNTIME_DIR="/run/user/$console_uid" \
@@ -733,7 +749,7 @@ if [[ -d /run/systemd/system ]]; then
 fi
 if systemctl list-unit-files inputplumber.service >/dev/null 2>&1; then
     systemctl enable inputplumber.service >/dev/null 2>&1 || true
-    if [[ -d /run/systemd/system ]]; then
+    if live_systemd; then
         if ! systemctl is-active --quiet inputplumber.service; then
             systemctl start inputplumber.service 2>/dev/null || true
         elif [[ $input_game_running -eq 0 ]]; then
@@ -746,8 +762,10 @@ fi
 # is running (or could not be checked), in which case leave it for next boot.
 if [[ -x $PREFIX/lib/mudos/bin/mudos-inputd ]]; then
     systemctl enable mudos-inputd.service >/dev/null 2>&1 || true
-    [[ -d /run/systemd/system ]] && udevadm control --reload 2>/dev/null && udevadm trigger -s hidraw -s misc 2>/dev/null
-    if [[ -d /run/systemd/system ]]; then
+    if live_systemd; then
+        udevadm control --reload 2>/dev/null && udevadm trigger -s hidraw -s misc 2>/dev/null || true
+    fi
+    if live_systemd; then
         if ! systemctl is-active --quiet mudos-inputd.service; then
             systemctl start mudos-inputd.service 2>/dev/null || true
         elif [[ $input_game_running -eq 0 ]]; then
@@ -794,7 +812,7 @@ enable_time_sync() {
     done
     systemctl enable systemd-timesyncd.service >/dev/null 2>&1 \
         || { log "time sync: could not enable systemd-timesyncd"; return 0; }
-    if [[ -d /run/systemd/system ]]; then
+    if live_systemd; then
         systemctl start systemd-timesyncd.service 2>/dev/null || true
     fi
 }
@@ -802,7 +820,7 @@ enable_time_sync
 systemctl set-default graphical.target >/dev/null
 systemctl enable mudos-session.service mudos-virtual-display.service mudos-seed-apply.service
 # Pick up new daemon code in a running console (the session itself is left alone).
-if systemctl --user -M "$CONSOLE_USER@" is-active --quiet mudosd.service 2>/dev/null; then
+if live_systemd && systemctl --user -M "$CONSOLE_USER@" is-active --quiet mudosd.service 2>/dev/null; then
     systemctl --user -M "$CONSOLE_USER@" daemon-reload
     systemctl --user -M "$CONSOLE_USER@" restart mudosd.service
     log "restarted the console service"

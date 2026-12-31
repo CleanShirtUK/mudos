@@ -68,8 +68,9 @@ class DesktopEntries(unittest.TestCase):
 class TimeSync(unittest.TestCase):
     """install.sh turns systemd-timesyncd on, on installs and updates alike."""
 
-    def enable(self, *enabled: str, can_enable: bool = True) -> list[str]:
+    def enable(self, *enabled: str, can_enable: bool = True, in_chroot: bool = False) -> list[str]:
         text = (ROOT / "install.sh").read_text()
+        live_fn = text[text.index("live_systemd() {"):text.index('\nlog "installing Mudos console profile:')]
         func = text[text.index("enable_time_sync() {"):text.index("\nenable_time_sync\n")]
         with tempfile.TemporaryDirectory() as td:
             calls = Path(td) / "calls"
@@ -81,8 +82,11 @@ esac
 echo "$*" >> {calls}
 [ "$1" != enable ] || {str(can_enable).lower()}
 """)
-            subprocess.run(["bash", "-euo", "pipefail", "-c", f"log() {{ :; }}\n{func}\nenable_time_sync"],
-                           env={"PATH": f"{td}:/usr/bin"}, check=True)
+            env = {"PATH": f"{td}:/usr/bin"}
+            if in_chroot:
+                env["SYSTEMD_IN_CHROOT"] = "1"
+            subprocess.run(["bash", "-euo", "pipefail", "-c", f"log() {{ :; }}\n{live_fn}\n{func}\nenable_time_sync"],
+                           env=env, check=True)
             return calls.read_text().splitlines()
 
     def test_on_unless_another_service_keeps_the_time(self):
@@ -92,6 +96,9 @@ echo "$*" >> {calls}
 
     def test_a_masked_unit_does_not_stop_the_install(self):
         self.assertEqual(self.enable(can_enable=False), ["enable systemd-timesyncd.service"])
+
+    def test_chroot_does_not_start_timesyncd(self):
+        self.assertEqual(self.enable(in_chroot=True), ["enable systemd-timesyncd.service"])
 
     def test_nothing_waits_for_the_clock_at_boot(self):
         for path in [ROOT / "install.sh", *(ROOT / "system").rglob("*.service"), *(ROOT / "builds").rglob("*.service")]:
@@ -133,6 +140,31 @@ class InstallProfileGuard(unittest.TestCase):
         r = self.run_install("--profile", "desktop", "--no-tools", display_manager=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), "desktop-installer --no-tools")
+
+
+class InstallChrootGuard(unittest.TestCase):
+    """install.sh must never treat arch-chroot's bind-mounted /run as live systemd."""
+
+    def test_live_systemd_is_false_under_systemd_in_chroot(self):
+        text = (ROOT / "install.sh").read_text()
+        live_fn = text[text.index("live_systemd() {"):text.index('\nlog "installing Mudos console profile:')]
+        r = subprocess.run(["bash", "-euo", "pipefail", "-c", f"{live_fn}\nlive_systemd"],
+                           env={**os.environ, "SYSTEMD_IN_CHROOT": "1"},
+                           capture_output=True, text=True, check=False)
+        self.assertNotEqual(r.returncode, 0)
+
+    def test_install_sh_uses_live_systemd_and_orders_remote_on_after_user_creation(self):
+        text = (ROOT / "install.sh").read_text()
+        live_fn = text[text.index("live_systemd() {"):text.index('\nlog "installing Mudos console profile:')]
+        rest = text.replace(live_fn, "", 1)
+        self.assertNotIn("/run/systemd/system", rest)
+        self.assertIn('if live_systemd && systemctl is-active --quiet sshd.service; then', rest)
+        self.assertIn('if live_systemd && systemctl --user -M "$CONSOLE_USER@" is-active --quiet mudosd.service', rest)
+        console_user_pos = rest.index('useradd --create-home --user-group --shell /bin/bash --comment "Mudos console" "$CONSOLE_USER"')
+        admin_pos = rest.index("if ! id admin >/dev/null 2>&1; then")
+        remote_on_pos = rest.index('"$PREFIX/lib/mudos/mudos-helper" remote-on')
+        self.assertGreater(remote_on_pos, console_user_pos)
+        self.assertGreater(remote_on_pos, admin_pos)
 
 
 if __name__ == "__main__":
