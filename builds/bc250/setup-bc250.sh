@@ -218,9 +218,18 @@ if [[ -f /etc/default/limine ]]; then
         untrack_temp "$limine_sed"
         limine_changed=1
     fi
-    if ! grep -q 'amdgpu\.bc250_cc_write_mode' "$limine_tmp"; then
+    if grep -q 'amdgpu\.bc250_cc_write_mode=3' "$limine_tmp"; then
+        log "removing unconditional amdgpu.bc250_cc_write_mode=3 from /etc/default/limine"
+        limine_sed=$(mktemp "$(dirname "$limine_real")/.mudos-tmp.XXXXXX")
+        track_temp "$limine_sed"
+        sed -E 's/[[:space:]]*amdgpu\.bc250_cc_write_mode=3//g' "$limine_tmp" > "$limine_sed"
+        mv -fT -- "$limine_sed" "$limine_tmp"
+        untrack_temp "$limine_sed"
+        limine_changed=1
+    fi
+    if ! grep -q 'amdgpu\.bc250_tlb_flush_type' "$limine_tmp"; then
         log "adding BC-250 per-kernel amdgpu parameters to /etc/default/limine"
-        printf '\nKERNEL_CMDLINE[linux-cachyos-bc250]+=" amdgpu.bc250_cc_write_mode=3 amdgpu.bc250_tlb_flush_type=0 amdgpu.bc250_flush_by_runlist=3"\n' >> "$limine_tmp"
+        printf '\nKERNEL_CMDLINE[linux-cachyos-bc250]+=" amdgpu.bc250_tlb_flush_type=0 amdgpu.bc250_flush_by_runlist=3"\n' >> "$limine_tmp"
         limine_changed=1
     fi
     # KytyPS5-Native's (MastaG) amdgpu options for its KFD queues: compute scheduling,

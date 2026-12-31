@@ -236,6 +236,21 @@ class Bc250SetupAtomicTests(unittest.TestCase):
             self.assertTrue((live / "old.py").is_file())
             self.assertFalse((live / "new.py").exists())
 
+    def test_bc250_boot_params_do_not_force_40cu(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        build_iso = (root / "builds/build-iso.sh").read_text(encoding="utf-8")
+        installer = (root / "builds/common/mudos-live-installer").read_text(encoding="utf-8")
+        setup = SCRIPT.read_text(encoding="utf-8")
+        self.assertNotIn("bc250_cc_write_mode=3", build_iso)
+        self.assertNotIn("bc250_cc_write_mode=3", installer)
+        for line in setup.splitlines():
+            if "bc250_cc_write_mode=3" in line:
+                self.assertRegex(
+                    line,
+                    r"(grep -q|log \"removing|sed -E 's/)",
+                    f"unexpected bc250_cc_write_mode=3 usage: {line}",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
