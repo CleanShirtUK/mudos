@@ -463,5 +463,57 @@ Item {
             compare(list.currentItem.key, key)
             tryVerify(() => strays(list) === 0)
         }
+        function inView(list) {
+            const it = list.currentItem
+            return !!it && it.y >= list.contentY - 1 && it.y + it.height <= list.contentY + list.height + 1
+        }
+        function walk(list, what) {
+            tryVerify(() => list.count === 30 && list.height > 0)
+            list.forceActiveFocus()
+            for (const key of [Qt.Key_Down, Qt.Key_Up]) {
+                for (let i = 0; i < 29; i++) {
+                    keyClick(key)
+                    tryVerify(() => inView(list), 1500, what + ": row " + list.currentIndex + " is out of view")
+                }
+                compare(list.currentIndex, key === Qt.Key_Down ? 29 : 0)
+            }
+        }
+        function jobsOf(count, progress) {
+            return Array.from({ length: count }, (_, i) => ({ id: i + 1, gameId: "steam:" + i, kind: "install", title: "Game " + i,
+                                                              state: i ? "queued" : "running", progress: progress }))
+        }
+        function test_downloads_keep_the_selection_in_view() {
+            for (const material of ["gel", "liquid"]) {
+                const was = theme(material)
+                Backend.jobs = jobsOf(30, 0.1)
+                const list = listIn(open("DownloadsPage.qml"))
+                walk(list, "Downloads " + material)
+                // Progress leaves the scroll and the selection alone.
+                list.currentIndex = 15
+                tryVerify(() => inView(list))
+                wait(600)
+                const y = list.contentY
+                for (let p = 2; p < 8; p++) { Backend.jobs = jobsOf(30, p / 10); wait(20) }
+                verify(Math.abs(list.contentY - y) < 2, "progress scrolled the list")
+                compare(list.currentIndex, 15)
+                Backend.jobs = jobsOf(29, 0.9)      // one finished: a new count
+                tryCompare(list, "currentIndex", 15)
+                tryVerify(() => inView(list))
+                Backend.jobs = []
+                Themes.tokens = was
+            }
+        }
+        function test_achievements_keep_the_selection_in_view() {
+            Backend.games = { get: () => null }
+            for (const material of ["gel", "liquid"]) {
+                const was = theme(material)
+                const page = open("AchievementsPage.qml", { gameId: "steam:1" })
+                answer("achievements.forGame", { sourceName: "Steam", total: 30, unlocked: 3, items:
+                    Array.from({ length: 30 }, (_, i) => ({ name: "A" + i, description: "", unlocked: i < 3, icon: "", iconLocked: "", rarity: -1 })) })
+                walk(listIn(page), "Achievements " + material)
+                Themes.tokens = was
+            }
+            Backend.games = null
+        }
     }
 }

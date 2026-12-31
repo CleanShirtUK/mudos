@@ -72,6 +72,11 @@ SubPage {
         highlightFollowsCurrentItem: !flowing
         highlight: flowing ? rowLens : null
         Component { id: rowLens; RowLens { view: list } }
+        // The lens does not scroll the list: this keeps the chosen row in view.
+        preferredHighlightBegin: height * 0.28
+        preferredHighlightEnd: height * 0.72
+        highlightRangeMode: ListView.ApplyRange
+        highlightMoveDuration: Theme.fast
         // What is downloading, then what waits in the order it will go
         // (paused ones in their place), then what finished, newest first.
         readonly property var rows: {

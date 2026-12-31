@@ -92,6 +92,11 @@ SubPage {
         highlightFollowsCurrentItem: !flowing
         highlight: flowing ? rowLens : null
         Component { id: rowLens; RowLens { view: list } }
+        // The lens does not scroll the list: this keeps the chosen row in view.
+        preferredHighlightBegin: height * 0.28
+        preferredHighlightEnd: height * 0.72
+        highlightRangeMode: ListView.ApplyRange
+        highlightMoveDuration: Theme.fast
         x: page.inset
         y: (summary.visible ? summary.height + 2 * page.inset + 28 : 0) + page.inset
         width: page.listWidth - 2 * page.inset
