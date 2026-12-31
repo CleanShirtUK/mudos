@@ -10,14 +10,46 @@ SubPage {
     hints: [{ button: "a", text: qsTr("Change") }, { button: "b", text: qsTr("Back") }]
 
     property var settings: null
+    property var display: page.shell && page.shell.display ? page.shell.display : ({ refreshHz: 0 })
     loading: !loaded
     onRetry: () => refresh()
     function refresh() {
         Backend.call("system.idleSettings", {}, (r, err) => {
             if (page.answered(err || (r ? "" : qsTr("no answer")))) page.settings = r
         })
+        Backend.call("system.displaySettings", {}, (r, err) => {
+            if (!err && r) page.display = r
+        })
     }
     Component.onCompleted: refresh()
+
+    function refreshLabel(hz) {
+        if (hz > 0) return qsTr("%1 Hz").arg(Format.number(hz))
+        return Gamescope.refreshRate > 0
+            ? qsTr("Auto (%1 Hz)").arg(Format.number(Gamescope.refreshRate))
+            : qsTr("Auto")
+    }
+    function chooseRefresh() {
+        const label = qsTr("Refresh rate")
+        const choices = [{ value: 0, text: page.refreshLabel(0) }].concat(
+            (Gamescope.refreshRates || []).map(hz => ({ value: hz, text: qsTr("%1 Hz").arg(Format.number(hz)) }))
+        )
+        picker.title = label
+        picker.choose({
+            label: label,
+            current: page.display ? page.display.refreshHz : 0,
+            choices: choices,
+            pick: value => {
+                Busy.run("display", qsTr("Changing…"), "system.setDisplaySettings", { refreshHz: value }, r => {
+                    page.display = r
+                    if (page.shell) {
+                        page.shell.display = r
+                        page.shell.applyDisplay(r)
+                    }
+                }, { about: "refreshHz" })
+            }
+        })
+    }
 
     function after(minutes) {
         if (!minutes) return qsTr("Never")
@@ -45,7 +77,7 @@ SubPage {
 
     aside: ({
         title: qsTr("Display & sleep"),
-        about: qsTr("With nothing pressed, touched or typed for a while, the console dims the display, then turns it off, then sleeps. Any button wakes it; the press that wakes the display does nothing else."),
+        about: qsTr("Set the display refresh rate, and how long the console waits without input before it dims the display, turns it off, then sleeps. Any button wakes it; the press that wakes the display does nothing else."),
         note: page.settings && !page.settings.canSleep
               ? qsTr("This console cannot sleep: the display still dims and turns off.")
               : qsTr("It never sleeps during a game or while a game downloads: the display still dims and turns off."),
@@ -57,6 +89,11 @@ SubPage {
         width: page.listWidth
         focus: true
         items: !page.settings ? [] : [
+            { text: qsTr("Refresh rate"),
+              enabled: Gamescope.available && Gamescope.refreshRates.length > 0,
+              detail: !Gamescope.available ? qsTr("Not available") : page.refreshLabel(page.display ? page.display.refreshHz : 0),
+              busy: Busy.about("display") === "refreshHz" ? Busy.text("display") : "",
+              action: () => page.chooseRefresh() },
             { text: qsTr("Dim the display"), detail: page.after(page.settings.dimMinutes),
               busy: Busy.about("idle") === "dimMinutes" ? Busy.text("idle") : "",
               action: () => page.choose("dimMinutes", qsTr("Dim the display")) },

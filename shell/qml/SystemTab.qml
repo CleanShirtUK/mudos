@@ -249,6 +249,9 @@ FocusScope {
           panel: { title: qsTr("Display & sleep"),
                    about: qsTr("How long the console waits, with nothing pressed, before it saves power."),
                    facts: tab.shell && tab.shell.idle ? [
+                       { label: qsTr("Refresh rate"), value: !Gamescope.available ? qsTr("Not available")
+                           : (tab.shell.display && tab.shell.display.refreshHz > 0 ? qsTr("%1 Hz").arg(Format.number(tab.shell.display.refreshHz))
+                           : (Gamescope.refreshRate > 0 ? qsTr("Auto (%1 Hz)").arg(Format.number(Gamescope.refreshRate)) : qsTr("Auto"))) },
                        { label: qsTr("Dim"), value: tab.shell.idle.dimMinutes ? qsTr("%1 min").arg(Format.number(tab.shell.idle.dimMinutes)) : qsTr("Never") },
                        { label: qsTr("Display off"), value: tab.shell.idle.offMinutes ? qsTr("%1 min").arg(Format.number(tab.shell.idle.offMinutes)) : qsTr("Never") },
                        { label: qsTr("Sleep"), value: tab.shell.idle.sleepMinutes ? qsTr("%1 min").arg(Format.number(tab.shell.idle.sleepMinutes)) : qsTr("Never") },

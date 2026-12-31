@@ -1114,6 +1114,7 @@ Window {
             if (Backend.connected) {
                 home.loadSocial()
                 home.loadIdle()
+                home.loadDisplay()
                 home.loadPerfOverlay()
                 home.loadGamepadProfiles()
                 Backend.call("network.status", {}, (r, e) => { if (!e && r) Ui.network = r })
@@ -1188,12 +1189,22 @@ Window {
     // the daemon's to decide (system.idleSleep: never during a game or a
     // download).
     property var idle: ({ dimMinutes: 5, offMinutes: 15, sleepMinutes: 30 })
+    property var display: ({ refreshHz: 0 })
     property int idleStage: 0            // 0 awake, 1 dimmed, 2 display off
     property real idleSince: Date.now()
     property real idleTicked: Date.now()
     property bool idleSleepAsked: false
     property int idleBrightness: -1      // the backlight before dimming (handhelds)
     function loadIdle() { Backend.call("system.idleSettings", {}, (r, e) => { if (!e && r) home.idle = r }) }
+    function applyDisplay(d) {
+        if (Gamescope.available && d && d.refreshHz !== undefined)
+            Gamescope.setRefreshRate(d.refreshHz)
+    }
+    function loadDisplay() {
+        Backend.call("system.displaySettings", {}, (r, e) => {
+            if (!e && r) { home.display = r; home.applyDisplay(r) }
+        })
+    }
     function setIdleStage(stage) {
         const was = idleStage
         idleStage = stage
@@ -1536,6 +1547,10 @@ Window {
                 home.idle = params
                 if (!params.offMinutes && home.idleStage === 2) home.setIdleStage(params.dimMinutes ? 1 : 0)
                 if (!params.dimMinutes && !params.offMinutes && home.idleStage > 0) home.setIdleStage(0)
+            }
+            if (method === "system.displayChanged" && params) {
+                home.display = params
+                home.applyDisplay(params)
             }
             if (method === "remote.keyRequest") {
                 remoteKeys.pending = remoteKeys.pending.filter(r => r.id !== params.id).concat([params])

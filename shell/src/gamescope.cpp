@@ -3,7 +3,9 @@
 #include <QLoggingCategory>
 #include <QQuickWindow>
 #include <QSocketNotifier>
+#include <algorithm>
 #include <cstdlib>
+#include <functional>
 #include <utility>
 #include <xcb/xcb_keysyms.h>
 #include <xcb/xtest.h>
@@ -51,6 +53,13 @@ Gamescope::Gamescope(QObject *parent) : QObject(parent) {
     m_focusedWindow = atom("GAMESCOPE_FOCUSED_WINDOW");
     m_netWmName = atom("_NET_WM_NAME");
     m_utf8 = atom("UTF8_STRING");
+    m_refreshFeedback = atom("GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK");
+    m_displayIsExternal = atom("GAMESCOPE_DISPLAY_IS_EXTERNAL");
+    m_modeListExternal = atom("GAMESCOPE_DISPLAY_MODE_LIST_EXTERNAL");
+    m_modeListInternal = atom("GAMESCOPE_DISPLAY_MODE_LIST_INTERNAL");
+    m_dynamicRefresh = atom("GAMESCOPE_DYNAMIC_REFRESH");
+    m_dynamicRefreshExternal = atom("GAMESCOPE_DYNAMIC_REFRESH_EXTERNAL");
+    m_dynamicRefreshGamePresence = atom("GAMESCOPE_DISPLAY_DYNAMIC_REFRESH_BASED_ON_GAME_PRESENCE");
 
     // Hear about every new top-level window so game windows can be tagged,
     // and about gamescope's focus (root properties) to know what it shows.
@@ -60,6 +69,7 @@ Gamescope::Gamescope(QObject *parent) : QObject(parent) {
     m_notifier = new QSocketNotifier(xcb_get_file_descriptor(m_conn), QSocketNotifier::Read, this);
     connect(m_notifier, &QSocketNotifier::activated, this, &Gamescope::readEvents);
     updateBaseLayer();
+    updateDisplay();
 }
 
 Gamescope::~Gamescope() {
@@ -175,6 +185,63 @@ void Gamescope::setQuietWindows(const QStringList &patterns) {
 
 quint32 Gamescope::rootCardinal(xcb_atom_t a) {
     return windowCardinal(m_root, a);
+}
+
+QString Gamescope::rootString(xcb_atom_t a) {
+    if (!m_conn || a == XCB_ATOM_NONE) return {};
+    auto *reply = xcb_get_property_reply(
+        m_conn, xcb_get_property(m_conn, 0, m_root, a, XCB_GET_PROPERTY_TYPE_ANY, 0, 16384), nullptr);
+    QString value;
+    if (reply && xcb_get_property_value_length(reply) > 0)
+        value = QString::fromUtf8(static_cast<const char *>(xcb_get_property_value(reply)),
+                                  xcb_get_property_value_length(reply));
+    free(reply);
+    return value;
+}
+
+void Gamescope::updateDisplay() {
+    if (!m_conn) return;
+    const int rate = int(rootCardinal(m_refreshFeedback));
+    const bool external = rootCardinal(m_displayIsExternal) != 0;
+    const QString modes = rootString(external ? m_modeListExternal : m_modeListInternal);
+    QSet<int> unique;
+    static const QRegularExpression re(QStringLiteral("@(\\d+(?:\\.\\d+)?)"));
+    auto it = re.globalMatch(modes);
+    while (it.hasNext()) {
+        const auto m = it.next();
+        bool ok = false;
+        const double v = m.captured(1).toDouble(&ok);
+        if (!ok) continue;
+        const int hz = qRound(v);
+        if (hz >= 24 && hz <= 360) unique.insert(hz);
+    }
+    if (!external && unique.isEmpty() && rate > 0) {
+        const int cap = qMax(rate, 60);
+        for (int step : {120, 90, 60, 50, 45, 40}) {
+            if (step <= cap) unique.insert(step);
+        }
+    }
+    if (rate >= 24 && rate <= 360) unique.insert(rate);
+    QList<int> sorted = unique.values();
+    std::sort(sorted.begin(), sorted.end(), std::greater<int>());
+    QVariantList list;
+    list.reserve(sorted.size());
+    for (int hz : sorted) list.append(hz);
+    if (rate != m_refreshRate || list != m_refreshRates) {
+        m_refreshRate = rate;
+        m_refreshRates = list;
+        emit displayChanged();
+    }
+}
+
+void Gamescope::setRefreshRate(int hz) {
+    if (!m_conn) return;
+    if (hz != 0 && (hz < 24 || hz > 360)) return;
+    const bool external = rootCardinal(m_displayIsExternal) != 0;
+    // 0 lets the chosen rate apply on Home as well as in games; 1 restores Auto.
+    setCardinal(m_root, m_dynamicRefreshGamePresence, {hz > 0 ? 0u : 1u});
+    setCardinal(m_root, external ? m_dynamicRefreshExternal : m_dynamicRefresh, {quint32(hz)});
+    qCInfo(lcGs) << "display refresh rate set to" << hz << "Hz (external:" << external << ")";
 }
 
 quint32 Gamescope::windowCardinal(xcb_window_t window, xcb_atom_t a) {
@@ -318,8 +385,13 @@ void Gamescope::readEvents() {
         }
         if (type == XCB_PROPERTY_NOTIFY) {
             const auto *prop = reinterpret_cast<xcb_property_notify_event_t *>(event);
-            if (prop->window == m_root && (prop->atom == m_focusedApp || prop->atom == m_focusedWindow))
-                updateShown();
+            if (prop->window == m_root) {
+                if (prop->atom == m_focusedApp || prop->atom == m_focusedWindow)
+                    updateShown();
+                if (prop->atom == m_refreshFeedback || prop->atom == m_displayIsExternal
+                    || prop->atom == m_modeListExternal || prop->atom == m_modeListInternal)
+                    updateDisplay();
+            }
         }
         if (type == XCB_UNMAP_NOTIFY || type == XCB_DESTROY_NOTIFY) {
             const xcb_window_t win = type == XCB_UNMAP_NOTIFY

@@ -29,6 +29,9 @@ IDLE_DEFAULTS = {"dimMinutes": 5, "offMinutes": 15, "sleepMinutes": 30}
 IDLE_CHOICES = {"dimMinutes": [0, 1, 2, 5, 10, 15, 30],
                 "offMinutes": [0, 2, 5, 10, 15, 30, 60],
                 "sleepMinutes": [0, 5, 10, 15, 30, 60, 120]}
+DISPLAY_DEFAULTS = {"refreshHz": 0}
+REFRESH_HZ_MIN = 24
+REFRESH_HZ_MAX = 360
 
 # Seconds before auto-pairing tries the same controller again, after its first,
 # second and later failures. The last is short enough that a controller put
@@ -107,6 +110,25 @@ class System:
             return {"slept": False, "reason": "downloading"}
         await self._power("suspend")
         return {"slept": True}
+
+    def rpc_display_settings(self) -> dict:
+        saved = self.ctx.db.setting("display", {}) or {}
+        value = saved.get("refreshHz", DISPLAY_DEFAULTS["refreshHz"]) if isinstance(saved, dict) else DISPLAY_DEFAULTS["refreshHz"]
+        if isinstance(value, bool) or not isinstance(value, int) or not (value == 0 or REFRESH_HZ_MIN <= value <= REFRESH_HZ_MAX):
+            value = DISPLAY_DEFAULTS["refreshHz"]
+        return {"refreshHz": value}
+
+    def rpc_set_display_settings(self, refresh_hz: int | None = None) -> dict:
+        saved = dict(self.ctx.db.setting("display", {}) or {})
+        if refresh_hz is not None:
+            if isinstance(refresh_hz, bool) or not isinstance(refresh_hz, int) or not (refresh_hz == 0 or REFRESH_HZ_MIN <= refresh_hz <= REFRESH_HZ_MAX):
+                raise RpcError(f"refreshHz must be 0 or between {REFRESH_HZ_MIN} and {REFRESH_HZ_MAX}")
+            saved["refreshHz"] = refresh_hz
+        self.ctx.db.set_setting("display", saved)
+        out = self.rpc_display_settings()
+        if getattr(self.ctx, "rpc", None):
+            self.ctx.rpc.notify("system.displayChanged", out)
+        return out
 
     async def rpc_timezone(self) -> dict:
         """The zone set, whether the player chose it, a suggestion, and every

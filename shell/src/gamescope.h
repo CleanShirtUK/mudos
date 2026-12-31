@@ -7,6 +7,7 @@
 #include <QStringList>
 #include <QTimer>
 #include <QSet>
+#include <QVariantList>
 #include <xcb/xcb.h>
 
 struct _XCBKeySymbols;
@@ -36,6 +37,9 @@ class Gamescope : public QObject {
     // Title patterns of the game's windows that need nothing from the player
     // (answered by the console, progress boxes): they never count as shown.
     Q_PROPERTY(QStringList quietWindows READ quietWindows WRITE setQuietWindows NOTIFY quietWindowsChanged)
+    // Display refresh rate (Hz) reported by gamescope and selectable modes.
+    Q_PROPERTY(int refreshRate READ refreshRate NOTIFY displayChanged)
+    Q_PROPERTY(QVariantList refreshRates READ refreshRates NOTIFY displayChanged)
 
 public:
     // Not 769: that is the id Valve's Steam client puts on its own windows,
@@ -62,6 +66,10 @@ public:
     bool gameSettled() const { return m_gameSettled; }
     QStringList quietWindows() const { return m_quietPatterns; }
     void setQuietWindows(const QStringList &patterns);
+    int refreshRate() const { return m_refreshRate; }
+    QVariantList refreshRates() const { return m_refreshRates; }
+
+    Q_INVOKABLE void setRefreshRate(int hz);
 
     Q_INVOKABLE void registerHome(QQuickWindow *window);
     Q_INVOKABLE void registerOverlay(QQuickWindow *window);
@@ -91,6 +99,7 @@ signals:
     void gameShownChanged();
     void gameSettledChanged();
     void quietWindowsChanged();
+    void displayChanged();
 
 private:
     void readEvents();
@@ -100,7 +109,9 @@ private:
     void setCardinal(xcb_window_t window, xcb_atom_t atom, const QList<quint32> &values);
     void updateBaseLayer();
     void updateShown();
+    void updateDisplay();
     QString windowName(xcb_window_t window);
+    QString rootString(xcb_atom_t atom);
     quint32 rootCardinal(xcb_atom_t atom);
     quint32 windowCardinal(xcb_window_t window, xcb_atom_t atom);
     xcb_atom_t atom(const char *name);
@@ -113,6 +124,12 @@ private:
     xcb_atom_t m_steamGame = 0, m_steamOverlay = 0, m_baseLayer = 0, m_opacity = 0;
     xcb_atom_t m_externalOverlay = 0;
     xcb_atom_t m_focusedApp = 0, m_focusedWindow = 0, m_netWmName = 0, m_utf8 = 0;
+    xcb_atom_t m_refreshFeedback = 0, m_displayIsExternal = 0;
+    xcb_atom_t m_modeListExternal = 0, m_modeListInternal = 0;
+    xcb_atom_t m_dynamicRefresh = 0, m_dynamicRefreshExternal = 0;
+    xcb_atom_t m_dynamicRefreshGamePresence = 0;
+    int m_refreshRate = 0;
+    QVariantList m_refreshRates;
     QSet<xcb_window_t> m_ours;
     QString m_game;
     quint32 m_gameAppId = 0;
