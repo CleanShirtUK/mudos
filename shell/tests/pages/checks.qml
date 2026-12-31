@@ -149,6 +149,36 @@ Item {
             }
         }
 
+        // ---- leftover files ----------------------------------------------------
+        function storagePage() {
+            const page = open("StoragePage.qml")
+            answer("storage.list", { drives: [drive({ id: "internal", needsFormat: false, ready: true, mounted: true })], defaultId: "internal" })
+            const item = page.menuItems.find(i => i.text === "Clean up leftover files")
+            verify(item)
+            item.action()
+            return page
+        }
+        function test_leftovers_are_listed_before_they_go() {
+            const page = storagePage()
+            answer("storage.leftovers", { items: [{ id: "/g/xodus/A", kind: "game", name: "A", size: 100 },
+                                                  { id: "/g/prefixes/epic-b", kind: "prefix", name: "B", size: 50 }], size: 150, kept: 1 })
+            const dialog = find(page, i => typeof i.ask === "function")
+            verify(dialog.visible)
+            verify(dialog.body.includes("Windows files of B"))
+            verify(dialog.body.includes("Those stay"))
+            compare(asked("storage.cleanLeftovers").length, 0)
+            dialog.onConfirm()
+            compare(asked("storage.cleanLeftovers")[0].params.ids, ["/g/xodus/A", "/g/prefixes/epic-b"])
+            answer("storage.cleanLeftovers", { removed: 2, freed: 150, left: 0 })
+            compare(shell.said.length, 1)
+        }
+        function test_no_leftovers_asks_nothing() {
+            const page = storagePage()
+            answer("storage.leftovers", { items: [], size: 0, kept: 0 })
+            compare(shell.said, ["Nothing to clean up"])
+            verify(!find(page, i => typeof i.ask === "function").visible)
+        }
+
         // ---- first setup ------------------------------------------------------
         function lastStep() {
             const page = open("OnboardingPage.qml")

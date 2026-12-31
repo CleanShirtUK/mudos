@@ -27,6 +27,7 @@ Browsed in the Store; once installed a port is in the Library as "PC Ports".
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import io
 import json
@@ -48,7 +49,7 @@ from typing import Any
 from ..jobs import file_lock
 from ..metadata import Http, best_match, norm
 from ..recipes import load_port_adapters, load_port_setups
-from .base import LaunchSpec, Provider, ProviderError, first_port_error
+from .base import LaunchSpec, Provider, ProviderError, first_port_error, remove_partial, resumes
 
 log = logging.getLogger("mudosd.ports")
 
@@ -200,8 +201,12 @@ class PortsProvider(Provider):
         storage = getattr(self.ctx, "storage", None)
         return storage.provider_roots(self.id) if storage else [self.root]
 
+    @staticmethod
+    def folder_name(entry: dict) -> str:
+        return re.sub(r"[^A-Za-z0-9._-]+", "", (entry.get("launcher") or {}).get("folderName") or "") or entry["slug"]
+
     def _folder(self, entry: dict, install_root: Path | None = None) -> Path:
-        name = re.sub(r"[^A-Za-z0-9._-]+", "", entry["launcher"].get("folderName") or "") or entry["slug"]
+        name = self.folder_name(entry)
         if install_root is not None:
             return Path(install_root) / name
         roots = self._roots()
@@ -957,17 +962,40 @@ class PortsProvider(Provider):
         if not entry:
             raise ProviderError(f"{game['title']} is no longer chosen")
         release = None
+        folder = self._folder(entry, install_root=install_root) if install_root is not None else self._folder(entry)
+        # What was there before a failed update or reinstall stays (it plays,
+        # and has its saves), and so does data an earlier install left.
+        installed, data = (folder / STATE).exists(), self._data(slug)
+        had_data = data.exists()
         try:
             release = await asyncio.to_thread(self._release, entry)
             if part:
-                return await self._install_pc(entry, part, job, release, install_root=install_root)
-            await self._install_native(entry, job, release, install_root=install_root)
-        except Exception as err:
+                await self._install_pc(entry, part, job, release, install_root=install_root)
+            else:
+                await self._install_native(entry, job, release, install_root=install_root)
+        except BaseException as err:
+            if not installed and not resumes(err, job):
+                await asyncio.to_thread(remove_partial, folder.parent, folder)
+                if not had_data:
+                    await asyncio.to_thread(remove_partial, data.parent, data)
+            if not isinstance(err, Exception):
+                raise
             version = (release or {}).get("version") or (entry.get("verified") or {}).get("version") or "unknown release"
             stage = job.stage or "Finding the native version"
             message = f"{entry.get('projectName') or entry['name']} {version} — {stage}: {err}"
             log.exception("port %s: %s", slug, message)
             raise ProviderError(message) from err
+
+    def _data(self, slug: str) -> Path:
+        return self.ctx.paths.data / "port-data" / slug
+
+    async def discard_partial(self, game: dict) -> None:
+        slug = game["key"].partition("~")[0]
+        if entry := self._chosen().get(slug):
+            for root in self._roots():
+                folder = root / self.folder_name(entry)
+                if not (folder / STATE).exists():
+                    await asyncio.to_thread(remove_partial, root, folder)
 
     async def _install_native(self, entry: dict, job, release: dict, install_root=None) -> None:
         if install_root is not None:
@@ -1177,7 +1205,7 @@ class PortsProvider(Provider):
         (what was fetched or sent; the console's keys and firmware for the
         rest), its prepare step run off-screen with its progress shown, its
         "done" files checked. How to start it: {argv, env}."""
-        data = self.ctx.paths.data / "port-data" / entry["slug"]     # saves live here: kept on uninstall
+        data = self._data(entry["slug"])     # saves live here: kept on uninstall
         data.mkdir(parents=True, exist_ok=True)
         inputs = {i["input"]: i["path"] for i in launch if i.get("input")}
         game = next((i["path"] for i in launch if i.get("pick") or not i.get("supply")), "")
@@ -1536,21 +1564,55 @@ class PortsProvider(Provider):
         slug, _, part = game["key"].partition("~")
         chosen = self._chosen()
         entry = chosen.get(slug)
-        if not entry:
+        folders = [self._folder(entry)] if entry else await asyncio.to_thread(self._unlisted, game, chosen)
+        kept = False
+        for folder in folders:
+            if part and (state := _read_state(folder)):
+                games = state.get("games") or {}
+                games.pop(part, None)
+                if games:
+                    _write_state(folder, {**state, "games": games})
+                    kept = True
+                    continue
+            if folder.is_symlink():
+                folder.unlink(missing_ok=True)
+            else:
+                await asyncio.to_thread(shutil.rmtree, folder, True)
+        if kept:
             return
-        folder = self._folder(entry)
-        if part and (state := _read_state(folder)):
-            games = state.get("games") or {}
-            games.pop(part, None)
-            if games:
-                _write_state(folder, {**state, "games": games})
-                return
-        if folder.is_symlink():
-            folder.unlink(missing_ok=True)
-        else:
-            await asyncio.to_thread(shutil.rmtree, folder, True)
-        chosen.pop(slug, None)
-        self._save_chosen(chosen)
+        with contextlib.suppress(OSError):
+            self._data(slug).rmdir()        # only when empty: a port's saves live in it
+        if entry:
+            chosen.pop(slug, None)
+            self._save_chosen(chosen)
+
+    def known_entries(self) -> list[dict]:
+        """The catalogue as last read, without asking for it again."""
+        if self._catalogue is None:
+            try:
+                return json.loads(self._catalogue_file.read_text())["items"]
+            except (OSError, ValueError, KeyError, TypeError):
+                return []
+        return self._catalogue
+
+    def _unlisted(self, game: dict, chosen: dict[str, dict]) -> list[Path]:
+        """The folders of a port ports.json does not list (any more): those
+        whose own state names it, its catalogue name, and where the library
+        has it. Only directly in a ports folder, and never one that belongs
+        to a listed port."""
+        slug = game["key"].partition("~")[0]
+        taken = {self.folder_name(e) for e in chosen.values()}
+        names = {self.folder_name(e) for e in self.known_entries() if e.get("slug") == slug}
+        path, out = str(game.get("install_path") or ""), []
+        for root in self._roots():
+            for folder in sorted(root.iterdir()) if root.is_dir() else []:
+                if folder.name.startswith(".") or folder.name in taken or not folder.is_dir():
+                    continue
+                state = _read_state(folder)
+                owner = state.get("slug") if isinstance(state, dict) else None
+                if owner == slug or (owner is None and (folder.name in names or str(folder) == path)):
+                    out.append(folder)
+        return out
 
     async def launch(self, game: dict) -> LaunchSpec:
         slug = game["key"].partition("~")[0]

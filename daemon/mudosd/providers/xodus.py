@@ -30,7 +30,7 @@ from .. import netretry, procutil
 from ..redact import redact
 from ..seed_accounts import write_private
 from . import windows
-from .base import LaunchSpec, Provider, ProviderError, SignIn
+from .base import LaunchSpec, Provider, ProviderError, SignIn, remove_partial, resumes
 from .managed_launchers import BATTLE_NET, CLIENTS, EA, UBISOFT, partner_title
 
 if TYPE_CHECKING:
@@ -86,6 +86,7 @@ TIER_SIGLS = {
 }
 MEMBERSHIP_TTL = 6 * 3600          # checked again after this
 MEMBERSHIP_STALE = 7 * 86400       # a failed check falls back to the last answer this young
+MARKER = ".mudos-xodus.json"       # in a game's folder once it is whole: installed
 STORE_ID = re.compile(r"9[0-9A-Z]{11}")
 # Microsoft Store subscription products (Game Pass tiers, EA Play
 # CFQ7TTBZT8LN, others): an entitlement one of these satisfies is a title the
@@ -530,7 +531,7 @@ class XodusProvider(Provider):
         for root in self._roots():
             if not root.is_dir():
                 continue
-            for marker in root.glob("*/.mudos-xodus.json"):
+            for marker in root.glob(f"*/{MARKER}"):
                 if marker.parent.name.startswith("."):
                     continue
                 try:
@@ -722,6 +723,19 @@ class XodusProvider(Provider):
             )
         base = Path(install_root) if install_root else self.ctx.paths.install_root(self.id)
         target = base / pid
+        # One that is installed (marker) is never taken away by a failed reinstall.
+        installed = (target / MARKER).exists()
+        try:
+            await self._download(game, job, target, source_id, pid, market, extra)
+        except BaseException as err:
+            # Paused, moved aside or the console stopping: what arrived stays,
+            # as the job is still in Downloads. Failed or cancelled: it goes.
+            if not installed and not resumes(err, job):
+                await asyncio.to_thread(remove_partial, base, target)
+            raise
+
+    async def _download(self, game: dict, job: Job, target: Path, source_id: str, pid: str, market: str,
+                        extra: dict) -> None:
         target.mkdir(parents=True, exist_ok=True)
         # Ensure Proton-XO (Nexus Runtime) is installed once before streaming the first Xbox game
         if hasattr(self.ctx, "runners") and not any(r["source"] == "proton-xo" for r in self.ctx.runners.discover()):
@@ -772,7 +786,7 @@ class XodusProvider(Provider):
         # Both walk the whole game (50-150 GB, maybe on a card): off the loop (P2-32).
         exe_rel = await asyncio.to_thread(_find_gdk_exe, target)
         size_bytes = await asyncio.to_thread(_dir_bytes, target)
-        marker = target / ".mudos-xodus.json"
+        marker = target / MARKER
         marker.write_text(json.dumps({
             "productId": pid,
             "title": game["title"],
@@ -790,6 +804,12 @@ class XodusProvider(Provider):
             (str(target), size_bytes, json.dumps(updated_extra), game["id"]),
         )
         self.ctx.db.conn.commit()
+
+    async def discard_partial(self, game: dict) -> None:
+        pid = str((game.get("extra") or {}).get("productId") or game["key"])
+        for root in self._roots():
+            if not (root / pid / MARKER).exists():
+                await asyncio.to_thread(remove_partial, root, root / pid)
 
     async def uninstall(self, game: dict) -> None:
         raw_path = str(game.get("install_path") or "").strip()

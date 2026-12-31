@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
+import shutil
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+log = logging.getLogger(__name__)
 
 # "Never checked" for a time.monotonic() cache: monotonic time starts near 0 at
 # boot, so 0.0 would read as "just checked" for the first minutes after boot.
@@ -256,6 +262,11 @@ class Provider:
     async def uninstall(self, game: dict) -> None:
         raise ProviderError(f"{self.name} cannot uninstall games")
 
+    async def discard_partial(self, game: dict) -> None:
+        """Remove what an install that will not go on left behind: a paused
+        (or waiting) download the player cancelled, whose own clean-up never
+        runs. Never an installed game."""
+
     # ---- updates (System › Updates; they install by themselves) -----------
     async def updates(self) -> list[str]:
         """Keys of installed games with a newer version from the store."""
@@ -266,6 +277,22 @@ class Provider:
 
     async def launch(self, game: dict) -> LaunchSpec:
         raise NotImplementedError
+
+
+def resumes(err: BaseException, job: Any) -> bool:
+    """Whether an install that ended with ``err`` goes on later (paused, moved
+    aside for another, the console stopping): what arrived is kept. A failed
+    or cancelled one is over, and its partial files go."""
+    return isinstance(err, asyncio.CancelledError) and (
+        bool(getattr(job, "_stop", "")) or not getattr(job, "cancelled_by_player", False))
+
+
+def remove_partial(root: Path, folder: Path) -> None:
+    """Delete one game's unfinished folder, directly inside its store's own."""
+    if folder.parent != root or folder.name in ("", ".", "..") or folder.is_symlink() or not folder.is_dir():
+        return
+    shutil.rmtree(folder, ignore_errors=True)
+    log.info("removed the unfinished install in %s", folder)
 
 
 PORT_ERROR_PATTERN = r"\b(error|fatal|failed|exception|segmentation fault|illegal instruction)\b"

@@ -126,6 +126,7 @@ class JobQueue:
         self._runner: asyncio.Task | None = None
         self._saved: list[str] | None = None
         self._busy: dict[str, asyncio.Task] = {}
+        self._discarding: dict[str, asyncio.Task] = {}      # game -> its cancelled download being removed
         self._held: set[str] = set()       # lanes a running job borrowed (see lane())
         self._in_slot: dict[str, Job] = {}  # the job each busy lane or side slot holds
 
@@ -207,6 +208,7 @@ class JobQueue:
                 continue
             if job.state in ("queued", "paused"):
                 job.update(state="cancelled", stage="Cancelled", force=True)
+                self._discard(job)
                 return True
             if job.state == "running" and job._task:
                 job.cancelled_by_player = True   # type: ignore[attr-defined]
@@ -218,6 +220,24 @@ class JobQueue:
                 job._task.cancel()
                 return True
         return False
+
+    def _discard(self, job: Job) -> None:
+        """What a download stopped earlier kept to resume with goes when it
+        is cancelled (a running one's own work sees to that). The same game
+        asked for again waits until it is gone (_slot_for)."""
+        discard = getattr(job, "discard", None)
+        if job.kind != "install" or discard is None or job.game_id in self._discarding:
+            return
+
+        async def work() -> None:
+            try:
+                await discard()
+            except Exception as err:  # noqa: BLE001 - Storage's clean-up finds what stays
+                log.warning("%s: its cancelled download could not be removed: %s", job.game_id, err)
+            finally:
+                self._discarding.pop(job.game_id, None)
+                self._wakeup.set()
+        self._discarding[job.game_id] = asyncio.create_task(work())
 
     def _job(self, job_id: int) -> Job | None:
         return next((j for j in self.jobs if j.id == job_id), None)
@@ -327,6 +347,8 @@ class JobQueue:
         beside the big download running there when it is small (a 30 MB GBA
         game is not stuck behind a 6 GB disc). "" when it must wait."""
         lane = self._lane(job)
+        if job.game_id in self._discarding:
+            return ""
         if lane in self._held or any(j.state == "running" and j.game_id == job.game_id for j in self.jobs):
             return ""
         if lane not in self._busy:

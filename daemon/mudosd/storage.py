@@ -1234,6 +1234,249 @@ class StorageManager:
         return self.ctx.jobs.submit(game_id, game["title"], "move", work).public()
 
 
+    # ---- leftovers ---------------------------------------------------------
+    # What games that are not installed left behind: unfinished downloads,
+    # folders no store lists, and Wine prefixes whose saves are safe elsewhere.
+    # Anything in doubt (a list that can't be read, a folder Mudos can't tell
+    # is its own, saves only here) is left alone.
+    def _busy_games(self) -> set[str]:
+        """Games with something under way or still to do, a paused download
+        and the installs written down for the next start among them. RpcError
+        when that list can't be read: nothing is known to be left over then."""
+        busy = {j.game_id for j in self.ctx.jobs.jobs if j.state in ("queued", "running", "paused")}
+        busy |= {str(e.get("gameId")) for e in self._pending_moves()} | set(self.ctx.jobs._discarding)
+        file = self.ctx.paths.data / "pending-installs.json"
+        try:
+            pending = json.loads(file.read_text())
+            if not isinstance(pending, list):
+                raise ValueError("not a list")
+            for entry in pending:
+                busy.add(entry if isinstance(entry, str) else entry["gameId"])
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, KeyError, TypeError) as err:
+            log.warning("leftovers: %s can't be read: %s", file, err)
+            raise RpcError("Mudos can't tell which downloads are still to do, so nothing was cleaned up.",
+                           code=412) from err
+        current = getattr(getattr(self.ctx, "launcher", None), "current", None) or {}
+        return {g for g in busy | {str(current.get("gameId") or ""), str(current.get("via") or "")} if g}
+
+    def _leftover_plan(self) -> dict[str, Any]:
+        """All the scan needs from the library, read on the event loop."""
+        busy = self._busy_games()
+        stores = {g.split(":", 1)[0] for g in busy}
+        if "ports" in stores:       # a port's job fetches its PC game from the store
+            stores |= {"steam", "epic", "gog"}
+        rows = [dict(r) for r in self.ctx.db.conn.execute(
+            "SELECT id, provider, key, installed, install_path FROM games").fetchall()]
+        prefixes: dict[Path, dict[str, Any]] = {}
+        saves = getattr(self.ctx, "saves", None)
+        for row in rows:
+            if (saves is None or row["installed"] or row["id"] in busy
+                    or row["provider"] not in ("steam", "epic", "gog", "local", "xodus")):
+                continue
+            game = self.ctx.db.game(row["id"])
+            try:
+                for prefix in saves.prefixes(game):
+                    prefixes[prefix] = game
+            except (KeyError, TypeError):       # a row without its store's id
+                continue
+        # Two entries with one prefix, one of them installed: it is in use.
+        for row in rows:
+            if saves is not None and (row["installed"] or row["id"] in busy) and row["provider"] in (
+                    "steam", "epic", "gog", "local", "xodus"):
+                with contextlib.suppress(KeyError, TypeError):
+                    for prefix in saves.prefixes(self.ctx.db.game(row["id"])):
+                        prefixes.pop(prefix, None)
+        providers = getattr(self.ctx.library, "providers", {}) or {}
+        return {
+            "stores": stores,
+            "installed": {r["id"].casefold() for r in rows if r["installed"]},
+            "paths": [Path(r["install_path"]) for r in rows if r["installed"] and r["install_path"]],
+            "prefixes": prefixes,
+            "roots": {pid: self.provider_roots(pid) for pid in ("xodus", "ports", "steam") if pid in providers},
+            "ports": providers.get("ports"),
+            "steamClient": getattr(providers.get("steam"), "client_root", None),
+        }
+
+    async def _leftovers(self, *, ask: bool = False) -> tuple[list[dict[str, Any]], list[Path]]:
+        """(what can go, the prefixes that stay because their saves may be
+        only here). ``ask``: Steam is asked about games never asked about."""
+        if self.ctx.mode != "console":
+            return [], []       # on Desktop ~/Games and Steam are the player's own
+        await self._refresh_drives()
+        plan = self._leftover_plan()
+        found = await asyncio.to_thread(_scan_leftovers, plan)
+        saves, kept, unsure = getattr(self.ctx, "saves", None), [], []
+        for prefix, game in plan["prefixes"].items():
+            if saves.safe_elsewhere(game):
+                found.append({"kind": "prefix", "store": game["provider"], "path": prefix, "name": game["title"],
+                              "gameId": game["id"]})
+            elif ask and game["provider"] == "steam" and "state" not in saves._state(game["id"]):
+                unsure.append((prefix, game))
+            else:
+                kept.append(prefix)
+        if unsure:
+            limit = asyncio.Semaphore(4)
+
+            async def status(game: dict[str, Any]) -> None:
+                async with limit:
+                    await saves._steam_status(game)
+            tasks = [asyncio.create_task(status(g)) for _, g in unsure]
+            _, late = await asyncio.wait(tasks, timeout=LEFTOVER_ASK)
+            for task in late:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            for prefix, game in unsure:
+                if saves.safe_elsewhere(game):
+                    found.append({"kind": "prefix", "store": "steam", "path": prefix, "name": game["title"],
+                                  "gameId": game["id"]})
+                else:
+                    kept.append(prefix)
+        return found, kept
+
+    async def rpc_leftovers(self) -> dict[str, Any]:
+        """What Clean up would delete: {items: [{id, kind, store, name,
+        size}], size, kept: how many prefixes stay for the saves in them}."""
+        found, kept = await self._leftovers(ask=True)
+        sizes = await asyncio.to_thread(lambda: [_path_size_no_follow(f["path"]) for f in found])
+        items = [{"id": str(f["path"]), "kind": f["kind"], "store": f["store"], "name": f["name"], "size": n}
+                 for f, n in zip(found, sizes, strict=True)]
+        return {"items": sorted(items, key=lambda i: -i["size"]), "size": sum(sizes), "kept": len(kept)}
+
+    async def rpc_clean_leftovers(self, ids: list[str]) -> dict[str, Any]:
+        """Delete those of rpc_leftovers' items the player was shown, each
+        only if it is still left over now. {removed, freed, left}"""
+        if self.ctx.mode != "console":
+            raise RpcError("Leftover files are only cleaned up on the console.", code=412)
+        wanted, removed, freed = set(ids), 0, 0
+        found, _ = await self._leftovers()
+        for store in sorted({f["store"] for f in found if str(f["path"]) in wanted}):
+            if store in self.ctx.jobs._held or any(
+                    j.state == "running" and self.ctx.jobs._lane(j) == store for j in self.ctx.jobs.jobs):
+                continue        # downloading: what is left over there stays for another time
+            # The store's own downloads wait meanwhile, and what it has is
+            # looked at again once they do.
+            async with self.ctx.jobs.lane(store):
+                again, _ = await self._leftovers()
+                for item in again:
+                    path = item["path"]
+                    if item["store"] != store or str(path) not in wanted:
+                        continue
+                    size = await asyncio.to_thread(_path_size_no_follow, path)
+                    if await asyncio.to_thread(_mounted_below, path):
+                        log.warning("leftovers: something is mounted in %s, so it stays", path)
+                        continue
+                    if item["kind"] == "prefix":
+                        await self.ctx.saves.clear_prefix(self.ctx.db.game(item["gameId"]), path)
+                    elif path.is_dir():
+                        await asyncio.to_thread(shutil.rmtree, path, True)
+                    else:
+                        await asyncio.to_thread(path.unlink, True)
+                    if not path.exists():
+                        log.info("leftovers: removed %s (%s)", path, item["kind"])
+                        removed, freed = removed + 1, freed + size
+        self._snapshot_and_notify(force=True)
+        return {"removed": removed, "freed": freed, "left": len(wanted) - removed}
+
+
+LEFTOVER_ASK = 45       # seconds Steam may take to say what its cloud has
+_PRODUCT_ID = re.compile(r"[0-9A-Za-z]{12}")        # an Xbox game's folder
+# Tools Steam keeps among its games.
+_STEAM_TOOLS = re.compile(r"proton|steamlinuxruntime|steamworks|steam controller", re.IGNORECASE)
+
+
+def _mounted_below(path: Path) -> bool:
+    """Whether a file system is mounted at or inside ``path`` (or that can't be told)."""
+    try:
+        mounts = [line.split()[4] for line in Path("/proc/self/mountinfo").read_text().splitlines()]
+    except (OSError, IndexError):
+        return True
+    here = str(path.resolve())
+    points = [re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), m) for m in mounts]
+    return any(p == here or p.startswith(here + "/") for p in points)
+
+
+def _scan_leftovers(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """The folders of games that are not installed; file system only. A store
+    with anything under way is not looked at."""
+    used = [_resolved(p) for p in plan["paths"]]
+
+    def in_use(path: Path) -> bool:
+        path = _resolved(path)
+        return any(p == path or path in p.parents or p in path.parents for p in used)
+
+    def folders(root: Path) -> list[Path]:
+        try:
+            return sorted(p for p in root.iterdir() if p.is_dir() and not p.is_symlink() and not in_use(p))
+        except OSError:
+            return []
+
+    out: list[dict[str, Any]] = []
+
+    def add(kind: str, store: str, path: Path, name: str = "") -> None:
+        out.append({"kind": kind, "store": store, "path": path, "name": name or path.name})
+
+    for store, scan in (("xodus", _xodus_leftovers), ("ports", _port_leftovers), ("steam", _steam_leftovers)):
+        if store in plan["roots"] and store not in plan["stores"]:
+            scan(plan, folders, add)
+    return out
+
+
+def _xodus_leftovers(plan: dict[str, Any], folders: Callable, add: Callable) -> None:
+    from .providers.xodus import MARKER
+    for root in plan["roots"]["xodus"]:
+        for lock in sorted(root.glob(".xodus-mounts-*")) if root.is_dir() else []:
+            if not lock.is_symlink():
+                add("lock", "xodus", lock)
+        for folder in folders(root):
+            if (_PRODUCT_ID.fullmatch(folder.name) and not (folder / MARKER).exists()
+                    and f"xodus:{folder.name}".casefold() not in plan["installed"]):
+                add("game", "xodus", folder)
+
+
+def _port_leftovers(plan: dict[str, Any], folders: Callable, add: Callable) -> None:
+    from .providers.ports import STATE
+    ports = plan["ports"]
+    try:
+        chosen = json.loads(ports._chosen_file.read_text())
+        listed = {ports.folder_name(e) for e in chosen.values()}
+    except (OSError, ValueError, AttributeError, KeyError, TypeError) as err:
+        log.info("leftovers: ports are not looked at, their list can't be read: %s", err)
+        return
+    names = {ports.folder_name(e): e.get("projectName") or e.get("name") or "" for e in ports.known_entries()}
+    for root in plan["roots"]["ports"]:
+        for folder in folders(root):
+            if folder.name.startswith("."):
+                continue
+            state = (folder / STATE).exists()
+            own = folder.name.removesuffix(".new")      # a release being unpacked (_fetch)
+            if own != folder.name and own in names.keys() | listed:
+                add("port", "ports", folder, names.get(own, ""))
+            elif folder.name in listed:
+                if not state:       # chosen, and its install did not finish
+                    add("port", "ports", folder, names.get(folder.name, ""))
+            elif state or folder.name in names or (folder / ".mudos-fetch").is_dir() or (folder / ".mudos-roms").is_dir():
+                add("port", "ports", folder, names.get(folder.name, ""))
+
+
+def _steam_leftovers(plan: dict[str, Any], folders: Callable, add: Callable) -> None:
+    from .providers.steam import _read_manifest_installdir
+    named, roots = set(), plan["roots"]["steam"]
+    for lib in [*roots, *([plan["steamClient"]] if plan["steamClient"] else [])]:
+        for manifest in (lib / "steamapps").glob("appmanifest_*.acf"):
+            name = _read_manifest_installdir(manifest)
+            if not name:
+                log.info("leftovers: Steam's games are not looked at, %s can't be read", manifest)
+                return
+            named.add(name.casefold())
+    for root in roots:
+        for folder in folders(root / "steamapps/common"):
+            if (folder.name.casefold() not in named and not folder.name.startswith(".")
+                    and not _STEAM_TOOLS.match(folder.name)):
+                add("game", "steam", folder)
+
+
 def _mount_identity(drive: dict[str, Any] | None) -> str:
     """Best unique identity token for mudos-helper's storage_mount:<dev>:<id>.
 

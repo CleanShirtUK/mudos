@@ -1514,6 +1514,8 @@ class Library:
             await self.install_now(game_id, job, storage_id)
 
         job = self.ctx.jobs.submit(game_id, game["title"], "install", work)
+        if (provider := self.providers.get(game["provider"])) and hasattr(provider, "discard_partial"):
+            job.discard = lambda: provider.discard_partial(game)
         if getattr(job, "storage_id", "") is None:
             job.storage_id = storage_id     # the drive the player chose: kept over a restart
             if storage_id:

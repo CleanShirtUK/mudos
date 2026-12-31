@@ -356,6 +356,34 @@ SubPage {
         sheet.show()
     }
 
+    // What games no longer installed left behind, on every drive: looked for
+    // when asked, listed, and deleted only once the player says so.
+    function lookForLeftovers() {
+        Busy.run("leftovers", qsTr("Looking for leftover files…"), "storage.leftovers", {}, found => {
+            const items = found.items || []
+            const stays = found.kept > 0 ? qsTr("Some games you uninstalled still have saves only on this console. Those stay.") : ""
+            if (!items.length) {
+                page.shell.notice(qsTr("Nothing to clean up"), stays || qsTr("Mudos found no files left behind by games you no longer have."))
+                return
+            }
+            const most = items.slice(0, 5).map(i => qsTr("%1 (%2)").arg(page.leftoverName(i)).arg(Format.bytes(i.size)))
+            if (items.length > most.length) most.push(qsTr("%1 more").arg(Format.number(items.length - most.length)))
+            confirm.ask(qsTr("Free up %1?").arg(Format.bytes(found.size)),
+                        qsTr("Deletes files left behind by games that are not installed. Your installed games and downloads stay as they are.")
+                        + (stays ? " " + stays : "") + "\n\n" + most.join("; "),
+                        qsTr("Clean up"),
+                        () => Busy.run("leftovers", qsTr("Cleaning up…"), "storage.cleanLeftovers", { ids: items.map(i => i.id) }, r => {
+                            page.shell.toast(r.left > 0 ? qsTr("%1 freed. Some files are in use and stay for now.").arg(Format.bytes(r.freed))
+                                                        : qsTr("%1 freed").arg(Format.bytes(r.freed)), r.left > 0 ? "info" : "good")
+                            page.refresh()
+                        }, { limit: 1200000 }))
+        }, { limit: 180000 })
+    }
+    function leftoverName(i) {
+        return i.kind === "prefix" ? qsTr("Windows files of %1").arg(i.name)
+             : i.kind === "lock" ? qsTr("Xbox download lock") : i.name
+    }
+
     // What a format erases, listed in its confirmation (P1-9).
     function contentsText(d) {
         const parts = (d.contents || []).map(p => {
@@ -448,6 +476,14 @@ SubPage {
                 text: qsTr("Move games to another drive"),
                 detail: Format.games(movableCount),
                 action: () => page.openMoveWizard()
+            })
+        }
+        if (d.id === "internal") {
+            items.push({
+                text: qsTr("Clean up leftover files"),
+                subtitle: qsTr("From games you no longer have, on every drive"),
+                busy: Busy.text("leftovers"),
+                action: () => page.lookForLeftovers()
             })
         }
         if (page.driveGames.length) items.push({ heading: qsTr("Games on this drive") })

@@ -67,6 +67,10 @@ VMU_SUFFIX = re.compile(r"\.[A-Da-d][12]\.bin")
 MAIN_SAVES = (".srm", ".sav", ".mcr", ".dsv")
 
 
+# Stores whose Windows games have a prefix each, Games/prefixes/<store>-<key>.
+PREFIXED = ("epic", "gog", "local", "xodus")
+
+
 def _retro_slot(suffix: str) -> str | None:
     """The RomM slot for a save file by what follows the game's name, or
     None if it isn't a save. The main save is "autosave"."""
@@ -364,9 +368,9 @@ class CloudSaves:
         if not game:
             raise RpcError(f"unknown game {game_id}", code=404)
         service = self.service(game)
-        if service == "steam" and not self._state(game_id):
+        if service == "steam" and "state" not in self._state(game_id):
             await self._steam_status(game)
-        elif (service == "gog" or (service == "epic" and game["installed"])) and not self._state(game_id):
+        elif (service == "gog" or (service == "epic" and game["installed"])) and "state" not in self._state(game_id):
             # Whether it has cloud saves at all, before the first sync says so.
             try:
                 if service == "gog":
@@ -479,6 +483,13 @@ class CloudSaves:
         """The cloud's saves, down, before the game starts. A failure is told
         and the game starts with what is here."""
         game = self.ctx.db.game(game_id)
+        if game and not quiet and game["provider"] in ("steam", *PREFIXED):
+            # Written down before it starts: a power-off mid-game leaves no
+            # play time, and its prefix then has saves (safe_elsewhere).
+            # Steam's upload is Aurelia's, as the game ends (after).
+            owed = {"uploadOwed": True} if game["provider"] == "steam" else {}
+            if not {"launched": True, **owed}.items() <= self._state(game_id).items():
+                self._set_state(game_id, launched=True, **owed)
         if game and self.service(game) and self.service(game) != "steam":
             if not quiet:
                 # Played from here on: an upload is owed until one is
@@ -509,6 +520,8 @@ class CloudSaves:
             return
         if self.service(game) == "steam":
             await self._steam_status(game)       # Aurelia synced it as the game ended
+            if self._state(game_id).get("state") in ("synced", "empty"):
+                self._set_state(game_id, uploadOwed=False)
         else:
             await self._run(game, "up")
 
@@ -569,43 +582,84 @@ class CloudSaves:
         except (OSError, ValueError) as err:        # the mark stays: again at the next start
             log.warning("saves of an uninstall that was cut off are still aside: %s", err)
 
+    def prefixes(self, game: dict) -> list[Path]:
+        """The Wine prefixes that are this game's alone and are here: its own
+        under Games/prefixes, or Steam's compatdata/<app id>. Never a link."""
+        extra, provider = game.get("extra") or {}, game["provider"]
+        if provider == "steam":
+            # On Desktop Steam is the player's own, and so are its prefixes.
+            app = str(extra.get("appId") or "")
+            if not app.isdigit() or app == "0" or getattr(self.ctx, "mode", "console") != "console":
+                return []
+            storage = getattr(self.ctx, "storage", None)
+            roots = storage.provider_roots("steam") if storage else [self.ctx.paths.games / "steam"]
+            found = [root / "steamapps/compatdata" / app for root in roots]
+        elif provider in PREFIXED:
+            if provider in ("gog", "local") and extra.get("platform", "windows") != "windows":
+                return []
+            found = [windows.prefix_path(self.ctx.paths.games, provider, self._prefix_key(game))]
+        else:
+            return []
+        return [p for p in found if p.is_dir() and not p.is_symlink()]
+
+    def safe_elsewhere(self, game: dict) -> str:
+        """Why the game's prefix can go: "synced" (its last play's saves are
+        known to be on a server) or "unplayed" (it was never started, so it
+        made none). "" when neither is known: it must stay."""
+        state, service = self._state(game["id"]), self.service(game)
+        if not state and game.get("last_played") == 0 and not game.get("playtime"):
+            return "unplayed"
+        played = float(game.get("last_played") or 0)
+        if state.get("state") != "synced" or state.get("homePending") or state.get("uploadOwed"):
+            return ""
+        if service == "steam":
+            # Aurelia uploads as the game ends: its newest file there must be
+            # from the last play (last_played is when that began).
+            return "synced" if float(state.get("at") or 0) >= played else ""
+        # Safe only when the last upload came after the last play, and no
+        # play since has gone unuploaded (P1-8).
+        if service not in ("home", "epic", "gog") or (played > 0 and float(state.get("lastUpload") or 0) < played):
+            return ""
+        return "synced"
+
+    async def clear_prefix(self, game: dict, prefix: Path) -> bool:
+        """Delete a prefix whose saves are safe elsewhere (safe_elsewhere).
+        Belt and braces: its user folders (AppData, Documents, Saved Games)
+        are kept aside. False: they could not be, and it stays."""
+        if not await asyncio.to_thread(self.keep_prefix_saves, game["id"], prefix):
+            return False
+        await asyncio.to_thread(shutil.rmtree, prefix, True)
+        return True
+
     async def after_uninstall(self, game: dict) -> str:
         """A Windows game's Wine prefix (its saves are in it) and Home Saves'
         local copy go with the game once its saves are safe elsewhere: the
-        last sync succeeded and nothing is still owed. The first start after
-        a reinstall then brings them back from the server or the store's
-        cloud. Otherwise both stay, as before Home Saves. Returns what was
-        done, for the log."""
-        if game["provider"] not in ("epic", "gog", "local") or (
-                game["provider"] in ("gog", "local") and game["extra"].get("platform", "windows") != "windows"):
+        last sync succeeded and nothing is still owed, or it was never
+        started. The first start after a reinstall then brings them back from
+        the server or the store's cloud. Otherwise both stay, as before Home
+        Saves. Returns what was done, for the log."""
+        prefixes = self.prefixes(game)      # on the loop: the drives come from the database
+        if not prefixes:
             return ""
-        key = self._prefix_key(game)
-        prefix = windows.prefix_path(self.ctx.paths.games, game["provider"], key)
-        if not prefix.exists():
-            return ""
+        why = self.safe_elsewhere(game)
+        if not why and self.service(game) == "steam":
+            await self._steam_status(game)      # what Steam Cloud holds now
+            why = self.safe_elsewhere(game)
         state, service = self._state(game["id"]), self.service(game)
-        played = float(game.get("last_played") or 0)
-        uploaded = float(state.get("lastUpload") or 0)
-        # Safe only when the last upload came after the last play, and no
-        # play since has gone unuploaded (P1-8).
-        owed = bool(state.get("uploadOwed")) or (played > 0 and uploaded < played)
-        if (service not in ("home", "epic", "gog") or state.get("state") != "synced"
-                or state.get("homePending") or owed):
+        if not why:
             log.info("%s: Wine prefix kept, its saves are not known to be safe elsewhere (%s, %s%s)",
                      game["id"], service or "no cloud", state.get("state", "never synced"),
-                     ", upload owed" if owed else "")
+                     ", upload owed" if state.get("uploadOwed") else "")
             return "kept"
-        # Belt and braces: the prefix's user folders (AppData, Documents,
-        # Saved Games) are kept aside.
-        if not await asyncio.to_thread(self.keep_prefix_saves, game["id"], prefix):
-            return "kept"
-        await asyncio.to_thread(shutil.rmtree, prefix, True)
-        if service == "home" and (name := state.get("homeName")) and (
+        for prefix in prefixes:
+            if not await self.clear_prefix(game, prefix):
+                return "kept"
+        if why == "synced" and service == "home" and (name := state.get("homeName")) and (
             local := await asyncio.to_thread(self._home_backup, name)
         ):
             await asyncio.to_thread(shutil.rmtree, local, True)
-        log.info("%s: Wine prefix and local save copy removed; its saves are on %s",
-                 game["id"], SERVICE_NAMES.get(service, service))
+        log.info("%s: Wine prefix and local save copy removed; %s", game["id"],
+                 "it was never started" if why == "unplayed" else f"its saves are on {SERVICE_NAMES.get(service, service)}")
         return "removed"
 
     def keep_prefix_saves(self, game_id: str, prefix: Path) -> bool:
@@ -952,6 +1006,8 @@ class CloudSaves:
             return str(game["extra"]["gogId"])
         if game["provider"] == "local":
             return str(game["key"])
+        if game["provider"] == "xodus":
+            return str(game["extra"].get("productId") or game["key"])
         return game["extra"]["appName"]
 
     def _home_prefix(self, game: dict) -> list[str]:
