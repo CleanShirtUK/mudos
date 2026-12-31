@@ -1,7 +1,6 @@
 #version 440
 // Liquid glass: a slab with a rounded outline whose curved rim bends what is
-// behind it (strongly, on purpose), splits its colours at the edge, frosts it
-// a little and catches the light on both rims. What is behind is the scene
+// behind it, splits its colours a little at the edge, frosts it and catches the light on both rims. What is behind is the scene
 // texture, read at this pixel's place on the screen.
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
@@ -11,7 +10,6 @@ layout(std140, binding = 0) uniform buf {
     vec2 size;         // the glass, in item pixels
     vec2 screen;       // the framebuffer, in pixels
     float flipY;       // 1 where the framebuffer's origin is at the bottom
-    float pxScale;     // framebuffer pixels per item pixel
     float radius;
     float bevel;       // width of the curved rim
     float refraction;  // how far the rim bends light, item pixels
@@ -42,6 +40,9 @@ vec3 frosted(vec2 uv, vec2 px) {
 }
 
 void main() {
+    // Framebuffer pixels per item pixel, as drawn (whatever it is scaled by).
+    vec2 at = qt_TexCoord0 * size;
+    vec2 pxScale = 1.0 / max(vec2(length(vec2(dFdx(at.x), dFdy(at.x))), length(vec2(dFdx(at.y), dFdy(at.y)))), vec2(1e-4));
     vec2 p = qt_TexCoord0 * size - size * 0.5;
     float r = min(radius, min(size.x, size.y) * 0.5);
     float d = box(p, size * 0.5, r);
@@ -53,8 +54,9 @@ void main() {
     }
 
     vec2 e = vec2(0.75, 0.0);
-    vec2 n = normalize(vec2(box(p + e.xy, size * 0.5, r) - box(p - e.xy, size * 0.5, r),
-                            box(p + e.yx, size * 0.5, r) - box(p - e.yx, size * 0.5, r)) + 1e-6);
+    vec2 g = vec2(box(p + e.xy, size * 0.5, r) - box(p - e.xy, size * 0.5, r),
+                            box(p + e.yx, size * 0.5, r) - box(p - e.yx, size * 0.5, r));
+    vec2 n = g / max(length(g), 1e-3);                     // none along the middle, where the sides meet
     float depth = clamp(-d / max(bevel, 1.0), 0.0, 1.0);   // 0 at the rim, 1 past the curve
     float bend = pow(1.0 - depth, 2.2);
 

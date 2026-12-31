@@ -14,9 +14,9 @@ import Mudos
 Item {
     id: glass
     property real radius: Math.min(width, height) / 2
-    property real bevel: Math.min(44, Math.min(width, height) / 2)
-    property real refraction: Theme.t.liquid ? Theme.t.liquid.refraction : 40
-    property real aberration: Theme.t.liquid ? Theme.t.liquid.aberration : 0.5
+    property real bevel: Math.min(24, Math.min(width, height) / 2)
+    property real refraction: Theme.t.liquid ? Theme.t.liquid.refraction : 28
+    property real aberration: Theme.t.liquid ? Theme.t.liquid.aberration : 0.2
     property real frost: 4
     property real shine: 1
     property color tint: Theme.fade(Theme.palettePrimary, 0.09)
@@ -26,6 +26,9 @@ Item {
     // (a solid Glass passes what was under it as it opened, and the stage).
     property Item scene: null
     property Item sceneItem: null
+    // It is drawn into a texture of its own rather than on the screen (a Glass
+    // that lenses bend in turn): it reads by place, as inside a layer.
+    property bool inTexture: false
     // Never refract a panel (a solid Glass's own lens).
     property bool seesPanel: true
 
@@ -50,21 +53,22 @@ Item {
         return best
     }
     readonly property Item source: panel ? panel.liquidSurface : scene || Ui.liquidScene
-    // What the source covers, when it is not the screen. The backdrop's scene
-    // is read by screen position; a panel's texture or a stage snapshot by
-    // where the lens is on it, followed while it is on screen (rows scroll,
-    // the selection slides, panels slide in). They are drawn into textures
-    // of their own, where the screen position means nothing.
-    // Inside a layer (shelves draw through a mask for their faded edges) the
-    // screen position is the layer's, the same for every card in it: read the
-    // backdrop's scene by where the lens really is instead.
+    // What the source covers, for reading it by place. Drawn straight on the
+    // screen, the lens reads the backdrop's scene at each pixel's own place
+    // there, which holds however it is scaled or moved. Drawn anywhere else it
+    // cannot: in a layer (shelves draw through a mask for their faded edges) or
+    // a texture (inTexture) the pixel's place is that texture's, and a panel's
+    // texture or a stage snapshot is not the screen. There it is told where it
+    // is on `area` (offset, span), once every frame, after everything has
+    // moved and before the frame is drawn: read any earlier, a lens on the
+    // move was drawn at its new place with the old one's picture, cropped.
     readonly property bool layered: {
         for (let p = glass.parent; p; p = p.parent)
             if (p.layer && p.layer.enabled) return true
         return false
     }
     readonly property Item area: panel ? panel : scene ? sceneItem
-                                 : layered && Ui.liquidScene ? Ui.liquidScene.sourceItem : null
+                                 : (layered || inTexture) && Ui.liquidScene ? Ui.liquidScene.sourceItem : null
     readonly property bool live: !!source && source.Window.window === glass.Window.window
     property point offset: Qt.point(0, 0)
     property size span: Qt.size(1, 1)      // the lens's size in `area`'s pixels
@@ -77,9 +81,9 @@ Item {
     onWidthChanged: place()
     onHeightChanged: place()
     onAreaChanged: place()
-    FrameAnimation {
-        running: !!glass.area && glass.visible && glass.live
-        onTriggered: glass.place()
+    Connections {
+        target: glass.area && glass.visible && glass.live ? glass.Window.window : null
+        function onAfterAnimating() { glass.place() }
     }
 
     Loader {   // only in the window whose scene it reads
@@ -94,7 +98,6 @@ Item {
             readonly property real dpr: glass.Window.window ? glass.Window.window.devicePixelRatio : 1
             readonly property size screen: Qt.size((glass.Window.width || 1920) * dpr, (glass.Window.height || 1080) * dpr)
             readonly property real flipY: GraphicsInfo.api === GraphicsInfo.OpenGL ? 1 : 0
-            readonly property real pxScale: Math.min(screen.width / 1920, screen.height / 1080)
             readonly property real radius: glass.radius
             readonly property real bevel: glass.bevel
             readonly property real refraction: glass.refraction
