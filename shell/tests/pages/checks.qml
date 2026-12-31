@@ -497,6 +497,15 @@ Item {
             const it = list.currentItem
             return !!it && it.y >= list.contentY - 1 && it.y + it.height <= list.contentY + list.height + 1
         }
+        // At rest, however long a busy machine takes: ten looks alike.
+        function settled(list) {
+            let last = NaN, still = 0
+            tryVerify(() => {
+                still = Math.abs(list.contentY - last) < 0.01 ? still + 1 : 0
+                last = list.contentY
+                return still >= 10
+            }, 10000, "the list does not come to rest")
+        }
         function walk(list, what) {
             tryVerify(() => list.count === 30 && list.height > 0)
             list.forceActiveFocus()
@@ -521,7 +530,7 @@ Item {
                 // Progress leaves the scroll and the selection alone.
                 list.currentIndex = 15
                 tryVerify(() => inView(list))
-                wait(600)
+                settled(list)
                 const y = list.contentY
                 for (let p = 2; p < 8; p++) { Backend.jobs = jobsOf(30, p / 10); wait(20) }
                 verify(Math.abs(list.contentY - y) < 2, "progress scrolled the list")
