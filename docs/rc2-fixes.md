@@ -127,3 +127,14 @@ Over **105 GB** of orphaned game data accumulated on a 1 TB NVMe with only 18 in
 1. Clean up partial `target` directories on failed/cancelled Xodus and port installs (retaining resumable state only while actively queued/paused).
 2. After `saves.after_uninstall()` succeeds (or when a prefix has no unsynced saves / the game was never launched), remove the game's `Games/prefixes/<provider>-<id>` and Steam `compatdata/<appId>` (or offer a toggle/storage sweep).
 3. Add a safe orphan-reconciliation sweep in `daemon/mudosd/storage.py` (strictly skipping installed, active, and `pending-installs.json` entries) exposed in **Settings → Storage**.
+
+---
+
+## Feature Requests
+
+### FR-1: Trigger KytyPS5-Native menu directly from Guide › Game settings
+
+- **Status:** Planned
+- **Area:** `shell/qml/GuideOverlay.qml`, `daemon/mudosd/emulator_settings.py`, `daemon/mudosd/providers/kyty_ps5.py`
+- **Discord:** https://discord.com/channels/1585910682686070857/1587984627811754036
+- **Summary:** Because `daemon/mudosd/sdl_pads.py` strips the `Guide` button from KytyPS5-Native's SDL mapping (preventing both overlays from opening at once), Kyty's in-game menu is only accessible via the non-obvious `Share + Options` (`Back + Start`) combo. Add an **Open Kyty menu** action inside **Guide → Game settings** while a `kyty_ps5` game is running to close Mudos's Guide and trigger Kyty's native in-game menu cleanly.
