@@ -873,6 +873,25 @@ class UnfinishedInstall(unittest.TestCase):
                 self.assertIn("already has Mudos on it", out["reason"])
                 self.refused(sh)
 
+    def test_a_failed_installs_log_is_not_a_finished_one(self):
+        """RC2-6: the log is kept after a failure too; its last line says so."""
+        log = "@log/mudos-install.log"
+        for text, finished in ((f"12:00:00 pacstrap\n12:00:01 no\n12:00:01 {dualboot.INSTALL_FAILED}\n", False),
+                               ("x\n" * 9000 + dualboot.INSTALL_FAILED + "\n\n", False),
+                               ("12:00:00 install finished\n", True), ("", True),
+                               # A second try, in the same log, that worked.
+                               (f"{dualboot.INSTALL_FAILED}\n12:00:00 install finished\n", True)):
+            with self.subTest(text[-60:]):
+                sh = cachyos(free_gib=100)
+                sh.parts.append(FakePart(3, 480 * GiB, 10 * GiB, "btrfs", "MUDOS-ROOT"))
+                sh.holds["MUDOS-ROOT"], sh.text[log] = [log, "@home/"], text
+                self.assertIs(dualboot.finished_install(dualboot.inspect(DISK, sh), sh), finished)
+                # One with its marker is still offered to be continued or removed.
+                sh = self.installed()
+                sh.holds["MUDOS-ROOT"].append(log)
+                sh.text[log] = text
+                self.assertEqual(self.look(sh)["unfinished"] is None, finished)
+
     def test_player_files_without_marker_or_logs_warn_instead_of_saying_unfinished(self):
         sh = cachyos(free_gib=100)
         plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
@@ -976,6 +995,56 @@ class InstallerCli(unittest.TestCase):
         def before_mounting(*_a):
             raise ValueError("no internet")
         self.assertEqual(self.run_failing(before_mounting)[1], [])
+
+    def test_a_failed_installs_log_is_kept_before_the_drive_is_let_go(self):
+        order = []
+        with patch.object(self.mod, "keep_failed_log", lambda plan, why: order.append(str(why))), \
+                patch.object(self.mod, "release_target", lambda: order.append("released")):
+            def stop(*_a):
+                raise ValueError("no space")
+            self.run_failing(stop)
+        self.assertEqual(order, ["no space", "released"])
+
+    def test_the_kept_log_of_a_failure(self):
+        mod, plan = self.mod, dualboot.Plan("/dev/vda", "erase", "erase")
+        with tempfile.TemporaryDirectory() as tmp:
+            root, live = Path(tmp) / "mnt", Path(tmp) / "live.log"
+            logs = root / "var/log"
+            logs.mkdir(parents=True)
+            saved = logs / "mudos-install.log"
+            live.write_text("12:00:00 pacstrap\n")
+            with patch.object(mod, "MOUNT_ROOT", root), patch.object(mod, "LOG_FILE", live), \
+                    patch.object(mod.os.path, "ismount", side_effect=lambda p: Path(p) == logs) as mounted:
+                mod.keep_failed_log(plan, ValueError("no space\nleft"))
+                text = saved.read_text()
+                self.assertTrue(text.startswith("12:00:00 pacstrap\n"))
+                self.assertIn(" no space left\n", text)
+                self.assertNotIn("install finished", text)
+                self.assertFalse(dualboot._log_of_finished_install(saved))
+                self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+                # Tried again, and finished: the log says that.
+                mod.keep_log()
+                self.assertTrue(dualboot._log_of_finished_install(saved))
+                # Failed after that, before it was committed: it did not finish.
+                mod.keep_failed_log(plan, ValueError("limine"))
+                self.assertFalse(dualboot._log_of_finished_install(saved))
+                # A full drive: no half log that would pass for a finished one's.
+                mod.keep_log()
+                with patch.object(mod.os, "replace", side_effect=OSError(28, "full")):
+                    mod.keep_failed_log(plan, ValueError("full"))
+                self.assertEqual(list(logs.iterdir()), [])
+                # Whole on the drive (only the PC's boot menu failed): as it is.
+                mod.keep_log()
+                plan.committed = True
+                mod.keep_failed_log(plan, ValueError("boot menu"))
+                self.assertTrue(dualboot._log_of_finished_install(saved))
+                # Nothing mounted there: nothing written into the live system.
+                saved.unlink()
+                plan.committed = False
+                mounted.side_effect = lambda _p: False
+                mod.keep_failed_log(plan, ValueError("early"))
+                mod.keep_failed_log(None, ValueError("early"))
+                self.assertFalse(saved.exists())
 
     def test_another_mount_at_mnt_is_not_taken_away(self):
         with patch.object(self.mod.os.path, "ismount", return_value=True), \

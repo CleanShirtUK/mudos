@@ -110,13 +110,54 @@ class PlainWords(unittest.TestCase):
             self.assertEqual("opied" in text, bool(copied))
         self.assertTrue(ui.done_text(["Wi-Fi"], "Delete the file.").endswith("Delete the file."))
 
+    def failed(self, detail, args=()):
+        win = SimpleNamespace(installing=True, install_args=list(args), selected_disk={}, _render_hints=Mock(),
+                              _set_focusables=Mock(),
+                              **{name: Mock() for name in ("inst_stage", "inst_detail", "inst_clock", "inst_bar", "inst_panel",
+                                                           "inst_fail_icon", "inst_actions", "step_pill", "step_prog",
+                                                           "btn_inst_retry", "btn_inst_off")})
+        win._set_failed = lambda failed: ui.InstallerWindow._set_failed(win, failed)
+        ui.InstallerWindow._finish_install(win, False, detail)
+        return win
+
     def test_after_a_failure_nothing_says_do_not_power_off(self):
-        win = SimpleNamespace(installing=True, install_args=[], selected_disk={}, inst_stage=Mock(), inst_detail=Mock(),
-                              inst_clock=Mock(), step_pill=Mock(), _render_hints=Mock(), btn_inst_retry=Mock(),
-                              _set_focusables=Mock())
-        ui.InstallerWindow._finish_install(win, False, "The download stopped.")
-        win._render_hints.assert_called_once_with([("a", "Back to Drive Selection")])
+        win = self.failed("The download stopped.")
+        self.assertNotIn("power off", str(win._render_hints.call_args))
         self.assertFalse(ui.InstallerWindow._show_clock(win))
+
+    def test_a_failure_does_not_look_like_a_finished_install(self):
+        """RC2-6: a bar at 90% and one button; it was taken for done."""
+        win = self.failed("Installation stopped: The download stopped.")
+        win.inst_stage.set_text.assert_called_once_with("Installation did not finish \u2014 Mudos is not installed yet")
+        win.inst_detail.set_text.assert_called_once_with("The download stopped.")
+        for shown in (win.inst_fail_icon, win.inst_actions):
+            shown.set_visible.assert_called_once_with(True)
+        for hidden in (win.inst_bar, win.inst_clock, win.step_prog):
+            hidden.set_visible.assert_called_once_with(False)
+        win.inst_stage.add_css_class.assert_called_once_with("mudos-fail-title")
+        win._set_focusables.assert_called_once_with([win.btn_inst_retry, win.btn_inst_off], 0)
+        # And the next try starts as any other.
+        ui.InstallerWindow._set_failed(win, False)
+        win.inst_actions.set_visible.assert_called_with(False)
+        win.inst_bar.set_visible.assert_called_with(True)
+        win.inst_stage.remove_css_class.assert_called_with("mudos-fail-title")
+
+    def test_a_failure_says_what_did_not_happen(self):
+        self.assertIn("could not be removed", ui.failure_text("x", True)[0])
+        whole = ui.failure_text("Installation stopped: Mudos is installed, but this PC did not take it.", False)
+        self.assertNotIn("not installed", whole[0])
+        self.assertTrue(whole[1].startswith("Mudos is installed"))
+        self.assertTrue(ui.failure_text("", False)[1])
+
+    def test_the_log_of_a_failure_scrolls(self):
+        win = SimpleNamespace(stack=Mock(), _focusables=["retry", "off"], _focus_idx=0, _apply_focus=Mock(),
+                              log_scroll=Mock(), _scroll=Mock())
+        win.stack.get_visible_child_name.return_value = "installing"
+        ui.InstallerWindow._on_gamepad_action(win, "down")
+        win._scroll.assert_called_once_with(win.log_scroll, True)
+        self.assertEqual(win._focus_idx, 0)
+        ui.InstallerWindow._on_gamepad_action(win, "right")
+        self.assertEqual(win._focus_idx, 1)
 
     def test_reinstall_buttons_are_in_the_order_of_the_screen(self):
         win = LateAnswers.window(self)

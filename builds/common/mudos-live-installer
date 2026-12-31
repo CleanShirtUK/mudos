@@ -28,6 +28,7 @@ Supports unattended installation for VMs/automation:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -669,6 +670,30 @@ def keep_log() -> None:
         pass
 
 
+def keep_failed_log(plan: dualboot.Plan | None, why: BaseException) -> None:
+    """The log of an install that failed, on the drive it was for: /tmp goes
+    with the restart. Its last line says that it did not finish, so it is
+    never taken for an installed Mudos (dualboot.finished_install)."""
+    if plan is not None and plan.committed:
+        return              # Mudos is on the drive, whole, and so is its log
+    logs = MOUNT_ROOT / "var/log"
+    if not os.path.ismount(logs):
+        return
+    saved, part = logs / dualboot.INSTALL_LOG, logs / f"{dualboot.INSTALL_LOG}.part"
+    try:
+        text = LOG_FILE.read_text(encoding="utf-8", errors="replace") if LOG_FILE.is_file() else ""
+        now = time.strftime("%H:%M:%S ")
+        reason = " ".join(str(why).split()) or type(why).__name__
+        part.write_text(f"{text.rstrip()}\n{now}{reason}\n{now}{dualboot.INSTALL_FAILED}\n", encoding="utf-8")
+        part.chmod(0o600)
+        os.replace(part, saved)     # whole or not at all: without its last line it would say finished
+    except OSError as err:
+        _log_line(f"the log could not be kept on the drive: {err}")
+        for left in (part, saved):      # one from before the failure says finished too
+            with contextlib.suppress(OSError):
+                left.unlink(missing_ok=True)
+
+
 def reinstall(disk: str, profile: str, source: tuple[str, str, Path]) -> None:
     boot, _version, bundle = source
     recovery.check_reinstall_target(disk, boot)
@@ -1159,7 +1184,8 @@ def install_to(target: str, chosen: dict, args: argparse.Namespace, sh: dualboot
     try:
         try:
             install_system(target, profile, hostname, plan)
-        except BaseException:
+        except BaseException as err:
+            keep_failed_log(plan, err)
             release_target()
             undo_alongside(plan)
             raise

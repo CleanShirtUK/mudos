@@ -856,10 +856,27 @@ def _other_on_recovery(top: Path) -> str:
         "lost+found", "versions", "current", "installation.json", "installation.json.new")), "")
 
 
+INSTALL_LOG = "mudos-install.log"
+# The last line of a log kept from an install that failed (the installer's
+# keep_failed_log). Any other log is a finished install's: it was only ever
+# left there last of all.
+INSTALL_FAILED = "install did not finish"
+
+
+def _log_of_finished_install(log: Path) -> bool:
+    """Whether the installer's log on a drive says it finished. Only a log
+    that ends by saying otherwise does not; OSError when it can't be read."""
+    with _open_regular(log) as fh:
+        fh.seek(max(0, os.fstat(fh.fileno()).st_size - 4096))
+        lines = fh.read().decode("utf-8", "replace").split("\n")
+    last = next((ln for ln in reversed(lines) if ln.strip()), "")
+    return not last.rstrip().endswith(INSTALL_FAILED)
+
+
 def _install_log_or_journal(top: Path) -> str:
     """Markers left by a finished or booted Mudos install inside @log."""
     logs = _names(top / "@log")
-    if "mudos-install.log" in logs:
+    if INSTALL_LOG in logs and _log_of_finished_install(top / "@log" / INSTALL_LOG):
         return "a finished Mudos install"
     if "journal" in logs and any(
         name.endswith(".journal")
@@ -1131,7 +1148,7 @@ REUSED = ("An earlier Mudos install on this drive did not finish, and its partit
 
 def finished_install(info: DiskInfo, sh: Shell) -> bool | None:
     """Whether the Mudos on this drive was installed to the end: the installer
-    leaves its log there last of all, and one that was started has journals or
+    leaves its log there last of all (a failed one's says so), and one that was started has journals or
     the player's folder. False only if all of it could be looked at: None for
     a damaged or encrypted one, which may hold games and saves. (Path.exists
     and glob hide read errors; listdir does not.)"""
@@ -1142,7 +1159,7 @@ def finished_install(info: DiskInfo, sh: Shell) -> bool | None:
         for root in roots:
             with sh.mounted(root.path, "ro,rescue=nologreplay,subvolid=5") as top:
                 logs = os.listdir(top / "@log")
-                if "mudos-install.log" in logs:
+                if INSTALL_LOG in logs and _log_of_finished_install(top / "@log" / INSTALL_LOG):
                     return True
                 journal = top / "@log/journal"
                 if "journal" in logs and any(name.endswith(".journal") for machine in os.listdir(journal)
