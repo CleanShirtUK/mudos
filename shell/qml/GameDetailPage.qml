@@ -582,9 +582,11 @@ FocusScope {
             width: page.actionsWidth
             height: Math.min(page.height - y - page.bottomRoom + 16, actions.height + 32)
             radius: Theme.radius
-            color: Theme.fade(Theme.background, 0.62)
-            border.width: 1
-            border.color: Theme.fade(Theme.text, 0.08)
+            // A theme of hard-edged blocks has no see-through panels.
+            readonly property bool hard: Theme.surfaceStyle.material === "brutal"
+            color: hard ? Theme.glass : Theme.fade(Theme.background, 0.78)
+            border.width: hard ? Theme.surfaceStyle.rimWidth : 1
+            border.color: hard ? Theme.surfaceStyle.rim : Theme.fade(Theme.text, 0.08)
         }
     }
 

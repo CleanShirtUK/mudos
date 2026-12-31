@@ -34,16 +34,16 @@ FocusScope {
         opacity: Ui.sheetsOpen > 0 ? 0 : 1
         Behavior on opacity { NumberAnimation { duration: Theme.fast } }
         Glass {   // the tabs sit in a glass capsule
-            anchors { fill: tabRow; leftMargin: -14; rightMargin: -14; topMargin: -12; bottomMargin: -12 }
+            anchors { fill: tabRow; leftMargin: -16; rightMargin: -16; topMargin: -12; bottomMargin: -12 }
             radius: Theme.pill(height)
         }
         Row {
             id: tabRow
-            anchors { left: parent.left; leftMargin: Theme.margin; verticalCenter: parent.verticalCenter }
-            spacing: 44
+            anchors { left: parent.left; leftMargin: Theme.margin + 16; verticalCenter: parent.verticalCenter }
+            spacing: 48
             // Set smaller as a whole when longer words (a translation) would not fit.
             transformOrigin: Item.Left
-            scale: Math.min(1, (tabStatus.x - Theme.margin - 60) / width)
+            scale: Math.min(1, (tabStatus.x - Theme.margin - 64) / width)
             ButtonHint { button: "lb"; anchors.verticalCenter: parent.verticalCenter }
             Repeater {
                 model: page.tabs
@@ -62,7 +62,7 @@ FocusScope {
                     styleColor: Theme.emboss
                     Gel {
                         z: -1
-                        anchors { fill: parent; leftMargin: -22; rightMargin: -22; topMargin: -8; bottomMargin: -8 }
+                        anchors { fill: parent; leftMargin: -24; rightMargin: -24; topMargin: -8; bottomMargin: -8 }
                         visible: index === page.tab
                     }
                 }

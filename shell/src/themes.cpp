@@ -52,14 +52,16 @@ void Themes::rescan()
             if (!f.open(QIODevice::ReadOnly))
                 continue;
             const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
-            // Archived for now (2026-12-15: v1 is tested with Liquid and
-            // Blades): kept, and aqua-glass still underlies every theme's
-            // tokens, but not offered; a console set to one gets the default.
+            // Archived for now (Aqua and Teletext; v1 is Neubrutalism,
+            // Crossbar, Blades and Liquid): kept, and aqua-glass still
+            // underlies every theme's tokens, but not offered; a console set
+            // to one gets the default.
             if (builtin && o.value("archived").toBool())
                 continue;
             m_dirs.insert(id, dir);
             // Enough of the look to draw a preview card on Appearance: its
-            // background, its colours, and which of them it starts with.
+            // background, edges and corner, its colours, and which of them it
+            // starts with (for a theme with no picture of itself).
             const QJsonArray flavours = o.value("flavours").toArray();
             QStringList colours;
             QString accent;
@@ -83,6 +85,11 @@ void Themes::rescan()
                                { "layout", o.value("layout").toString() },
                                { "background", o.value("colors").toObject().value("background").toString() },
                                { "surface", o.value("colors").toObject().value("surfaceHigh").toString() },
+                               { "rim", o.value("surface").toObject().value("rim").toString() },
+                               { "text", o.value("colors").toObject().value("text").toString() },
+                               { "rimWidth", o.value("surface").toObject().value("rimWidth").toInt(1) },
+                               { "radius", o.value("shape").toObject().value("radius").toInt(10) },
+                               { "offset", o.value("focus").toObject().value("offset").toInt(0) },
                                { "accent", accent },
                                { "colours", colours },
                                { "preview", preview },
@@ -177,10 +184,12 @@ void Themes::load()
     QVariantMap tokens = read(builtinRoot + '/' + schemaBaseId, problems);
     QString id = m_current;
     if (!m_dirs.contains(id)) {
-        if (id != defaultId)
-            problems << QStringLiteral("theme \"%1\" is not installed; using the default").arg(id);
+        // Removed since it was chosen, or archived. Not a problem to report:
+        // nothing is wrong with the theme shown.
+        qCInfo(lcThemes) << id << "is not here; using the default";
         id = m_dirs.contains(defaultId) ? defaultId : schemaBaseId;
     }
+    m_used = id;
     m_dir = dirOf(id);
     if (id != schemaBaseId || m_dir != builtinRoot + '/' + schemaBaseId) {
         QStringList own;
@@ -209,7 +218,7 @@ void Themes::load()
 
 void Themes::setCurrent(const QString &id)
 {
-    if (id == m_current)
+    if (id == m_current && id == m_used)
         return;
     m_current = id;
     QSettings().setValue(settingsKey, id);

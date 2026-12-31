@@ -1,14 +1,18 @@
 import QtQuick
+import QtQuick.Shapes
 import Mudos
 
 // The focus: a ring in the accent with a glow that gently breathes, so the
 // selected thing is findable from across the room. anchors.fill the item; it
 // draws just outside. Width, glow and pulse come from the theme (Theme.focus).
+// With focus.offset, the thing also casts a solid shadow that far right and
+// down: the accent, darkened (focus.offsetShade), with no blur.
 Item {
     id: ring
     property real radius: Theme.radius
     property color tint: Theme.accent
     readonly property var style: Theme.focus
+    readonly property color edge: style.color === "accent" ? tint : Theme.named(style.color)
     anchors.margins: -style.gap
 
     ShaderEffect {   // glow: fading smoothly out from the ring, no edge of its own
@@ -30,12 +34,40 @@ Item {
             NumberAnimation { from: 1; to: ring.style.pulseLow; duration: ring.style.pulse / 2; easing.type: Easing.InOutSine }
         }
     }
+    Loader {   // the hard shadow: only the part that shows past the ring
+        active: ring.style.offset > 0
+        anchors.fill: parent
+        sourceComponent: Shape {
+            id: cast
+            preferredRendererType: Shape.CurveRenderer
+            readonly property real o: ring.style.offset
+            readonly property real r: Math.max(0.01, ring.radius + ring.style.gap)
+            readonly property real w: width - 1     // tucked a pixel under the ring
+            readonly property real h: height - 1
+            ShapePath {
+                strokeWidth: -1
+                fillColor: Qt.darker(ring.tint, ring.style.offsetShade)
+                startX: cast.w - cast.r / 2; startY: cast.o
+                PathLine { x: cast.width + cast.o - cast.r; y: cast.o }
+                PathArc { x: cast.width + cast.o; y: cast.o + cast.r; radiusX: cast.r; radiusY: cast.r }
+                PathLine { x: cast.width + cast.o; y: cast.height + cast.o - cast.r }
+                PathArc { x: cast.width + cast.o - cast.r; y: cast.height + cast.o; radiusX: cast.r; radiusY: cast.r }
+                PathLine { x: cast.o + cast.r; y: cast.height + cast.o }
+                PathArc { x: cast.o; y: cast.height + cast.o - cast.r; radiusX: cast.r; radiusY: cast.r }
+                PathLine { x: cast.o; y: cast.h - cast.r / 2 }
+                PathLine { x: cast.r; y: cast.h }
+                PathLine { x: cast.w - cast.r; y: cast.h }
+                PathArc { x: cast.w; y: cast.h - cast.r; radiusX: cast.r; radiusY: cast.r; direction: PathArc.Counterclockwise }
+                PathLine { x: cast.w; y: cast.r }
+            }
+        }
+    }
     Brackets {
         visible: ring.style.shape === "brackets"
         anchors.fill: parent
         size: Math.min(36, Math.min(ring.width, ring.height) / 4)
         thickness: ring.style.width
-        color: Theme.lineHighContrast
+        color: ring.edge
     }
     Rectangle {   // ring
         visible: ring.style.shape !== "brackets"
@@ -43,7 +75,7 @@ Item {
         radius: ring.radius + ring.style.gap
         color: "transparent"
         border.width: ring.style.width
-        border.color: Theme.lineHighContrast
+        border.color: ring.edge
     }
     Rectangle {   // shine along the top of the ring
         visible: ring.style.shine > 0 && ring.style.shape !== "brackets"

@@ -159,7 +159,9 @@ SubPage {
                 readonly property color raised: page.shownTheme.surface || Qt.lighter(bg, 1.6)
                 readonly property color accent: page.shownInUse ? Theme.accent : (page.shownTheme.accent || Theme.accent)
                 readonly property bool isLight: bg.hslLightness > 0.6
-                readonly property bool hasShot: shotImg.status === Image.Ready
+                // (Going past a theme with a picture to one without, the Image can
+                // still say it is ready: what counts is that this one has one.)
+                readonly property bool hasShot: !!page.shownTheme.preview && shotImg.status === Image.Ready
 
                 Rounded {
                     anchors.fill: parent
@@ -172,37 +174,73 @@ SubPage {
                             GradientStop { position: 1; color: shotFrame.isLight ? Qt.darker(shotFrame.bg, 1.12) : Qt.darker(shotFrame.bg, 1.55) }
                         }
                     }
-                    // Schematic fallback for custom themes without preview.jpg.
-                    Row {
-                        visible: !shotFrame.hasShot
-                        x: 24; y: 24; spacing: 8
-                        Repeater {
-                            model: 4
-                            Rectangle {
-                                required property int index
-                                width: index === 0 ? 52 : 40; height: 14; radius: 7
-                                color: index === 0 ? shotFrame.accent : (shotFrame.isLight ? "#30000000" : "#40ffffff")
+                    // No picture of itself (a theme of the player's own): a
+                    // small Home drawn from its values. A bar of tabs, then
+                    // covers, the first one chosen.
+                    Item {
+                        id: sketch
+                        // (Opacity: shown again by `visible`, a thing in a Rounded
+                        // stays hidden.)
+                        opacity: shotFrame.hasShot ? 0 : 1
+                        anchors.fill: parent
+                        readonly property var look: page.shownTheme
+                        readonly property real corner: look.radius !== undefined ? Math.min(12, look.radius) : 8
+                        readonly property int edgeWidth: look.rimWidth !== undefined ? look.rimWidth : 1
+                        readonly property color edge: look.rim || (shotFrame.isLight ? "#40000000" : "#40ffffff")
+                        readonly property color ink: look.text || (shotFrame.isLight ? "#141414" : "#ffffff")
+                        readonly property real cardW: Math.floor((width - 48 - 3 * 24) / 4)
+                        Row {
+                            x: 24; y: 24; spacing: 8
+                            Repeater {
+                                model: 4
+                                Rectangle {
+                                    required property int index
+                                    width: index === 0 ? 72 : 56; height: 24
+                                    radius: Math.min(12, sketch.corner)
+                                    color: index === 0 ? shotFrame.accent : shotFrame.raised
+                                    border.width: index === 0 ? 0 : sketch.edgeWidth
+                                    border.color: sketch.edge
+                                }
                             }
                         }
-                    }
-                    Row {
-                        visible: !shotFrame.hasShot
-                        x: 24; y: 68; spacing: 16
-                        Repeater {
-                            model: 3
-                            Rectangle {
-                                required property int index
-                                width: Math.min(130, Math.floor((shotFrame.width - 80) / 3))
-                                height: Math.max(80, shotFrame.height - 96)
-                                radius: 10
-                                color: shotFrame.raised
-                                border.width: index === 0 ? 3 : 0
-                                border.color: shotFrame.accent
+                        Row {
+                            x: 24; y: 72; spacing: 24
+                            Repeater {
+                                model: 4
+                                Item {
+                                    id: cover
+                                    required property int index
+                                    readonly property bool chosen: index === 0
+                                    readonly property real offset: sketch.look.offset || 0
+                                    width: sketch.cardW
+                                    height: Math.min(width * 1.5, sketch.height - 72 - 88)
+                                    Rectangle {   // its hard shadow
+                                        opacity: cover.chosen && cover.offset > 0 ? 1 : 0
+                                        x: cover.offset; y: cover.offset
+                                        width: parent.width; height: parent.height
+                                        radius: sketch.corner
+                                        color: Qt.darker(shotFrame.accent, 2.2)
+                                    }
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: sketch.corner
+                                        color: shotFrame.raised
+                                        border.width: cover.chosen ? 4 : sketch.edgeWidth
+                                        border.color: cover.chosen ? shotFrame.accent : sketch.edge
+                                    }
+                                }
                             }
+                        }
+                        Column {   // the chosen game's name, and a line about it
+                            anchors { left: parent.left; bottom: parent.bottom; margins: 24 }
+                            spacing: 8
+                            Rectangle { width: 176; height: 16; radius: Math.min(4, sketch.corner); color: sketch.ink }
+                            Rectangle { width: 256; height: 8; radius: Math.min(4, sketch.corner); color: sketch.ink; opacity: 0.5 }
                         }
                     }
                     Image {
                         id: shotImg
+                        opacity: shotFrame.hasShot ? 1 : 0
                         anchors.fill: parent
                         source: page.shownTheme.preview || ""
                         fillMode: Image.PreserveAspectCrop
@@ -223,7 +261,7 @@ SubPage {
                 Rectangle {
                     visible: page.shownInUse
                     anchors { top: parent.top; right: parent.right; margins: 16 }
-                    width: inUseLabel.implicitWidth + 24
+                    width: inUseLabel.implicitWidth + 16 + 24
                     height: 32
                     radius: 16
                     color: Theme.fade(Theme.scrim, 0.72)

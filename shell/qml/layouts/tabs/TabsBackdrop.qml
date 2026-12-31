@@ -21,6 +21,25 @@ Rectangle {
         asynchronous: true
         sourceSize: Qt.size(1920, 1080)
     }
+    // Print dots over the whole of it (backdrop.dots: alpha 0 = none; size and
+    // step in pixels), drawn once.
+    Canvas {
+        id: dots
+        readonly property var dot: root.style.dots
+        anchors.fill: parent
+        visible: dot.alpha > 0
+        readonly property var key: [dot, Theme.accent, width, height]
+        onKeyChanged: requestPaint()
+        onPaint: {
+            const ctx = getContext("2d")
+            ctx.reset()
+            if (dot.alpha <= 0) return
+            ctx.fillStyle = Theme.fade(Qt.color(Theme.named(dot.color)), dot.alpha)
+            for (let y = dot.step / 2; y < height; y += dot.step)
+                for (let x = dot.step / 2; x < width; x += dot.step)
+                    ctx.fillRect(x - dot.size / 2, y - dot.size / 2, dot.size, dot.size)
+        }
+    }
     // A perspective grid running to the horizon (backdrop.grid, alpha 0 = none)
     // and thin streaks of light (backdrop.streaks: {x, y, length, angle, color,
     // alpha}, in fractions of the screen and degrees).

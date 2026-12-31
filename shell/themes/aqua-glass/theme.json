@@ -66,7 +66,9 @@
         "shine": "#c0ffffff",
         "shineDepth": 0.5,
         "brackets": 0,
-        "accentLine": 0
+        "accentLine": 0,
+        "cardRim": 0,
+        "halo": true
     },
     "gel": {
         "material": "gel",
@@ -81,11 +83,17 @@
             "#606068",
             "#a0a0a8"
         ],
-        "accentEdge": 0
+        "accentEdge": 0,
+        "border": 0,
+        "borderColor": "#000000",
+        "autoText": false
     },
     "focus": {
         "width": 3,
         "gap": 4,
+        "color": "line",
+        "offset": 0,
+        "offsetShade": 2.0,
         "glowWidth": 8,
         "glowAlpha": 0.45,
         "pulse": 0,
@@ -118,7 +126,13 @@
             "lines": 18,
             "horizon": 0.62
         },
-        "streaks": []
+        "streaks": [],
+        "dots": {
+            "alpha": 0,
+            "size": 4,
+            "step": 32,
+            "color": "accent"
+        }
     },
     "placeholder": {
         "colors": {

@@ -16,7 +16,7 @@ Item {
     // Where the target's parent sits in this one's, when they differ.
     property point offset: Qt.point(0, 0)
     readonly property real pad: Math.ceil(radius)
-    visible: wanted && Theme.bareWallpaper && !!target && target.visible && target.width > 0 && target.height > 0
+    visible: wanted && Theme.surfaceStyle.halo && Theme.bareWallpaper && !!target && target.visible && target.width > 0 && target.height > 0
     x: target ? target.x + offset.x - pad : 0
     y: target ? target.y + offset.y - pad : 0
     width: target ? target.width + 2 * pad : 0

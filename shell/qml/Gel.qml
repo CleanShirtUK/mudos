@@ -5,6 +5,7 @@ import Mudos
 //   "gel"    glossy colour: lit top and bottom, darker edge, a white shine
 //   "chrome" polished metal (gel.chrome: four colours, a specular break at
 //            the middle) with an accent edge underneath (gel.accentEdge)
+//   "brutal" a flat block of colour with a hard edge (gel.border)
 // Corners follow the theme (Theme.shape.corner); `material` and `chamfer`
 // can be set where the look must not change (controller button glyphs).
 Item {
@@ -29,6 +30,16 @@ Item {
         frost: 2
         shine: 1.1
         tint: Theme.fade(gel.tint, 0.38)
+    }
+    // "brutal": a solid block of the colour with a hard edge (gel.border), in
+    // the theme's own corner.
+    Rectangle {
+        visible: gel.material === "brutal"
+        anchors.fill: parent
+        radius: gel.radius
+        color: gel.tint
+        border.width: gel.style.border
+        border.color: gel.style.borderColor
     }
     // "flat": a solid block of the colour, square (teletext).
     Rectangle {

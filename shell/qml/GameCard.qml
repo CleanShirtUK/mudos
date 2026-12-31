@@ -265,6 +265,14 @@ Item {
             }
         }
     }
+    Rectangle {   // a hard edge round the cover (surface.cardRim), under the focus ring
+        visible: Theme.surfaceStyle.cardRim > 0 && !card.selected
+        anchors.fill: frame
+        radius: Theme.radius
+        color: "transparent"
+        border.width: Theme.surfaceStyle.cardRim
+        border.color: Theme.surfaceStyle.rim
+    }
     CardChosen { anchors.fill: parent; selected: card.selected; lensed: card.lensed }
     TapHandler {
         onTapped: {

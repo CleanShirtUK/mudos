@@ -10,19 +10,23 @@
 // The console's look, as data. A theme is a folder with a theme.json (and any
 // images or fonts it names). Themes are found in, later winning:
 //
-//   built in            :/qt/qml/Mudos/themes/<id>      (aqua-glass, the default)
+//   built in            :/qt/qml/Mudos/themes/<id>      (neubrutalism, the default)
 //   system              /usr/share/mudos/themes/<id>
 //   the player's own    ~/.local/share/mudos/themes/<id> (watched: new ones appear live)
 //
-// A theme only states what it changes. Its values are laid over the default
-// theme's, and a value of the wrong kind (a word where a number belongs, a
+// A theme only states what it changes. Its values are laid over the base
+// theme's (aqua-glass, which states them all; it is not itself offered while
+// it is archived), and a value of the wrong kind (a word where a number belongs, a
 // colour that is not one) is dropped with a warning, so no theme can leave a
 // controller-only console unusable. Theme.qml turns `tokens` into properties.
+// A console set to a theme that is not there (removed, archived, or a folder
+// the player deleted) gets the default.
 class Themes : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_SINGLETON
-    // [{id, name, author, description, builtin}]
+    // [{id, name, author, description, layout, background, surface, rim, text,
+    //   radius, rimWidth, offset, accent, colours, preview, builtin}]
     Q_PROPERTY(QVariantList available READ available NOTIFY availableChanged)
     Q_PROPERTY(QString current READ current WRITE setCurrent NOTIFY changed)
     Q_PROPERTY(QVariantMap tokens READ tokens NOTIFY changed)
@@ -31,12 +35,13 @@ class Themes : public QObject {
 
 public:
     static inline const QString schemaBaseId = QStringLiteral("aqua-glass");
-    static inline const QString defaultId = QStringLiteral("liquid");
+    static inline const QString defaultId = QStringLiteral("neubrutalism");
 
     explicit Themes(QObject *parent = nullptr);
 
     QVariantList available() const { return m_available; }
-    QString current() const { return m_current; }
+    // The theme in use: the one chosen, or the default where that is not there.
+    QString current() const { return m_used; }
     void setCurrent(const QString &id);
     QVariantMap tokens() const { return m_tokens; }
     QStringList problems() const { return m_problems; }
@@ -66,7 +71,8 @@ private:
 
     QVariantList m_available;
     QHash<QString, QString> m_dirs;     // id -> folder
-    QString m_current;
+    QString m_current;                  // chosen (settings)
+    QString m_used;                     // in use
     QString m_dir;                      // current theme's folder
     QVariantMap m_tokens;
     QStringList m_problems;

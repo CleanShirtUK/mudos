@@ -19,7 +19,7 @@ Row {
         width: round ? 40 : Math.max(56, glyph.implicitWidth + 20)
         height: 40
         radius: round ? 20 : Math.min(12, Theme.radius)
-        material: "gel"
+        material: Theme.gel.material === "brutal" ? "brutal" : "gel"
         chamfer: false
         // Face buttons in their colour; the rest smoked glass.
         tint: face ? Qt.darker(Buttons.color(hint.button), 1.15) : Theme.neutralButton

@@ -31,12 +31,12 @@ FocusScope {
         anchors { left: parent.left; top: parent.top; margins: 24 }
         width: 640
         // As tall as its rows and hints: a short menu is a short panel.
-        height: Math.min(parent.height - 48, 72 + body.implicitHeight + 56 + guideHints.height + 56)
+        height: Math.min(parent.height - 48, 40 + body.implicitHeight + 24 + guideHints.height + 32)
 
         Column {
             id: body
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 56; topMargin: 72 }
-            spacing: 28
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 40 }
+            spacing: 24
             StatusRow { id: status; width: parent.width }
             Column {
                 id: nowPlaying
@@ -64,11 +64,12 @@ FocusScope {
             }
             MenuList {
                 id: menu
-                width: parent.width
+                x: -24                       // its words in line with the rest
+                width: parent.width + 48
                 focus: true
                 // Every row fits in the panel, never scrolled or cut (FB-01).
-                readonly property real room: root.height - 48 - 72 - status.height - nowPlaying.height
-                                             - 2 * body.spacing - 56 - guideHints.height - 56
+                readonly property real room: root.height - 48 - 40 - status.height - nowPlaying.height
+                                             - 2 * body.spacing - 24 - guideHints.height - 32
                 rowHeight: Math.max(60, Math.min(84, Math.floor((room - spacing * (items.length - 1)) / Math.max(1, items.length))))
                 items: [
                     { text: "Resume", action: () => root.shell.resumeGame() },
@@ -91,7 +92,7 @@ FocusScope {
         }
         HintBar {
             id: guideHints
-            anchors { left: parent.left; bottom: parent.bottom; margins: 56 }
+            anchors { left: parent.left; bottom: parent.bottom; margins: 32 }
             hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back to game" }, { button: "guide", text: "Hold: Power" }]
         }
     }

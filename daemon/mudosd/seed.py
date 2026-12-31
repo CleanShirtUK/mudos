@@ -60,7 +60,7 @@ def build_seed_payload(
     homesaves_key: dict | None = None,
     wifi_ssid: str = "",
     wifi_psk: str = "",
-    theme: str = "liquid",
+    theme: str = "neubrutalism",
     flavour: str = "",
     perf_overlay_level: int = 0,
     framegen_multiplier: int = 2,

@@ -30,10 +30,11 @@ from .releases import (
 )
 
 THEMES = [
-    ("Liquid (Default)", "liquid"),
+    ("Neubrutalism (Default)", "neubrutalism"),
+    ("Crossbar", "crossbar"),
     ("Blades", "blades"),
-    # Archived for now: Aqua (aqua-glass), Crossbar (crossbar), Metalheart
-    # (metalheart), Teletext (teletext).
+    ("Liquid", "liquid"),
+    # Deferred for now: Aqua (aqua-glass), Teletext (teletext).
 ]
 
 

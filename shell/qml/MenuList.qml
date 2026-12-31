@@ -323,7 +323,7 @@ ListView {
         readonly property real inset: list.curveInset(y - list.contentY + height / 2)
         readonly property real shift: list.curveShift(y - list.contentY + height / 2)
         width: list.width - 2 * list.inner - inset
-        opacity: modelData.busy ? 0.6 : modelData.enabled === false ? 0.45 : 1
+        opacity: modelData.busy ? 0.6 : modelData.enabled === false ? (current ? 0.6 : 0.45) : 1
         // A heading shows only with the row under it (never alone at the foot).
         readonly property bool shown: Ui.fits(y, height + (heading && index < list.count - 1 ? list.spacing + list.rowHeight : 0),
                                               list.contentY + list.topMargin, list.band)

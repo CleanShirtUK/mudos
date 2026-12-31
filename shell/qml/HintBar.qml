@@ -14,8 +14,8 @@ Item {
     // Drawn by a bar its page shares between spaces (LiquidHome), not here:
     // hidden, keeping its size for what is laid out against it.
     property bool docked: false
-    readonly property real padX: pill ? 20 : 0
-    readonly property real padY: pill ? 10 : 0
+    readonly property real padX: pill ? 24 : 0
+    readonly property real padY: pill ? 8 : 0
     implicitWidth: row.width + 2 * padX
     implicitHeight: row.height + 2 * padY
     width: implicitWidth
@@ -35,18 +35,19 @@ Item {
     Rectangle {
         visible: bar.pill && !bar.behind
         anchors.fill: parent
-        radius: height / 2
+        radius: Theme.pill(height)
+        readonly property bool hard: Theme.surfaceStyle.material === "brutal"
         // Light themes write in dark text: a light backing, not a dark one.
         readonly property bool darkText: Theme.text.hslLightness < 0.5
-        color: darkText ? Qt.rgba(1, 1, 1, 0.84) : Theme.fade(Theme.scrim, 0.54)
-        border.width: 1
-        border.color: darkText ? Qt.rgba(0, 0, 0, 0.14) : Qt.rgba(1, 1, 1, 0.16)
+        color: hard ? Theme.glass : darkText ? Qt.rgba(1, 1, 1, 0.84) : Theme.fade(Theme.scrim, 0.54)
+        border.width: hard ? Theme.surfaceStyle.rimWidth : 1
+        border.color: hard ? Theme.surfaceStyle.rim : darkText ? Qt.rgba(0, 0, 0, 0.14) : Qt.rgba(1, 1, 1, 0.16)
     }
     Row {
         id: row
         anchors.centerIn: parent
         visible: !bar.behind
-        spacing: 28
+        spacing: 24
         Repeater {
             model: hintModel
             ButtonHint {

@@ -204,7 +204,7 @@ FocusScope {
         }
         visible: parts.length > 0
         text: Format.spaced(parts)
-        color: Theme.accent
+        color: Theme.accentText
         font.family: Theme.font
         font.pixelSize: Theme.textSmall
         fontSizeMode: Text.HorizontalFit

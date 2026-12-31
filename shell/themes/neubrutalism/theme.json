@@ -1,0 +1,96 @@
+{
+    "name": "Neubrutalism",
+    "author": "Mudos",
+    "description": "Ink, chalk and one loud colour: flat blocks, hard borders, and a solid drop shadow under whatever you have chosen.",
+    "schema": 1,
+    "layout": "tabs",
+    "flavours": [
+        { "id": "lime", "name": "Acid Lime", "color": "#c6f432" },
+        { "id": "amber", "name": "Signal Amber", "color": "#ffb627" },
+        { "id": "coral", "name": "Hot Coral", "color": "#ff7566" },
+        { "id": "cobalt", "name": "Electric Cobalt", "color": "#5c8aff" },
+        { "id": "chalk", "name": "Chalk", "color": "#f2ede1" }
+    ],
+    "defaultFlavour": "lime",
+    "colors": {
+        "background": "#111113",
+        "backgroundRaised": "#18181b",
+        "surface": "#1d1d21",
+        "surfaceHigh": "#2a2a30",
+        "line": "#5a5a63",
+        "text": "#f7f3e9",
+        "textDim": "#c9c4b8",
+        "textFaint": "#969188",
+        "selectedText": "#0d1216",
+        "selectedTextDim": "#d00d1216",
+        "emboss": "#00000000",
+        "good": "#5fe08a",
+        "warn": "#ffc53d",
+        "bad": "#ff7a7a",
+        "scrim": "#d0060607",
+        "dim": "#90000000",
+        "neutralButton": "#3a3a42",
+        "glyph": "#ffffff"
+    },
+    "tint": 0.0,
+    "surface": {
+        "material": "brutal",
+        "fill": "#ff1d1d21",
+        "fillLight": "#ff1d1d21",
+        "rim": "#d8d2c4",
+        "rimWidth": 2,
+        "shine": "#00000000",
+        "shineDepth": 0,
+        "cardRim": 2,
+        "halo": false
+    },
+    "gel": {
+        "material": "brutal",
+        "border": 2,
+        "borderColor": "#0a0a0b",
+        "autoText": true
+    },
+    "focus": {
+        "width": 4,
+        "gap": 4,
+        "color": "accent",
+        "offset": 6,
+        "offsetShade": 2.2,
+        "glowWidth": 0,
+        "glowAlpha": 0,
+        "pulse": 0,
+        "shine": 0,
+        "shape": "ring"
+    },
+    "backdrop": {
+        "glows": [],
+        "streaks": [],
+        "dots": { "alpha": 0.07, "size": 4, "step": 32, "color": "#f7f3e9" }
+    },
+    "placeholder": {
+        "colors": {
+            "steam": "#5c8aff",
+            "epic": "#8d8a96",
+            "gog": "#b18cff",
+            "ports": "#8fce3a",
+            "emulation": "#ff9a3d",
+            "romm": "#ff7fa8",
+            "other": "#3fc7d9"
+        },
+        "lift": 1.0,
+        "shade": 1.0,
+        "shine": 0
+    },
+    "shape": { "radius": 6, "radiusLarge": 8, "corner": "round", "pill": false },
+    "type": {
+        "font": "Noto Sans",
+        "display": "Noto Sans",
+        "displaySpacing": -0.5,
+        "small": 22,
+        "body": 27,
+        "large": 34,
+        "title": 48,
+        "hero": 72
+    },
+    "motion": { "fast": 120, "normal": 160, "choreography": "full" }
+}

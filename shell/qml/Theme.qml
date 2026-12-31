@@ -4,9 +4,9 @@ import QtCore
 import Mudos
 
 // The look, as named properties. Every value comes from the current theme
-// (Themes.tokens: the default aqua-glass theme with the chosen theme's values
+// (Themes.tokens: the base theme, aqua-glass, with the chosen theme's values
 // laid over it); screens and components read only these, never literals.
-// See shell/themes/README.md for what a theme can set.
+// See docs/themes/README.md for what a theme can set.
 //
 // Materials are drawn in one place each: Glass (surfaces), Gel (selection),
 // FocusRing (focus), Backdrop (background), GameArt (placeholder tiles).
@@ -49,8 +49,9 @@ QtObject {
 
     function fade(col, a) { return Qt.rgba(col.r, col.g, col.b, a) }
     function lean(base, amount) { return Qt.tint(base, fade(accent, t.tint * amount)) }
-    // A colour named by a theme: a colour, or "accent" / "accent2".
-    function named(name) { return name === "accent" ? accent : name === "accent2" ? accent2 : name }
+    // A colour named by a theme: a colour, or "accent" / "accent2" / "line"
+    // (the accent, lightened to stand out on anything).
+    function named(name) { return name === "accent" ? accent : name === "accent2" ? accent2 : name === "line" ? lineHighContrast : name }
 
     // ---- colours: dark base leaning towards the flavour -------------------------
     readonly property color background: lean(c.background, 0.75)
@@ -61,8 +62,10 @@ QtObject {
     readonly property color text: c.text
     readonly property color textDim: c.textDim
     readonly property color textFaint: c.textFaint
-    readonly property color selectedText: c.selectedText            // text on gel
-    readonly property color selectedTextDim: c.selectedTextDim
+    // Words on the selection. gel.autoText: dark or light, whichever reads on
+    // the accent the player picked, for a selection that is a solid block of it.
+    readonly property color selectedText: t.gel.autoText ? on(accent) : c.selectedText
+    readonly property color selectedTextDim: t.gel.autoText ? fade(on(accent), 0.82) : c.selectedTextDim
     readonly property color emboss: c.emboss                // shadow under text on gel
     readonly property color good: c.good
     readonly property color warn: c.warn
