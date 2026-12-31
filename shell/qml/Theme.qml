@@ -125,7 +125,6 @@ QtObject {
     readonly property var layouts: ({
         tabs:      { file: "Tabs",      parts: ["Home", "Frame", "Guide", "Backdrop"] },
         aqua:      { file: "Aqua",      parts: ["Home", "Frame", "Guide", "Backdrop"] },
-        dashboard: { file: "Dashboard", parts: ["Home", "Frame", "Guide", "Backdrop"] },
         blades:    { file: "Blades",    parts: ["Home", "Frame", "Guide", "Backdrop"] },
         xmb:       { file: "Xmb",       parts: ["Home", "Frame", "Guide", "Backdrop"] },
         teletext:  { file: "Teletext",  parts: ["Home", "Frame", "Guide", "Backdrop"] },
@@ -136,7 +135,7 @@ QtObject {
     // under what they show. There nothing to read is drawn straight on the
     // wallpaper (docs/themes/README.md, "Nothing on the bare wallpaper"): menus,
     // loading and empty messages get a panel behind them (Backing.qml).
-    readonly property bool bareWallpaper: layout === "liquid" || layout === "tabs" || layout === "dashboard"
+    readonly property bool bareWallpaper: layout === "liquid" || layout === "tabs"
     function part(name) {
         const id = layouts[layout].parts.includes(name) ? layout : "tabs"
         return Qt.resolvedUrl("layouts/" + id + "/" + layouts[id].file + name + ".qml")

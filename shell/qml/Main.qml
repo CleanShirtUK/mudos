@@ -1302,7 +1302,7 @@ Window {
         return parts.join(" < ")
     }
     // Where the selection is, beyond the focused item: themes whose menus keep
-    // focus on one scope and move a highlight (XMB, dashboard, teletext, the
+    // focus on one scope and move a highlight (XMB, teletext, the
     // aqua dock) change only these.
     function selectionSignature(root) {
         const out = []
