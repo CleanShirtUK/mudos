@@ -50,6 +50,24 @@ class Titles(unittest.TestCase):
         self.assertFalse(metadata._stale_lookup(games[2], collided))
         self.assertTrue(metadata._stale_lookup(games[3], collided))
 
+    def test_a_source_turned_off_keeps_its_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = type("C", (), {})()
+            ctx.db = Database(Path(tmp) / "l.db")
+            ctx.paths = type("P", (), {"config": Path(tmp), "data": Path(tmp)})()
+            meta = metadata.Metadata(ctx)
+            meta._push = meta.schedule = lambda *a: None
+            meta.keys.save({"sgdbKey": "k", "igdbClientId": "i", "igdbClientSecret": "s"})
+            self.assertTrue(all(meta._clients()))
+            st = meta.rpc_set_source("sgdb", False)
+            self.assertEqual((st["sgdb"], st["sgdbOn"], st["igdbOn"]), (True, False, True))
+            igdb, sgdb = meta._clients()
+            self.assertTrue(igdb)
+            self.assertIsNone(sgdb)
+            self.assertTrue(meta.rpc_set_source("sgdb", True)["sgdbOn"])
+            with self.assertRaises(metadata.RpcError):
+                meta.rpc_set_source("other", True)
+
     def test_stale_lookup_batch_refreshes_sgdb_and_records_lookup_title(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "l.db")

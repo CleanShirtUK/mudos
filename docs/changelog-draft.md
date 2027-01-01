@@ -1,0 +1,49 @@
+# Changelog draft
+
+## Testers needed: HDR
+
+We've built HDR support but couldn't test it, because we don't have an HDR display. If you have one, please try it: open a game, then More..., Launch options, HDR. Tell us your display, the console you use, the game, whether HDR came on, and whether the colours and menus looked right. HDR is off unless you turn it on.
+
+## New
+
+- A new look for every screen.
+- The same bar on every screen, so Home, Installed, Owned, Store, search, friends and settings are always there.
+- Every menu now works the same way: categories on the left, choices on the right.
+- LB and RB switch between the areas in the bar.
+- Liquid has been rebuilt: the same layout as Neubrutalism, with glass only on what you have chosen and on menus that open over the page.
+- Blades has been rebuilt: curved metal blades in six colours, and every game in a list with its picture and details beside it. Left and right turn the blades, A opens a category and B goes back.
+- Search in the bar now looks through your own games and every store together.
+- GameMode now runs with your PC games by default, except on handhelds, where it uses more battery. Turn it on or off for each game in Launch options.
+- Choose the resolution of a connected display in Display and sleep. It goes back by itself if you don't confirm it.
+- Power has its own button in the bar, and its own page in the in-game menu.
+- Choose how the sidebar in Installed, Owned and Store groups your games, in Options.
+- Starting a game while another runs now offers to close the first one for you.
+- Each game can be played as a gamepad or as a keyboard and mouse, and each keeps its own mapping.
+- Conversations with friends show older messages as you scroll up, as far back as each service allows.
+- SteamGridDB and IGDB can be turned on and off separately.
+
+## Fixed
+
+- Leaving the power menu no longer starts the game behind it again.
+- The performance overlay is now one setting for each game, the same in the in-game menu and on the game's page.
+- Identify controller shakes only the controller you chose, and controllers show their Bluetooth name.
+- Long lists keep your place when you close a submenu.
+- Notifications no longer cover a code you need to scan.
+- Store descriptions no longer show codes in place of some characters.
+
+- Refresh rate in the in-game menu now changes the display.
+- The power limit you choose on a handheld is set again after a restart.
+
+## Changed
+
+- Volume and brightness: press A, change them with left and right, then confirm.
+- Storage shows your drives side by side, with the games on the one you choose.
+- Remote access and phone pairing are one page, with one list of devices.
+- Power and sleep is now part of Display and sleep.
+- Fan-made PC versions are now called Ports and recomps.
+- Library is now Installed, and Ready to install is now Owned. Downloads is in Owned.
+- System is gone. Everything is in Settings, in smaller categories that are easier to find. Many settings have clearer names, and your choices are kept.
+
+## Removed
+
+- Sharpness, Graphics mode, Widescreen and Screen look in Launch options for emulated games. They had no effect. Use Game settings while you play instead.

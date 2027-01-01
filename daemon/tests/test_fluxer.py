@@ -192,6 +192,16 @@ class FluxerTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RpcError):
             await self.net.history("200")
 
+    async def test_older_messages_are_asked_for_a_hundred_at_a_time(self):
+        self.net._session = SESSION.copy()
+        self.net._dispatch("READY", ready())
+        pages = [[{**message(), "id": str(1000 - n)} for n in range(100)], [{**message(), "id": str(900 - n)} for n in range(20)]]
+        with patch.object(fluxer, "_request", side_effect=pages) as fetch:
+            found = await self.net.history("200", 150)
+        self.assertEqual((len(found), found.more), (120, False))
+        self.assertEqual([call.args[1] for call in fetch.call_args_list], ["/channels/500/messages?limit=100",
+                         "/channels/500/messages?limit=50&before=901"])
+
     async def test_rejected_token_clears_saved_session(self):
         self.net._save_session(SESSION.copy())
         self.net._dispatch("READY", ready())

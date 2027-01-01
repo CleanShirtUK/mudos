@@ -248,7 +248,7 @@ class ManagedLauncherTests(unittest.IsolatedAsyncioTestCase):
         self.prepare_prefix.assert_not_awaited()
 
     async def test_desktop_battle_net_routes_its_browser_through_mudos(self):
-        """Battle.net's runtime sign-in posts its token to a self-signed
+        """The Battle.net app sign-in posts its token to a self-signed
         https://localbattle.net callback the host's browser refuses: on Desktop
         its prefix's browser is Mudos's link handler too (game.openUrl)."""
         self.ctx.mode = "desktop"

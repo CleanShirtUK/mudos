@@ -117,12 +117,10 @@ class TestHandheldHardware(unittest.TestCase):
             (dmi / "product_name").write_text("Steam Deck\n")
             m = detect_handheld_model(dmi)
             self.assertEqual(m["id"], "steam-deck-oled")
-            self.assertEqual(m["defaultRefresh"], 90)
 
             (dmi / "board_name").write_text("Jupiter\n")
             m2 = detect_handheld_model(dmi)
             self.assertEqual(m2["id"], "steam-deck-lcd")
-            self.assertEqual(m2["defaultRefresh"], 60)
 
             ps = Path(td) / "ps"
             (ps / "BAT1").mkdir(parents=True)
@@ -193,10 +191,12 @@ class TestHandheldHardware(unittest.TestCase):
                 mock_h.assert_awaited_with("handheld-tdp:10")
             self.assertEqual(ctx.db.setting("handheld.tdpW"), 10)
 
-            hh.rpc_set_refresh_rate(45)
-            self.assertEqual(ctx.db.setting("handheld.refreshHz"), 45)
-            with self.assertRaises(RpcError):
-                hh.rpc_set_refresh_rate(240)
+            # After a restart the hardware is at its own limit again.
+            for now, asked in ((15, 1), (10, 0)):
+                with patch.object(hh, "_run_helper", new_callable=AsyncMock) as mock_h, \
+                     patch("mudosd.hardware.handheld.read_tdp_watts", return_value=now):
+                    asyncio.run(hh.restore())
+                    self.assertEqual(mock_h.await_count, asked)
             ctx.db.conn.close()
 
 

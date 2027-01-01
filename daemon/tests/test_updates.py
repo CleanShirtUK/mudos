@@ -8,12 +8,13 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from mudosd import db, gamepad_profiles, perfoverlay, social, system  # noqa: E402
 from mudosd.providers import emulation, ports  # noqa: E402
+from mudosd.rpc import RpcError  # noqa: E402
 
 
 class FakeRpc:
@@ -54,7 +55,7 @@ class PerfOverlayTest(unittest.TestCase):
         self.assertIn("no_display", (tmp / "cfg" / "mangohud.conf").read_text())
 
         # Per-game override to Detailed (3)
-        po.rpc_set_game("steam:10", 3)
+        asyncio.run(po.rpc_set_game("steam:10", 3))
         env = po.env_for({"id": "steam:10"})
         conf = (tmp / "cfg" / "mangohud.conf").read_text()
         self.assertIn("cpu_stats", conf)
@@ -68,7 +69,48 @@ class PerfOverlayTest(unittest.TestCase):
         self.assertEqual(st["liveLevel"], 2)
 
 
+    def test_a_running_games_level_changes_over_it_and_is_kept_for_it(self):
+        tmp = Path(tempfile.mkdtemp())
+        ctx = SimpleNamespace(paths=SimpleNamespace(home=tmp, config=tmp / "cfg"), db=FakeDb(), rpc=FakeRpc(),
+                              launcher=SimpleNamespace(current={"gameId": "steam:10", "frozen": True}))
+        po = perfoverlay.PerfOverlay(ctx)
+        po.installed = lambda: True
+        po._send_reload = AsyncMock()
+        asyncio.run(po.rpc_set_game("steam:10", 3))
+        self.assertEqual(po.rpc_status()["liveLevel"], 3)
+        self.assertIn("cpu_stats", (tmp / "cfg" / "mangohud.conf").read_text())
+        po._send_reload.assert_not_awaited()        # paused: as it goes on again
+        ctx.launcher.current["frozen"] = False
+        asyncio.run(po.rpc_cycle())
+        po._send_reload.assert_awaited_once()
+        self.assertEqual(po.game_level("steam:10"), 4)
+        self.assertEqual(po.default_level(), 0)     # the console's own is as it was
+        asyncio.run(po.rpc_set_game("steam:11", 1)) # another game: nothing over this one
+        self.assertEqual(po.rpc_status()["liveLevel"], 4)
+
+
 class GamepadProfilesTest(unittest.TestCase):
+    def test_each_input_type_keeps_its_own_mapping(self):
+        gp = gamepad_profiles.GamepadProfiles(SimpleNamespace(db=FakeDb(), rpc=FakeRpc()))
+        keys = {"mode": "kbm", "bindings": {"a": "key:F5"}}
+        pad = {"mode": "gamepad", "layout": {"buttons": {"a": "none"}}}
+        # Mapped while playing with the other type for now: it still starts as a gamepad.
+        res = gp.rpc_set_game("steam:1", "custom", keys, keep_type=True)
+        self.assertEqual(res["profile"]["mode"], "gamepad")
+        self.assertEqual(res["edited"]["bindings"]["a"], "key:F5")
+        self.assertTrue(res["saved"])
+        self.assertEqual(gp.rpc_set_game_type("steam:1", "kbm")["profile"]["bindings"]["a"], "key:F5")
+        gp.rpc_set_game("steam:1", "custom", pad)
+        self.assertEqual(gp.resolve_for_game("steam:1")["mode"], "gamepad")
+        both = gp.rpc_game("steam:1")["byType"]
+        self.assertEqual(both["kbm"]["bindings"]["a"], "key:F5")
+        self.assertTrue(both["gamepad"].get("layout"))
+        res = gp.rpc_set_game("steam:1", "default")
+        self.assertFalse(res["saved"])
+        self.assertNotEqual(res["byType"]["kbm"]["bindings"].get("a"), "key:F5")
+        with self.assertRaises(RpcError):
+            gp.rpc_set_game_type("steam:1", "mouse")
+
     def test_builtins_custom_and_per_game(self):
         rpc = FakeRpc()
         ctx = SimpleNamespace(db=FakeDb(), rpc=rpc)
@@ -174,7 +216,7 @@ class PortsNamingTest(unittest.TestCase):
             "description": "Static recompilation of Majora's Mask.",
         }, "pick")
         self.assertEqual(title, "The Legend of Zelda: Majora's Mask")
-        self.assertEqual(des, "Recomp")
+        self.assertEqual(des, "Recompiled")
         self.assertIn("Zelda64Recomp", sub)
         self.assertIn("Nintendo 64", sub)
 
@@ -186,7 +228,7 @@ class PortsNamingTest(unittest.TestCase):
             "description": "Native PC port.",
         }, "auto")
         self.assertEqual(title2, "Ocarina of Time")
-        self.assertEqual(des2, "Native Port")
+        self.assertEqual(des2, "PC port")
         self.assertIn("Ship of Harkinian", sub2)
 
 
@@ -223,6 +265,23 @@ class SocialRecentsRealtimeTest(unittest.TestCase):
         self.assertEqual(soc._friends["steam:123"]["lastMessageAt"], 1000.0)
         self.assertEqual(soc._friends["steam:123"]["lastMessagePreview"], "Ready to play?")
         self.assertEqual(soc._friends["steam:123"]["unread"], 1)
+
+    def test_a_conversation_says_if_there_is_more_of_it(self):
+        tmp = Path(tempfile.mkdtemp())
+        rows = [{"mine": False, "text": str(n), "time": 1000.0 + n} for n in range(70)]
+        provider = SimpleNamespace(_json=AsyncMock(side_effect=lambda *a, **k: rows[-int(a[4]):]))
+        ctx = SimpleNamespace(paths=SimpleNamespace(data=tmp, home=tmp), rpc=FakeRpc(), db=FakeDb(),
+                              library=SimpleNamespace(providers={"steam": provider}), launcher=SimpleNamespace(current=None))
+        soc = social.Social(ctx)
+        net = next(n for n in soc.networks.values() if n.id == "steam")
+        soc._target = lambda key: (net, "123", {})
+        net._message = lambda r, fid: r
+        net.provider = lambda: provider
+        first = asyncio.run(soc.rpc_history("steam:123"))
+        self.assertEqual((len(first["messages"]), first["more"]), (50, True))
+        whole = asyncio.run(soc.rpc_history("steam:123", 100))
+        self.assertEqual((len(whole["messages"]), whole["more"], whole["messages"][0]["text"]), (70, False, "0"))
+        self.assertTrue(whole["keeps"])
 
 
 if __name__ == "__main__":

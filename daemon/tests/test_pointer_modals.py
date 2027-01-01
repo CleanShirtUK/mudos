@@ -182,8 +182,8 @@ class PointerModalTests(unittest.TestCase):
 
         apply_fn = extract_block("function applyGamepadProfile(prof)")
         remember_fn = extract_block("function rememberGameControls(result)")
-        cycle_list_fn = extract_block("function gamepadCycleList()")
-        cycle_fn = extract_block("function cycleGamepadMode()")
+        cycle_fn = "\n".join(extract_block(f"function {name}") for name in (
+            "inputTypeName(type)", "cycleGamepadMode()", "useInputType(type)", "takeGamepadProfile(next)"))
         running_changed = extract_block("onRunningChanged:")
 
         qml_test = f"""
@@ -200,7 +200,7 @@ Item {{
     ]
     property var activeGamepadProfile: gamepadProfiles[0]
     property string activeGamepadProfileId: "gamepad"
-    property var gameControlsOverride: null
+    property var gameControls: null
     property bool managedLauncherRunning: false
     property string announcedProfileId: ""
     property bool announcedPointer: false
@@ -211,12 +211,11 @@ Item {{
 
     {apply_fn}
     {remember_fn}
-    {cycle_list_fn}
     {cycle_fn}
     {running_changed}
 
     onRunningIdChanged: {{
-        gameControlsOverride = null
+        gameControls = null
         profileBeforePointer = null
         announcedPointer = !!(running && running.pointer)
         if (runningId) {{
@@ -248,12 +247,12 @@ Item {{
             home.running = {{ gameId: "xodus:1", pointer: false, gamepadProfile: home.gamepadProfiles[0] }}
             compare(home.activeGamepadProfileId, "kbm")
 
-            // Open modal, cycle to custom while modal is open, dismiss -> restores custom.
+            // Open modal, change the type twice while it is open, dismiss -> restores the last one,
+            // which is what this game has mapped for that type.
+            home.gameControls = {{ byType: {{ kbm: home.gamepadProfiles[2] }} }}
             home.running = {{ gameId: "xodus:1", pointer: true, gamepadProfile: setupPointer }}
             home.cycleGamepadMode()
             compare(home.activeGamepadProfileId, "gamepad")
-            home.cycleGamepadMode()
-            compare(home.activeGamepadProfileId, "kbm")
             home.cycleGamepadMode()
             compare(home.activeGamepadProfileId, "custom")
             home.running = {{ gameId: "xodus:1", pointer: false, gamepadProfile: home.gamepadProfiles[0] }}

@@ -304,3 +304,10 @@ During Guided Tuning on a real BC-250 (`mircoho`), the **stock 24 CUs** baseline
 - **Area:** `shell/qml/WebSignIn.qml`, `shell/qml/SystemTab.qml`, new browser page QML
 - **Discord:** https://discord.com/channels/1585910682686070857/1588043070518333440
 - **Summary:** Expose a general-purpose console web browser reusing `WebSignIn.qml`'s controller-friendly `QtWebEngine` surface (D-pad spatial navigation, `X` virtual pointer + right-stick scroll, on-screen keyboard on text fields) with its own isolated `WebEngineProfile` (separate from store OAuth/SSO credentials), an address/search bar, Back/Forward/Reload controls, basic bookmarks/quick links, and optional download handoff into Mudos's file manager / manual-install flow.
+
+### FR-7: Mudos Desktop expansion with Steam-style Big Picture Mode
+
+- **Status:** Planned
+- **Area:** `desktop/mudos_desktop/`, `daemon/mudosd/__main__.py`, `shell/qml/Main.qml`, `shell/qml/SystemTab.qml`
+- **Discord:** https://discord.com/channels/1585910682686070857/1588616359087050843
+- **Summary:** Expand Mudos Desktop into a full desktop gaming hub with a Steam-style **Big Picture Mode**, reusing `mudosd --mode desktop` (`mudos-desktop.sock`) and `mudos-shell` fullscreen (or optionally inside `gamescope`) to carry over the core controller-first experience (unified multi-store library, themes, mods, cloud saves, achievements/RetroAchievements, friends, controller profiles) while abstracting/gating out OS/appliance-only controls behind `mode === "desktop"` (OS updates, factory reset, remote SSH/admin, Wi-Fi/Bluetooth system management, BC-250/handheld hardware tuning, and power-off/reboot replaced with **Exit Big Picture** / **Quit Mudos**).
