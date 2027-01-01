@@ -72,7 +72,7 @@ class MudosDesktopApp(Adw.Application):
     def _ensure_daemon(self) -> DaemonClient:
         if self.daemon is None:
             self.daemon = DaemonClient()
-            # Battle.net's runtime sign-in (its Wine browser is Mudos's on
+            # The Battle.net app sign-in (its Wine browser is Mudos's on
             # Desktop) opens in Mudos's own window; other links in the browser.
             watch_game_links(self.daemon, lambda: self.get_active_window() or self.main_win, self._toast)
             self.daemon.start()

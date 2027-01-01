@@ -294,7 +294,7 @@ FEATURES: tuple[FeatureSpec, ...] = (
     ),
     FeatureSpec(
         id="xodus",
-        title="Xbox / Game Pass (Xodus)",
+        title="Xbox / Game Pass",
         subtitle="Modern GDK / MSIXVC Xbox PC &amp; Game Pass games via xodus-cli, xgameruntime, and Proton-XO",
         default_enabled=False,
         packages=("xodus", "umu-launcher", "webkit"),
@@ -310,7 +310,7 @@ FEATURES: tuple[FeatureSpec, ...] = (
     FeatureSpec(
         id="ubisoft",
         title="Ubisoft Connect",
-        subtitle="Your Ubisoft library via optima-cli; the Ubisoft Connect runtime signs in once",
+        subtitle="Your Ubisoft library via optima-cli; the Ubisoft Connect app signs in once",
         default_enabled=False,
         bundled=("optima_cli",),
         packages=("umu-launcher", "curl"),
@@ -318,7 +318,7 @@ FEATURES: tuple[FeatureSpec, ...] = (
     FeatureSpec(
         id="battlenet",
         title="Battle.net",
-        subtitle="Your Battle.net games through the Battle.net runtime, installed in the background",
+        subtitle="Your Battle.net games through the Battle.net app, installed in the background",
         default_enabled=False,
         packages=("umu-launcher", "curl", "xvfb", "xdotool", "webkit"),
     ),

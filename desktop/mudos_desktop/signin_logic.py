@@ -164,12 +164,12 @@ DESKTOP_STORES: tuple[tuple[str, str, str], ...] = (
     ("xodus", "Xbox / Game Pass", "Sign in with your Microsoft account for your Xbox PC and Game Pass library"),
     ("ea", "EA app", "Your EA library through maxima-cli — no EA app needed to sign in"),
     ("ubisoft", "Ubisoft Connect", "Your Ubisoft library through optima-cli"),
-    ("battlenet", "Battle.net", "Your Battle.net games, installed and launched through the Battle.net runtime"),
+    ("battlenet", "Battle.net", "Your Battle.net games, installed and launched through the Battle.net app"),
 )
 # Stores whose Windows client also signs in once (installs and launches need it).
 RUNTIME_STORES: tuple[tuple[str, str], ...] = (
-    ("ubisoft", "Ubisoft Connect runtime"),
-    ("battlenet", "Battle.net runtime"),
+    ("ubisoft", "Ubisoft Connect app"),
+    ("battlenet", "Battle.net app"),
 )
 SOCIAL_NETWORKS: tuple[tuple[str, str, str], ...] = (
     ("discord", "Discord", "See friends online and show what you are playing"),
