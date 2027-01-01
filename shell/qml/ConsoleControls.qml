@@ -102,13 +102,13 @@ Item {
     // ---- as rows of a hard-edged menu (MenuList.tree) ----
     readonly property bool dims: !!(handheld.supported && handheld.brightness && handheld.brightness.available)
     // A level is set where it stands: A, Left and Right, then the button it
-    // names. (Blades: with Left and Right as it is.)
-    readonly property var volumeRow: Theme.bladed ? root.nudgedVolume : Object.assign({}, root.nudgedVolume, {
+    // names.
+    readonly property var volumeRow: Object.assign({}, root.nudgedVolume, {
         edits: "a", quiet: true, action: undefined, alternate: () => root.toggleMute(),
         adjust: d => { if (root.audio.muted) root.toggleMute(); root.stepVolume(d * 5) } })
-    readonly property var brightnessRow: Theme.bladed ? root.nudgedBrightness : Object.assign({}, root.nudgedBrightness, { edits: "b", quiet: true, action: undefined })
+    readonly property var brightnessRow: Object.assign({}, root.nudgedBrightness, { edits: "b", quiet: true, action: undefined })
     // X on the volume, for a page's hints; none where A does it.
-    readonly property var muteHint: Theme.bladed || !audio.available ? [] : [{ button: "x", text: audio.muted ? qsTr("Unmute") : qsTr("Mute") }]
+    readonly property var muteHint: !audio.available ? [] : [{ button: "x", text: audio.muted ? qsTr("Unmute") : qsTr("Mute") }]
     readonly property var nudgedVolume: ({
         key: "volume", text: qsTr("Volume"), enabled: audio.available, busy: Busy.text("mute"),
         value: !audio.available ? undefined : audio.muted ? qsTr("Muted") : qsTr("%1%").arg(Format.number(volumeNudge.value)),

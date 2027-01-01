@@ -72,39 +72,6 @@ ListView {
         return null
     }
     readonly property bool tree: pane !== null
-    // Blades: with the screen to itself, what the chosen row does is said
-    // beside the list, unless the open one has something of its own there.
-    readonly property bool beside: Theme.bladed && tree && width > 1300 && !(openRow >= 0 && (items[openRow].panel || {}).beside)
-    readonly property real rowsWide: beside ? 1000 : width
-    Column {
-        parent: list
-        visible: list.beside && told.text !== ""   // (its name alone is in its row)
-        x: list.rowsWide + 56; y: 10
-        width: list.width - x
-        spacing: 12
-        Text {
-            width: parent.width
-            text: list.lit ? list.lit.text || "" : ""
-            textFormat: Text.PlainText
-            color: Theme.text
-            font.family: Theme.headingFont
-            font.pixelSize: Theme.textBody
-            font.weight: Font.Bold
-            wrapMode: Text.WordWrap
-        }
-        Text {
-            id: told
-            width: parent.width
-            readonly property string own: list.lit ? list.aboutOf(list.lit) : ""
-            text: own || (list.sub >= 0 && list.selected ? list.aboutOf(list.selected) : "")
-            textFormat: Text.PlainText
-            color: Theme.text
-            font.family: Theme.font
-            font.pixelSize: Theme.textBody - 2
-            lineHeight: 1.12
-            wrapMode: Text.WordWrap
-        }
-    }
     property string openKey: ""
     property string openKid: ""
     property int sub: -1
@@ -119,8 +86,8 @@ ListView {
         if (i.enabled === false) return i.panel || i.action || i.rows ? qsTr("Unavailable") : ""
         return !i.option && p.facts && p.facts.length === 1 && p.facts[0].value ? p.facts[0].value : ""
     }
-    // (`quiet`: its line is only for where there is room beside the list.)
-    function aboutOf(i) { if (i.quiet && !Theme.bladed) return ""; const p = i.panel || {}; return i.about !== undefined ? i.about : i.subtitle || p.about || p.note || "" }
+    // (`quiet`: its line is for the other layouts' side panel only.)
+    function aboutOf(i) { if (i.quiet) return ""; const p = i.panel || {}; return i.about !== undefined ? i.about : i.subtitle || p.about || p.note || "" }
     function toggles(i) { return !!i.panel && !!i.panel.toggle }
     function opens(i) {
         if (!i || i.enabled === false || i.busy || toggles(i)) return false

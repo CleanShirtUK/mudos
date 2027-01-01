@@ -163,10 +163,9 @@ SubPage {
     ]
     readonly property var flatRows: page.allRows.filter(r => !r.heading).map(r => {
         const p = page.panelOf(r) || {}
-        r.quiet = r.kind !== "pair" || !page.pairing
+        r.quiet = true
         if (r.kind === "pad") return Object.assign({}, r, { key: "pad:" + r.pad.id, value: r.detail + ", " + p.facts[0].value.toLowerCase(), about: p.about })
-        if (r.kind === "pair") return Object.assign({}, r, { key: "pair", value: page.pairingText,
-            about: page.pairing && !Theme.bladed ? qsTr("Turn on pairing on the controller.") : p.about })
+        if (r.kind === "pair") return Object.assign({}, r, { key: "pair", value: page.pairingText, about: p.about })
         return Object.assign({ about: p.about }, r, r.kind === "buttons" ? {} : { key: "profile:" + r.profile.id, opens: true })
     })
     readonly property var selectedRow: allRows[list.currentIndex] || null

@@ -86,15 +86,15 @@ SubPage {
     aside: page.info === null ? null : page.info.noBuild ? {
         title: qsTr("Not for this console yet"),
         about: page.info.noBuild,
-        facts: [{ label: qsTr("Original"), value: (page.port.consoles || []).join(", ") }]
+        facts: [{ icon: "gamepad", label: qsTr("Original"), value: (page.port.consoles || []).join(", ") }]
     } : page.missing.length ? {
         title: page.sendsFolder ? qsTr("Send the game's files") : qsTr("Send your copy"),
         about: page.sendsFolder
                ? qsTr("Scan with your phone, or open the link on a computer on the same network: the files are big. Choose the game's folder, its image, or a zip. The console checks it before it is used.")
                : qsTr("Scan with your phone's camera and choose the file. Zipped is fine. The console checks it is a copy this game can use before it is used."),
-        facts: page.missing.map(n => ({ label: qsTr("Needs"), value: n.label }))
-               .concat(page.missing[0].versions.length ? [{ label: qsTr("Versions"), value: page.missing[0].versions.join(", ") }] : [])
-               .concat(page.info.rommSignedIn ? [{ label: qsTr("Or"), value: qsTr("Add it to your RomM server") }] : []),
+        facts: page.missing.map(n => ({ icon: "info", label: qsTr("Needs"), value: n.label }))
+               .concat(page.missing[0].versions.length ? [{ icon: "versions", label: qsTr("Versions"), value: page.missing[0].versions.join(", ") }] : [])
+               .concat(page.info.rommSignedIn ? [{ icon: "cloud", label: qsTr("Or"), value: qsTr("Add it to your RomM server") }] : []),
         qr: page.request ? page.request.url : "",
         qrCaption: !page.request ? ""
                    : page.sendsFolder ? qsTr("On a computer, open %1. It works for 30 minutes, for this game only.").arg(page.request.url)
@@ -102,10 +102,10 @@ SubPage {
     } : {
         title: page.port.designation ? (page.port.designation + (page.port.project ? ", " + page.port.project : "")) : (page.port.project || page.title),
         about: (page.port.subheading ? page.port.subheading + "\n\n" : "") + (page.info.description || ""),
-        facts: [{ label: qsTr("Original"), value: (page.port.consoles || []).join(", ") }]
-               .concat(page.info.version ? [{ label: qsTr("Version"), value: page.info.version }] : [])
-               .concat(page.info.developer ? [{ label: qsTr("Made by"), value: page.info.developer }] : [])
-               .concat(page.info.reports ? [{ label: qsTr("Players"), value: qsTr("%1 of %2 say it runs well").arg(Format.number(page.info.liked)).arg(Format.number(page.info.reports)) }] : []),
+        facts: [{ icon: "gamepad", label: qsTr("Original"), value: (page.port.consoles || []).join(", ") }]
+               .concat(page.info.version ? [{ icon: "tag", label: qsTr("Version"), value: page.info.version }] : [])
+               .concat(page.info.developer ? [{ icon: "tools", label: qsTr("Made by"), value: page.info.developer }] : [])
+               .concat(page.info.reports ? [{ icon: "people", label: qsTr("Players"), value: qsTr("%1 of %2 say it runs well").arg(Format.number(page.info.liked)).arg(Format.number(page.info.reports)) }] : []),
         note: page.installed || page.job ? ""
               : page.pc ? (page.needs.some(n => n.state === "owned") ? qsTr("One download: your game from its store if it is not installed yet, then the native version.")
                                                                       : qsTr("It plays %1 from Steam, GOG or Epic.").arg(page.needs.map(n => n.label).join(qsTr(" or "))))
@@ -179,18 +179,31 @@ SubPage {
         }
     }
 
-    Text {   // hard-edged: what the side panel says elsewhere
+    Column {   // hard-edged: what the side panel says elsewhere, its facts a line each
+        id: told
         visible: Theme.panes && !!page.aside
         x: Theme.bladed ? 268 : 24
         width: Theme.bladed ? 700 : 900
-        height: 332
-        text: !page.aside ? "" : [page.aside.about || "", (page.aside.facts || []).map(f => qsTr("%1: %2").arg(f.label).arg(f.value)).join("\n"), page.aside.qrCaption || ""].filter(x => x).join("\n\n")
-        textFormat: Text.PlainText
-        color: Theme.textDim
-        font.family: Theme.font
-        font.pixelSize: Theme.textSmall
-        wrapMode: Text.WordWrap
-        elide: Text.ElideRight
+        spacing: 24
+        readonly property real room: 340
+        component Words: Text {
+            width: told.width
+            visible: text !== ""
+            textFormat: Text.PlainText
+            color: Theme.text
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+            lineHeight: 32
+            lineHeightMode: Text.FixedHeight
+            wrapMode: Text.WordWrap
+            elide: Text.ElideRight
+        }
+        Words {
+            text: page.aside && page.aside.about || ""
+            maximumLineCount: Math.max(2, Math.floor((told.room - (known.visible ? known.height + told.spacing : 0) - (caption.visible ? caption.height + told.spacing : 0)) / 32))
+        }
+        Facts { id: known; width: parent.width; items: (page.aside && page.aside.facts || []).map(f => ({ icon: f.icon, text: f.value ? qsTr("%1: %2").arg(f.label).arg(f.value) : "" })) }
+        Words { id: caption; text: page.aside && page.aside.qrCaption || ""; maximumLineCount: 2 }
     }
     Rectangle {   // Blades: its cover, in a frame of light
         visible: Theme.bladed

@@ -19,7 +19,7 @@ Item {
     readonly property bool used: !!item.inUse && !heading
     readonly property string said: heading || !owner || !owner.standing ? "" : owner.standing(item)
     // (On a blade it is said beside the list, where there is room: MenuList.)
-    readonly property string about: heading || !owner || !owner.aboutOf || !(lit || open) || owner.beside ? "" : owner.aboutOf(item)
+    readonly property string about: heading || !owner || !owner.aboutOf || !(lit || open) ? "" : owner.aboutOf(item)
     readonly property color ink: lit ? Theme.selectedText : Theme.text
     readonly property color faint: lit ? Theme.selectedText : used ? Theme.text : Theme.textDim
     height: heading ? 60 : about !== "" ? 16 + 39 + 4 + words.height + 16 : tall

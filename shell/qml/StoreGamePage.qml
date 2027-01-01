@@ -74,7 +74,7 @@ SubPage {
     MenuList {
         id: menu
         focus: true
-        y: Theme.bladed ? 380 : Theme.panes ? page.offersTop : 0
+        y: Theme.panes ? page.offersTop : 0
         width: page.listWidth
         height: Theme.panes ? parent.height - y : Math.min(implicitHeight, parent.height * 0.5)
         items: page.offers.map(o => ({
@@ -114,13 +114,14 @@ SubPage {
     // Hard-edged: what it is, then its facts, a line each, beside the code; the
     // stores under them, always in the same place. A taller screen gives the
     // words its extra height.
-    readonly property bool told: Theme.panes && !Theme.bladed
-    readonly property real offersTop: 400 + Math.max(0, Math.min(160, height - 876))
+    // On a blade, beside its cover.
+    readonly property bool told: Theme.panes
+    readonly property real offersTop: Theme.bladed ? 380 + Math.max(0, Math.min(160, area.height - 740)) : 400 + Math.max(0, Math.min(160, height - 876))
     Column {
         id: words
         visible: page.told
-        x: 24
-        width: 900
+        x: Theme.bladed ? 268 : 24
+        width: Theme.bladed ? 700 : 900
         spacing: 24
         readonly property int lines: Math.max(2, Math.floor((page.offersTop - 40 - (facts.visible ? facts.height + spacing : 0)) / 32))
         Text {
@@ -167,19 +168,19 @@ SubPage {
     Backing { quiet: true; target: summary; padding: Theme.inset; targetHeight: Math.min(summary.height, summary.contentHeight) }
     Text {
         id: summary
-        x: Theme.bladed ? 268 : Theme.panes ? 24 : Theme.inset
-        y: Theme.panes ? 0 : menu.y + menu.height + 24 + Theme.inset
-        width: Theme.bladed ? 700 : Theme.panes ? 900 : page.listWidth - 2 * x
-        height: Theme.panes ? 332 : parent.height - y - Theme.inset
-        visible: page.info !== null && !page.told
+        x: Theme.inset
+        y: menu.y + menu.height + 24 + Theme.inset
+        width: page.listWidth - 2 * x
+        height: parent.height - y - Theme.inset
+        visible: page.info !== null && !Theme.panes
         // Whole sentences that fit, never cut mid-word (F22).
         text: [Format.sentences(Format.unescaped(page.full.summary || ""), 420),
                (page.full.genres || []).slice(0, 2).concat([page.full.developer, page.full.released]).filter(x => x).join(", ")].filter(x => x).join("\n\n")
         textFormat: Text.PlainText
         color: Theme.textDim
         font.family: Theme.font
-        font.pixelSize: Theme.panes ? Theme.textSmall : Theme.textBody
-        lineHeight: Theme.panes ? 1 : 1.15
+        font.pixelSize: Theme.textBody
+        lineHeight: 1.15
         wrapMode: Text.WordWrap
         clip: true
     }

@@ -82,7 +82,12 @@ FocusScope {
             width: parent.width
             spacing: 8
             Words { id: notice; visible: text !== ""; text: page.owner.notice; color: page.game.unsupported ? Theme.bad : Theme.warn; font.weight: Font.Bold; maximumLineCount: 2 }
-            Words { visible: text !== ""; text: page.owner.fullText; maximumLineCount: trophies.count ? 6 - (notice.visible ? 2 : 0) : 11 }
+            Words {
+                visible: text !== ""; text: page.owner.fullText
+                lineHeight: 33; lineHeightMode: Text.FixedHeight
+                readonly property real room: (page.owner.achievementsIn && !trophies.count ? about.height : caption.y - 20) - told.y - (notice.visible ? notice.height + told.spacing : 0)
+                maximumLineCount: Math.max(1, Math.floor(room / 33))
+            }
         }
         Rectangle {   // across the top of its achievements
             id: caption

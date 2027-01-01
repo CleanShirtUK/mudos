@@ -18,7 +18,7 @@ Item {
     // (A heading may have facts of its own, which always show.)
     readonly property var facts: item.heading ? item.facts || [] : open && panel.facts || []
     readonly property bool shows: open || facts.length > 0
-    width: list ? list.rowsWide : 0
+    width: list ? list.width : 0
     height: head.height + (shows ? 4 + under.height : 0)
     z: mine ? 1 : 0
 

@@ -24,7 +24,8 @@ QtObject {
         { key: "language", text: qsTr("Language and time"), page: "LanguagePage.qml" },
         { key: "updates", text: qsTr("Updates"), page: "UpdatesPage.qml" },
     ].concat(Ui.hardwareProfile === "bc250" ? [{ key: "bc250", text: qsTr("BC-250 hardware"), page: "Bc250TuningPage.qml" }] : [],
-             [{ key: "about", text: qsTr("About and reset"), page: "AboutPage.qml" }])
+             [{ key: "about", text: qsTr("About and reset"), page: "AboutPage.qml" }],
+             Theme.bladed ? [{ key: "power", text: qsTr("Power"), page: "PowerPage.qml" }] : [])
 
     // A game's own screens, from More... on its page.
     function game(offers) {

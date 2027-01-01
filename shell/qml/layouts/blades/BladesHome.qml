@@ -13,7 +13,6 @@ FocusScope {
     property var shell
     property int tab: 0                // 0 to 5, and 6: Search
     property int from: 0               // the blade Search was opened from
-    readonly property bool wholeScreen: true
     readonly property var zones: ["home", "installed", "owned", "store", "friends", "settings", "home"]
     readonly property string zone: zones[tab]
     readonly property var here: hosts.itemAt(tab) ? hosts.itemAt(tab).item : null
@@ -76,24 +75,37 @@ FocusScope {
     property real reveal: 1
     NumberAnimation { id: shown; target: home; property: "reveal"; from: 0; to: 1; duration: Motion.ms(90) }
 
-    Repeater {
-        id: hosts
-        // Made the first time it is opened, and kept.
-        property var made: ({ 0: true })
-        function make(i) { if (!made[i]) { made[i] = true; madeChanged() } }
-        model: [recent, installed, owned, store, friends, settings, finder]
-        Loader {
-            required property var modelData
-            required property int index
-            active: !!hosts.made[index]
-            x: blades.page.x
-            width: blades.page.width
-            height: home.height
-            opacity: index === home.tab ? home.reveal : 0
-            visible: index === home.tab && !(Ui.pagesOpen > 0 && home.reveal === 0)
-            focus: index === home.tab
-            onLoaded: item.focus = true
-            sourceComponent: modelData
+    StatusRow {   // the time, on the open blade: under a sheet, and there with a page
+        ink: Theme.barText
+        opacity: blades.still && !home.away ? 1 : 0
+        x: blades.page.x + blades.page.width - 60 - width
+        y: Theme.barHeight - 20 - height
+    }
+    FocusScope {   // with its sheets and questions (Ui.whole): none of it there under a page
+        id: face
+        readonly property bool wholeScreen: true
+        anchors.fill: parent
+        focus: true
+        visible: Ui.pagesOpen === 0 || home.reveal > 0
+        Repeater {
+            id: hosts
+            // Made the first time it is opened, and kept.
+            property var made: ({ 0: true })
+            function make(i) { if (!made[i]) { made[i] = true; madeChanged() } }
+            model: [recent, installed, owned, store, friends, settings, finder]
+            Loader {
+                required property var modelData
+                required property int index
+                active: !!hosts.made[index]
+                x: blades.page.x
+                width: blades.page.width
+                height: home.height
+                opacity: index === home.tab ? home.reveal : 0
+                visible: index === home.tab
+                focus: index === home.tab
+                onLoaded: item.focus = true
+                sourceComponent: modelData
+            }
         }
     }
     Component { id: recent; BladesRecent { shell: home.shell; onSearching: home.search(false) } }
@@ -111,10 +123,4 @@ FocusScope {
     }
     Component { id: settings; SettingsView { shell: home.shell; function arrive() { at = "network" } } }
     Component { id: finder; SearchView { shell: home.shell; onEmptied: home.showTab(home.from) } }
-    StatusRow {   // the time, on the open blade
-        ink: Theme.barText
-        opacity: blades.still && !home.away ? 1 : 0
-        x: blades.page.x + blades.page.width - 60 - width
-        y: Theme.barHeight - 20 - height
-    }
 }

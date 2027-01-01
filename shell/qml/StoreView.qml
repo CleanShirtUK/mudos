@@ -632,7 +632,7 @@ FocusScope {
     }
 
     Rectangle {
-        visible: view.flat && view.typing
+        visible: view.flat && keyboard.visible
         anchors { fill: parent; topMargin: Theme.barHeight }
         color: Theme.fade("#000000", 0.8)
     }
