@@ -114,6 +114,7 @@ GAME_DEFAULTS = {
 }
 BUILTINS = [BUILTIN_GAMEPAD, BUILTIN_KBM, SOURCE, AMNESIA]
 BUILTIN_IDS = {p["id"] for p in BUILTINS}
+TYPES = {"gamepad": BUILTIN_GAMEPAD, "kbm": BUILTIN_KBM}     # what a game can see
 VALID_STICKS = {"none", "mouse", "wasd", "arrows", "scroll"}
 VALID_BUTTONS = {
     "a", "b", "x", "y", "lb", "rb", "lt", "rt", "l3", "r3",
@@ -207,6 +208,46 @@ class GamepadProfiles:
                 return p
         return None
 
+    @staticmethod
+    def _entry(games: dict, game_id: str) -> tuple[str, dict[str, dict]]:
+        """A game's saved choice ("default" for none) and the mappings made for
+        it, one for each input type: changing the type never loses the other's."""
+        entry = games.get(game_id)
+        if isinstance(entry, str) and entry:
+            return entry, {}
+        if not isinstance(entry, dict):
+            return "default", {}
+        customs = {t: p for t, p in (entry.get("customs") or {}).items() if t in TYPES and isinstance(p, dict)}
+        if isinstance(own := entry.get("customProfile"), dict):
+            customs["gamepad" if own.get("mode") == "gamepad" else "kbm"] = own
+        return str(entry.get("mode") or "default"), customs
+
+    @staticmethod
+    def _put(games: dict, game_id: str, mode: str, customs: dict[str, dict], use: str = "") -> None:
+        """`use`: the type whose mapping mode "custom" means."""
+        if mode == "default" and not customs:
+            games.pop(game_id, None)
+            return
+        entry: dict = {"mode": mode}
+        if customs:
+            entry["customs"] = customs
+            entry["customProfile"] = customs[use] if use in customs else next(iter(customs.values()))
+        games[game_id] = entry
+
+    def _by_type(self, game_id: str, customs: dict[str, dict]) -> dict[str, dict]:
+        """What the game gets as a gamepad, and as a keyboard and mouse: what
+        it uses now, its own mapping, its preset, or the built-in one."""
+        now, preset = self.resolve_for_game(game_id), GAME_DEFAULTS.get(game_id, BUILTIN_GAMEPAD)
+        out = {}
+        for kind, builtin in TYPES.items():
+            if now["mode"] == kind:
+                out[kind] = now
+            elif kind in customs:
+                out[kind] = _sanitize_profile(customs[kind], profile_id=f"game:{game_id}", default_name="Custom")
+            else:
+                out[kind] = copy.deepcopy(preset if preset["mode"] == kind else builtin)
+        return out
+
     def resolve_for_game(self, game_id: str) -> dict:
         games = self.ctx.db.setting("gamepad_games", {}) or {}
         entry = games.get(game_id)
@@ -290,43 +331,62 @@ class GamepadProfiles:
 
     def rpc_game(self, game_id: str) -> dict:
         games = self.ctx.db.setting("gamepad_games", {}) or {}
+        mode, customs = self._entry(games, game_id)
         entry = games.get(game_id)
-        mode = "default"
-        custom_prof = None
-        if isinstance(entry, dict):
-            mode = str(entry.get("mode") or "default")
-            if isinstance(entry.get("customProfile"), dict):
-                custom_prof = entry["customProfile"]
-        elif isinstance(entry, str) and entry:
-            mode = entry
         return {
             "gameId": game_id,
             "mode": mode,
+            "saved": bool(entry),      # something to restore the default from
             "profile": self.resolve_for_game(game_id),
-            "customProfile": custom_prof,
+            "byType": self._by_type(game_id, customs),
+            "customProfile": entry.get("customProfile") if isinstance(entry, dict) else None,
             "profiles": self.all_profiles(),
         }
 
-    def rpc_set_game(self, game_id: str, mode: str, custom_profile: dict | None = None) -> dict:
+    def rpc_set_game(self, game_id: str, mode: str, custom_profile: dict | None = None, keep_type: bool = False) -> dict:
+        """`keep_type`: a mapping for the input type used just now is kept, and
+        the game still starts as the type it was saved with."""
         games = dict(self.ctx.db.setting("gamepad_games", {}) or {})
         m = str(mode or "default").strip()
-        if m == "default":
+        before, customs = self._entry(games, game_id)
+        if m == "default":          # its mappings go too
             games.pop(game_id, None)
         elif m == "custom":
             base = custom_profile if isinstance(custom_profile, dict) else copy.deepcopy(BUILTIN_KBM)
             clean = _sanitize_profile(base, profile_id=f"game:{game_id}", default_name="Custom")
-            if clean["mode"] == "gamepad" and not clean.get("layout"):
-                if GAME_DEFAULTS.get(game_id, BUILTIN_GAMEPAD)["id"] == "gamepad":
-                    games.pop(game_id, None)
-                else:
-                    games[game_id] = {"mode": "gamepad"}
+            kind, was = clean["mode"], self.resolve_for_game(game_id)["mode"]
+            if kind == "gamepad" and not clean.get("layout"):
+                customs.pop(kind, None)
+                m = self._plain(game_id, kind)
             else:
-                games[game_id] = {"mode": "custom", "customProfile": clean}
+                customs[kind] = clean
+            if keep_type and was != kind:
+                self._put(games, game_id, before, customs, was)
+            else:
+                self._put(games, game_id, m, customs, kind)
+            self.ctx.db.set_setting("gamepad_games", games)
+            result = self.rpc_game(game_id)
+            return {**result, "edited": result["byType"][kind]}
         else:
             if not self.by_id(m):
                 raise RpcError(f"Unknown gamepad profile: {m}")
-            prev_custom = games.get(game_id, {}).get("customProfile") if isinstance(games.get(game_id), dict) else None
-            games[game_id] = {"mode": m, **({"customProfile": prev_custom} if prev_custom else {})}
+            self._put(games, game_id, m, customs)
+        self.ctx.db.set_setting("gamepad_games", games)
+        return self.rpc_game(game_id)
+
+    @staticmethod
+    def _plain(game_id: str, kind: str) -> str:
+        """The mode that is this type with no mapping of the player's own."""
+        return "default" if GAME_DEFAULTS.get(game_id, BUILTIN_GAMEPAD)["mode"] == kind else kind
+
+    def rpc_set_game_type(self, game_id: str, type: str) -> dict:
+        """The game starts as this from now on: a gamepad ("gamepad"), or a
+        keyboard and mouse ("kbm"), with what was mapped for it."""
+        if type not in TYPES:
+            raise RpcError("type is gamepad or kbm")
+        games = dict(self.ctx.db.setting("gamepad_games", {}) or {})
+        _, customs = self._entry(games, game_id)
+        self._put(games, game_id, "custom" if type in customs else self._plain(game_id, type), customs, type)
         self.ctx.db.set_setting("gamepad_games", games)
         return self.rpc_game(game_id)
 

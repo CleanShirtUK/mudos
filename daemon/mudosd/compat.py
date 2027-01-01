@@ -383,8 +383,8 @@ class CompatibilityService:
 # What a card says: four plain answers to "will it run?". The exact upstream
 # rating (ProtonDB: Gold, Steam Deck: Verified...) stays on the game's page.
 VERDICTS = {
-    "great": ("Runs great", "good"),
-    "well": ("Runs well", "good"),
+    "great": ("Should run great", "good"),
+    "well": ("Should run well", "good"),
     "problems": ("May have problems", "warn"),
     "wont": ("Won't run", "bad"),
 }

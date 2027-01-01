@@ -18,7 +18,7 @@ import urllib.parse
 import urllib.request
 
 from .rpc import RpcError
-from .social import Network, NetworkMissing, _time, friend
+from .social import History, Network, NetworkMissing, _time, friend
 
 log = logging.getLogger(__name__)
 API = "https://fluxer.com/api/v1"
@@ -421,12 +421,17 @@ class FluxerNetwork(Network):
             raise RpcError("This Fluxer friend is no longer available.")
         return next((cid for cid, user in self._channels.items() if user == fid), "")
 
-    async def history(self, fid: str) -> list[dict]:
+    async def history(self, fid: str, limit: int = 50) -> History:
         channel = self._dm(fid)
-        if not channel:
-            return []
-        rows = await self._call("GET", f"/channels/{channel}/messages?limit=50")
-        return [msg for row in rows or [] if (msg := self._message(row))]
+        rows: list[dict] = []
+        while channel and len(rows) < limit:       # a hundred at a time, newest first
+            step = min(100, limit - len(rows))
+            before = f"&before={rows[-1]['id']}" if rows else ""
+            page = await self._call("GET", f"/channels/{channel}/messages?limit={step}{before}") or []
+            rows += page
+            if len(page) < step:
+                return History((msg for row in rows if (msg := self._message(row))))
+        return History((msg for row in rows if (msg := self._message(row))), more=bool(rows))
 
     async def send(self, fid: str, text: str) -> None:
         channel = self._dm(fid)

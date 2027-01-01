@@ -982,7 +982,7 @@ class Library:
         self.refresh(provider)
 
     async def rpc_client_sign_in(self, provider: str) -> dict:
-        """Open a provider's own client (Steam, Battle.net runtime) for its one-time
+        """Open a provider's own client (Steam, Battle.net app) for its one-time
         sign-in, like a game: in front, controller as mouse. Closed by itself once signed in."""
         p = self.provider(provider)
         launcher = self.ctx.launcher
@@ -1268,12 +1268,12 @@ class Library:
             if hasattr(self.ctx, "runners"):
                 tuning_env = self.ctx.tuning.env_for(target) if hasattr(self.ctx, "tuning") else None
                 self.ctx.runners.apply_to_spec(target, spec, extra_env=tuning_env)
-                if hasattr(self.ctx, "tuning"):
-                    self.ctx.tuning.wrap_spec(target, spec)
             if not port and COMMUNITY[0] is not None:
                 COMMUNITY[0].apply(target, spec)       # its community client, when Play uses one
             if hasattr(self.ctx, "mods"):
                 self.ctx.mods.prepare(target, spec)
+            if hasattr(self.ctx, "tuning"):
+                self.ctx.tuning.wrap_spec(target, spec)    # outermost: the others read the command
             self.ctx.launcher.set_stage(f"Starting {game['title']}…", "Launching process")
             try:
                 result = await self.ctx.launcher.launch(game, spec)

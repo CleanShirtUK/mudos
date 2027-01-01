@@ -217,9 +217,13 @@ class RunnerManager:
             "gameId": game_id,
             "proton": proton,
             "effectiveProton": effective,
+            "defaultProton": (self.default_runner() or {}).get("id", ""),
             "launchArgs": launch_args,
             "env": env,
             "toggles": toggles,
+            # What a switch nobody has set does. GameMode holds the processor at
+            # full speed: on by itself, except where that costs battery.
+            "toggleDefaults": {"gamemode": getattr(self.ctx, "profile", "pc") != "handheld"},
             "installed": installed,
         }
 

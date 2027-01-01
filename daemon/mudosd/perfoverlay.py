@@ -230,6 +230,8 @@ class PerfOverlay:
             "liveLevel": live,
             "levels": LEVELS,
             "running": bool(running),
+            # The running game's own choice: "default", or a level.
+            "game": self.rpc_game(running["gameId"]) if running and running.get("gameId") else None,
         }
 
     async def rpc_set(self, level: int, live_only: bool = False) -> dict:
@@ -242,20 +244,31 @@ class PerfOverlay:
         if not live_only:
             self.ctx.db.set_setting("perf_overlay", lvl)
         running = self.ctx.launcher.current
-        if running and self.installed():
-            self.active_level = lvl
-            self._write(lvl)
-            if running.get("frozen"):
-                self._reload_pending = True
-            else:
-                await self._send_reload()
+        if running:         # (a game with a level of its own keeps it)
+            await self._show(running, lvl if live_only else self.effective_level(str(running.get("gameId") or "")))
         self._notify()
         return self.rpc_status()
 
+    async def _show(self, running: dict, level: int) -> None:
+        """Over the running game: now, or as it goes on again after the Guide."""
+        if not self.installed():
+            return
+        self.active_level = level
+        self._write(level)
+        if running.get("frozen"):
+            self._reload_pending = True
+        else:
+            await self._send_reload()
+
     async def rpc_cycle(self) -> dict:
-        cur = self.active_level if (self.ctx.launcher.current and self.active_level is not None) else self.default_level()
+        """The next level: of the running game (and kept for it), or of the console."""
+        running = self.ctx.launcher.current
+        cur = self.active_level if (running and self.active_level is not None) else self.default_level()
         nxt = (cur + 1) % len(LEVELS)
-        return await self.rpc_set(nxt, live_only=bool(self.ctx.launcher.current))
+        if not running:
+            return await self.rpc_set(nxt)
+        await self.rpc_set_game(str(running.get("gameId") or ""), nxt)
+        return self.rpc_status()
 
     def rpc_game(self, game_id: str) -> dict:
         override = self.game_level(game_id)
@@ -266,7 +279,7 @@ class PerfOverlay:
             "levels": LEVELS,
         }
 
-    def rpc_set_game(self, game_id: str, level: str | int) -> dict:
+    async def rpc_set_game(self, game_id: str, level: str | int) -> dict:
         games = dict(self.ctx.db.setting("perf_overlay_games", {}) or {})
         if level == "default" or level is None or level == "":
             games.pop(game_id, None)
@@ -279,4 +292,8 @@ class PerfOverlay:
                 raise RpcError("level must be between 0 and 4")
             games[game_id] = lvl
         self.ctx.db.set_setting("perf_overlay_games", games)
+        running = self.ctx.launcher.current
+        if running and running.get("gameId") == game_id:
+            await self._show(running, self.effective_level(game_id))
+        self._notify()
         return self.rpc_game(game_id)

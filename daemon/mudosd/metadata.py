@@ -184,6 +184,9 @@ def _stale_lookup(game: dict, collided_sgdb: set[int]) -> bool:
     return bool(sid and sid in collided_sgdb)
 
 
+SOURCES = ("igdb", "sgdb")
+
+
 class Keys:
     FIELDS = ("igdbClientId", "igdbClientSecret", "sgdbKey")
 
@@ -493,17 +496,39 @@ class Metadata:
         self.progress = {"running": False, "done": 0, "total": 0, "matched": 0, "error": ""}
 
     # ---- clients ---------------------------------------------------------------
+    def uses(self, source: str) -> bool:
+        """Its keys are here, and the player has not turned it off."""
+        k = self.keys.load()
+        keyed = k.get("sgdbKey") if source == "sgdb" else k.get("igdbClientId") and k.get("igdbClientSecret")
+        return bool(keyed) and source not in self._off()
+
+    def _off(self) -> list[str]:
+        off = self.ctx.db.setting("metadata.off", []) or []
+        return [s for s in off if s in SOURCES] if isinstance(off, list) else []
+
     def _clients(self) -> tuple[Igdb | None, SteamGridDb | None]:
         k = self.keys.load()
-        igdb = Igdb(k["igdbClientId"], k["igdbClientSecret"]) if k.get("igdbClientId") and k.get("igdbClientSecret") else None
-        sgdb = SteamGridDb(k["sgdbKey"]) if k.get("sgdbKey") else None
+        igdb = Igdb(k["igdbClientId"], k["igdbClientSecret"]) if self.uses("igdb") else None
+        sgdb = SteamGridDb(k["sgdbKey"]) if self.uses("sgdb") else None
         return igdb, sgdb
 
     # ---- RPC ---------------------------------------------------------------------
     def rpc_status(self) -> dict:
+        """igdb, sgdb: its keys are saved; igdbOn, sgdbOn: and it is used."""
         k = self.keys.load()
         return {"igdb": bool(k.get("igdbClientId") and k.get("igdbClientSecret")),
-                "sgdb": bool(k.get("sgdbKey")), **self.progress}
+                "sgdb": bool(k.get("sgdbKey")),
+                "igdbOn": self.uses("igdb"), "sgdbOn": self.uses("sgdb"), **self.progress}
+
+    def rpc_set_source(self, source: str, on: bool) -> dict:
+        """Use a source or not. Its keys stay either way."""
+        if source not in SOURCES:
+            raise RpcError(f"unknown source: {source}")
+        self.ctx.db.set_setting("metadata.off", [s for s in self._off() if s != source] + ([] if on else [source]))
+        self._push()
+        if on:
+            self.schedule()
+        return self.rpc_status()
 
     async def rpc_set_keys(self, igdb_client_id: str | None = None, igdb_client_secret: str | None = None,
                            sgdb_key: str | None = None) -> dict:
@@ -641,12 +666,12 @@ class Metadata:
     def _pending(self) -> list[dict]:
         """Games to look up: never looked up, a miss old enough to retry,
         stale/collided titles, or (with a SteamGridDB key) no SteamGridDB pass yet."""
-        has_sgdb = bool(self.keys.load().get("sgdbKey"))
+        has_sgdb, has_igdb = self.uses("sgdb"), self.uses("igdb")
         all_games = self.ctx.db.games()
         collided = _collided_sgdb_ids(all_games)
         self._stale_ids = {g["id"] for g in all_games if _stale_lookup(g, collided)}
         return [g for g in all_games
-                if g["id"] in self._stale_ids or self._needs_igdb(g) or (has_sgdb and "sgdbArt" not in (g.get("meta") or {}))]
+                if g["id"] in self._stale_ids or (has_igdb or not g.get("meta_fetched")) and self._needs_igdb(g) or (has_sgdb and "sgdbArt" not in (g.get("meta") or {}))]
 
     @staticmethod
     def _needs_igdb(game: dict) -> bool:

@@ -343,8 +343,8 @@ class DiscordBridge:
                        game=r.get("game", ""), avatar=r.get("avatar", ""), can_chat=True)
                 for r in rows if r.get("id")]
 
-    async def history(self, fid: str) -> list[dict]:
-        return await self._call("history", friend=fid) or []
+    async def history(self, fid: str, limit: int = 50) -> list[dict]:
+        return await self._call("history", friend=fid, limit=limit) or []
 
     async def send(self, fid: str, text: str) -> None:
         await self._call("send", friend=fid, text=text)

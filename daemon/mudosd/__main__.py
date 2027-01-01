@@ -250,7 +250,7 @@ async def main_async(args: argparse.Namespace) -> None:
     if mode == "console":
         await ctx.launcher.start_web_links()
     else:
-        # Battle.net's runtime sign-in page (its prefix's browser is Mudos's)
+        # The Battle.net app sign-in page (its prefix's browser is Mudos's)
         # opens in Mudos Desktop's own window; the user's browser stays theirs.
         await ctx.launcher.start_web_links(register_default=False)
     await ctx.rpc.start()
@@ -260,6 +260,7 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.storage.start()
     ctx.jobs.start()
     if mode == "console":
+        ctx.handheld_restore = asyncio.create_task(ctx.handheld.restore())
         from .system import library_built
         if not library_built(ctx.db):
             # First setup: nothing costly until onboarding is over; a build cut

@@ -195,6 +195,7 @@ DEPS+=(xorg-server-xvfb gcc)   # PC ports: first-run setup off-screen; the file-
 DEPS+=(rclone)   # Ludusavi's cloud: save backups to the home server over SFTP
 DEPS+=(lsfg-vk)   # frame generation (Lossless Scaling) as a Vulkan layer; CachyOS repository
 DEPS+=(mangohud lib32-mangohud)  # performance overlay (Guide › Performance overlay)
+DEPS+=(gamemode lib32-gamemode)  # Feral GameMode: PC games before background tasks (32-bit games too)
 DEPS+=(bluez bluez-utils)        # Bluetooth controller pairing and quick settings
 DEPS+=(sunshine)  # streaming to other screens with Moonlight (System › Streaming)
 DEPS+=(inputplumber)  # owns every controller: games get Mudos's virtual pads (builds/common/inputplumber)
@@ -637,6 +638,8 @@ fi
 # and its logs: the systemd-journal group reads system logs, nothing more.
 [[ "$(getent passwd "$CONSOLE_USER" | cut -d: -f7)" == /usr/bin/nologin ]] && usermod --shell /bin/bash "$CONSOLE_USER"
 usermod -aG systemd-journal "$CONSOLE_USER"
+# GameMode may set the processor's speed while a game runs (its polkit rule).
+getent group gamemode >/dev/null && usermod -aG gamemode "$CONSOLE_USER"
 home=$(getent passwd "$CONSOLE_USER" | cut -d: -f6)
 runuser -u "$CONSOLE_USER" -- flatpak remote-add --user --if-not-exists flathub \
     https://dl.flathub.org/repo/flathub.flatpakrepo || log "Flathub could not be added; the next update tries again"

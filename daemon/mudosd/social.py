@@ -93,6 +93,14 @@ def _get_public(url: str, as_json: bool = True) -> Any:
     return json.loads(body) if as_json else body.decode(errors="replace")
 
 
+class History(list):
+    """Messages, and whether the service has older ones."""
+
+    def __init__(self, messages=(), more: bool = False) -> None:
+        super().__init__(messages)
+        self.more = more
+
+
 # ---- networks ------------------------------------------------------------------
 class NetworkMissing(Exception):
     """This build has no way to reach the network: it is left out quietly."""
@@ -121,7 +129,11 @@ class Network:
     async def friends(self) -> list[dict]:
         return []
 
-    async def history(self, fid: str) -> list[dict]:
+    # How far back the service itself goes, for the top of a conversation.
+    keeps = ""
+
+    async def history(self, fid: str, limit: int = 50) -> "History":
+        """The newest `limit` messages either of you sent, from any device."""
         raise RpcError(f"{self.name} chat is not available here")
 
     async def send(self, fid: str, text: str) -> None:
@@ -221,11 +233,14 @@ class SteamNetwork(Network):
             pass
         self.social.changed()
 
-    async def history(self, fid: str) -> list[dict]:
-        rows = await self.provider()._json("chat", "history", fid, "-n", "50", timeout=60)
+    keeps = "Steam gives no messages from before this."
+
+    async def history(self, fid: str, limit: int = 50) -> "History":
+        rows = await self.provider()._json("chat", "history", fid, "-n", str(limit), timeout=60)
         if isinstance(rows, dict):
             rows = _pick(rows, "messages", "items", "history", default=[])
-        return [m for m in (self._message(r, fid) for r in rows if isinstance(r, dict)) if m]
+        rows = rows or []
+        return History((m for m in (self._message(r, fid) for r in rows if isinstance(r, dict)) if m), more=len(rows) >= limit)
 
     @staticmethod
     def _message(r: dict, fid: str) -> dict | None:
@@ -399,8 +414,12 @@ class DiscordNetwork(Network):
     async def friends(self) -> list[dict]:
         return await self.bridge.friends()
 
-    async def history(self, fid: str) -> list[dict]:
-        return await self.bridge.history(fid)
+    # (Discord's own limit for apps: 72 hours, 200 messages.)
+    keeps = "Discord only gives apps the last 3 days."
+
+    async def history(self, fid: str, limit: int = 50) -> "History":
+        rows = await self.bridge.history(fid, min(limit, 200))
+        return History(rows, more=len(rows) >= limit and limit < 200)
 
     async def send(self, fid: str, text: str) -> None:
         await self.bridge.send(fid, text)
@@ -646,7 +665,7 @@ class Social:
         if key in self._friends:
             self._friends[key]["unread"] = 0
         self._save()
-        messages: list[dict] = []
+        messages = History()
         error = ""
         if net.chat:
             try:
@@ -664,22 +683,26 @@ class Social:
             self._record_recent(key, float(last.get("time") or time.time()), str(last.get("text") or ""))
             self._save()
         self.ctx.rpc.notify("social.changed", self.overview())
-        return {"friend": f, "messages": sorted_msgs, "error": error}
+        return {"friend": f, "messages": sorted_msgs, "error": error, "more": messages.more, "keeps": net.keeps}
 
-    async def rpc_history(self, key: str) -> dict:
-        """Lightweight history check while a chat view is open (ensures real-time sync)."""
+    async def rpc_history(self, key: str, limit: int = 50) -> dict:
+        """The newest messages of a conversation: asked again while it is open
+        (so nothing is missed), and for more of them as the player scrolls
+        back. more: there are older ones; keeps: how far back the service goes."""
+        limit = max(1, min(1000, int(limit)))
         net, fid, _ = self._target(key)
         if not net.chat:
-            return {"messages": [], "error": ""}
+            return {"messages": [], "error": "", "more": False, "keeps": ""}
         try:
-            messages = sorted(await net.history(fid), key=lambda m: m.get("time", 0))
+            found = await net.history(fid, limit)
+            messages = sorted(found, key=lambda m: m.get("time", 0))
         except (ProviderError, RpcError) as err:
-            return {"messages": [], "error": str(err)}
+            return {"messages": [], "error": str(err), "more": False, "keeps": net.keeps}
         if messages:
             last = messages[-1]
             self._record_recent(key, float(last.get("time") or time.time()), str(last.get("text") or ""))
             self._save()
-        return {"messages": messages, "error": ""}
+        return {"messages": messages, "error": "", "more": found.more, "keeps": net.keeps}
 
     async def rpc_close(self) -> None:
         self._open = ""

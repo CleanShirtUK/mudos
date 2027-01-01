@@ -844,7 +844,7 @@ class BattleNetProvider(ManagedLauncher):
     async def sign_out(self) -> None:
         self.auth_file.unlink(missing_ok=True)
 
-    # ---- one-time Battle.net runtime sign-in (matches Steam's client()) ----
+    # ---- one-time Battle.net app sign-in (matches Steam's client()) ----
     def has_unified_auth_token(self) -> bool:
         """Return True when Wine's user.reg holds a live Battle.net UnifiedAuth token."""
         reg = self.wine_root / "user.reg"
@@ -901,7 +901,7 @@ class BattleNetProvider(ManagedLauncher):
         if not await self.account():
             return None
         return {
-            "name": "Battle.net runtime",
+            "name": "Battle.net app",
             "why": "Battle.net games need Blizzard's runtime signed in once so Mudos can install and launch them.",
             "signedIn": self.client_ready(),
             # B32: downloads refuse without it, so Install asks for it first.
@@ -1122,10 +1122,10 @@ class BattleNetProvider(ManagedLauncher):
         _, _, uid, _ = resolved
         if not self.client_ready():
             raise ProviderError(
-                "Battle.net's runtime is not set up on this console yet. Open the Battle.net runtime "
+                "The Battle.net app is not set up on this console yet. Open the Battle.net app "
                 "in System › Accounts once (a sign-in from your USB stick is used as it opens), then install again."
                 if self._runtime_seeded() else
-                "Finish the one-time Battle.net runtime sign-in in System › Accounts first."
+                "Finish the one-time Battle.net app sign-in in System › Accounts first."
             )
         launcher = getattr(self.ctx, "launcher", None)
         cur = getattr(launcher, "current", None) if launcher else None
@@ -1232,7 +1232,7 @@ class BattleNetProvider(ManagedLauncher):
 
                 if state["login_required"]:
                     raise ProviderError(
-                        "Battle.net runtime sign-in expired. Sign in again in System › Accounts."
+                        "Battle.net app sign-in expired. Sign in again in System › Accounts."
                     )
                 if state["flow_cancelled"]:
                     raise ProviderError("Battle.net cancelled the installation before it started.")
@@ -1379,7 +1379,7 @@ class BattleNetProvider(ManagedLauncher):
                     handle.restore_gamepad()
 
             if saw_running and state["exited"]:
-                log.info("battlenet: %s exited; shutting down Battle.net runtime", uid)
+                log.info("battlenet: %s exited; shutting down Battle.net app", uid)
                 await asyncio.sleep(exit_grace)
                 if not handle.is_running():
                     return

@@ -1042,7 +1042,7 @@ class Bc250Hardware:
             why = {"refused": "this board's cores look faulty, so they were not turned on",
                    "fellBack": "the start with them did not finish",
                    "failed": "they could not be turned on"}.get(cores["state"], "they did not turn on")
-            results.append({"part": "cores", "passed": False, "summary": f"Spare processor cores: {why}."})
+            results.append({"part": "cores", "passed": False, "summary": f"Extra processor cores: {why}."})
         parts = self._guide_parts()
         if parts or results:
             self._note_baseline()
@@ -1056,7 +1056,7 @@ class Bc250Hardware:
         return self.rpc_status()
 
     async def _run_guide(self, parts: list[str], results: list[dict[str, Any]]) -> None:
-        names = {"cores": "Spare processor cores", "graphics": "Graphics cores", "speeds": "Speeds"}
+        names = {"cores": "Extra processor cores", "graphics": "Graphics cores", "speeds": "Speeds"}
         total = len(parts) + len(results)
 
         def guide(**more: Any) -> dict[str, Any]:

@@ -53,7 +53,7 @@ STAGING_TTL = 24 * 3600
 
 class LocalGameProvider(Provider):
     id = "local"
-    name = "Your games"
+    name = "Manually Installed"
     kind = "store"
 
     def __init__(self, ctx) -> None:

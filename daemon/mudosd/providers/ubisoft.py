@@ -1103,7 +1103,7 @@ class UbisoftProvider(Provider):
         if not await self.account():
             return None
         return {
-            "name": "Ubisoft Connect runtime",
+            "name": "Ubisoft Connect app",
             "why": "Ubisoft games need Ubisoft Connect signed in once so Mudos can verify ownership and launch them directly.",
             "signedIn": self.client_ready(),
             # Its saved login can go stale (single-use token): offer signing in again.

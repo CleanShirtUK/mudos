@@ -512,13 +512,13 @@ class PortsProvider(Provider):
 
         hay = f"{entry.get('slug', '')} {project} {raw_name} {entry.get('description', '')}".lower()
         if how == "pc":
-            designation = "Engine Port"
+            designation = "PC port"
             kind_desc = "Native PC Engine Port"
         elif how == "send" or "recomp" in hay:
-            designation = "Recomp"
+            designation = "Recompiled"
             kind_desc = f"{console_str} Static Recompilation" if console_str else "Static Recompilation"
         else:
-            designation = "Native Port"
+            designation = "PC port"
             kind_desc = f"{console_str} Native PC Port" if console_str else "Native PC Port"
 
         subheading = f"{project}, {kind_desc}" if project and project.lower() != title.lower() else kind_desc
