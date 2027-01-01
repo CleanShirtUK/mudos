@@ -111,7 +111,7 @@ int main(int argc, char *argv[]) {
     spin(5000);
 
     // What a file can't be without; `shell` where it has one.
-    const QHash<QString, QVariantMap> needs{{"ButtonHint.qml", {{"button", "a"}}}, {"TreeRow.qml", {{"index", 0}}}};
+    const QHash<QString, QVariantMap> needs{{"ButtonHint.qml", {{"button", "a"}}}, {"TreeRow.qml", {{"index", 0}}}, {"layouts/xmb/XmbRow.qml", {{"index", 0}}}};
     QStringList files;
     for (QDirIterator it(source.path(), {"*.qml"}, QDir::Files, QDirIterator::Subdirectories); it.hasNext();)
         files << source.relativeFilePath(it.next());

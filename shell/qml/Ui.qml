@@ -48,9 +48,9 @@ QtObject {
     // setup and web pages are `covered`: those have the screen to themselves.
     property rect openBlade: Qt.rect(0, 0, 0, 0)
     property bool covered: false
-    readonly property bool onBlade: Theme.bladed && pagesOpen > 0 && !covered
+    readonly property bool onBlade: Theme.layered && pagesOpen > 0 && !covered
     // Is something this wide laid on a blade, not across the screen?
-    function laid(w) { return Theme.bladed && !!liquidStage && w > 0 && w < liquidStage.width }
+    function laid(w) { return Theme.layered && !!liquidStage && w > 0 && w < liquidStage.width }
     // A question, a sheet or the keyboard over such a page still has the whole
     // screen: how far past the page it goes, left and right.
     function overLeft(page) { return onPage(page) ? -openBlade.x : 0 }

@@ -1,6 +1,7 @@
 import QtQuick
 import Mudos
 import "layouts/blades" as Blades
+import "layouts/xmb"
 
 // What a dialog, a sheet or a menu is on: glass, a hard-edged block, or, on
 // Blades, silver, with dark words as on its pages.
@@ -16,6 +17,7 @@ Item {
     property string side: ""
     readonly property bool flush: Theme.hard && side !== ""
     readonly property bool blade: Theme.bladed
+    readonly property bool dusk: Theme.crossed && side === "right"     // full height, dark, the screen fading into it
     readonly property bool sheet: blade && side === "right"     // full height, with a band at its top and foot
 
     // Liquid: the panel as drawn, for a selection on it to bend (LiquidGlass).
@@ -24,7 +26,7 @@ Item {
     Glass {
         id: panelGlass
         anchors.fill: parent
-        visible: !panel.blade && panel.drawn && !panel.flush
+        visible: !panel.blade && panel.drawn && !panel.flush && !panel.dusk
         radius: panel.radius
         solid: panel.solid
         // Kept out of the picture of the screen it takes as it opens (Liquid):
@@ -44,6 +46,7 @@ Item {
             color: Theme.glassRim
         }
     }
+    XmbDusk { visible: panel.dusk && panel.drawn; anchors.fill: parent }
     Loader {   // Blades: a sheet of silver, or a card of it
         anchors.fill: parent
         active: panel.blade && panel.drawn

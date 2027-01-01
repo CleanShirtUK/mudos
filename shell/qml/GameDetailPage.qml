@@ -1,5 +1,6 @@
 import QtQuick
 import Mudos
+import "layouts/xmb" as Xmb
 
 // One game. Its art with its name, the facts that matter and what can be done
 // with it in one row of buttons; under that, a press down, its achievements
@@ -559,15 +560,19 @@ FocusScope {
     function openAchievements() { if (Theme.panes) openScreens("achievements"); else shell.push(Qt.resolvedUrl("AchievementsPage.qml"), { shell: shell, gameId: gameId }) }
     // Pictures, a trailer or a longer text than the page has room for.
     readonly property bool hasMore: shots.length > 0 || trailer !== "" || fullText.length > 320
-    readonly property Item front: Theme.panes ? blocks : body
+    // Drawn by its layout (BlockGame, BladeGame, XmbGame), not here.
+    readonly property bool flowing: Theme.crossed
+    readonly property bool blocky: Theme.panes || Theme.crossed
+    readonly property Item front: blocky ? blocks : body
     Loader {
         id: blocks
         anchors.fill: parent
-        active: Theme.panes
+        active: page.blocky
         visible: active
         focus: active
-        sourceComponent: Theme.bladed ? bladePage : blockPage
+        sourceComponent: Theme.bladed ? bladePage : Theme.crossed ? crossPage : blockPage
         Component { id: blockPage; BlockGame { owner: page; focus: true } }
+        Component { id: crossPage; Xmb.XmbGame { owner: page; focus: true } }
         Component { id: bladePage; BladeGame { owner: page; focus: true } }
     }
 
@@ -587,7 +592,7 @@ FocusScope {
     // edged, the art ends in a line and moves up with the page; else it stays
     // behind the whole page and darkens towards the foot.
     PageArt {
-        visible: !Theme.panes
+        visible: !page.blocky
         owner: page
         Rectangle { anchors.fill: parent; color: Theme.background }
         Item {
@@ -614,7 +619,7 @@ FocusScope {
             }
         }
         Rectangle {
-            visible: !Theme.panes
+            visible: !page.blocky
             anchors.fill: parent
             gradient: Gradient {   // the clock's end, then the foot
                 GradientStop { position: 0.0; color: Theme.fade(Theme.background, 0.7) }
@@ -625,7 +630,7 @@ FocusScope {
             }
         }
         Rectangle {
-            visible: !Theme.panes
+            visible: !page.blocky
             anchors.fill: parent
             color: Theme.fade(Theme.background, 0.9)
             opacity: page.lower ? 1 : 0
@@ -642,8 +647,8 @@ FocusScope {
 
     FocusScope {
         id: body
-        visible: !Theme.panes
-        focus: !Theme.panes
+        visible: !page.blocky
+        focus: !page.blocky
         width: page.width
         height: page.height
         y: page.lower ? page.barHeight - page.heroHeight : 0
@@ -984,7 +989,7 @@ FocusScope {
 
     // The name, once the art has gone, and the clock: over the page.
     Rectangle {
-        visible: !Theme.panes
+        visible: !page.blocky
         width: page.width
         height: page.barHeight
         color: Theme.panes ? Theme.background : "transparent"
@@ -1007,7 +1012,7 @@ FocusScope {
             elide: Text.ElideRight
         }
     }
-    StatusRow { id: status; visible: !Theme.panes; anchors { right: parent.right; rightMargin: Theme.margin } y: (page.barHeight - height) / 2 }
+    StatusRow { id: status; visible: !page.blocky; anchors { right: parent.right; rightMargin: Theme.margin } y: (page.barHeight - height) / 2 }
 
     // Its facts (Format.facts), with what only this page knows: which drive it
     // is on, which build it is.
@@ -1040,7 +1045,7 @@ FocusScope {
     OptionsSheet { id: versionsSheet; anchors.fill: parent; returnFocus: page.front }
 
     HintBar {   // the buttons say theirs; under the art there are none
-        visible: !Theme.panes
+        visible: !page.blocky
         seated: true
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 44 }
         hints: !page.lower ? [] : (allOfIt.activeFocus && !allOfIt.openable ? [] : [{ button: "a", text: qsTr("Open") }])

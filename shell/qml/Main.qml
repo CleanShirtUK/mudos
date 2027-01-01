@@ -1727,7 +1727,7 @@ Window {
             // itself reaches past it (HomePage.place).
             property bool whole: false          // the page being opened takes the screen
             property var wholes: []             // and the depths of those that did
-            readonly property bool narrow: Theme.bladed && !!home.homePage && Ui.openBlade.width > 0 && !whole && !Ui.covered
+            readonly property bool narrow: Theme.layered && !!home.homePage && Ui.openBlade.width > 0 && !whole && !Ui.covered
             x: narrow ? Ui.openBlade.x : 0
             width: narrow ? Ui.openBlade.width : parent.width
             height: parent.height
@@ -1761,8 +1761,8 @@ Window {
                     Fade { from: stack.replacing ? 0 : 1; to: stack.staying ? 1 : 0 }
                 }
             }
-            popEnter: Transition { Fade { from: Theme.bladed ? 1 : 0; to: 1 } }
-            popExit: Transition { Fade { from: Theme.bladed ? 0 : 1; to: 0 } }
+            popEnter: Transition { Fade { from: Theme.layered ? 1 : 0; to: 1 } }
+            popExit: Transition { Fade { from: Theme.layered ? 0 : 1; to: 0 } }
         }
 
         // Development (no gamescope): F12 shows the Guide here, to see the theme's.
@@ -1932,11 +1932,13 @@ Window {
         Motion.cue("enter")
         return lay(component, props || {})
     }
-    // Blades: on the open blade, but for what needs the whole screen.
+    // Blades: on the open blade, but for what needs the whole screen. The cross: beside it.
+    readonly property var pageOnTop: stack.depth > 1 ? stack.currentItem : null
     function lay(component, props, how) {
         const whole = settingUp || !homePage || /(OnboardingPage|LibrarySetupPage|GameLinkPage)\.qml$/.test(String(component))
-        const onBlade = Theme.bladed && !whole, fromBlade = Theme.bladed && !!homePage && !Ui.covered
-        stack.wait = fromBlade && whole && !Motion.reduced ? Motion.ms(290) : 0
+            || Theme.crossed && /(StorePage|StoreGamePage|StoreCategoryPage|PortsBrowsePage|PortPage|SocialPage|FriendPage)\.qml$/.test(String(component))
+        const onBlade = Theme.layered && !whole, fromBlade = Theme.layered && !!homePage && !Ui.covered
+        stack.wait = Theme.bladed && fromBlade && whole && !Motion.reduced ? Motion.ms(290) : 0
         stack.staying = onBlade && stack.depth === 1
         stack.replacing = fromBlade && stack.depth > 1
         stack.whole = whole

@@ -1,40 +1,32 @@
 import QtQuick
-import QtQuick.Effects
 import Mudos
 
-// A settings page over the month's colour: its name light and glowing at the
-// top left, date and time at the top right, hints at the foot.
+// A page on the cross bar. Opened from it, it is what the chosen entry holds:
+// its list in line with the cross, over the same silk, with the cross still
+// there to the left (XmbBar.opened). With the screen to itself it has its name
+// at the top left.
 Item {
     id: frame
     property var page
-    readonly property rect area: Qt.rect(Theme.margin, 248, width - 2 * Theme.margin, height - 248 - 144)
+    readonly property bool beside: Ui.laid(width)
+    readonly property rect area: beside ? Qt.rect(25, 120, width - 25 - Theme.margin, height - 120 - 100)
+                                        : Qt.rect(Theme.margin, 200, width - 2 * Theme.margin, height - 200 - 120)
 
     Backdrop { anchors.fill: parent }
-    Text {
-        id: heading
+    XmbWords {
+        visible: !frame.beside
+        lit: 1
         x: Theme.margin
-        y: 112
+        y: 100
+        width: parent.width - 2 * x - 320
         text: frame.page ? frame.page.title : ""
-        color: Theme.text
-        font.family: Theme.font
-        font.pixelSize: Theme.textTitle
-        font.weight: Font.Light
-        layer.enabled: true
-        layer.effect: MultiEffect { shadowEnabled: true; shadowColor: "white"; shadowBlur: 0.6
-                                    shadowHorizontalOffset: 0; shadowVerticalOffset: 0; shadowOpacity: 0.45 }
+        font.pixelSize: Theme.textLarge
     }
-    Rectangle {   // a thread of light under the name
-        x: heading.x; y: heading.y + heading.height + 16
-        width: frame.width - 2 * heading.x; height: 1
-        gradient: Gradient {
-            orientation: Gradient.Horizontal
-            GradientStop { position: 0; color: Qt.rgba(1, 1, 1, 0.6) }
-            GradientStop { position: 1; color: Qt.rgba(1, 1, 1, 0) }
-        }
-    }
-    XmbClock { anchors { right: parent.right; top: parent.top; rightMargin: Theme.margin; topMargin: 64 } }
-    HintBar {
-        anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
-        hints: frame.page ? frame.page.shownHints : []
+    HintBar {   // only what the cross and A and B do not already say
+        pill: false
+        ink: Theme.text
+        opacity: 0.6
+        anchors { right: parent.right; bottom: parent.bottom; rightMargin: Theme.margin; bottomMargin: 44 }
+        hints: frame.page ? frame.page.shownHints.filter(h => h.button !== "a" && h.button !== "b") : []
     }
 }

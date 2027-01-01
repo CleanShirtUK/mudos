@@ -12,6 +12,7 @@ We've built HDR support but couldn't test it, because we don't have an HDR displ
 - LB and RB switch between the areas in the bar.
 - Liquid has been rebuilt: the same layout as Neubrutalism, with glass only on what you have chosen and on menus that open over the page.
 - Blades has been rebuilt: curved metal blades in six colours, and every game in a list with its picture and details beside it. Left and right turn the blades, A opens a category and B goes back. A game's page and the store's pages open on the blade they came from, and Power is at the end of Settings.
+- Crossbar has been rebuilt: solid grey icons over a slow band of silk, near black or in the colour of the month. Categories, lists and settings slide as one piece, settings and a game's page open beside the cross, and choices slide in from the right.
 - Search in the bar now looks through your own games and every store together.
 - GameMode now runs with your PC games by default, except on handhelds, where it uses more battery. Turn it on or off for each game in Launch options.
 - Choose the resolution of a connected display in Display and sleep. It goes back by itself if you don't confirm it.

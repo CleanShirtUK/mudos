@@ -111,10 +111,10 @@ FocusScope {
         id: pourCard
         opacity: pour.fade
         side: "right"
-        anchors { top: parent.top; right: parent.right; margins: Theme.hard || Theme.bladed ? 0 : 24; topMargin: Theme.hard ? sheet.below : Theme.bladed ? 0 : 24 }
+        anchors { top: parent.top; right: parent.right; margins: Theme.hard || Theme.layered ? 0 : 24; topMargin: Theme.hard ? sheet.below : Theme.layered ? 0 : 24 }
         width: 720
         // As tall as its rows and hints, up to the full screen (then the list scrolls).
-        height: Theme.bladed ? parent.height : Theme.hard ? parent.height - sheet.below : Math.min(parent.height - 48,
+        height: Theme.layered ? parent.height : Theme.hard ? parent.height - sheet.below : Math.min(parent.height - 48,
             heading.y + heading.height
             + (noteText.visible ? noteText.implicitHeight + 16 : 0)
             + 24 + list.contentHeight + list.topMargin + list.bottomMargin + 24 + hints.height + hints.anchors.bottomMargin)
@@ -122,7 +122,7 @@ FocusScope {
             id: heading
             visible: sheet.headed
             height: visible ? implicitHeight : 0
-            x: 40; y: !visible ? 11 : Theme.bladed ? 112 - contentHeight : Theme.hard ? 48 : 40   // in line with the rows' words
+            x: 40; y: !visible ? 11 : Theme.bladed ? 112 - contentHeight : Theme.crossed ? 120 : Theme.hard ? 48 : 40   // in line with the rows' words
             text: sheet.open >= 0 ? sheet.rows[sheet.open].label : sheet.title
             textFormat: Text.PlainText
             color: Theme.barText
@@ -164,6 +164,7 @@ FocusScope {
         HintBar {
             id: hints
             seated: true
+            pill: !Theme.crossed
             ink: Theme.barText
             anchors { right: parent.right; bottom: parent.bottom; rightMargin: Theme.hard ? 40 : 32; bottomMargin: Theme.hard ? 40 : 32 }
             hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]

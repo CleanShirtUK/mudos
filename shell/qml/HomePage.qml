@@ -12,7 +12,7 @@ FocusScope {
     property var shell
     property rect place: Qt.rect(0, 0, width, height)
     // Blades: still there around a page laid on the open one.
-    StackView.visible: Theme.bladed && !Ui.covered ? true : undefined
+    StackView.visible: Theme.layered && !Ui.covered ? true : undefined
     readonly property int systemSpace: 5
     // 6 was System before Tools joined it: still System, for old callers.
     function showTab(i) { if (loader.item) loader.item.showTab(Math.min(i, systemSpace)) }

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Effects
 import Mudos
+import "layouts/xmb" as Xmb
 
 // A vertical list of actions navigated with the d-pad; A runs the selected one.
 // items: [{text, icon?, detail?, enabled?, danger?, action: function}], and
@@ -72,6 +73,44 @@ ListView {
         return null
     }
     readonly property bool tree: pane !== null
+    // ---- a page of the cross (XmbRow): its one list, the height of the screen ----
+    // The chosen row is always at the same height and the others pass above
+    // and below it, each placed from how far it is from `flowAt`.
+    readonly property Item flowIn: {
+        if (!Theme.crossed || primary) return null
+        let down = y
+        for (let p = parent; p; p = p.parent) {
+            if (p.crossesLists === true) return down < 1 ? p : null
+            if (p.backsContent === true) return null
+            down += p.y
+        }
+        return null
+    }
+    readonly property bool flow: flowIn !== null
+    property Item flowTellsOf: null
+    function tellFlow() {       // the page: what is behind it may show between the rows
+        const on = visible && flowIn ? flowIn : null
+        if (flowTellsOf && flowTellsOf !== on) flowTellsOf.flowing = false
+        flowTellsOf = on
+        if (on) on.flowing = true
+    }
+    onFlowInChanged: Qt.callLater(tellFlow)
+    onVisibleChanged: if (Theme.crossed) Qt.callLater(tellFlow)
+    property real flowAt: currentIndex
+    property bool flowStill: true
+    Behavior on flowAt { enabled: list.flow && !list.flowStill; NumberAnimation { duration: Motion.reduced ? 0 : Motion.ms(480); easing.type: Easing.OutExpo } }
+    property real flowTold: 0           // how tall what is said of the chosen one is
+    property real flowMore: Math.max(0, flowTold - 92)
+    Behavior on flowMore { enabled: !list.flowStill; NumberAnimation { duration: Motion.reduced ? 0 : Motion.ms(480); easing.type: Easing.OutExpo } }
+    readonly property real flowTop: !flow ? 0 : 485 - flowIn.y   // the chosen row's top, in the list
+    function flowPlace(o) {             // of a row `o` from it, from there
+        return o >= 1 ? 164 + flowMore + (o - 1) * 80 : o >= 0 ? (164 + flowMore) * o
+             : o >= -1 ? 175 * o : o >= -2 ? -175 + 91 * (o + 1) : -266 + 80 * (o + 2)
+    }
+    displayMarginBeginning: flow ? 700 : 0
+    displayMarginEnd: flow ? 900 : 0
+    Binding { target: list; property: "contentY"; when: list.flow; value: list.originY + list.flowAt * 80 - list.flowTop; restoreMode: Binding.RestoreNone }
+    Timer { id: flowStart; interval: 60; running: list.flow; onTriggered: list.flowStill = false }
     property string openKey: ""
     property string openKid: ""
     property int sub: -1
@@ -296,8 +335,8 @@ ListView {
         for (let p = parent; p; p = p.parent) if (typeof p.enterOptions === "function") return p.enterOptions(list)
         return false
     }
-    topMargin: inner
-    bottomMargin: tree ? pane.footRoom || 0 : Math.max(inner, drop, Theme.chosenLift)     // (its last row's shadow)
+    topMargin: flow ? flowTop : inner
+    bottomMargin: flow ? 2000 : tree ? pane.footRoom || 0 : Math.max(inner, drop, Theme.chosenLift)     // (its last row's shadow)
     leftMargin: inner
     rightMargin: inner
     onInnerChanged: contentX = -inner
@@ -336,8 +375,8 @@ ListView {
     }
     readonly property real stickyHeight: 56
     readonly property real scrollTop: contentY - originY + topMargin
-    readonly property bool hasTopOverflow: scrollTop > 2
-    readonly property bool hasBottomOverflow: contentHeight + originY - contentY - topMargin > band + 2
+    readonly property bool hasTopOverflow: !flow && scrollTop > 2
+    readonly property bool hasBottomOverflow: !flow && contentHeight + originY - contentY - topMargin > band + 2
     readonly property var headingOffsets: {
         const out = []
         let y = 0
@@ -360,7 +399,7 @@ ListView {
     }
     readonly property var pinnedHeading: activeHeadingIdx >= 0 ? headingOffsets[activeHeadingIdx] : null
     readonly property var nextHeading: activeHeadingIdx >= 0 && activeHeadingIdx + 1 < headingOffsets.length ? headingOffsets[activeHeadingIdx + 1] : null
-    readonly property bool showSticky: !tree && !!pinnedHeading && scrollTop > pinnedHeading.y + 1
+    readonly property bool showSticky: !tree && !flow && !!pinnedHeading && scrollTop > pinnedHeading.y + 1
     readonly property real stickyOffset: (showSticky && nextHeading && (nextHeading.y - scrollTop) < stickyHeight)
         ? Math.max(-stickyHeight, (nextHeading.y - scrollTop) - stickyHeight) : 0
     layer.enabled: list.showSticky || !Theme.panes && (list.hasTopOverflow || list.hasBottomOverflow)
@@ -370,7 +409,7 @@ ListView {
         maskThresholdMin: 0.5
         maskSpreadAtMin: 1.0
     }
-    MoreBelow { view: list; hidden: list.tree; drop: list.ownPanel ? 0 : 14; color: Theme.text }
+    MoreBelow { view: list; hidden: list.tree || list.flow; drop: list.ownPanel ? 0 : 14; color: Theme.text }
     // Scrolled with room under pinned headings and smooth edge fades.
     highlightRangeMode: ListView.NoHighlightRange
     readonly property real band: height - topMargin - bottomMargin
@@ -390,7 +429,7 @@ ListView {
         else if (Math.abs(y - contentY) > 0.5) { scroll.to = y; scroll.restart() }
     }
     function reveal() {
-        if (height <= 0 || currentIndex < 0 || !list) return     // (or it is going)
+        if (height <= 0 || currentIndex < 0 || !list || flow) return     // (or it is going)
         scroll.stop()               // where it was going may be another set of rows
         if (!itemAtIndex(currentIndex)) positionViewAtIndex(currentIndex, ListView.Contain)
         const cur = itemAtIndex(currentIndex)
@@ -439,7 +478,7 @@ ListView {
         currentIndex = at
         following = false
         scroll.stop()
-        positionViewAtIndex(currentIndex, ListView.Contain)
+        if (!flow) positionViewAtIndex(currentIndex, ListView.Contain)
         skipHeading(1)
         Qt.callLater(reveal)        // Contain knows nothing of the margins
     }
@@ -472,10 +511,10 @@ ListView {
             if (!isHeading(i)) return i
         return -1
     }
-    implicitHeight: contentHeight + topMargin + (tree ? 0 : bottomMargin)
-    interactive: true
+    implicitHeight: flow ? contentHeight : contentHeight + topMargin + (tree ? 0 : bottomMargin)
+    interactive: !flow
     boundsBehavior: Flickable.StopAtBounds
-    spacing: tree ? 4 : 8
+    spacing: flow ? 0 : tree ? 4 : 8
     cacheBuffer: tree ? 3000 : 320
     currentIndex: 0
     keyNavigationEnabled: false      // step() does it, over headings
@@ -511,7 +550,7 @@ ListView {
             opacity: live ? 1 : 0
         }
     }
-    clip: true
+    clip: !flow
 
     Keys.onPressed: (event) => {
         if (list.tree) { if (list.treeKey(event)) event.accepted = true; return }
@@ -555,7 +594,8 @@ ListView {
         }
     }
 
-    delegate: tree ? treeRow : plainRow
+    delegate: tree ? treeRow : flow ? flowRow : plainRow
+    Component { id: flowRow; Xmb.XmbRow { } }
     Component { id: treeRow; TreeRow { } }
     Component {
     id: plainRow

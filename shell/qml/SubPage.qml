@@ -39,9 +39,10 @@ FocusScope {
     function enterOptions(list) { return !!aside && sidePanel.visible && sidePanel.enter(list) }
     readonly property bool choosing: sidePanel.choosing
     readonly property var rowMenu: body.menu
+    readonly property bool flowing: body.flowing      // its list goes the height of the screen
     property bool bare: false
     readonly property bool wholeScreen: !bare
-    readonly property int listWidth: Theme.panes ? area.width : hasAside ? Theme.hubListWidth : (bare ? Math.round(width * 0.48) : Theme.listWidth)
+    readonly property int listWidth: Theme.panes || Theme.crossed ? area.width : hasAside ? Theme.hubListWidth : (bare ? Math.round(width * 0.48) : Theme.listWidth)
     readonly property real asideX: listWidth + 48
     // The panel's least height: pages match it to their list so the two line up.
     property real asideMinHeight: 0
@@ -85,6 +86,9 @@ FocusScope {
             if (page.onBack && page.onBack()) { event.accepted = true; return }
             if (bare) return      // in a pane: what B leaves is the pane's to say
             shell.pop(); event.accepted = true
+        } else if (Theme.crossed && !bare && event.key === Qt.Key_Left && Ui.laid(page.width)) {   // out, as in from the cross
+            if (!event.isAutoRepeat && !(page.onBack && page.onBack())) shell.pop()
+            event.accepted = true
         } else if (event.key === Qt.Key_Up && !event.isAutoRepeat && page.enterBar()) event.accepted = true
     }
     // A theme drawn in big pixels (Theme.pixelate > 1): the page is rendered
@@ -116,6 +120,9 @@ FocusScope {
             // Lists in here open their rows in place, and the last of them
             // scrolls up clear of the hints.
             readonly property bool growsLists: Theme.panes
+            // The one list of a page of the cross goes the height of the screen.
+            property bool flowing: false
+            readonly property bool crossesLists: Theme.crossed && !page.bare && Ui.laid(page.width)
             readonly property real footRoom: Theme.bladed ? 12 : 124
             property var menu: null
             visible: !page.loading && !wait.shown
@@ -193,12 +200,17 @@ FocusScope {
     }
     DetailPanel {
         id: sidePanel
-        visible: page.hasAside && !page.loading
-        x: page.area.x + page.asideX
-        y: page.area.y
-        width: page.area.width - page.asideX
-        height: Math.min(page.area.height, Math.max(implicitHeight, page.asideMinHeight))
-        maxHeight: page.area.height   // a long one tightens its rows, never runs out of its panel
+        // The cross: what a row can be set to slides in from the right; what
+        // there is to know of it is under its name (XmbRow).
+        slides: Theme.crossed && Ui.laid(page.width)
+        readonly property bool stays: slides && !choosing && !!(page.aside && (page.aside.qr || page.aside.image)) && !page.loading
+        visible: page.hasAside && !page.loading       // (sliding: waiting past the edge)
+        x: !slides ? page.area.x + page.asideX : choosing ? page.width - width : stays ? page.area.x + 771 : page.width
+        Behavior on x { enabled: sidePanel.slides && !sidePanel.stays; NumberAnimation { duration: Motion.reduced ? 0 : Motion.ms(480); easing.type: Easing.OutExpo } }
+        y: slides ? 0 : page.area.y
+        width: stays ? page.area.width - 771 : slides ? 640 : page.area.width - page.asideX
+        height: slides ? page.height : Math.min(page.area.height, Math.max(implicitHeight, page.asideMinHeight))
+        maxHeight: slides ? page.height : page.area.height   // a long one tightens its rows, never runs out of its panel
         detail: page.aside || {}
     }
 }

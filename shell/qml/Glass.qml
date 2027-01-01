@@ -16,7 +16,8 @@ Item {
     // words sit on the page.
     property bool quiet: false
     readonly property int rimWidth: style.rimWidth
-    readonly property bool open: quiet && Theme.panes && !solid
+    property bool bare: false      // its owner draws what it is on
+    readonly property bool open: (quiet && Theme.panes || bare) && !solid
     readonly property var style: Theme.surfaceStyle
     readonly property bool chamfer: Theme.shape.corner === "chamfer"
     readonly property color fill: light ? style.fillLight : style.fill
@@ -136,7 +137,7 @@ Item {
         }
     }
     ChamferRect {
-        visible: glass.chamfer && !glass.liquid
+        visible: glass.chamfer && !glass.liquid && !glass.open
         anchors.fill: parent
         cut: glass.radius
         stops: [Qt.tint(glass.fill, glass.style.shine), glass.fill, glass.fill, glass.fill]

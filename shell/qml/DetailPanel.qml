@@ -1,5 +1,6 @@
 import QtQuick
 import Mudos
+import "layouts/xmb" as Xmb
 
 // The selected row's live state, beside a list (Tools, System): what it is,
 // how it stands now, and for the phone link a code to scan.
@@ -43,10 +44,14 @@ Glass {
     }
     light: true
     quiet: true
+    property bool slides: false     // the cross: in from the right with the choices (SubPage)
+    bare: slides
+    readonly property bool sliding: slides && (choosing || !(detail.qr || detail.image))
+    Xmb.XmbDusk { visible: panel.sliding; anchors.fill: parent }
     readonly property bool compact: !!detail.compact
     readonly property int pad: open ? 24 : compact ? 24 : Theme.inset   // inside its edge (none where it has no box)
     readonly property int apart: compact ? 16 : 24        // between its parts
-    readonly property int padY: open ? 0 : pad
+    readonly property int padY: slides ? sliding ? 140 : 300 : open ? 0 : pad
     // What the content needs: lists beside it size the panel from this.
     readonly property int noteGap: Theme.panes ? 32 : apart
     implicitHeight: body.height + 2 * padY + (noteText.visible ? noteText.height + noteGap : 0)
@@ -137,7 +142,7 @@ Glass {
             id: aboutText
             transform: Translate { y: imageBox.banner && imageBox.visible ? -imageBox.height - body.spacing : 0 }
             width: parent.width
-            visible: text !== ""
+            visible: text !== "" && !panel.slides
             text: panel.detail.about || ""
             textFormat: panel.compact ? Text.PlainText : Text.AutoText
             maximumLineCount: panel.compact ? 4 : 2147483647
@@ -150,7 +155,7 @@ Glass {
         }
         Column {
             width: parent.width
-            visible: panel.facts.length > 0
+            visible: panel.facts.length > 0 && !panel.slides
             Repeater {
                 model: panel.facts
                 Item {

@@ -26,25 +26,21 @@ FocusScope {
         if (Buttons.is(event, Buttons.b) || event.key === Buttons.y || event.key === Qt.Key_Left) {
             close(); event.accepted = true
         } else if (Buttons.is(event, Buttons.a)) {
-            const it = items[menu.currentIndex]
-            close()
-            if (it && it.action) it.action()
+            take()
             event.accepted = true
-        }
+        } else event.accepted = true
+    }
+    function take() {
+        const it = items[menu.currentIndex]
+        close()
+        if (it && it.action) { Sounds.play("confirm"); it.action() }
     }
 
-    Rectangle {
+    XmbDusk {
         id: panel
         x: root.width
         width: 620
         height: parent.height
-        gradient: Gradient {
-            orientation: Gradient.Horizontal
-            GradientStop { position: 0; color: Theme.fade("#000000", 0.35) }
-            GradientStop { position: 0.12; color: Theme.fade("#000000", 0.7) }
-            GradientStop { position: 1; color: Theme.fade("#000000", 0.8) }
-        }
-        Rectangle { width: 1; height: parent.height; color: Theme.fade("#ffffff", 0.35) }
         ListView {
             id: menu
             anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 32 }
@@ -59,16 +55,19 @@ FocusScope {
                 width: menu.width - 32
                 height: 72
                 Gel { anchors.fill: parent; visible: parent.ListView.isCurrentItem; material: "glow" }
-                Text {
-                    anchors { left: parent.left; leftMargin: 24; verticalCenter: parent.verticalCenter }
+                XmbWords {
+                    x: 24
+                    y: (parent.height - height) / 2
+                    width: parent.width - 2 * x
+                    lit: parent.ListView.isCurrentItem ? 1 : 0
+                    dim: 0.6
                     text: modelData.text
                     color: modelData.danger ? Theme.bad : Theme.text
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textBody
                 }
+                TapHandler { onTapped: { menu.currentIndex = index; root.take() } }
             }
         }
     }
     states: State { name: "open"; PropertyChanges { panel.x: root.width - panel.width } }
-    transitions: Transition { NumberAnimation { property: "x"; duration: Motion.settleTime; easing.type: Motion.curve } }
+    transitions: Transition { NumberAnimation { property: "x"; duration: Motion.reduced ? 0 : Motion.ms(480); easing.type: Easing.OutExpo } }
 }

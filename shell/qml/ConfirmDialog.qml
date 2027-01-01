@@ -43,7 +43,11 @@ FocusScope {
     Keys.onPressed: (event) => { if (Buttons.is(event, Buttons.b)) close(); event.accepted = true }
 
     Pour { id: pour; shown: dialog.visible }
-    Rectangle { anchors.fill: parent; color: Theme.scrim; opacity: pour.fade }
+    Rectangle { anchors.fill: parent; color: Theme.crossed ? Qt.rgba(0.125, 0.13, 0.16, 0.95) : Theme.scrim; opacity: pour.fade }
+    Repeater {   // the cross: the whole screen, between two fine lines
+        model: Theme.crossed ? [195, dialog.height - 205] : []
+        Rectangle { required property var modelData; y: modelData; width: dialog.width; height: 2; color: Qt.rgba(1, 1, 1, 0.42); opacity: pour.fade }
+    }
     Rectangle {
         id: pourCard
         // Blades: a sheet at the right, its question on the band across it.
@@ -53,7 +57,7 @@ FocusScope {
         width: 760
         height: Theme.bladed ? parent.height : 40 + col.implicitHeight + 24 + keys.height + keys.anchors.margins
         color: "transparent"
-        PanelSurface { anchors.fill: parent; solid: true; side: Theme.bladed ? "right" : "" }
+        PanelSurface { visible: !Theme.crossed; anchors.fill: parent; solid: true; side: Theme.bladed ? "right" : "" }
         Column {
             id: col
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 40; topMargin: Theme.bladed ? 16 : 40 }
@@ -99,6 +103,7 @@ FocusScope {
         }
         HintBar {
             id: keys
+            opacity: Theme.crossed ? 0 : 1
             seated: true
             ink: Theme.bladed ? Theme.barText : Theme.textDim
             anchors { right: parent.right; bottom: parent.bottom; margins: Theme.panes ? Theme.inset : 32 }

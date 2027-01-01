@@ -92,6 +92,11 @@ QtObject {
     // Coloured pages with dark words, between the blades or, once one is gone
     // into, with the screen to themselves; what is chosen is a wash of white.
     readonly property bool bladed: layout === "blades"
+    // A cross of icons: a page is a folder's list, in line with the cross, and
+    // what is chosen is always in the same place, its words alight.
+    readonly property bool crossed: layout === "xmb"
+    // Pages are laid beside what they were opened from, which stays (Ui.openBlade).
+    readonly property bool layered: bladed || crossed
     // Words on the bands across the top and foot of a screen.
     readonly property color barText: bladed ? "#ffffff" : text
     // A line between two parts of a screen (Theme.edge wide).

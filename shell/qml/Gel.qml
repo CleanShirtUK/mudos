@@ -49,26 +49,16 @@ Item {
         anchors.fill: parent
         color: gel.tint
     }
-    // "glow": a soft band of light with a bright rim (the cross bar's selection).
+    // "glow": a band of light, strongest at its start (the cross bar's selection).
     Rectangle {
         visible: gel.material === "glow"
         anchors.fill: parent
-        anchors.margins: -6
-        radius: Math.min(gel.radius, 8) + 6
-        color: "transparent"
-        border.width: 6
-        border.color: Qt.rgba(1, 1, 1, 0.10)
-    }
-    Rectangle {
-        visible: gel.material === "glow"
-        anchors.fill: parent
-        radius: Math.min(gel.radius, 8)
-        border.width: 1
-        border.color: Qt.rgba(1, 1, 1, 0.55)
+        radius: Math.min(gel.radius, 4)
         gradient: Gradient {
+            orientation: Gradient.Horizontal
             GradientStop { position: 0; color: Qt.rgba(1, 1, 1, 0.30) }
-            GradientStop { position: 0.5; color: Qt.rgba(1, 1, 1, 0.16) }
-            GradientStop { position: 1; color: Qt.rgba(1, 1, 1, 0.24) }
+            GradientStop { position: 0.6; color: Qt.rgba(1, 1, 1, 0.17) }
+            GradientStop { position: 1; color: Qt.rgba(1, 1, 1, 0.09) }
         }
     }
     Rectangle {
