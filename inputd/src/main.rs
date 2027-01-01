@@ -370,6 +370,7 @@ impl Engine {
         self.next_id += 1;
         self.players.push(Player {
             id,
+            address: plumber::address(&composite),
             composite,
             name,
             style,
@@ -413,9 +414,13 @@ impl Engine {
                 }
                 self.sync_outputs();
             }
-            shell::Request::Rumble(ms) => {
-                for p in &mut self.players {
-                    p.rumble_for(ms);
+            shell::Request::Rumble(ms, id) => {
+                let mut shook = false;
+                for p in self.players.iter_mut().filter(|p| id.is_none_or(|i| i == p.id)) {
+                    shook |= p.rumble_for(ms);
+                }
+                if let Some(id) = id {
+                    self.server.broadcast(&json!({"t": "rumbled", "id": id, "ok": shook}));
                 }
             }
             shell::Request::Haptic { side, strong } => {

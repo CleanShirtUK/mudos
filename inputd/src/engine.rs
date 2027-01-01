@@ -139,6 +139,8 @@ pub struct Player {
     pub id: u32,
     pub composite: String,
     pub name: String,
+    /// Its Bluetooth address, if it came over Bluetooth ("" if not).
+    pub address: String,
     pub style: &'static str,
     /// What SDL should call it (SDL_GAMECONTROLLERTYPE), if not an Xbox pad.
     pub sdl_type: Option<&'static str>,
@@ -166,13 +168,14 @@ impl Player {
         json!({
             "id": self.id,
             "name": self.name,
+            "address": self.address,
             "style": self.style,
             "player": player,
             "touchpads": self.dev.layout.touchpads,
             "gyro": self.dev.layout.has_gyro,
             "paddles": self.dev.layout.paddles,
             "battery": -1,
-            "wired": true,
+            "wired": self.address.is_empty(),
         })
     }
 
@@ -269,9 +272,11 @@ impl Player {
         }
     }
 
-    pub fn rumble_for(&mut self, ms: u32) {
-        let _ = self.dev.rumble(0x5000, 0x9000);
+    /// Shakes it; false if it would not take it.
+    pub fn rumble_for(&mut self, ms: u32) -> bool {
+        let taken = self.dev.rumble(0x5000, 0x9000).is_ok();
         self.rumble_until = Some(Instant::now() + Duration::from_millis(ms as u64));
+        taken
     }
 
     pub fn tick(&mut self, now: Instant) {

@@ -156,6 +156,14 @@ if [ -r /etc/mudos/gamescope.env ]; then
     . /etc/mudos/gamescope.env
 fi
 
+# The resolution chosen for each display (Settings, Display and sleep), read by
+# gamescope. One still being tried when the console went off is not kept.
+GAMESCOPE_MODE_SAVE_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/mudos/display-modes"
+export GAMESCOPE_MODE_SAVE_FILE
+if [ -e "$GAMESCOPE_MODE_SAVE_FILE.before" ]; then
+    mv -f "$GAMESCOPE_MODE_SAVE_FILE.before" "$GAMESCOPE_MODE_SAVE_FILE" || true
+fi
+
 # QEMU/KVM virtio-gpu KMS cannot scan out Venus DRM modifiers directly under
 # gamescope --backend drm; fall back cleanly to Cage Wayland on VirtIO GPUs.
 use_cage=0

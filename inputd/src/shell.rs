@@ -33,7 +33,8 @@ pub enum Request {
     Mode(String),
     /// The game's layout (layout.rs), or null for the pad itself.
     Layout(Value),
-    Rumble(u32),
+    /// How long, and which pad (none: every one).
+    Rumble(u32, Option<u32>),
     Haptic { side: u8, strong: bool },
 }
 
@@ -148,7 +149,8 @@ pub fn parse(line: &[u8]) -> Option<Request> {
     match v.get("t")?.as_str()? {
         "mode" => Some(Request::Mode(v.get("mode")?.as_str()?.to_owned())),
         "layout" => Some(Request::Layout(v.get("layout").cloned().unwrap_or(Value::Null))),
-        "rumble" => Some(Request::Rumble(v.get("ms")?.as_u64()?.min(5000) as u32)),
+        "rumble" => Some(Request::Rumble(v.get("ms")?.as_u64()?.min(5000) as u32,
+                                         v.get("id").and_then(Value::as_u64).map(|i| i as u32))),
         "haptic" => Some(Request::Haptic {
             side: match v.get("side").and_then(Value::as_str).unwrap_or("both") {
                 "right" => 0,
@@ -200,7 +202,8 @@ mod tests {
     #[test]
     fn parses_the_shells_requests() {
         assert_eq!(parse(br#"{"t":"mode","mode":"shell"}"#), Some(Request::Mode("shell".into())));
-        assert_eq!(parse(br#"{"t":"rumble","ms":90000}"#), Some(Request::Rumble(5000)));
+        assert_eq!(parse(br#"{"t":"rumble","ms":90000}"#), Some(Request::Rumble(5000, None)));
+        assert_eq!(parse(br#"{"t":"rumble","ms":300,"id":2}"#), Some(Request::Rumble(300, Some(2))));
         assert_eq!(parse(br#"{"t":"haptic","side":"left","kind":"click"}"#),
                    Some(Request::Haptic { side: 1, strong: true }));
         assert_eq!(parse(br#"{"t":"haptic"}"#), Some(Request::Haptic { side: 2, strong: false }));

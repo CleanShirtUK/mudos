@@ -106,6 +106,28 @@ pub fn source_paths(path: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The Bluetooth address of a pad, as its input node names it ("" when it is
+/// wired or built in, or says something else there).
+pub fn address(path: &str) -> String {
+    source_paths(path)
+        .iter()
+        .filter_map(|s| s.rsplit('/').next())
+        .filter_map(|node| {
+            let class = if node.starts_with("hidraw") { "hidraw" } else { "input" };
+            let text = |what: &str| std::fs::read_to_string(format!("/sys/class/{class}/{node}/device/{what}")).ok();
+            text("uniq").or_else(|| text("uevent")?.lines().find_map(|l| l.strip_prefix("HID_UNIQ=").map(str::to_owned)))
+        })
+        .find_map(|v| mac(&v))
+        .unwrap_or_default()
+}
+
+fn mac(text: &str) -> Option<String> {
+    let t = text.trim();
+    let parts: Vec<_> = t.split(':').collect();
+    (parts.len() == 6 && parts.iter().all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit())))
+        .then(|| t.to_uppercase())
+}
+
 pub fn set_targets(path: &str, targets: &[&str]) -> Result<(), String> {
     let count = targets.len().to_string();
     let mut args = vec!["call", SERVICE, path, COMPOSITE, "SetTargetDevices", "as", count.as_str()];
@@ -160,6 +182,13 @@ pub fn style(vendor: Option<u16>) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bluetooth_addresses() {
+        assert_eq!(mac("aa:bb:cc:01:02:03\n").as_deref(), Some("AA:BB:CC:01:02:03"));
+        assert_eq!(mac(""), None);
+        assert_eq!(mac("NEPTUNE-SERIAL"), None);
+    }
 
     #[test]
     fn styles_by_vendor() {
