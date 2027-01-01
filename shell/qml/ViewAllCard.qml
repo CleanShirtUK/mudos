@@ -23,23 +23,12 @@ Item {
     opacity: moves.fade
     z: selected ? 2 : 1
 
-    CardGlass {
-        anchors { fill: parent; margins: -8 }
-        selected: card.selected
-        lensed: card.lensed
-    }
 
     Rounded {
         anchors.fill: parent
         Glass {   // Liquid: the lens around the card is its glass (one in here would be in a layer, refracting the wrong place)
             anchors.fill: parent
-            visible: Theme.surfaceStyle.material !== "liquid"
             radius: Theme.radius
-        }
-        Rectangle {   // Liquid: shaded as the panels are (Ui.liquidPanelShade)
-            anchors.fill: parent
-            visible: Theme.surfaceStyle.material === "liquid"
-            color: Ui.liquidPanelShade
         }
         Rectangle {
             anchors.fill: parent

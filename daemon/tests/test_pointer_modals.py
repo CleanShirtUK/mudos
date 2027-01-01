@@ -183,7 +183,7 @@ class PointerModalTests(unittest.TestCase):
         apply_fn = extract_block("function applyGamepadProfile(prof)")
         remember_fn = extract_block("function rememberGameControls(result)")
         cycle_list_fn = extract_block("function gamepadCycleList()")
-        cycle_fn = extract_block("function cycleGamepadMode()")
+        cycle_fn = extract_block("function cycleGamepadMode()") + "\n" + extract_block("function takeGamepadProfile(next)")
         running_changed = extract_block("onRunningChanged:")
 
         qml_test = f"""

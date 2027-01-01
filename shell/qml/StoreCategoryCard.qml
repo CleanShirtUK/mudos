@@ -11,6 +11,7 @@ Item {
     property string line: ""
     property var items: []           // the category's games: the first three are shown
     property bool search: false
+    property string icon: ""
     property bool selected: false
     signal activated()
 
@@ -26,25 +27,15 @@ Item {
     opacity: moves.fade
     z: selected ? 2 : 1
 
-    CardGlass {
-        anchors { fill: parent; margins: -8 }
-        selected: card.selected
-        lensed: card.lensed
-    }
     Rounded {
         anchors.fill: parent
-        Glass {   // Liquid: the lens around the card is its glass
+        Glass {
             anchors.fill: parent
-            visible: Theme.surfaceStyle.material !== "liquid"
             radius: Theme.radius
-        }
-        Rectangle {   // Liquid: shaded as the panels are (Ui.liquidPanelShade)
-            anchors.fill: parent
-            visible: Theme.surfaceStyle.material === "liquid"
-            color: Ui.liquidPanelShade
         }
         Rectangle {
             anchors.fill: parent
+            visible: !Theme.panes
             gradient: Gradient {
                 GradientStop { position: 0.0; color: Theme.fade(Theme.accent, card.selected ? 0.22 : 0.08) }
                 GradientStop { position: 1.0; color: "transparent" }
@@ -59,7 +50,7 @@ Item {
     readonly property real coverW: coverH * 2 / 3
     Item {
         id: fan
-        visible: !card.search
+        visible: !card.search && !card.icon
         anchors { left: parent.left; leftMargin: 22; verticalCenter: parent.verticalCenter }
         width: card.coverW * 1.55; height: card.coverH
         Repeater {
@@ -89,29 +80,12 @@ Item {
             }
         }
     }
-    Item {   // the Search card's magnifier, in the covers' place
-        id: glass
-        visible: card.search
-        anchors { left: parent.left; leftMargin: 22; verticalCenter: parent.verticalCenter }
-        width: card.coverW * 1.55; height: card.coverH
-        Item {
-            anchors.centerIn: parent
-            width: 104; height: 104
-            scale: Math.min(1, card.coverH / 120)
-            Rectangle {
-                width: 72; height: 72; radius: 36
-                color: "transparent"
-                border.width: 9
-                border.color: card.selected ? Theme.accent : Theme.textDim
-            }
-            Rectangle {
-                x: 62; y: 66
-                width: 42; height: 11; radius: 5.5
-                rotation: 45
-                transformOrigin: Item.Left
-                color: card.selected ? Theme.accentText : Theme.textDim
-            }
-        }
+    Icon {   // the Search card's magnifier (or another glyph), in the covers' place
+        visible: card.search || card.icon !== ""
+        anchors.centerIn: fan
+        name: card.search ? "search" : card.icon
+        size: Math.round(Math.min(104, card.coverH * 0.8))
+        color: Theme.panes ? Theme.accentText : card.selected ? Theme.accentText : Theme.textDim
     }
 
     Column {
@@ -121,7 +95,7 @@ Item {
             width: parent.width
             text: card.title
             color: Theme.text
-            font.family: Theme.displayFont
+            font.family: Theme.panes ? Theme.headingFont : Theme.displayFont
             font.pixelSize: Theme.textBody + 2
             font.weight: Font.Bold
             wrapMode: Text.WordWrap

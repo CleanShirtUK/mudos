@@ -36,11 +36,11 @@ Item {
         anchors {
             top: root.blade ? undefined : parent.top
             right: root.blade ? undefined : parent.right
-            topMargin: 120
+            topMargin: 168                 // clear of the clock, on every page
             rightMargin: Theme.margin
             bottom: root.blade ? parent.bottom : undefined
             horizontalCenter: root.blade ? parent.horizontalCenter : undefined
-            bottomMargin: 164
+            bottomMargin: 196
         }
         spacing: 12
         // The others slide to their new place when one comes or goes.
@@ -82,7 +82,7 @@ Item {
                     visible: status === Image.Ready
                     fillMode: Image.PreserveAspectFit
                 }
-                PanelSurface { anchors.fill: parent; radius: parent.radius; bladeForm: "notice"; z: -1 }
+                PanelSurface { anchors.fill: parent; radius: parent.radius; z: -1 }
                 width: Math.min(720, Math.ceil(label.lineCount > 1 && label.paintedWidth > 0 ? label.paintedWidth : label.implicitWidth) + 64 + inset)
                 height: Math.max(label.implicitHeight + 36, inset + 12)
                 // A pill for one line; wrapped text needs corners it fits in.

@@ -24,7 +24,7 @@ FocusScope {
     readonly property var titles: ({
         "cu-unlock": qsTr("Testing graphics cores"),
         "auto-oc": qsTr("Testing speeds"),
-        "cores": qsTr("Testing the spare processor cores")
+        "cores": qsTr("Testing the 2 extra processor cores")
     })
 
     function refresh() {
@@ -180,7 +180,8 @@ FocusScope {
             }
             Text {
                 width: parent.width
-                text: root.results ? qsTr("The console now always uses what passed. To change it, open System › Advanced › BC-250 hardware.")
+                text: root.results ? Theme.panes ? qsTr("The console now always uses what passed. To change it, open Settings, BC-250 hardware.")
+                      : qsTr("The console now always uses what passed. To change it, open System › Advanced › BC-250 hardware.")
                       : qsTr("You can't use the console until the test ends. If you stop it, only what has passed is kept.")
                 color: Theme.textDim
                 font.family: Theme.font

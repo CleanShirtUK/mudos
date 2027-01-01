@@ -5,7 +5,7 @@ import Mudos
 Item {
     id: strip
     property real value: 0
-    property color color: Theme.accent
+    property color color: Theme.hard ? Theme.text : Theme.accent
     readonly property bool indeterminate: value < 0
     clip: true
 
@@ -28,7 +28,7 @@ Item {
 
     Rectangle {   // the whole way, so what is left shows too
         anchors.fill: parent
-        radius: height / 2
+        radius: Theme.corner(height / 2)
         color: Theme.fade(Theme.text, 0.2)
     }
     Rectangle {
@@ -36,7 +36,7 @@ Item {
         visible: !strip.indeterminate
         height: parent.height
         width: parent.width * Math.max(0, Math.min(1, strip.value))
-        radius: height / 2
+        radius: Theme.corner(height / 2)
         color: strip.color
         Behavior on width { NumberAnimation { duration: 250 } }
         clip: strip.liquid
@@ -70,7 +70,7 @@ Item {
         height: parent.height
         width: Math.max(3, strip.height * (0.7 + 0.25 * ripple))
         x: fill.width - width * 0.6
-        radius: width / 2
+        radius: Theme.corner(width / 2)
         color: Qt.lighter(strip.color, 1.6)
         opacity: 0.55 + 0.45 * strip.flow
     }
@@ -79,7 +79,7 @@ Item {
         visible: strip.indeterminate
         height: parent.height
         width: parent.width * 0.3
-        radius: height / 2
+        radius: Theme.corner(height / 2)
         color: strip.color
         SequentialAnimation on x {
             running: strip.indeterminate && strip.visible

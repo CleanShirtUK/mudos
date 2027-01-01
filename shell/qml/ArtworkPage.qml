@@ -14,11 +14,11 @@ SubPage {
     property var options: []
     property bool fetching: false   // its own wait (not SubPage.loading: the tabs stay)
     property string error: ""
-    readonly property bool hasSubFrame: Theme.layout === "liquid" || Theme.layout === "blades"
-    title: !hasSubFrame && game && game.title ? qsTr("Artwork, %1").arg(game.title) : qsTr("Artwork")
+    readonly property bool hasSubFrame: Theme.layout === "liquid"
+    zone: "installed"
+    title: Theme.panes ? qsTr("Artwork") : !hasSubFrame && game && game.title ? qsTr("Artwork, %1").arg(game.title) : qsTr("Artwork")
     subtitle: hasSubFrame && game && game.title ? game.title : ""
-    hints: [{ button: "lt", text: "" }, { button: "rt", text: qsTr("Cover, background or logo") },
-            { button: "a", text: qsTr("Use") }, { button: "y", text: qsTr("Original picture") }, { button: "b", text: qsTr("Back") }]
+    hints: Theme.panes ? [{ button: "a", text: qsTr("Open") }, { button: "b", text: qsTr("Back") }] : [{ button: "a", text: qsTr("Use") }, { button: "y", text: qsTr("Original picture") }, { button: "b", text: qsTr("Back") }]
 
     function load() {
         fetching = true
@@ -26,7 +26,7 @@ SubPage {
         options = []
         const wanted = kind
         Backend.call("metadata.artOptions", { gameId: gameId, kind: wanted }, (r, err) => {
-            if (wanted !== page.kind) return
+            if (!page || wanted !== page.kind) return
             page.fetching = false
             if (err) page.error = err
             else page.options = r || []
@@ -37,9 +37,9 @@ SubPage {
     Component.onCompleted: load()
 
     Keys.onPressed: (event) => {
-        if (event.key === Buttons.lt) { kindIndex = (kindIndex + 2) % 3; Sounds.play("chip"); event.accepted = true }
-        else if (event.key === Buttons.rt) { kindIndex = (kindIndex + 1) % 3; Sounds.play("chip"); event.accepted = true }
-        else if (event.key === Buttons.y) {
+        if (!Theme.panes && event.key === Buttons.lt) { kindIndex = (kindIndex + 2) % 3; Sounds.play("chip"); event.accepted = true }
+        else if (!Theme.panes && event.key === Buttons.rt) { kindIndex = (kindIndex + 1) % 3; Sounds.play("chip"); event.accepted = true }
+        else if (event.key === Buttons.y && (!Theme.panes || flat.openRow >= 0)) {
             if (Busy.run("art:" + gameId, "", "library.setArt", { gameId: gameId, kind: kind, url: "" },
                          () => page.shell.toast(qsTr("The original picture is back"), "good"), { limit: 60000 }))
                 page.shell.toast(qsTr("Changing the artwork…"), "info")
@@ -47,37 +47,93 @@ SubPage {
         }
     }
 
-    Row {
-        id: tabs
-        spacing: 16
-        Repeater {
-            model: page.kinds
-            Rectangle {
-                required property var modelData
-                required property int index
-                readonly property bool on: index === page.kindIndex
-                height: 52
-                width: kindText.implicitWidth + 44
-                radius: Theme.pill(height)
-                color: on ? "transparent" : Theme.glass
-                border.width: on ? 0 : 1
-                border.color: Theme.glassRim
-                Gel { anchors.fill: parent; visible: parent.on }
-                Text {
-                    id: kindText
-                    anchors.centerIn: parent
-                    text: modelData.name + ((page.game.customArt || []).indexOf(modelData.id) >= 0 ? qsTr(", yours") : "")
-                    color: parent.on ? Theme.selectedText : Theme.textDim
-                    z: 1
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSmall
-                    font.weight: Font.DemiBold
+    function use(o) {
+        if (!o) return
+        if (Busy.run("art:" + gameId, "", "library.setArt", { gameId: gameId, kind: kind, url: o.url },
+                     () => page.shell.toast(qsTr("Artwork changed"), "good"), { limit: 60000 }))
+            page.shell.toast(qsTr("Changing the artwork…"), "info")
+    }
+    // Hard-edged: a row for each, its pictures in a strip under the open one.
+    MenuList {
+        id: flat
+        visible: Theme.panes
+        focus: Theme.panes
+        clip: false          // the strip runs off the screen's edge
+        width: page.listWidth
+        height: parent.height
+        onOpenRowChanged: if (openRow >= 0) page.kindIndex = openRow
+        items: !Theme.panes ? [] : page.kinds.map((k, i) => ({ key: k.id, text: k.name, body: strip,
+            value: openKey !== k.id || page.kindIndex !== i ? "" : page.fetching ? qsTr("Looking…") : page.options.length ? qsTr("%1 to choose from").arg(Format.number(page.options.length)) : "" }))
+    }
+    Component {
+        id: strip
+        FocusScope {
+            id: holder
+            readonly property var hints: [{ button: "a", text: qsTr("Use") }, { button: "y", text: qsTr("Original picture") }, { button: "b", text: qsTr("Back") }]
+            readonly property size card: page.kind === "cover" ? Qt.size(232, 348) : page.kind === "hero" ? Qt.size(504, 284) : Qt.size(368, 160)
+            height: 20 + card.height + 24
+            Notice {
+                x: 24; y: 20
+                visible: !page.fetching && page.options.length === 0
+                maxWidth: 1100
+                text: page.error || qsTr("No pictures found for this game.")
+                color: page.error ? Theme.warn : Theme.textDim
+            }
+            ListView {
+                id: pictures
+                focus: true
+                x: 24; y: 20
+                width: page.width + 72 - x     // to the edge of the screen
+                height: holder.card.height
+                orientation: ListView.Horizontal
+                spacing: 40
+                rightMargin: 96
+                cacheBuffer: 1200
+                keyNavigationEnabled: false
+                highlightFollowsCurrentItem: false
+                model: page.options
+                onCurrentIndexChanged: reveal()
+                function reveal() {
+                    const step = holder.card.width + spacing, x = currentIndex * step
+                    const room = width - rightMargin
+                    if (x < contentX) slide.to = x
+                    else if (x + holder.card.width > contentX + room) slide.to = x + holder.card.width - room
+                    else return
+                    slide.restart()
+                }
+                NumberAnimation { id: slide; target: pictures; property: "contentX"; duration: Theme.fast; easing.type: Easing.OutCubic }
+                delegate: BlockPicture {
+                    required property var modelData
+                    required property int index
+                    width: holder.card.width
+                    height: holder.card.height
+                    source: modelData.thumb
+                    whole: page.kind === "logo"
+                    label: (page.game.art || {})[page.kind] === modelData.url ? qsTr("In use") : ""
+                    selected: index === pictures.currentIndex && pictures.activeFocus
+                    onActivated: { pictures.currentIndex = index; pictures.forceActiveFocus(); page.use(modelData) }
+                }
+                Keys.onPressed: (event) => {
+                    const by = event.key === Qt.Key_Left ? -1 : event.key === Qt.Key_Right ? 1 : 0
+                    if (by && currentIndex + by >= 0 && currentIndex + by < count) { currentIndex += by; Sounds.play("move"); event.accepted = true }
+                    else if (by > 0) event.accepted = true
+                    else if (Buttons.is(event, Buttons.a)) { page.use(page.options[currentIndex]); event.accepted = true }
                 }
             }
         }
     }
 
-    Loading { id: fetchWait; active: page.fetching }
+    ChipBar {
+        id: chips
+        visible: !Theme.panes
+        height: visible ? implicitHeight : 0
+        width: parent.width
+        chips: page.kinds.map(k => ({ name: k.name + ((page.game.customArt || []).indexOf(k.id) >= 0 ? qsTr(", yours") : "") }))
+        current: page.kindIndex
+        onPicked: (i) => page.kindIndex = i
+    }
+
+    Loading { id: fetchWait; active: page.fetching && !Theme.panes }
     Grid {   // the artwork to come: empty tiles in the grid's own shape (no pop-in)
         visible: fetchWait.shown
         x: grid.x
@@ -94,7 +150,7 @@ SubPage {
     }
     Notice {
         anchors.centerIn: parent
-        visible: !page.fetching && (!!page.error || page.options.length === 0)
+        visible: !Theme.panes && !page.fetching && (!!page.error || page.options.length === 0)
         maxWidth: 1100
         text: page.error ? page.error : qsTr("No pictures found for this game.")
         color: page.error ? Theme.warn : Theme.textDim
@@ -102,12 +158,13 @@ SubPage {
 
     GridView {
         id: grid
-        focus: true
-        anchors { left: parent.left; right: parent.right; top: tabs.bottom; bottom: parent.bottom; topMargin: 32 }
+        visible: !Theme.panes
+        focus: !Theme.panes
+        anchors { left: parent.left; right: parent.right; top: chips.bottom; bottom: parent.bottom; topMargin: 32 }
         readonly property bool tall: page.kind === "cover"
         cellWidth: tall ? 236 : 440
         cellHeight: tall ? 340 : (page.kind === "logo" ? 200 : 270)
-        model: page.options
+        model: Theme.panes ? [] : page.options
         clip: true
         keyNavigationEnabled: true
         highlightRangeMode: GridView.ApplyRange
@@ -123,14 +180,16 @@ SubPage {
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             width: grid.cellWidth
             height: grid.cellHeight
+            z: current ? 1 : 0
             readonly property bool current: GridView.isCurrentItem && grid.activeFocus
             readonly property bool inUse: (page.game.art || {})[page.kind] === modelData.url
             Rectangle {
                 anchors { fill: parent; margins: 10 }
                 radius: Theme.radius
                 color: page.kind === "logo" ? Theme.surfaceHigh : Theme.surface
-                border.width: parent.current ? Theme.focusWidth : (parent.inUse ? 2 : 0)
-                border.color: parent.current ? Theme.accent : Theme.good
+                border.width: parent.inUse ? 2 : 0
+                border.color: Theme.good
+                CardChosen { anchors.fill: parent; z: 1; selected: parent.parent.current }
                 Rounded {
                     anchors { fill: parent; margins: page.kind === "logo" ? 18 : 4 }
                     radius: Math.max(0, Theme.radius - 4)
@@ -158,7 +217,7 @@ SubPage {
                 Rectangle {   // a dark pill, readable on any picture
                     visible: parent.parent.inUse
                     anchors { right: parent.right; bottom: parent.bottom; margins: 12 }
-                    width: useText.implicitWidth + 28; height: 40; radius: 20
+                    width: useText.implicitWidth + 28; height: 40; radius: Theme.corner(20)
                     color: Theme.fade(Theme.background, 0.86)
                     Text {
                         id: useText
@@ -175,11 +234,7 @@ SubPage {
         Keys.onPressed: (event) => {
             Sounds.step(grid, event)
             if (!Buttons.is(event, Buttons.a)) return
-            const o = page.options[currentIndex]
-            if (!o) return
-            if (Busy.run("art:" + page.gameId, "", "library.setArt", { gameId: page.gameId, kind: page.kind, url: o.url },
-                         () => page.shell.toast(qsTr("Artwork changed"), "good"), { limit: 60000 }))
-                page.shell.toast(qsTr("Changing the artwork…"), "info")
+            page.use(page.options[currentIndex])
             event.accepted = true
         }
     }

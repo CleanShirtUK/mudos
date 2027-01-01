@@ -8,6 +8,7 @@ import Mudos
 SubPage {
     id: page
     title: qsTr("Graphics cores")
+    category: "bc250"
     hints: !known ? [{ button: "b", text: qsTr("Back") }] : [
         { button: "a", text: isOn(row, column) ? qsTr("Turn off") : qsTr("Turn on") },
         { button: "x", text: qsTr("Test and use") },
@@ -71,7 +72,7 @@ SubPage {
                     risky)
     }
 
-    aside: ({
+    aside: !known ? null : ({
         title: qsTr("%1 of 40 cores").arg(Format.number(known ? count : cu.activeCus || 24)),
         about: !known ? "" : changed ? qsTr("Press %1 to test your choice. Nothing changes until then.").arg(Buttons.label("x"))
                                      : qsTr("These cores are in use now."),
@@ -83,14 +84,12 @@ SubPage {
         ],
     })
 
-    Text {
+    DetailPanel {
         visible: !page.known
-        width: page.listWidth
-        text: qsTr("Which cores this console has could not be read. Turn it fully off and on, then try again.")
-        color: Theme.textDim
-        font.family: Theme.font
-        font.pixelSize: Theme.textLarge
-        wrapMode: Text.WordWrap
+        y: 20
+        width: parent.width
+        height: implicitHeight
+        detail: ({ title: qsTr("Can't read the graphics cores"), about: qsTr("Turn the console fully off and on, then try again.") })
     }
     FocusScope {
         id: grid
@@ -100,11 +99,13 @@ SubPage {
         width: page.listWidth
         height: parent.height
         readonly property int gap: 14
-        readonly property real cell: (width - 4 * gap) / 5
+        readonly property real cell: (width - (Theme.panes ? 48 : 0) - 4 * gap) / 5
 
         Keys.onPressed: (event) => {
             if (!page.known) return
             const k = event.key
+            // Under its row in Settings: past the top and foot is the list again.
+            if (page.bare && (k === Qt.Key_Up && page.row === 0 || k === Qt.Key_Down && page.row === 3)) return
             if (k === Qt.Key_Left) page.column = Math.max(0, page.column - 1)
             else if (k === Qt.Key_Right) page.column = Math.min(4, page.column + 1)
             else if (k === Qt.Key_Up) page.row = Math.max(0, page.row - 1)
@@ -116,9 +117,20 @@ SubPage {
             event.accepted = true
         }
 
+        Text {   // hard-edged, with nothing beside it: what the choice comes to
+            id: tally
+            visible: Theme.panes && !!page.aside
+            x: 24
+            text: page.aside ? page.aside.title + ". " + page.aside.about : ""
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+        }
         Column {
-            width: parent.width
-            spacing: 22
+            x: Theme.panes ? 24 : 0
+            y: tally.visible ? 48 : 0
+            width: parent.width - 2 * x
+            spacing: Theme.panes ? 14 : 22
             Repeater {
                 model: 4
                 Column {
@@ -145,12 +157,15 @@ SubPage {
                                 readonly property bool stock: page.known && !!(page.factory[group.index] & (1 << index))
                                 readonly property bool bad: !!(page.failed[group.index] & (1 << index))
                                 width: grid.cell
-                                height: 104
+                                height: Theme.panes ? 84 : 104
                                 radius: Theme.radius
-                                color: on ? Theme.fade(Theme.accent, 0.32) : Theme.fade(Theme.surfaceHigh, 0.5)
-                                border.width: 1
-                                border.color: on ? Theme.accent : Theme.glassRim
-                                FocusRing { anchors.fill: parent; radius: parent.radius; visible: pair.current }
+                                // Hard-edged: on is grey, off a hole, and the accent is where you are.
+                                readonly property bool filled: Theme.panes && current
+                                color: Theme.panes ? "transparent" : on ? Theme.fade(Theme.accent, 0.32) : Theme.fade(Theme.surfaceHigh, 0.5)
+                                border.width: Theme.panes ? 2 : 1
+                                border.color: Theme.panes ? Theme.line : on ? Theme.accent : Theme.glassRim
+                                ChosenBlock { anchors.fill: parent; visible: Theme.panes; chosen: pair.current; inUse: pair.on }
+                                FocusRing { anchors.fill: parent; radius: parent.radius; visible: pair.current && !Theme.panes }
                                 Column {
                                     anchors.centerIn: parent
                                     width: parent.width - 12
@@ -159,16 +174,16 @@ SubPage {
                                         width: parent.width
                                         horizontalAlignment: Text.AlignHCenter
                                         text: pair.on ? qsTr("On") : qsTr("Off")
-                                        color: pair.on ? Theme.text : Theme.textDim
-                                        font.family: Theme.font
+                                        color: pair.filled ? Theme.selectedText : pair.on ? Theme.text : Theme.textDim
+                                        font.family: Theme.headingFont
                                         font.pixelSize: Theme.textBody
-                                        font.weight: Font.DemiBold
+                                        font.weight: Theme.panes ? Theme.labelWeight : Font.DemiBold
                                     }
                                     Text {
                                         width: parent.width
                                         horizontalAlignment: Text.AlignHCenter
                                         text: pair.bad ? qsTr("Failed") : pair.stock ? qsTr("Factory") : qsTr("Spare")
-                                        color: pair.bad ? Theme.warn : Theme.textDim
+                                        color: pair.filled ? Theme.selectedTextDim : pair.bad ? Theme.warn : Theme.panes && pair.on ? Theme.text : Theme.textDim
                                         font.family: Theme.font
                                         font.pixelSize: Theme.textSmall
                                         fontSizeMode: Text.HorizontalFit

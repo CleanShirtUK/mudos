@@ -1,99 +1,76 @@
 import QtQuick
 import Mudos
 
-// The in-game menu, drawn by gamescope over the (frozen) game.
+// The in-game menu, drawn by gamescope over the (frozen) game: the same bar
+// and panes as every other screen, the game's name over its categories. It
+// opens on Resume; B goes back to the game from anywhere in it.
 FocusScope {
-    readonly property bool hasHints: true   // its own HintBar (GuideMenu adds none)
     id: root
+    readonly property bool hasHints: true   // its own HintBar (GuideMenu adds none)
+    readonly property bool wholeScreen: true
     property var shell
     property var game: ({})
+    property var askQuit: null              // GuideMenu's questions
+    property var askPower: null
+    property var askRestart: null
+    property var ask: null
+    property var frameGen: null             // what the game started with, changed live from here
+    property alias settings: emulator
+    property alias controls: controls
+    readonly property var names: ({ friends: "friends", quickSettings: "quick", achievements: "achievements", controls: "controls", emulator: "game" })
 
-    // Frame generation the game started with, changed live from here.
-    property var frameGen: null
-    onActiveFocusChanged: if (activeFocus) {
-        menu.currentIndex = 0
-        Backend.call("framegen.status", {}, (r, err) => {
-            root.frameGen = !err && r.running ? r : null
-        })
+    function reset() {
+        controls.editing = false
+        Backend.call("framegen.status", {}, (r, err) => { root.frameGen = !err ? r : null })
+        view.open("game", "resume")
+        view.forceActiveFocus()
     }
-    function nextMultiplier() { root.shell.nextMultiplier(frameGen, r => root.frameGen = r) }
-
+    function openPart(name) {
+        view.open(names[name] || "game", name === "emulator" ? "settings" : "")
+        view.forceActiveFocus()
+    }
     Keys.onPressed: (event) => {
         if (Buttons.is(event, Buttons.b)) { shell.resumeGame(); event.accepted = true }
+        else if (event.key === Qt.Key_Up && !event.isAutoRepeat) { bar.enter(); event.accepted = true }
+        else if (event.key === Buttons.lb || event.key === Buttons.rb) {
+            if (!event.isAutoRepeat) shell.stepArea("installed", event.key === Buttons.lb ? -1 : 1)
+            event.accepted = true
+        }
     }
 
-    Rectangle {   // scrim fades the game behind, panel itself is solid for legibility
+    Rectangle { anchors.fill: parent; color: Theme.scrim; visible: !controls.editing }
+    PagesView {
+        id: view
         anchors.fill: parent
-        color: Theme.scrim
+        visible: !controls.editing
+        focus: true
+        over: true
+        backLeaves: true
+        shell: root.shell
+        title: root.game.title || ""
+        pages: Panes.inGame(!!(root.shell && root.shell.runningAchievements && root.shell.runningAchievements.total))
+            .map(p => Object.assign({}, p, { props: Object.assign({}, p.props, p.key === "friends" ? { inGame: true }
+                : p.key === "achievements" ? { gameId: root.shell.runningId } : { guide: root }) }))
     }
-    Glass {
-        id: panel
-        anchors { left: parent.left; top: parent.top; margins: 24 }
-        width: 640
-        // As tall as its rows and hints: a short menu is a short panel.
-        height: Math.min(parent.height - 48, 40 + body.implicitHeight + 24 + guideHints.height + 32)
-
-        Column {
-            id: body
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 40 }
-            spacing: 24
-            StatusRow { id: status; width: parent.width }
-            Column {
-                id: nowPlaying
-                width: parent.width
-                spacing: 8
-                Text {
-                    text: "Now playing"
-                    color: Theme.textDim
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSmall
-                }
-                Text {
-                    width: parent.width
-                    text: root.game.title || ""
-                    color: Theme.text
-                    font.family: Theme.displayFont
-                    font.capitalization: Theme.displayCaps
-                    font.letterSpacing: Theme.displaySpacing
-                    font.pixelSize: Theme.textTitle
-                    font.weight: Font.DemiBold
-                    wrapMode: Text.WordWrap
-                    maximumLineCount: 2
-                    elide: Text.ElideRight
-                }
-            }
-            MenuList {
-                id: menu
-                x: -24                       // its words in line with the rest
-                width: parent.width + 48
-                focus: true
-                // Every row fits in the panel, never scrolled or cut (FB-01).
-                readonly property real room: root.height - 48 - 40 - status.height - nowPlaying.height
-                                             - 2 * body.spacing - 24 - guideHints.height - 32
-                rowHeight: Math.max(60, Math.min(84, Math.floor((room - spacing * (items.length - 1)) / Math.max(1, items.length))))
-                items: [
-                    { text: "Resume", action: () => root.shell.resumeGame() },
-                    { text: "Quick settings", subtitle: "Wi-Fi, Bluetooth, Audio & toggles",
-                      action: () => root.shell.openQuickSettings() },
-                    { text: "Performance overlay: " + (root.shell ? root.shell.perfLevelName() : "Off"),
-                      subtitle: "A cycles detail views live", action: () => root.shell.cyclePerfOverlay() },
-                    { text: "Friends" + (root.shell && root.shell.social.unread ? " (" + root.shell.social.unread + " new)" : ""), action: () => root.shell.openSocial() },
-                    root.shell && root.shell.achievementsLine() ? { text: "Achievements", subtitle: root.shell.achievementsLine(), action: () => root.shell.openAchievements() } : null,
-                    root.frameGen
-                        ? { text: root.shell.frameGenText(root.frameGen),
-                            subtitle: root.shell.frameGenHint(root.frameGen), action: () => root.nextMultiplier() }
-                        : null,
-                    { text: qsTr("Controller type") + ": " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"),
-                      subtitle: "A cycles controller profiles",
-                      action: () => root.shell.cycleGamepadMode() },
-                    { text: "Quit game", danger: true, action: () => root.shell.quitGame() },
-                ].filter(x => x)
-            }
-        }
-        HintBar {
-            id: guideHints
-            anchors { left: parent.left; bottom: parent.bottom; margins: 32 }
-            hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back to game" }, { button: "guide", text: "Hold: Power" }]
-        }
+    TopBar {
+        id: bar
+        width: parent.width
+        visible: !controls.editing
+        area: "installed"
+        onLeaving: view.forceActiveFocus()
+        onOpened: where => root.shell.openArea(where)
+    }
+    // Their rows are drawn by the pages above; what they open (the button and
+    // key editors) is drawn here, over the menu.
+    EmulatorOverlay { id: emulator; visible: false; enabled: false; shell: root.shell; ask: root.ask }
+    GameControlsOverlay {
+        id: controls
+        anchors.fill: parent
+        visible: editing
+        enabled: editing
+        shell: root.shell
+        gameTitle: root.game.title || ""
+        function focusMenu() { view.forceActiveFocus() }
+        onEditingChanged: if (editing) forceActiveFocus()
     }
 }

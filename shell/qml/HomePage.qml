@@ -12,6 +12,9 @@ FocusScope {
     readonly property int systemSpace: 5
     // 6 was System before Tools joined it: still System, for old callers.
     function showTab(i) { if (loader.item) loader.item.showTab(Math.min(i, systemSpace)) }
+    readonly property string zone: loader.item && loader.item.zone || ""
+    function openSettings(key, row) { if (loader.item && loader.item.openSettings) loader.item.openSettings(key, row); else showTab(systemSpace) }
+    function search(passing) { if (loader.item && loader.item.search) loader.item.search(passing); else showTab(3) }
     readonly property var currentSpace: loader.item && "currentBlade" in loader.item ? loader.item.currentBlade : null
 
     Loader {

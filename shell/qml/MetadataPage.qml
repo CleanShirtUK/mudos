@@ -6,6 +6,8 @@ import Mudos
 SubPage {
     id: page
     title: qsTr("Artwork and game details")
+    paneTitle: editing ? qsTr("Type the API keys here") : ""
+    category: "artwork"
     property var status: ({})
     property bool editing: false
     property string error: ""
@@ -34,28 +36,30 @@ SubPage {
         return s.igdb || s.sgdb ? qsTr("Every game looked up") : ""
     }
 
-    aside: page.editing ? null : {
-        title: qsTr("You can skip this"),
-        about: qsTr("Pictures and descriptions already come from your stores. Two free websites can fill in what is missing: each gives you a key to copy here.\n\nSteamGridDB: sign in at steamgriddb.com and copy the key under Preferences, API.\n\nIGDB: sign in at dev.twitch.tv, register an application, and copy its client ID and secret."),
-        facts: [
-            { label: "SteamGridDB", value: page.status.sgdb ? qsTr("In use") : qsTr("Not used") },
-            { label: "IGDB", value: page.status.igdb ? qsTr("In use") : qsTr("Not used") },
-        ].concat(page.progressText ? [{ label: page.status.running ? qsTr("Looking up") : qsTr("Last search"),
-                                        value: page.progressText,
-                                        tone: page.status.error && !page.status.running ? "bad" : "" }] : []) }
+    readonly property var sources: [
+        { label: "SteamGridDB", value: page.status.sgdb ? qsTr("In use") : qsTr("Not used") },
+        { label: "IGDB", value: page.status.igdb ? qsTr("In use") : qsTr("Not used") }]
+    aside: page.editing ? null : menu.selected && menu.selected.panel || ({})
 
     MenuList {
         id: menu
         visible: !page.editing
         width: page.listWidth
-        rowHeight: 96
         focus: !page.editing
         items: [
-            { text: qsTr("Copy the keys from a phone or computer"), action: () => page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }) },
-            { text: qsTr("Type the keys here"), action: () => page.editing = true },
-            { text: qsTr("Search for every game again"), enabled: !page.status.running, busy: Busy.text("metadata"),
+            { text: qsTr("Copy the API keys from a phone or computer"),
+              panel: { title: qsTr("Copy the API keys from a phone or computer"), facts: page.sources,
+                       about: qsTr("Two free websites fill in pictures and descriptions your stores don't have. You can skip this.") },
+              action: () => page.shell.openCompanion() },
+            { text: qsTr("Type the API keys here"),
+              panel: { title: qsTr("Type the API keys here"), about: qsTr("Free from SteamGridDB and IGDB. Fills in missing artwork."), facts: page.sources },
+              action: () => page.editing = true },
+            { text: qsTr("Refresh all artwork and details"), value: page.progressText, enabled: !page.status.running, busy: Busy.text("metadata"),
+              panel: { title: qsTr("Refresh all artwork and details"), about: qsTr("Looks up every game again. Keeps artwork you chose."),
+                       facts: page.progressText && !Theme.panes ? [{ label: page.status.running ? qsTr("Looking up") : qsTr("Last search"), value: page.progressText,
+                                                     tone: page.status.error && !page.status.running ? "bad" : "" }] : [] },
               action: () => Busy.run("metadata", qsTr("Starting…"), "metadata.refresh", {}) },
-        ]
+        ].concat(Theme.panes ? [{ heading: qsTr("Where artwork comes from"), facts: page.sources }] : [])
     }
 
     FormSignIn {

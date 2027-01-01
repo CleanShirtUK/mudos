@@ -1,24 +1,21 @@
 import QtQuick
 import Mudos
 
-// Console settings and tools, all reachable with the controller: the list on
-// the left, the selected row's state on the right. Tools (frame generation,
-// files from your phone, downloads) are a group here, not a space of their
-// own (OBS-05).
+// Console settings and tools, all reachable with the controller: the sections
+// on the left, the chosen one's settings, each with how it stands, on the
+// right. A or Right goes in, B or Left comes back. Tools (files from your
+// phone, downloads) are in a section, not a space of their own (OBS-05).
 FocusScope {
     id: tab
-    // Its hints, for a bar shared between spaces (LiquidHome sets ownHints
+    // Its hints, for a bar shared between spaces (its layout sets ownHints
     // false and draws them itself: one bar that rolls, not two crossing).
     property bool ownHints: true
-    readonly property var hints: tab.group !== "" ? [{ button: "a", text: qsTr("Open") }, { button: "b", text: qsTr("Back") }]
+    readonly property var hints: tab.flat ? [{ button: "a", text: qsTr("Open") }, { button: "b", text: qsTr("Back") }] : tab.inside ? [{ button: "a", text: qsTr("Open") }, { button: "b", text: qsTr("Back") }]
                                                  : [{ button: "a", text: qsTr("Open") }]
     property var shell
     property real topInset: 150      // room for the layout's own bar
-    // A footer band the layout draws at the bottom of this space (Blades):
-    // the content stops above it and the hints sit in it, with no fade.
-    property real footer: 0
-    property bool showTitle: true
-    readonly property real side: footer > 0 ? 6 : Theme.margin   // from the edges    // off where the layout names the space itself
+    property bool showTitle: true    // off where the layout names the space itself
+    readonly property real side: Theme.margin   // from the edges
     property var storage: ({})
     property var remote: ({})
     property var updates: ({})
@@ -83,13 +80,11 @@ FocusScope {
     ToolsTab { id: tools; shell: tab.shell; visible: false; enabled: false; focus: false }
     readonly property var toolItems: tools.items
     onActiveFocusChanged: if (activeFocus) refresh()
-    // Drawn behind the boot screen (LiquidHome's warming): its values come
+    // Drawn behind the boot screen (a layout that warms it): its values come
     // then, so the first visit swaps no placeholders for them.
     onVisibleChanged: if (visible && Motion.booting) refresh()
 
     readonly property var accounts: Backend.providers.filter(p => p.needsAccount)
-    // Only a screen that is built in has a brightness Mudos can set.
-    readonly property string quickName: Ui.hardwareProfile === "handheld" ? qsTr("Sound, Bluetooth and brightness") : qsTr("Sound and Bluetooth")
     readonly property var themeName: ((Themes.available.find(t => t.id === Themes.current) || {}).name || "")
 
     // `id` names the row for the sections below; every row must be in one
@@ -111,6 +106,7 @@ FocusScope {
                        { label: qsTr("Address"), value: "", pending: true },
                    ] : [] } },
         { id: "artwork", text: qsTr("Artwork and game details"), icon: "picture",
+          subtitle: qsTr("Where pictures and descriptions come from"),
           action: () => tab.open("MetadataPage.qml"),
           panel: { title: qsTr("Artwork and game details"),
                    about: qsTr("Pictures and descriptions come from your stores by themselves. With two free website accounts, Mudos can fill in what is missing."),
@@ -145,7 +141,7 @@ FocusScope {
                        value: c.wired ? qsTr("%1, wired").arg(c.name)
                               : c.battery >= 0 ? qsTr("%1, %2%").arg(c.name).arg(Format.number(c.battery)) : c.name,
                        tone: !c.wired && c.battery >= 0 && c.battery <= 15 ? "bad" : "" })) } },
-        { id: "perf", text: qsTr("Performance overlay"), icon: "sparkle",
+        { id: "perf", text: qsTr("Performance overlay"), icon: "speed",
           detail: failed.perf ? unread : tab.shell ? tab.shell.perfLevelName(tab.perfOverlay.level) : qsTr("Off"),
           pending: !tab.known.perf,
           action: () => tab.open("PerfOverlayPage.qml"),
@@ -155,6 +151,7 @@ FocusScope {
                        { label: qsTr("Status"), value: qsTr("Not installed"), tone: "warn" },
                    ] : [] } },
         { id: "streaming", text: qsTr("Streaming"), icon: "stream",
+          subtitle: qsTr("Play on a phone, tablet, TV or computer"),
           detail: failed.streaming ? unread : !streaming.installed ? "" : streaming.enabled ? qsTr("On") : qsTr("Off"),
           action: () => tab.open("StreamingPage.qml"),
           panel: { title: qsTr("Streaming"),
@@ -173,11 +170,13 @@ FocusScope {
                        { label: qsTr("Used"), value: Format.bytes(storage.used) },
                    ] : [] } },
         { id: "runners", text: qsTr("Windows games"), icon: "tools",
+          subtitle: qsTr("Which version of Proton they use"),
           action: () => tab.open("RunnersPage.qml"),
           panel: { title: qsTr("Windows games"),
                    about: qsTr("Windows games run through a program called Proton. Mudos picks a version that works for each game; here you can choose another or get newer ones."),
                    facts: [{ label: qsTr("Version used"), value: failed.runners ? unread : tab.runnersInfo.defaultProton || qsTr("Automatic") }] } },
         { id: "saves", text: qsTr("Saves"), icon: "folder",
+          subtitle: qsTr("Copies of the saves your stores don't keep"),
           // An address from setup whose key was never added: say it is
           // unfinished, not just off (B12).
           detail: failed.saves ? unread : homeSaves.on ? (homeSaves.cloud || qsTr("Home computer")) : homeSaves.host && !homeSaves.hostKey ? qsTr("Finish setting up") : "",
@@ -223,22 +222,24 @@ FocusScope {
                                   : tab.updates.checked ? qsTr("Up to date") : qsTr("Not checked yet"),
                          tone: tab.updates.error && !tab.updates.packages ? "bad" : "" },
                    ] } },
-        { id: "timezone", text: qsTr("Time zone"), icon: "about",
+        { id: "timezone", text: qsTr("Time zone"), icon: "clock",
           detail: failed.timezone ? unread : tab.timezone.zone ? tab.timezone.zone.split("/").pop().replace(/_/g, " ") : "UTC",
           pending: !tab.known.timezone,
           action: () => tab.open("TimeZonePage.qml"),
           panel: { title: qsTr("Time zone"),
                    about: qsTr("Sets the clock on Home, in saves and in games.") } },
-        { id: "region", text: qsTr("Language and region"), icon: "about",
+        { id: "region", text: qsTr("Language and region"), icon: "globe",
           detail: Regional.formatId ? Regional.formatLabel : qsTr("System default"),
           action: () => tab.open("RegionalPage.qml"),
           panel: { title: qsTr("Language and region"),
                    about: qsTr("How the console writes dates, times and numbers.") } },
-        { id: "reset", text: qsTr("Reset"), icon: "power",
+        { id: "reset", text: qsTr("Reset"), icon: "restart",
+          subtitle: qsTr("Start again, or erase everything"),
           action: () => tab.open("ResetPage.qml"),
           panel: { title: qsTr("Reset"),
                    about: qsTr("Put the settings back to how they started and keep your games, or erase everything before you give the console away.") } },
         { id: "remote", text: qsTr("Remote access"), icon: "tools",
+          subtitle: qsTr("For support and developers"),
           detail: failed.remote ? unread : tab.remote.enabled ? qsTr("On") : qsTr("Off"),
           action: () => tab.open("RemoteAccessPage.qml"),
           panel: { title: qsTr("Remote access"),
@@ -256,10 +257,10 @@ FocusScope {
                        { label: qsTr("Display off"), value: tab.shell.idle.offMinutes ? qsTr("%1 min").arg(Format.number(tab.shell.idle.offMinutes)) : qsTr("Never") },
                        { label: qsTr("Sleep"), value: tab.shell.idle.sleepMinutes ? qsTr("%1 min").arg(Format.number(tab.shell.idle.sleepMinutes)) : qsTr("Never") },
                    ] : [] } },
-        { id: "quick", text: tab.quickName, icon: "sparkle",
+        { id: "quick", text: qsTr("Quick settings"), icon: "volume",
           action: () => tab.shell.openHomeQuick(),
-          panel: { title: tab.quickName,
-                   about: qsTr("Opens Quick settings. The Guide button opens it from anywhere, also during a game.") } },
+          panel: { title: qsTr("Quick settings"),
+                   about: Ui.hardwareProfile === "handheld" ? qsTr("Sound, Bluetooth, brightness and more.") : qsTr("Sound, Bluetooth and more.") } },
         { id: "power", text: qsTr("Power"), icon: "power",
           action: () => tab.shell.openPowerMenu(),
           panel: { title: qsTr("Power"), about: tab.shell && tab.shell.canSuspend ? qsTr("Sleep, restart or turn off the console.")
@@ -273,53 +274,29 @@ FocusScope {
                           .concat(Backend.connected ? [] : [{ label: qsTr("Mudos service"), value: qsTr("Not running"), tone: "bad" }]) } },
     ].filter(x => x)
 
-    // The menu has two levels: the sections, and, opened with A, that
-    // section's settings; B goes back up. (`items` stays flat for the layouts
+    // The sections and their settings. (`items` stays flat for the layouts
     // that draw their own list.)
     function rows(ids) { return ids.map(id => tab.items.find(r => r.id === id)).filter(x => x) }
     readonly property var sections: [
-        { key: "console", text: qsTr("Console"), icon: "power",
+        { text: qsTr("Console"), icon: "gear",
           rows: rows(["network", "controllers", "quick", "storage", "updates", "timezone", "region", "power", "about"]) },
-        { key: "tools", text: qsTr("Files and downloads"), icon: "folder",
+        { text: qsTr("Files and downloads"), icon: "folder",
           rows: tab.toolItems.filter(r => r.id !== "framegen") },
-        { key: "accounts", text: qsTr("Accounts and saves"), icon: "key",
+        { text: qsTr("Accounts and saves"), icon: "user",
           rows: rows(["accounts", "saves", "streaming"]) },
-        { key: "look", text: qsTr("Appearance and display"), icon: "palette",
+        { text: qsTr("Appearance and display"), icon: "palette",
           rows: rows(["appearance", "display", "perf"]).concat(tab.toolItems.filter(r => r.id === "framegen")) },
-        { key: "advanced", text: qsTr("Advanced"), icon: "tools",
-          about: qsTr("Most people never need these: Mudos chooses well by itself."),
+        { text: qsTr("Advanced"), icon: "tools",
           rows: rows(["runners", "artwork", "bc250", "remote", "reset"]) },
     ].filter(g => (g.rows || []).length > 0)
-    property string group: ""          // "" for the sections, else the open one's key
-    property int groupAt: 0            // the section to come back to
-    readonly property var openSection: sections.find(g => g.key === group) || null
-    function enter(i) {
-        groupAt = i
-        group = sections[i].key
-        Qt.callLater(() => { menu.currentIndex = 1 })   // the first setting, under its heading
-    }
-    function back() {
-        group = ""
-        Qt.callLater(() => { menu.currentIndex = groupAt })
-    }
-    // The first few of a section's settings, as many whole names as fit its row.
-    function firstRows(rows) {
-        let words = rows[0].text, i = 1
-        while (i < Math.min(3, rows.length) && (words + rows[i].text).length < 57) words += ", " + rows[i++].text
-        return words + (i < rows.length ? "…" : "")
-    }
-    readonly property var grouped: openSection
-        ? [{ heading: openSection.text }].concat(openSection.rows)
-        : sections.map((g, i) => ({
-              text: g.text, icon: g.icon,
-              subtitle: tab.firstRows(g.rows),
-              action: () => tab.enter(i),
-              // Only the rows that have something to say: the names are under the
-              // section's own already.
-              panel: { title: g.text, about: g.about || "",
-                       facts: g.rows.filter(r => r.detail || r.pending)
-                                    .map(r => ({ label: r.text, value: r.detail || "", pending: !!r.pending })) } }))
-
+    // Hard-edged: the sections are in the bar at the top (TopBar), one at a time.
+    readonly property bool flat: Theme.panes
+    readonly property var barTabs: sections.map(s => s.text)
+    property int section: 0
+    readonly property int barAt: section
+    function openAt(i) { section = i; settings.currentIndex = 0 }
+    readonly property bool inside: !flat && settings.activeFocus
+    readonly property real listTop: tab.topInset + (tab.showTitle ? 90 : 0)
     Text {
         visible: tab.showTitle
         x: tab.side
@@ -330,35 +307,44 @@ FocusScope {
         font.capitalization: Theme.displayCaps
         font.letterSpacing: Theme.displaySpacing
         font.pixelSize: Theme.textTitle
-        font.weight: Font.DemiBold
+        font.weight: Theme.displayWeight
     }
     MenuList {
         id: menu
-        focus: true
+        visible: !tab.flat
+        focus: !tab.flat
+        marks: true
         x: tab.side
-        y: tab.topInset + (tab.showTitle ? 90 : 0)
-        // Narrower where the layout leaves less room (Blades), so the panel keeps some.
-        width: Math.min(Theme.hubListWidth, Math.round((tab.width - 2 * tab.side - 48) * 0.6))
-        rowHeight: 88
+        y: tab.listTop
+        width: Math.min(560, Math.round((tab.width - 2 * tab.side) * 0.36))
         height: parent.height - y - 150
-        items: tab.grouped
-        Keys.onEscapePressed: (event) => {
-            if (tab.group !== "") { tab.back(); event.accepted = true }
-            else event.accepted = false
+        items: tab.sections.map(g => ({ text: g.text, icon: g.icon, action: () => tab.enter() }))
+        onCurrentIndexChanged: if (!tab.flat) settings.currentIndex = 0
+        Keys.onRightPressed: { tab.enter(); Sounds.play("move") }
+    }
+    function enter() { settings.forceActiveFocus() }
+    MenuList {
+        id: settings
+        focus: tab.flat
+        x: tab.flat ? Theme.margin - 24 : menu.x + menu.width + 32
+        y: tab.listTop
+        width: tab.flat ? Theme.listWidth : parent.width - x - tab.side
+        height: parent.height - y - (tab.flat ? 120 : 150)
+        // Every one of a section's settings shows at once, on any screen.
+        rowHeight: tab.flat ? Theme.row : Math.max(60, Math.min(Theme.row, Math.floor((height - topMargin - bottomMargin + spacing) / 9) - spacing))
+        items: ((tab.sections[tab.flat ? tab.section : menu.currentIndex] || {}).rows || [])
+            .map(r => ({ text: r.text, enabled: r.enabled, busy: r.busy, action: r.action }))
+        Keys.onPressed: (event) => {
+            if (tab.flat) return
+            if (event.key === Qt.Key_Left || Buttons.is(event, Buttons.b)) {
+                Sounds.play("back"); menu.forceActiveFocus(); event.accepted = true
+            }
         }
     }
-    DetailPanel {
-        id: panel
-        anchors { left: menu.right; leftMargin: 48; right: parent.right; rightMargin: tab.side; top: menu.top }
-        // As tall as what it says, never past the hints.
-        maxHeight: parent.height - menu.y - 150
-        height: Math.min(maxHeight, implicitHeight)
-        detail: (tab.grouped[menu.currentIndex] || {}).panel || {}
-    }
     HintBar {
-        pill: tab.footer <= 0
+        pill: !tab.flat
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin
-                  rightMargin: tab.footer > 0 ? 6 : Theme.margin; bottomMargin: tab.footer > 0 ? (tab.footer - height) / 2 : 48 }
+                  rightMargin: Theme.margin; bottomMargin: Theme.panes ? rise : 48 }
         hints: tab.hints
         docked: !tab.ownHints
     }

@@ -22,31 +22,16 @@ SubPage {
         }
     }
 
-    readonly property var levels: [
-        { id: 0, name: qsTr("Off"), summary: qsTr("Nothing is shown while you play.") },
-        { id: 1, name: qsTr("FPS"), summary: qsTr("A small number in the corner: how many pictures (frames) the game draws each second.") },
-        { id: 2, name: qsTr("Compact"), summary: qsTr("A thin bar along the top: frames a second, how hard the console works, and its temperatures.") },
-        { id: 3, name: qsTr("Detailed"), summary: qsTr("Frames a second with a graph, plus speeds, power, temperatures and memory.") },
-        { id: 4, name: qsTr("Full"), summary: qsTr("Everything there is, including each processor core, the fan and the graphics driver.") },
-    ]
-    readonly property var currentLevel: levels[menu.currentIndex] || levels[0]
-
-    aside: ({
-        title: qsTr("What you will see"),
-        about: currentLevel.summary,
-        facts: page.status.installed ? (page.status.liveLevel === undefined || page.status.liveLevel === page.status.level ? []
-                                        : [{ label: qsTr("Now"), value: (page.levels[page.status.liveLevel] || {}).name || "" }]) : [{ label: qsTr("Status"), value: qsTr("Not installed"), tone: "warn" }],
-        note: qsTr("Games with a setting of their own keep it. The Guide button changes it while you play.")
-    })
+    readonly property var levels: [qsTr("Off"), qsTr("FPS"), qsTr("Compact"), qsTr("Detailed"), qsTr("Full")]
+        .map((name, id) => ({ id: id, name: name }))
 
     MenuList {
         id: menu
         focus: true
         width: page.listWidth
-        rowHeight: 92
         items: page.levels.map(lvl => ({
             text: lvl.name,
-            detail: page.status.level === lvl.id ? qsTr("Default") : "",
+            inUse: page.status.level === lvl.id,
             busy: Busy.about("overlay-default") === String(lvl.id) ? Busy.text("overlay-default") : "",
             action: () => Busy.run("overlay-default", qsTr("Changing to %1…").arg(lvl.name), "perfoverlay.set", { level: lvl.id, liveOnly: false }, r => {
                 if (!r) return

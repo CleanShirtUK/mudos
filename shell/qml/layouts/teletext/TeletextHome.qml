@@ -69,8 +69,8 @@ FocusScope {
         Backend.games.revision
         if (p.kind === "index") return [
             { text: "Recently played", num: 101, open: { num: 101, kind: "recent" } },
-            { text: "Library", num: 200, open: { num: 200, kind: "sources" } },
-            { text: qsTr("Ready to install"), num: 300, open: { num: 300, kind: "stores" } },
+            { text: qsTr("Installed"), num: 200, open: { num: 200, kind: "sources" } },
+            { text: qsTr("Owned"), num: 300, open: { num: 300, kind: "stores" } },
             { text: "Store", num: 400, open: { num: 400, kind: "shop" } },
             { text: "Friends", num: 500, detail: home.friendsDetail, open: { num: 500, kind: "friends" } },
             { text: "Tools", num: 600, open: { num: 600, kind: "tools" } },
@@ -154,7 +154,7 @@ FocusScope {
             if (Buttons.is(event, Buttons.a)) shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: shell, gameId: game.id })
             else if (k === Buttons.y) { game.installed ? shell.launch(game.id) : shell.install(game.id) }
             else if (k === Buttons.x) {
-                if (running) shell.quitGame()
+                if (running) shell.askQuitGame()
                 else shell.setFavourite(game)
             } else if (Buttons.is(event, Buttons.b)) back()
             else return
@@ -238,7 +238,7 @@ FocusScope {
             TT {
                 visible: home.current.kind !== "index" && !home.game
                 col: 2; row: 2; big: true; fg: "#ffff00"
-                text: ({ recent: "RECENTLY PLAYED", sources: "LIBRARY", stores: "READY TO INSTALL", shop: "STORE", friends: "FRIENDS", tools: "TOOLS",
+                text: ({ recent: "RECENTLY PLAYED", sources: "INSTALLED", stores: "OWNED", shop: "STORE", friends: "FRIENDS", tools: "TOOLS",
                          system: "SYSTEM", power: "POWER" })[home.current.kind] || (home.current.title || "").toUpperCase().slice(0, 40)
             }
             TT {

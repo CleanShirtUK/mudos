@@ -174,7 +174,7 @@ class PortsNamingTest(unittest.TestCase):
             "description": "Static recompilation of Majora's Mask.",
         }, "pick")
         self.assertEqual(title, "The Legend of Zelda: Majora's Mask")
-        self.assertEqual(des, "Recomp")
+        self.assertEqual(des, "Recompiled")
         self.assertIn("Zelda64Recomp", sub)
         self.assertIn("Nintendo 64", sub)
 
@@ -186,7 +186,7 @@ class PortsNamingTest(unittest.TestCase):
             "description": "Native PC port.",
         }, "auto")
         self.assertEqual(title2, "Ocarina of Time")
-        self.assertEqual(des2, "Native Port")
+        self.assertEqual(des2, "PC port")
         self.assertIn("Ship of Harkinian", sub2)
 
 

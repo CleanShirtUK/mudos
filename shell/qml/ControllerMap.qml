@@ -11,25 +11,25 @@ import Mudos
 Item {
     id: map
     property var profile
-    property bool onBlade: false
     readonly property bool keyboard: !!profile && profile.mode === "kbm"
     // A gamepad-mode layout the input engine plays (a Steam layout, gyro,
     // paddles): what it changes is called out; the rest plays as the pad.
     readonly property var layout: !!profile && profile.mode === "gamepad" && profile.layout ? profile.layout : null
     readonly property bool remapped: !!layout
 
-    readonly property color ink: onBlade ? "#161b1f" : Theme.text
-    readonly property color inkDim: onBlade ? "#3d454b" : Theme.textDim
-    readonly property color line: onBlade ? "#2a3237" : Qt.rgba(1, 1, 1, 0.82)
-    readonly property color bodyFill: onBlade ? Qt.rgba(1, 1, 1, 0.42) : Qt.rgba(1, 1, 1, 0.06)
-    readonly property color partFill: onBlade ? Qt.rgba(1, 1, 1, 0.78) : Qt.rgba(1, 1, 1, 0.14)
-    readonly property color chipFill: onBlade ? "#2a3237" : Qt.rgba(1, 1, 1, 0.16)
+    readonly property color ink: Theme.text
+    readonly property color inkDim: Theme.textDim
+    readonly property color line: Qt.rgba(1, 1, 1, 0.82)
+    readonly property color bodyFill: Qt.rgba(1, 1, 1, 0.06)
+    readonly property color partFill: Qt.rgba(1, 1, 1, 0.14)
+    readonly property color chipFill: Qt.rgba(1, 1, 1, 0.16)
     readonly property real stroke: Math.max(2, pad.width * 0.006)
 
     // ---- geometry -------------------------------------------------------------
     readonly property var leftControls: ["lt", "lb", "ls", "select", "up", "left", "right", "down"]
     readonly property var rightControls: ["rt", "rb", "y", "b", "x", "a", "start", "rs"]
-    readonly property real captionH: remapped ? 150 : 96
+    // Hard-edged: no lines under it but what else the layout does.
+    readonly property real captionH: Theme.panes ? (extras ? 56 : 0) : remapped ? 150 : 96
     readonly property real rowH: Math.min(66, (height - captionH) / leftControls.length)
     readonly property real colW: Math.min(280, width * 0.27)
     readonly property real gap: 18
@@ -396,13 +396,13 @@ Item {
             width: callout.face ? height : Math.max(height, chipText.implicitWidth + 22)
             radius: callout.face ? height / 2 : 8
             color: callout.face ? Buttons.color(callout.control) : map.chipFill
-            border.color: map.onBlade ? "#14181b" : Qt.rgba(1, 1, 1, 0.35)
+            border.color: Qt.rgba(1, 1, 1, 0.35)
             border.width: callout.face ? 2 : 1
             Text {
                 id: chipText
                 anchors.centerIn: parent
                 text: map.glyph(callout.control)
-                color: callout.face ? "#14181b" : (map.onBlade ? "white" : Theme.text)
+                color: callout.face ? "#14181b" : Theme.text
                 font.family: Theme.font
                 font.weight: Font.Bold
                 font.pixelSize: Theme.textSmall
@@ -418,7 +418,7 @@ Item {
             color: changed ? map.ink : map.inkDim
             font.family: Theme.font
             font.pixelSize: Theme.textBody
-            font.weight: changed ? Font.DemiBold : Font.Normal
+            font.weight: changed && !Theme.panes ? Font.DemiBold : Font.Normal
             fontSizeMode: Text.HorizontalFit
             minimumPixelSize: Theme.textSmall
             elide: callout.rightSide ? Text.ElideRight : Text.ElideLeft
@@ -444,6 +444,7 @@ Item {
         width: parent.width
         spacing: 6
         Text {
+            visible: !Theme.panes
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
@@ -465,9 +466,10 @@ Item {
             color: map.ink
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
-            font.weight: Font.DemiBold
+            font.weight: Theme.panes ? Font.Normal : Font.DemiBold
         }
         Text {
+            visible: !Theme.panes
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             text: qsTr("Guide opens the console menu")

@@ -12,10 +12,11 @@ Item {
     // panel would otherwise show through its glass.
     property bool solid: false
     property real radius: Theme.radiusLarge
-    // Liquid: how dark the glass is (0..1; below 0, the panel shade). A panel
-    // carrying artwork rather than text can be lighter: the backdrop shows
-    // through it, frosted.
-    property real shade: -1
+    // Only informs (a side panel, a message): with panes, no box at all, its
+    // words sit on the page.
+    property bool quiet: false
+    readonly property int rimWidth: style.rimWidth
+    readonly property bool open: quiet && Theme.panes && !solid
     readonly property var style: Theme.surfaceStyle
     readonly property bool chamfer: Theme.shape.corner === "chamfer"
     readonly property color fill: light ? style.fillLight : style.fill
@@ -37,7 +38,7 @@ Item {
     readonly property bool backsContent: true
     readonly property bool overStage: liquid && solid && !!Ui.liquidStage
                                       && Ui.liquidStage.Window.window === glass.Window.window
-    readonly property bool hostsLenses: overStage || (liquid && !!lensOwner)
+    readonly property bool hostsLenses: overStage
     readonly property Item liquidSurface: hostsLenses ? surface : null
     readonly property bool countedPanel: !!liquidSurface && visible
     onCountedPanelChanged: { Ui.liquidPanels += countedPanel ? 1 : -1; Ui.panelShown(glass, countedPanel) }
@@ -85,12 +86,12 @@ Item {
     }
     LiquidGlass {
         id: lens
-        visible: glass.liquid
+        flat: !glass.solid
+        visible: glass.liquid && !glass.open
         anchors.fill: parent
         radius: glass.radius
         frost: 9
-        tint: glass.shade >= 0 ? Qt.rgba(0.04, 0.05, 0.08, glass.shade)
-              : glass.solid ? Qt.rgba(0.04, 0.05, 0.08, 0.9) : Ui.liquidPanelShade   // dense enough to read on anywhere
+        tint: glass.solid ? Qt.rgba(0.05, 0.05, 0.07, 0.84) : Ui.liquidPanelShade   // dense enough to read on anywhere
         seesPanel: !glass.solid
         inTexture: glass.hostsLenses   // `surface` draws it
         scene: glass.overStage ? beneath : null
@@ -107,7 +108,7 @@ Item {
         visible: glass.solid && !glass.chamfer && !glass.liquid
         anchors.fill: parent
         radius: glass.radius
-        color: Theme.background
+        color: Theme.bladed ? "#c9cdd0" : Theme.background
     }
     ChamferRect {
         visible: glass.solid && glass.chamfer && !glass.liquid
@@ -117,11 +118,11 @@ Item {
     }
     Rectangle {
         id: round
-        visible: !glass.chamfer && !glass.liquid
+        visible: !glass.chamfer && !glass.liquid && !glass.open
         anchors.fill: parent
         radius: glass.radius
         color: glass.fill
-        border.width: glass.style.rimWidth
+        border.width: glass.rimWidth
         border.color: glass.style.rim
         Rectangle {   // light falling on the top edge
             visible: glass.style.shineDepth > 0

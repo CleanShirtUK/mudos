@@ -15,12 +15,21 @@ class ShellMaterials(unittest.TestCase):
         self.assertIn('Theme.part("Frame")', (qml / "SubPage.qml").read_text())
 
     def test_words_read_on_every_blade(self):
-        """Blades' pages are strongly coloured: every colour used for words needs 4.5 to 1 on the smoked page."""
+        """Blades' pages are strongly coloured: words need 4.5 to 1 where a page is darkest, and white on its bands."""
         root = Path(__file__).resolve().parents[2] / "shell"
         theme = json.loads((root / "themes/blades/theme.json").read_text())
-        smoke = re.search(r"Qt\.darker\(stack\.colour, (\d+)\), ([\d.]+)\)", (root / "qml/layouts/blades/BladeStack.qml").read_text())
-        self.assertIsNotNone(smoke, "the page is smoked in its blade's colour")
-        darker, alpha = float(smoke[1]), float(smoke[2])
+        shader = (root / "shaders/bladepage.frag").read_text()
+
+        def read(pattern):
+            found = re.search(pattern, shader)
+            self.assertIsNotNone(found, pattern)
+            return [float(x) for x in found.groups()]
+        pale, = read(r"vec3 c = mix\(tint\.rgb, vec3\(1\.0\), ([\d.]+) \* swirl\)")
+        lift, gain = read(r"vec3 light = mix\(c, vec3\(1\.0\), ([\d.]+)\) \* ([\d.]+)")
+        power, scale = read(r"vec3 deep = pow\(c, vec3\(([\d.]+)\)\) \* ([\d.]+)")
+        least, = read(r"ring \* [\d.]+ \+ ([\d.]+)")
+        grey, much = read(r"vec3 body = mix\(col, vec3\(([\d.]+)\), ([\d.]+) \* bands\)")
+        bandPower, bandScale = read(r"vec3 dark = mix\(pow\(col, vec3\(([\d.]+)\)\) \* ([\d.]+)")
 
         def rgba(value):
             value = value.lstrip("#").rjust(8, "f")
@@ -34,10 +43,19 @@ class ShellMaterials(unittest.TestCase):
             return sum(k * (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
                        for k, c in zip((0.2126, 0.7152, 0.0722), rgb))
 
-        for blade in [*theme["blades"]["colors"], theme["blades"]["page"], *(f["color"] for f in theme["flavours"])]:
-            face = rgba(blade)[0]
-            page = over([c / darker for c in face], alpha, face)
+        def mix(a, b, k):
+            return [x * (1 - k) + y * k for x, y in zip(a, b)]
+
+        white = [1.0] * 3
+        for blade in theme["blades"]["colors"]:
+            face = mix(rgba(blade)[0], white, pale)
+            bright = [x * gain for x in mix(face, white, lift)]
+            dim = mix([x ** power * scale for x in face], bright, least)
+            page = mix(dim, [grey] * 3, much)
             for name in ("text", "textDim", "good", "warn", "bad", "accentText"):
                 with self.subTest(blade=blade, words=name):
                     ink = over(*rgba(theme["colors"][name]), page)
-                    self.assertGreaterEqual((light(ink) + 0.05) / (light(page) + 0.05), 4.5)
+                    self.assertGreaterEqual((light(page) + 0.05) / (light(ink) + 0.05), 4.5)
+            with self.subTest(blade=blade, words="on its bands"):
+                band = [x ** bandPower * bandScale for x in dim]
+                self.assertGreaterEqual(1.05 / (light(band) + 0.05), 4.5)

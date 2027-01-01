@@ -19,6 +19,8 @@ Item {
     // an emulated game (a PS2 game from RomM reads "PS2"). Left out where the
     // page already says it (a row or filter of one store, or one system).
     property bool showSource: true
+    // The warning (may have problems), bottom-right: off where the page says it.
+    property bool showCompat: true
     property bool storeShown: false
     property bool systemShown: false
     // Dimmed, with an arrow, when it is not installed: for where installed
@@ -40,11 +42,6 @@ Item {
     opacity: moves.fade
     z: selected ? 2 : 1
 
-    CardGlass {
-        anchors { fill: parent; margins: -8 }
-        selected: card.selected
-        lensed: card.lensed
-    }
 
     Rounded {
         id: frame
@@ -55,7 +52,7 @@ Item {
             art: card.game.art
             title: card.game.title || ""
             provider: card.game.provider || ""
-            footReserve: compatPill.visible || sourcePill.visible ? 32 : 0   // the title clears the badges
+            footReserve: compatPill.visible || sourcePill.visible ? Theme.badgeHeight + 8 : 0   // the title clears the badges
         }
         Rectangle {   // not installed: subtle dim, with a download badge
             anchors.fill: parent
@@ -63,7 +60,7 @@ Item {
             color: Theme.dim
             Rectangle {
                 anchors { right: parent.right; top: parent.top; margins: 8 }
-                width: 40; height: 40; radius: 20
+                width: 40; height: 40; radius: Theme.corner(20)
                 color: Theme.fade(Theme.background, 0.82)
                 Text { anchors.centerIn: parent; text: "↓"; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.textBody; font.bold: true }
             }
@@ -96,7 +93,7 @@ Item {
         Rectangle {
             visible: card.effectiveBadge !== ""
             width: badgeLabel.implicitWidth + 24
-            height: 32
+            height: Math.max(32, badgeLabel.implicitHeight + 4)
             radius: Theme.pill(32)
             color: card.effectiveBadgeTone === "good" ? Theme.good
                  : card.effectiveBadgeTone === "warn" ? Theme.warn
@@ -115,8 +112,8 @@ Item {
         Rectangle {
             visible: card.gamePass
             width: gamePassLabel.implicitWidth + 16
-            height: 24
-            radius: Theme.pill(24)
+            height: Theme.badgeHeight
+            radius: Theme.pill(Theme.badgeHeight)
             color: "#107c10"          // Xbox green: the subscription's own colour
             Text {
                 id: gamePassLabel
@@ -124,7 +121,7 @@ Item {
                 text: qsTr("Game Pass")
                 color: "white"
                 font.family: Theme.font
-                font.pixelSize: Theme.textSmall - 5
+                font.pixelSize: Theme.textBadge
                 font.weight: Font.Bold
             }
         }
@@ -139,11 +136,11 @@ Item {
         && sourceText.implicitWidth + 16 + compatWords.implicitWidth + 32 + 24 > frame.width
     Rectangle {
         id: compatPill
-        visible: (card.compatTone === "warn" || card.compatTone === "bad") && !(card.caption && card.selected) && card.progress < -1
+        visible: card.showCompat && (card.compatTone === "warn" || card.compatTone === "bad") && !(card.caption && card.selected) && card.progress < -1
         anchors { right: frame.right; bottom: frame.bottom; margins: 8 }
         width: compatRow.width + 16
-        height: 24
-        radius: Theme.pill(24)
+        height: Theme.badgeHeight
+        radius: Theme.pill(Theme.badgeHeight)
         color: Theme.fade(Theme.background, 0.84)
         border.width: 1
         border.color: Qt.rgba(1, 1, 1, 0.16)
@@ -165,7 +162,7 @@ Item {
                 elide: Text.ElideRight
                 color: Theme.text
                 font.family: Theme.font
-                font.pixelSize: Theme.textSmall - 5
+                font.pixelSize: Theme.textBadge
                 font.weight: Font.DemiBold
             }
         }
@@ -194,8 +191,8 @@ Item {
         visible: card.showSource && card.sourceLabel !== "" && !card.pillsTight && !(card.caption && card.selected) && card.progress < -1
         anchors { left: frame.left; bottom: frame.bottom; margins: 8 }
         width: Math.min(sourceText.implicitWidth + 16, frame.width - (compatPill.visible ? compatPill.width + 24 : 16))
-        height: 24
-        radius: Theme.pill(24)
+        height: Theme.badgeHeight
+        radius: Theme.pill(Theme.badgeHeight)
         color: Theme.fade(Theme.background, 0.84)
         border.width: 1
         border.color: Qt.rgba(1, 1, 1, 0.16)
@@ -207,7 +204,7 @@ Item {
             text: card.sourceLabel
             color: Theme.text
             font.family: Theme.font
-            font.pixelSize: Theme.textSmall - 5
+            font.pixelSize: Theme.textBadge
             font.weight: Font.DemiBold
             fontSizeMode: Text.HorizontalFit
             minimumPixelSize: Math.round(Theme.textSmall * 0.8)

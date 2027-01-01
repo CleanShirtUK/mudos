@@ -236,7 +236,7 @@ def _check_agent_error(body: dict[str, Any], *, action: str = "install") -> None
                 if isinstance(sec_err, (int, float)) and sec_err > 0:
                     if section == "authentication":
                         raise ProviderError(
-                            "Battle.net runtime needs signing in before installing games. "
+                            "Battle.net app needs signing in before installing games. "
                             "Open System › Accounts › Finish Battle.net sign-in."
                         )
                     if section == "game_dir":
@@ -293,7 +293,7 @@ class BattleNetAgent:
         exe = find_agent_exe(self.wine_root)
         if not exe:
             raise ProviderError(
-                "Battle.net runtime is not set up yet. Open System › Accounts › Finish Battle.net sign-in."
+                "Battle.net app is not set up yet. Open System › Accounts › Finish Battle.net sign-in."
             )
         umu = umu_run()
         if not umu:

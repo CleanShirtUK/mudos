@@ -212,7 +212,7 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.avail_platform_dd = Gtk.DropDown.new_from_strings(["All Platforms"])
         self.avail_platform_dd.connect("notify::selected", lambda *_: self._on_avail_filter_changed(reset_limit=True))
         self.avail_compat_dd = Gtk.DropDown.new_from_strings(
-            ["Any compatibility", "Runs great", "Runs well or better", "Hide \u201cWon\u2019t run\u201d"]
+            ["Any compatibility", "Should run great", "Should run well or better", "Hide \u201cWon\u2019t run\u201d"]
         )
         self.avail_compat_dd.connect("notify::selected", lambda *_: self._on_avail_filter_changed(reset_limit=True))
         self.avail_sort_dd = Gtk.DropDown.new_from_strings(["Title", "Recently Added", "Release Year", "Size"])
@@ -735,9 +735,9 @@ class LauncherWindow(Adw.ApplicationWindow):
             avail = [g for g in avail if str(g.get("platform") or "") == self.avail_platform_filter]
         # The same four plain answers the cards show (compat.plain).
         if self.avail_compat_filter == "great":
-            avail = [g for g in avail if (g.get("compat") or {}).get("plain") == "Runs great"]
+            avail = [g for g in avail if (g.get("compat") or {}).get("plain") == "Should run great"]
         elif self.avail_compat_filter == "well":
-            avail = [g for g in avail if (g.get("compat") or {}).get("plain") in ("Runs great", "Runs well")]
+            avail = [g for g in avail if (g.get("compat") or {}).get("plain") in ("Should run great", "Should run well")]
         elif self.avail_compat_filter == "runs":
             avail = [g for g in avail if (g.get("compat") or {}).get("plain") != "Won't run"]
         if q:

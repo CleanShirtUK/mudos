@@ -147,6 +147,56 @@ QVariantMap GameModel::availableCounts() const {
     return out;
 }
 
+QVariantMap GameModel::overview(bool installed) const {
+    constexpr int kept = 8;
+    struct Pick { double score; int row; };
+    struct Group { int count = 0; QList<Pick> best; };
+    QHash<QString, Group> groups;
+    // Best first; a game without a cover is counted, not shown.
+    const auto add = [&](const QString &key, int row, double score, bool covered) {
+        Group &g = groups[key];
+        ++g.count;
+        if (!covered || (g.best.size() == kept && score <= g.best.constLast().score)) return;
+        int at = int(g.best.size());
+        while (at > 0 && g.best.at(at - 1).score < score) --at;
+        g.best.insert(at, {score, row});
+        if (g.best.size() > kept) g.best.removeLast();
+    };
+    for (int row = 0; row < m_games.size(); ++row) {
+        const QVariantMap &g = m_games.at(row);
+        if (g.value("installed").toBool() != installed || g.value("hidden").toBool() || g.value("tool").toBool()
+            || !g.value("playsFor").toString().isEmpty()) continue;
+        const SortKeys &k = m_keys.at(row);
+        const bool covered = !g.value("art").toMap().value("cover").toString().isEmpty();
+        // What stands for a group: the games played last, else the best rated.
+        const double score = k.lastPlayed > 0 ? 1000 + k.lastPlayed : k.rating;
+        const double added = installed && k.installedAt > 0 ? k.installedAt : k.addedAt;
+        add(QStringLiteral("all"), row, score, covered);
+        add(QStringLiteral("provider:") + g.value("provider").toString(), row, score, covered);
+        const QString platform = g.value("platform").toString();
+        if (!platform.isEmpty()) add(QStringLiteral("platform:") + platform, row, score, covered);
+        if (g.value("favourite").toBool()) add(QStringLiteral("favourites"), row, score, covered);
+        if (added > 0) add(QStringLiteral("recent"), row, added, covered);
+        if (k.lastPlayed > 0) add(QStringLiteral("played"), row, k.lastPlayed, covered);
+        else add(QStringLiteral("unplayed"), row, k.rating, covered);
+        if (k.rating >= 80) add(QStringLiteral("rated"), row, k.rating, covered);
+        for (const auto &genre : g.value("genres").toStringList()) add(QStringLiteral("genre:") + genre, row, score, covered);
+    }
+    QVariantMap out;
+    for (auto it = groups.cbegin(); it != groups.cend(); ++it) {
+        QVariantList items;
+        for (const Pick &p : it->best) {
+            const QVariantMap &g = m_games.at(p.row);
+            QVariantMap item{{"score", p.score}};
+            for (const char *key : {"id", "title", "provider", "platform", "art", "installed", "playtime", "lastPlayed", "rating"})
+                item.insert(QLatin1String(key), g.value(QLatin1String(key)));
+            items.append(item);
+        }
+        out.insert(it.key(), QVariantMap{{"count", it->count}, {"items", items}});
+    }
+    return out;
+}
+
 void GameModel::reindex() {
     m_index.clear();
     for (int i = 0; i < m_games.size(); ++i) m_index.insert(m_games[i].value("id").toString(), i);
@@ -183,8 +233,11 @@ void GameFilter::queueBump() {
 
 void GameFilter::setProvider(const QString &p) { if (p != m_provider) { m_provider = p; refilter(); } }
 void GameFilter::setPlatform(const QString &p) { if (p != m_platform) { m_platform = p; refilter(); } }
+void GameFilter::setPlatforms(const QStringList &p) { if (p != m_platforms) { m_platforms = p; refilter(); } }
 void GameFilter::setInstalledOnly(bool v) { if (v != m_installedOnly) { m_installedOnly = v; refilter(); } }
 void GameFilter::setPlayedOnly(bool v) { if (v != m_playedOnly) { m_playedOnly = v; refilter(); } }
+void GameFilter::setUnplayedOnly(bool v) { if (v != m_unplayedOnly) { m_unplayedOnly = v; refilter(); } }
+void GameFilter::setMinRating(int v) { if (v != m_minRating) { m_minRating = v; refilter(); } }
 void GameFilter::setNotInstalledOnly(bool v) { if (v != m_notInstalledOnly) { m_notInstalledOnly = v; refilter(); } }
 void GameFilter::setSort(const QString &v) { if (v != m_sort) { m_sort = v; invalidate(); emit changed(); } }
 void GameFilter::setFavouritesOnly(bool v) { if (v != m_favouritesOnly) { m_favouritesOnly = v; refilter(); } }
@@ -240,6 +293,7 @@ bool GameFilter::filterAcceptsRow(int row, const QModelIndex &parent) const {
 bool GameFilter::accepts(const QVariantMap &g, bool ignoreGenre) const {
     if (!m_provider.isEmpty() && g.value("provider").toString() != m_provider) return false;
     if (!m_platform.isEmpty() && g.value("platform").toString() != m_platform) return false;
+    if (!m_platforms.isEmpty() && !m_platforms.contains(g.value("platform").toString())) return false;
     if (g.value("tool").toBool()) return false;   // e.g. Lossless Scaling: used by the console, not played
     // A PC port or recompilation is a way to play a game: under that game,
     // on its page ("Play with"). Only a port whose game has no entry of its
@@ -250,6 +304,8 @@ bool GameFilter::accepts(const QVariantMap &g, bool ignoreGenre) const {
     if (m_installedOnly && !installed) return false;
     if (m_notInstalledOnly && installed) return false;
     if (m_playedOnly && g.value("lastPlayed").toDouble() <= 0) return false;
+    if (m_unplayedOnly && g.value("lastPlayed").toDouble() > 0) return false;
+    if (m_minRating > 0 && g.value("rating").toDouble() < m_minRating) return false;
     if (m_favouritesOnly && !g.value("favourite").toBool()) return false;
     if (!ignoreGenre && !m_genre.isEmpty() && !g.value("genres").toStringList().contains(m_genre)) return false;
     if (!m_words.isEmpty()) {

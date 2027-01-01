@@ -29,6 +29,10 @@ Item {
     // It is drawn into a texture of its own rather than on the screen (a Glass
     // that lenses bend in turn): it reads by place, as inside a layer.
     property bool inTexture: false
+    // No glass at all: a plain block of `tint`. Glass is for what floats above
+    // a page (the tab bar, sheets, dialogs, menus over a game); what is on
+    // the page, and what is chosen on it, is flat.
+    property bool flat: false
     // Never refract a panel (a solid Glass's own lens).
     property bool seesPanel: true
 
@@ -40,7 +44,7 @@ Item {
     // most of a space's first visit (~60 ms).
     readonly property Item panel: {
         const panels = Ui.liquidPanelList
-        if (!seesPanel || !panels.length) return null
+        if (flat || !seesPanel || !panels.length) return null
         let best = null, nearest = 1e9
         for (const k of panels) {
             let from = glass, depth = 0
@@ -88,7 +92,7 @@ Item {
 
     Loader {   // only in the window whose scene it reads
         anchors.fill: parent
-        active: glass.live
+        active: glass.live && !glass.flat
         sourceComponent: lens
     }
     Component {
@@ -115,9 +119,15 @@ Item {
             fragmentShader: "qrc:/shaders/liquidglass.frag.qsb"
         }
     }
+    Rectangle {
+        anchors.fill: parent
+        visible: glass.flat && glass.hollow <= 0
+        radius: Math.min(glass.radius, height / 2)
+        color: glass.tint
+    }
     Rectangle {   // without a scene: frosted
         anchors.fill: parent
-        visible: !glass.live
+        visible: !glass.live && !glass.flat
         radius: Math.min(glass.radius, height / 2)
         color: Qt.rgba(0.12, 0.14, 0.18, 0.72)
         border.color: Qt.rgba(1, 1, 1, 0.4)

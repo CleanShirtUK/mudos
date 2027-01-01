@@ -24,9 +24,9 @@ Column {
         width: parent.width
         text: heading.title
         color: Theme.text
-        font.family: Theme.font
+        font.family: Theme.headingFont
         font.pixelSize: Theme.textLarge
-        font.weight: Font.DemiBold
+        font.weight: Theme.headingWeight
         fontSizeMode: Text.HorizontalFit
         minimumPixelSize: Math.round(Theme.textSmall * 0.8)
         elide: Text.ElideRight

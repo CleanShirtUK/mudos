@@ -19,6 +19,7 @@ import functools
 import json
 import logging
 import shutil
+import subprocess
 import time
 import urllib.parse
 import urllib.request
@@ -44,6 +45,8 @@ LOCAL_PROTONFIXES_DIRS = (
 )
 
 NTSYNC_DEVICE = Path("/dev/ntsync")
+# Emulated and PS5 games have no PC launch switches (Proton's, GameMode).
+NO_LAUNCH_SWITCHES = ("romm", "emulation", "kyty_ps5")
 # Every switch is set for each choice: Protons try ntsync, then fsync, then
 # esync. PROTON_NO_NTSYNC is what GE-Proton11 and the Nexus runtime read (B42);
 # PROTON_USE_NTSYNC is older builds' name for it.
@@ -87,6 +90,21 @@ def _http_exists(url: str, timeout: float = 5.0) -> bool:
             return 200 <= resp.status < 300
     except Exception:  # noqa: BLE001
         return False
+
+
+def display_supports_hdr(launcher: Any) -> bool:
+    """Whether the connected display takes HDR, as the console's compositor
+    says (gamescope, on its root window). Unknown counts as no."""
+    display = (getattr(launcher, "session_env", None) or {}).get("DISPLAY")
+    xprop = shutil.which("xprop")
+    if not display or not xprop:
+        return False
+    try:
+        out = subprocess.run([xprop, "-display", display, "-root", "GAMESCOPE_DISPLAY_SUPPORTS_HDR"],
+                             capture_output=True, text=True, timeout=2).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return out.strip().endswith("= 1")
 
 
 class TuningDatabase:
@@ -193,20 +211,21 @@ class TuningDatabase:
         ntsync = NTSYNC_DEVICE.exists()
 
         if provider in ("romm", "emulation"):
-            sys_id = ((game.get("extra") or {}).get("system") or game.get("platform") or "").lower()
-            if sys_id in ("ps2", "gc", "wii", "psp", "dreamcast", "n64"):
-                toggles["emuBackend"] = "vulkan"
-                toggles["emuScale"] = "2x" if profile == "handheld" else "3x"
-                toggles["widescreen"] = True
-                notes.append(f"Vulkan, {toggles['emuScale']} upscale, widescreen")
-            elif sys_id in ("nes", "snes", "gb", "gbc", "gba", "megadrive", "ps1"):
-                toggles["shader"] = "crt" if sys_id not in ("gb", "gbc", "gba") else "lcd"
-                notes.append(f"{toggles['shader'].upper()} retro shader")
+            pass    # an emulator's own Game settings have what there is
         elif provider == "xodus":
-            toggles["gamemode"] = True
-            notes.append("Proton-XO, NTSYNC, GameMode" if ntsync else "Proton-XO, GameMode")
+            # GameMode is off by default on a handheld (battery): not advised there.
+            parts = ["Proton-XO"] + (["NTSYNC"] if ntsync else [])
+            if profile != "handheld":
+                toggles["gamemode"] = True
+                parts.append("GameMode")
+            if ntsync:
+                toggles["sync"] = "ntsync"
+            notes.append(", ".join(parts))
         elif provider in ("steam", "epic", "gog", "local") and (game.get("platform") or "").lower() != "linux":
-            toggles["gamemode"] = True
+            if profile != "handheld":
+                toggles["gamemode"] = True
+            if ntsync:
+                toggles["sync"] = "ntsync"
             sync = "NTSYNC + " if ntsync else ""
             if profile == "bc250":
                 toggles["wayland"] = True
@@ -214,15 +233,14 @@ class TuningDatabase:
             elif profile == "handheld":
                 if sharedeck:
                     notes.append(sharedeck["summary"])
-                else:
-                    notes.append(f"Handheld: {sync}GameMode")
+                elif ntsync:
+                    notes.append("Handheld: NTSYNC")
             else:
                 notes.append(f"PC: {sync}GameMode")
-        if ntsync and toggles.get("gamemode"):
-            toggles["sync"] = "ntsync"
 
         return {
-            "label": ", ".join(notes),
+            # Nothing to set: nothing to offer.
+            "label": ", ".join(notes) if toggles or env else "",
             "toggles": toggles,
             "env": env,
             "sharedeck": sharedeck,
@@ -254,7 +272,7 @@ class TuningDatabase:
 
         if toggles.get("wayland"):
             env["PROTON_ENABLE_WAYLAND"] = "1"
-        if toggles.get("hdr"):
+        if toggles.get("hdr") and display_supports_hdr(getattr(self.ctx, "launcher", None)):
             env["PROTON_ENABLE_HDR"] = "1"
             env["ENABLE_HDR_WSI"] = "1"
         env.update(SYNC_ENV.get(self._sync_state(opts)["active"], {}))
@@ -262,27 +280,24 @@ class TuningDatabase:
             env["PROTON_USE_WINED3D"] = "1"
         if toggles.get("protonLog"):
             env["PROTON_LOG"] = "1"
-
-        # Emulator tuning hints
-        if toggles.get("emuBackend") and toggles["emuBackend"] != "auto":
-            env["MUDOS_EMU_BACKEND"] = str(toggles["emuBackend"])
-        if toggles.get("emuScale") and toggles["emuScale"] != "auto":
-            env["MUDOS_EMU_SCALE"] = str(toggles["emuScale"])
-        if toggles.get("widescreen"):
-            env["MUDOS_EMU_WIDESCREEN"] = "1"
-        if toggles.get("shader") and toggles["shader"] != "auto":
-            env["MUDOS_EMU_SHADER"] = str(toggles["shader"])
         return env
 
     def wrap_spec(self, game: dict, spec: "LaunchSpec") -> None:
-        """Apply wrapper commands requested by F3 toggles (e.g. gamemoderun)."""
+        """PC games start through gamemoderun (Feral GameMode: the game before
+        background tasks, the processor at full speed) when it is on for this
+        one: by default everywhere but on a handheld. Not installed: the game
+        starts without it."""
         if not hasattr(self.ctx, "runners") or not spec.argv or spec.detached:
             return
-        toggles = (self.ctx.runners.game_options(game["id"]) or {}).get("toggles") or {}
-        if toggles.get("gamemode"):
-            gm = shutil.which("gamemoderun")
-            if gm and Path(spec.argv[0]).name != "gamemoderun":
-                spec.argv = [gm, *spec.argv]
+        if game.get("provider") in NO_LAUNCH_SWITCHES:
+            return
+        opts = self.ctx.runners.game_options(game["id"]) or {}
+        on = {**(opts.get("toggleDefaults") or {}), **(opts.get("toggles") or {})}
+        if not on.get("gamemode", True):
+            return
+        gm = shutil.which("gamemoderun")
+        if gm and not any(Path(a).name == "gamemoderun" for a in spec.argv[:8]):
+            spec.argv = [gm, *spec.argv]
 
     # ---- RPC surface -------------------------------------------------------
     async def rpc_for_game(self, game_id: str, force: bool = False) -> dict[str, Any]:

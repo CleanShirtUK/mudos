@@ -1,6 +1,7 @@
 #include "gamescope.h"
 
 #include <QLoggingCategory>
+#include <QProcess>
 #include <QQuickWindow>
 #include <QSocketNotifier>
 #include <algorithm>
@@ -57,6 +58,8 @@ Gamescope::Gamescope(QObject *parent) : QObject(parent) {
     m_displayIsExternal = atom("GAMESCOPE_DISPLAY_IS_EXTERNAL");
     m_modeListExternal = atom("GAMESCOPE_DISPLAY_MODE_LIST_EXTERNAL");
     m_modeListInternal = atom("GAMESCOPE_DISPLAY_MODE_LIST_INTERNAL");
+    m_supportsHdr = atom("GAMESCOPE_DISPLAY_SUPPORTS_HDR");
+    m_hdrEnabled = atom("GAMESCOPE_DISPLAY_HDR_ENABLED");
     m_dynamicRefresh = atom("GAMESCOPE_DYNAMIC_REFRESH");
     m_dynamicRefreshExternal = atom("GAMESCOPE_DYNAMIC_REFRESH_EXTERNAL");
     m_dynamicRefreshGamePresence = atom("GAMESCOPE_DISPLAY_DYNAMIC_REFRESH_BASED_ON_GAME_PRESENCE");
@@ -227,7 +230,16 @@ void Gamescope::updateDisplay() {
     QVariantList list;
     list.reserve(sorted.size());
     for (int hz : sorted) list.append(hz);
-    if (rate != m_refreshRate || list != m_refreshRates) {
+    const bool hdr = rootCardinal(m_supportsHdr) != 0;
+    if (hdr && !m_hdrSupported) {
+        // Output goes to HDR only while a game shows it: the menus and every
+        // other game stay as they are on any display.
+        QProcess::startDetached(QStringLiteral("gamescopectl"), {QStringLiteral("hdr_content_driven"), QStringLiteral("1")});
+        setCardinal(m_root, m_hdrEnabled, {1u});
+        qCInfo(lcGs) << "the display takes HDR: on for games that use it";
+    }
+    if (rate != m_refreshRate || list != m_refreshRates || hdr != m_hdrSupported) {
+        m_hdrSupported = hdr;
         m_refreshRate = rate;
         m_refreshRates = list;
         emit displayChanged();
@@ -388,7 +400,7 @@ void Gamescope::readEvents() {
             if (prop->window == m_root) {
                 if (prop->atom == m_focusedApp || prop->atom == m_focusedWindow)
                     updateShown();
-                if (prop->atom == m_refreshFeedback || prop->atom == m_displayIsExternal
+                if (prop->atom == m_supportsHdr || prop->atom == m_refreshFeedback || prop->atom == m_displayIsExternal
                     || prop->atom == m_modeListExternal || prop->atom == m_modeListInternal)
                     updateDisplay();
             }

@@ -24,7 +24,8 @@ Item {
     }
     onChipsChanged: sync()
     Component.onCompleted: sync()
-    height: 52
+    readonly property int tall: Theme.panes ? 60 : 52
+    height: tall
     ButtonHint { id: lt; button: "lt"; anchors.verticalCenter: parent.verticalCenter }
     ListView {
         id: chipList
@@ -91,22 +92,22 @@ Item {
                 readonly property var modelData: bar.chipFor(slot.key)
                 readonly property bool on: slot.index === bar.current
                 anchors.verticalCenter: parent.verticalCenter
-                height: 52
+                height: bar.tall
                 width: chipText.implicitWidth + 48
                 radius: Theme.pill(height)
                 color: on ? "transparent" : Theme.glass
-                border.width: on ? 0 : 1
+                border.width: on ? 0 : Theme.edge
                 border.color: Theme.glassRim
                 Gel { anchors.fill: parent; visible: chipBody.on && !chipList.flowing }
                 Text {
                     id: chipText
                     anchors.centerIn: parent
                     text: chipBody.modelData.name
-                    color: chipBody.on ? Theme.selectedText : Theme.textDim
+                    color: chipBody.on ? Theme.selectedText : Theme.panes ? Theme.text : Theme.textDim
                     z: 1
-                    font.family: Theme.font
+                    font.family: Theme.headingFont
                     font.pixelSize: Theme.textSmall
-                    font.weight: Font.DemiBold
+                    font.weight: Theme.headingWeight
                 }
                 TapHandler {
                     onTapped: {

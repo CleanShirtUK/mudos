@@ -5,6 +5,7 @@ import Mudos
 // cross bar, teletext, the Guide over a game). Elsewhere it is a space:
 // FriendsTab.
 SubPage {
+    zone: "friends"
     id: page
     title: "Friends"
     hints: view.hints.concat([{ button: "b", text: "Back" }])

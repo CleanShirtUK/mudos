@@ -6,6 +6,7 @@ import Mudos
 // the password; the page closes itself once Discord says yes.
 SubPage {
     id: page
+    category: "accounts"
     property var network: ({})
     property string url: ""
     property string code: ""
@@ -43,19 +44,20 @@ SubPage {
         }
     }
 
-    aside: page.url ? {
-        title: qsTr("Scan with your phone"),
-        about: qsTr("Or open discord.com/activate and enter the code."),
-        facts: page.code ? [{ label: qsTr("Code"), value: page.code }] : [],
-        qr: page.url
-    } : null
-    asideMinHeight: 640
+    CodeCard {
+        visible: !!page.url
+        title: qsTr("Scan with your phone")
+        about: qsTr("Allow Mudos in Discord, and your friends and messages appear in Friends.")
+        url: page.url
+        message: page.code ? qsTr("Or open %1 and enter %2").arg("discord.com/activate").arg(page.code) : ""
+    }
 
-    Backing { target: discordBody; padding: 28 }
+    Backing { quiet: true; target: discordBody; padding: Theme.inset }
     Column {
         id: discordBody
-        readonly property int inset: Theme.bareWallpaper ? 24 : 0   // the panel's edge in line with the title
-        x: inset; y: inset
+        visible: !page.url
+        readonly property int inset: Theme.panes ? 24 : Theme.boxed ? Theme.inset : 0   // in line with the title
+        x: inset; y: Theme.panes ? 0 : inset
         width: page.listWidth - 2 * inset
         spacing: 28
         Text {
@@ -68,7 +70,6 @@ SubPage {
             text: page.needsSetup
                 ? qsTr("Discord is not set up on this console yet. It needs Discord's own software, which Mudos cannot include. The Mudos guide explains how to add it.")
                 : page.error ? page.error
-                : page.url ? qsTr("Allow Mudos in Discord on your phone. Your friends and messages then appear in Friends.")
                 : qsTr("Getting a code from Discord…")
         }
         BusyDots { visible: !page.needsSetup && !page.url && !page.error }

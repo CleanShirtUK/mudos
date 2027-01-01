@@ -1,32 +1,38 @@
 import QtQuick
 import Mudos
 
-// Chrome around a settings page: backdrop, title top left, status top right,
-// button hints bottom right. `area` is where the page's content goes.
+// Chrome around a hard-edged page: the main bar, the page's categories on the
+// left and its title over the right pane (PaneView). The hints are the page's own.
+// `area` is where the page's content goes: rows start at 480 and their words
+// at 504. A page with no pane has the whole screen under the bar.
 Item {
     id: frame
     property var page
-    readonly property rect area: Qt.rect(Theme.margin, heading.y + heading.height + 48,
-                                         width - 2 * Theme.margin,
-                                         hintBar.y - 24 - (heading.y + heading.height + 48))
+    property alias bar: topBar
+    readonly property var pane: page ? page.pane : null
+    readonly property rect area: pane || Theme.bladed ? view.area : Qt.rect(Theme.margin - 24, 140, width - 2 * Theme.margin + 48, 956 - 140)
 
     Backdrop { anchors.fill: parent }
-    Text {
-        id: heading
-        x: Theme.margin
-        y: 96
-        text: frame.page ? frame.page.title : ""
-        color: Theme.text
-        font.family: Theme.displayFont
-        font.capitalization: Theme.displayCaps
-        font.letterSpacing: Theme.displaySpacing
-        font.pixelSize: Theme.textTitle
-        font.weight: Font.DemiBold
+    PaneView {
+        id: view
+        anchors.fill: parent
+        visible: !!frame.pane || Theme.bladed && !(frame.page && frame.page.busyScreen)
+        still: true
+        focus: false
+        title: frame.pane ? frame.pane.title : ""
+        rows: frame.pane ? frame.pane.rows : []
+        at: frame.pane ? frame.pane.at : ""
+        heading: frame.page ? frame.page.title : ""
+        detail: frame.page ? frame.page.detail : ""
+        hintsOn: false
+        onTapped: key => { if (frame.pane.pick) frame.pane.pick(key); else if (frame.page.zone === "settings") frame.page.shell.openSettings(key); else frame.page.shell.pop() }
     }
-    StatusRow { anchors { right: parent.right; rightMargin: Theme.margin; verticalCenter: heading.verticalCenter } }
-    HintBar {
-        id: hintBar
-        anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
-        hints: frame.page ? frame.page.shownHints : []
+    TopBar {
+        id: topBar
+        width: parent.width
+        area: frame.page ? frame.page.zone : ""
+        busyTitle: frame.page && frame.page.busyScreen ? frame.page.title : ""
+        onLeaving: frame.page.leaveBar()
+        onOpened: where => frame.page.shell.openArea(where)
     }
 }

@@ -44,7 +44,7 @@ STORES = (
 )
 # A launcher's own runtime, signed in on this PC in the staging home (its
 # Windows client is installed there: about 1 GB each).
-RUNTIMES = (("ubisoft", "Ubisoft Connect runtime"), ("battlenet", "Battle.net runtime"))
+RUNTIMES = (("ubisoft", "Ubisoft Connect app"), ("battlenet", "Battle.net app"))
 
 
 def _seed_accounts():
@@ -243,7 +243,7 @@ class AccountsGroup(Adw.PreferencesGroup):
                 client._mudos_accounts_watched = True  # type: ignore[attr-defined]
                 client.on_connected(lambda ok: ok and self.refresh())
                 client.on_notification(self._on_notification)
-                # The Battle.net runtime's sign-in page comes back as game.openUrl.
+                # The Battle.net app's sign-in page comes back as game.openUrl.
                 watch_game_links(client, lambda: self.parent_win, self.on_toast)
             if client.connected:
                 self.refresh()

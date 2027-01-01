@@ -5,7 +5,9 @@ import Mudos
 // (also reachable directly from Onboarding when offline).
 SubPage {
     id: page
-    title: qsTr("Network & Wi-Fi")
+    title: qsTr("Network and Wi-Fi")
+    category: "network"
+    ConsoleControls { id: controls; shell: page.shell; Component.onCompleted: refresh() }
     // The keyboard shows its own.
     hints: kb.visible ? []
         : [{ button: "a", text: qsTr("Select") }].concat(net.wifiEnabled ? [{ button: "x", text: qsTr("Search again") }] : [])
@@ -28,7 +30,7 @@ SubPage {
     function refresh(rescan) {
         Backend.call("network.status", {}, (r, err) => {
             if (!page) return        // left before the answer
-            if (page.answered(err || (r ? "" : qsTr("no answer")))) page.net = r
+            if (page && page.answered && page.answered(err || (r ? "" : qsTr("no answer")))) page.net = r
         })
         const show = (r) => { if (r) page.networks = r }
         if (rescan) {
@@ -88,7 +90,9 @@ SubPage {
         }
     }
 
-    aside: kb.visible ? null : ({
+    // What a network is to this console, when it is not obvious from its row.
+    function standing(n) { return n.active ? qsTr("Connected") : n.saved ? qsTr("Saved") : n.secured ? qsTr("Needs a password") : qsTr("No password") }
+    aside: kb.visible ? null : menu.selected && menu.selected.panel ? menu.selected.panel : ({
         title: !page.net.available ? qsTr("Unavailable") : page.net.online ? qsTr("Connected") : qsTr("Not connected"),
         about: page.scanError || (!page.net.available ? "" : !page.net.online ? qsTr("Join a Wi-Fi network, or plug in a network cable.") : ""),
         facts: page.net.online ? [
@@ -97,24 +101,53 @@ SubPage {
         ] : [],
     })
 
+    // Hard-edged: Bluetooth is here too, and X searches again.
+    function join(n) {
+        if (n.active) return
+        if (n.saved || !n.secured) { page.connectTo(n.ssid, ""); return }
+        page.pendingSsid = n.ssid
+        page.password = ""
+        kb.visible = true
+        kb.forceActiveFocus()
+    }
+    readonly property var flatRows: {
+        const net = page.net, rows = []
+        if (!net.available) rows.push({ key: "wifi", text: qsTr("Mudos can't read the network settings"), about: qsTr("Press A to try again"), action: () => page.refresh(false) })
+        else if (net.hasWifi) rows.push({ key: "wifi", text: qsTr("Wi-Fi"), busy: Busy.text("wifi"), enabled: !Busy.on("wifi-join"),
+            panel: Object.assign({ about: page.scanError || qsTr("Connects the console to your network without a cable.") }, Ui.onOff(net.wifiEnabled, () => page.toggleWifi())) })
+        if (net.available && net.online && (!net.hasWifi || net.kind === "ethernet")) rows.push({ key: "cable", text: qsTr("Connected by cable"), value: net.address || "" })
+        else if (net.available && !net.hasWifi) rows.push({ key: "cable", text: qsTr("Network cable"), value: qsTr("Not connected"), about: qsTr("This console has no Wi-Fi. Plug in a network cable.") })
+        rows.push(controls.bluetoothRow)
+        if (!net.available || !net.hasWifi || !net.wifiEnabled) return rows
+        rows.push({ heading: qsTr("Wi-Fi networks") })
+        if (!page.networks.length) rows.push({ key: "none", text: qsTr("No networks found. Search again"), busy: Busy.text("wifi-scan"), action: () => page.refresh(true) })
+        for (const n of page.networks) rows.push({
+            key: n.ssid, text: n.ssid, value: n.active ? qsTr("Connected") : page.strength(n.signal),
+            about: n.active ? qsTr("Address: %1").arg(net.address || "—") : page.standing(n), hint: n.active ? "" : qsTr("Connect"),
+            busy: Busy.about("wifi-join") === n.ssid ? Busy.text("wifi-join") : "", enabled: !Busy.on("wifi-join") && !Busy.on("wifi"),
+            action: () => page.join(n) })
+        return rows
+    }
+
     MenuList {
         id: menu
-        visible: !kb.visible
+        visible: Theme.panes || !kb.visible
         width: page.listWidth
         height: parent.height
         focus: !kb.visible
-        rowHeight: 88
         items: {
+            if (Theme.panes) return page.flatRows
             const rows = []
             if (!page.net.available) {
                 rows.push({ text: qsTr("Mudos can't read the network settings"), subtitle: qsTr("Press A to try again"),
                             action: () => page.refresh(false) })
             } else if (page.net.hasWifi) {
                 rows.push({
-                    text: qsTr("Wi-Fi"), detail: page.net.wifiEnabled ? qsTr("On") : qsTr("Off"),
+                    text: qsTr("Wi-Fi"),
                     busy: Busy.text("wifi"),
                     enabled: !Busy.on("wifi-join"),
-                    action: () => page.toggleWifi(),
+                    panel: Object.assign({ title: qsTr("Wi-Fi"), about: qsTr("Connects the console to your network without a cable."), note: page.scanError },
+                                         Ui.onOff(page.net.wifiEnabled, () => page.toggleWifi())),
                 })
                 if (page.net.wifiEnabled) {
                     rows.push({
@@ -127,21 +160,13 @@ SubPage {
                         rows.push({
                             key: n.ssid,
                             text: n.ssid,
-                            subtitle: page.strength(n.signal),
-                            detail: n.active ? qsTr("Connected") : n.saved ? qsTr("Saved") : n.secured ? qsTr("Needs a password") : qsTr("No password"),
+                            detail: page.strength(n.signal),
+                            inUse: !!n.active,
+                            panel: { title: n.ssid, facts: [{ label: qsTr("Status"), value: page.standing(n) }]
+                                .concat(n.active ? [{ label: qsTr("Address"), value: page.net.address || "—" }] : []) },
                             busy: Busy.about("wifi-join") === n.ssid ? Busy.text("wifi-join") : "",
                             enabled: !Busy.on("wifi-join") && !Busy.on("wifi"),
-                            action: () => {
-                                if (n.active) return
-                                if (n.saved || !n.secured) {
-                                    page.connectTo(n.ssid, "")
-                                } else {
-                                    page.pendingSsid = n.ssid
-                                    page.password = ""
-                                    kb.visible = true
-                                    kb.forceActiveFocus()
-                                }
-                            },
+                            action: () => page.join(n),
                         })
                     }
                 }
@@ -156,51 +181,54 @@ SubPage {
         }
     }
 
-    // Masked Wi-Fi password preview above OnScreenKeyboard
-    Rectangle {
-        visible: kb.visible
-        z: 20
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: kb.top; bottomMargin: 20 }
-        width: kb.width
-        height: 84
-        radius: Theme.pill(height)
-        color: Theme.surface
-        border.color: Theme.accent
-        border.width: 2
-        Text {
-            anchors { fill: parent; leftMargin: 28; rightMargin: 28 }
-            verticalAlignment: Text.AlignVCenter
-            text: qsTr("Password for %1: %2").arg(page.pendingSsid)
-                  // The last character shows, to catch a slip.
-                  .arg("•".repeat(Math.max(0, page.password.length - 1)) + page.password.slice(-1)) + "▏"
-            textFormat: Text.PlainText
-            color: Theme.text
-            font.family: Theme.font
-            font.pixelSize: Theme.textBody
-            elide: Text.ElideLeft
+    Whole {
+        dims: Theme.panes && kb.visible
+        // Masked Wi-Fi password preview above OnScreenKeyboard
+        Rectangle {
+            visible: kb.visible
+            z: 20
+            anchors { horizontalCenter: parent.horizontalCenter; bottom: kb.top; bottomMargin: 20 }
+            width: kb.width
+            height: 84
+            radius: Theme.pill(height)
+            color: Theme.surface
+            border.color: Theme.hard ? Theme.text : Theme.accent
+            border.width: 2
+            Text {
+                anchors { fill: parent; leftMargin: 28; rightMargin: 28 }
+                verticalAlignment: Text.AlignVCenter
+                text: qsTr("Password for %1: %2").arg(page.pendingSsid)
+                      // The last character shows, to catch a slip.
+                      .arg("•".repeat(Math.max(0, page.password.length - 1)) + page.password.slice(-1)) + "▏"
+                textFormat: Text.PlainText
+                color: Theme.text
+                font.family: Theme.font
+                font.pixelSize: Theme.textBody
+                elide: Text.ElideLeft
+            }
         }
-    }
-    OnScreenKeyboard {
-        id: kb
-        visible: false
-        z: 20
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 24 }
-        onTyped: (t) => page.password += t
-        onBackspace: page.password = page.password.slice(0, -1)
-        onEnter: {
-            const ssid = page.pendingSsid
-            const pw = page.password
-            kb.visible = false
-            page.pendingSsid = ""
-            page.password = ""
-            menu.forceActiveFocus()
-            page.connectTo(ssid, pw)
-        }
-        onClosed: {
-            kb.visible = false
-            page.pendingSsid = ""
-            page.password = ""
-            menu.forceActiveFocus()
+        OnScreenKeyboard {
+            id: kb
+            visible: false
+            z: 20
+            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 24 }
+            onTyped: (t) => page.password += t
+            onBackspace: page.password = page.password.slice(0, -1)
+            onEnter: {
+                const ssid = page.pendingSsid
+                const pw = page.password
+                kb.visible = false
+                page.pendingSsid = ""
+                page.password = ""
+                menu.forceActiveFocus()
+                page.connectTo(ssid, pw)
+            }
+            onClosed: {
+                kb.visible = false
+                page.pendingSsid = ""
+                page.password = ""
+                menu.forceActiveFocus()
+            }
         }
     }
 }

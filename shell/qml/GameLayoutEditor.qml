@@ -12,24 +12,29 @@ SubPage {
     property string gameTitle: ""
     property var initialProfile: null
     property string section: "all"   // "buttons", "extras", or "all"
-    property var onSaved: null
     property var onClose: () => shell.pop()
+    property bool rowsOnly: false         // another list draws its rows (ControlRows)
+    property Item pickedFrom: null        // that list
+    property Item pickerHost: null
+    property var onSaved: null
+    zone: "installed"
+    pane: null
 
     readonly property bool showButtons: section === "buttons" || section === "all"
     readonly property bool showExtras: section === "extras" || section === "all"
 
     title: section === "extras"
-           ? qsTr("Gyro, trackpads and paddles: %1").arg(gameTitle || qsTr("Game"))
-           : qsTr("Remap gamepad: %1").arg(gameTitle || qsTr("Game"))
+           ? qsTr("Gyro, trackpads and paddles")
+           : qsTr("Remap gamepad")
     hints: [{ button: "a", text: qsTr("Change") }, { button: "b", text: qsTr("Done") }]
     onBack: function() { finish(); return true }
 
     property var layout: ({})
     property bool saving: false
-    property bool loaded: false
+    property bool ready: false
     property bool pending: false
     // Applied a moment after each change (several quick ones are one save).
-    onLayoutChanged: if (loaded) applyTimer.restart()
+    onLayoutChanged: if (ready) applyTimer.restart()
     Timer { id: applyTimer; interval: 250; onTriggered: page.save() }
 
     function finish() {
@@ -50,9 +55,20 @@ SubPage {
     Component.onCompleted: {
         const src = initialProfile && initialProfile.mode === "gamepad" ? (initialProfile.layout || {}) : {}
         layout = JSON.parse(JSON.stringify(src))
-        loaded = true
-        menu.forceActiveFocus()
+        ready = true
+        if (!rowsOnly) menu.forceActiveFocus()
     }
+    // What the game uses changed elsewhere (a layout applied, another type).
+    function take(profile) {
+        initialProfile = profile
+        if (!ready || saving || pending || applyTimer.running) return
+        const next = profile && profile.mode === "gamepad" && profile.layout || {}
+        if (JSON.stringify(next) === JSON.stringify(layout)) return
+        ready = false
+        layout = JSON.parse(JSON.stringify(next))
+        ready = true
+    }
+    Component.onDestruction: if (rowsOnly && applyTimer.running) save()
 
     function set(key, value) {
         const next = Object.assign({}, layout)
@@ -353,7 +369,7 @@ SubPage {
         else if (value !== "mouse" && (layout.buttons || {})[click] === "mouse:1") setButton(click, "")
     }
 
-    function resetSection() {
+    function resetSection(section) {
         if (section === "all") {
             page.layout = ({})
             return
@@ -393,121 +409,101 @@ SubPage {
         })
     }
 
-    aside: ({
-        title: page.section === "extras" ? qsTr("Gyro, trackpads and paddles") : qsTr("Remap gamepad"),
-        about: page.section === "extras"
-               ? qsTr("What the motion sensor, trackpads and back buttons do in this game. Aiming with the right stick works in every game; aiming like a mouse is finer, in games that take a mouse.")
-               : page.section === "buttons"
-                 ? qsTr("Change what any button, trigger or stick does in this game, including rapid-fire turbo.")
-                 : qsTr("Change what any button, trigger, stick, motion sensor, trackpad or paddle does in this game."),
-        note: !page.engine
-              ? qsTr("These need the input engine, which is not running: they take effect once it is.")
-              : page.shell && page.shell.runningId === page.gameId
-                ? qsTr("Each change applies at once: try it in the game. Anything left on Default plays as the controller itself.")
-                : qsTr("Changes are saved for this game. Anything left on Default plays as the controller itself."),
-    })
+    aside: menu.selected && menu.selected.panel || ({})
+    readonly property string gameName: page.gameTitle || (Backend.games.get(page.gameId) || {}).title || qsTr("this game")
+    // One row: what it is, and what it can do beside it. `choices`: [{value, text}].
+    function row(name, about, current, choices, apply) {
+        return { text: name, panel: { title: name, about: about, options: choices, current: current, pick: apply, note: page.trouble } }
+    }
+    // Nothing here is played without a controller, or the service that reads it.
+    readonly property string trouble: !pads.length ? qsTr("Connect a controller to use these.")
+        : !engine ? qsTr("Controls aren't working. Restart the console.") : ""
+    // A button: as it is, another one, a key, a mouse button or nothing. Which
+    // one is a step further, in a list of its own.
+    function buttonRow(name, about, now, plain, isTrigger, apply) {
+        const kind = now === plain ? plain : now === "__none__" ? "__none__" : now === "turbo…" || String(now).startsWith("pad:") ? "pad"
+                   : String(now).startsWith("key:") ? "key" : String(now).startsWith("mouse:") ? "mouse" : ""
+        const said = k => kind === k && now !== "turbo…" ? outputLabel(now) : kind === k ? qsTr("Turbo") : ""
+        const rows = plain === "__default__" ? [{ text: qsTr("Default"), value: plain }] : []
+        return row(name, about, kind, rows.concat([
+            { text: qsTr("Another button"), value: "pad", detail: said("pad"),
+              action: () => page.pick(name, now, padTargetChoices().concat(isTrigger ? [] : [{ value: "turbo…", text: qsTr("Turbo (rapid fire)…") }]), apply) },
+            { text: qsTr("Keyboard key"), value: "key", detail: said("key"), action: () => apply("key…") },
+            { text: qsTr("Mouse button"), value: "mouse", detail: said("mouse"),
+              action: () => page.pick(name, now, [{ value: "mouse:1", text: qsTr("Left click") }, { value: "mouse:3", text: qsTr("Right click") }], apply) },
+            { text: qsTr("Nothing"), value: plain === "__default__" ? "__none__" : plain }]), apply)
+    }
+
+    readonly property var buttonRows: {
+        const rows = []
+        for (const id of page.standardButtons) {
+            const isTrigger = (id === "lt" || id === "rt")
+            const name = page.buttonName(id)
+            rows.push(page.buttonRow(name, qsTr("What this button does in %1.").arg(page.gameName),
+                                     isTrigger ? page.triggerValue(id) : page.buttonCurrent(id, false), "__default__", isTrigger, v => {
+                if (!isTrigger) page.applyButtonChoice(id, v)
+                else if (v === "key…") Qt.callLater(() => page.pickKey(name, k => page.setTrigger(id, k)))
+                else page.setTrigger(id, v)
+            }))
+        }
+        rows.push({ heading: qsTr("Sticks") })
+        const stick = qsTr("What this stick does in %1.").arg(page.gameName)
+        rows.push(page.row(qsTr("Left stick"), stick, page.stickValue(true), page.leftStickChoices, v => page.setStick(true, v)))
+        rows.push(page.row(qsTr("Right stick"), stick, page.stickValue(false), page.rightStickChoices, v => page.setStick(false, v)))
+        rows.push({ key: "reset", text: qsTr("Reset buttons and sticks"), action: () => page.resetSection("buttons") })
+        return rows
+    }
+    readonly property var extraRows: {
+        const rows = []
+        if (page.hasGyro) {
+            const about = qsTr("What moving the controller does in %1.").arg(page.gameName)
+            rows.push({ heading: qsTr("Gyro") })
+            rows.push(page.row(qsTr("Gyro"), about, page.gyro.mode, page.gyroModes, v => page.setGyro({ mode: v })))
+            if (page.gyro.mode !== "off") {
+                rows.push(page.row(qsTr("Gyro is on"), "", page.gyro.enable || "always", page.gyroEnables, v => page.setGyro({ enable: v })))
+                rows.push(page.row(qsTr("Gyro speed"), "", page.gyroSpeed(), [1, 2, 3, 4, 5].map(n => ({ value: n, text: Format.number(n) })),
+                                   v => page.setGyro({ speed: v })))
+                rows.push(page.row(qsTr("Invert gyro up and down"), "", !!page.gyro.invertY,
+                                   [{ value: true, text: qsTr("On") }, { value: false, text: qsTr("Off") }], v => page.setGyro({ invertY: v })))
+            }
+        }
+        if (page.touchpads > 0) {
+            const about = qsTr("What this trackpad does in %1.").arg(page.gameName)
+            rows.push({ heading: qsTr("Trackpads") })
+            if (page.touchpads >= 2) {
+                rows.push(page.row(qsTr("Right trackpad"), about, page.padValue("rightPad"), page.rightPadModes, v => page.setPad("rightPad", v)))
+                rows.push(page.row(qsTr("Left trackpad"), about, page.padValue("leftPad"), page.leftPadModes, v => page.setPad("leftPad", v)))
+            } else {
+                rows.push(page.row(qsTr("Touchpad"), about, page.padValue("centerPad"), page.rightPadModes, v => page.setPad("centerPad", v)))
+            }
+        }
+        const paddles = page.paddles >= 4 ? ["l4", "l5", "r4", "r5"] : page.paddles >= 2 ? ["l4", "r4"] : []
+        if (paddles.length) {
+            rows.push({ heading: qsTr("Back paddles") })
+            for (const id of paddles) {
+                const name = id.toUpperCase()
+                rows.push(page.buttonRow(name, qsTr("What this button does in %1.").arg(page.gameName), page.buttonCurrent(id, true), "", false, v => {
+                    if (v === "turbo…") Qt.callLater(() => page.pickTurbo(name, target => page.setButton(id, { press: target, turbo: 80 })))
+                    else if (v === "key…") Qt.callLater(() => page.pickKey(name, k => page.setButton(id, k)))
+                    else page.setButton(id, v)
+                }))
+            }
+        }
+        rows.push({ key: "reset", text: qsTr("Reset gyro, trackpads and paddles"), action: () => page.resetSection("extras") })
+        return rows
+    }
+
+    readonly property var done: [{ text: qsTr("Done"), action: () => page.finish() }]
 
     MenuList {
         id: menu
         anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
         width: page.listWidth
         focus: true
-        items: {
-            const rows = []
-            if (page.showButtons) {
-                rows.push({ heading: qsTr("Buttons") })
-                for (const id of page.standardButtons) {
-                    const isTrigger = (id === "lt" || id === "rt")
-                    const name = page.buttonName(id)
-                    rows.push({
-                        text: name,
-                        detail: isTrigger ? page.triggerDetail(id) : page.buttonDetail(id, false),
-                        action: () => {
-                            const choices = page.buttonChoicesFor(id, isTrigger)
-                            const cur = isTrigger ? page.triggerValue(id) : page.buttonCurrent(id, false)
-                            page.pick(name, cur, choices, v => {
-                                if (isTrigger) {
-                                    if (v === "key…") Qt.callLater(() => page.pickKey(name, k => page.setTrigger(id, k)))
-                                    else page.setTrigger(id, v)
-                                } else {
-                                    page.applyButtonChoice(id, v)
-                                }
-                            })
-                        },
-                    })
-                }
-                rows.push({ heading: qsTr("Sticks") })
-                rows.push({
-                    text: qsTr("Left stick"),
-                    detail: page.label(page.leftStickChoices, page.stickValue(true)),
-                    action: () => page.pick(qsTr("Left stick"), page.stickValue(true), page.leftStickChoices,
-                                            v => page.setStick(true, v)),
-                })
-                rows.push({
-                    text: qsTr("Right stick"),
-                    detail: page.label(page.rightStickChoices, page.stickValue(false)),
-                    action: () => page.pick(qsTr("Right stick"), page.stickValue(false), page.rightStickChoices,
-                                            v => page.setStick(false, v)),
-                })
-            }
-            if (page.showExtras) {
-                if (page.hasGyro) {
-                    rows.push({ heading: qsTr("Gyro") })
-                    rows.push({ text: qsTr("Gyro"), detail: page.label(page.gyroModes, page.gyro.mode),
-                                action: () => page.pick(qsTr("Gyro"), page.gyro.mode, page.gyroModes,
-                                                        v => page.setGyro({ mode: v })) })
-                    if (page.gyro.mode !== "off") {
-                        rows.push({ text: qsTr("Gyro is on"), detail: page.label(page.gyroEnables, page.gyro.enable || "always"),
-                                    action: () => page.pick(qsTr("Gyro is on"), page.gyro.enable || "always", page.gyroEnables,
-                                                            v => page.setGyro({ enable: v })) })
-                        rows.push({ text: qsTr("Gyro speed"), detail: Format.number(page.gyroSpeed()),
-                                    action: () => page.setGyro({ speed: page.gyroSpeed() % 5 + 1 }) })
-                        rows.push({ text: qsTr("Invert gyro up and down"), detail: page.gyro.invertY ? qsTr("On") : qsTr("Off"),
-                                    action: () => page.setGyro({ invertY: !page.gyro.invertY }) })
-                    }
-                }
-                if (page.touchpads > 0) {
-                    rows.push({ heading: qsTr("Trackpads") })
-                    if (page.touchpads >= 2) {
-                        rows.push({ text: qsTr("Right trackpad"), detail: page.label(page.rightPadModes, page.padValue("rightPad")),
-                                    action: () => page.pick(qsTr("Right trackpad"), page.padValue("rightPad"), page.rightPadModes,
-                                                            v => page.setPad("rightPad", v)) })
-                        rows.push({ text: qsTr("Left trackpad"), detail: page.label(page.leftPadModes, page.padValue("leftPad")),
-                                    action: () => page.pick(qsTr("Left trackpad"), page.padValue("leftPad"), page.leftPadModes,
-                                                            v => page.setPad("leftPad", v)) })
-                    } else {
-                        rows.push({ text: qsTr("Touchpad"), detail: page.label(page.rightPadModes, page.padValue("centerPad")),
-                                    action: () => page.pick(qsTr("Touchpad"), page.padValue("centerPad"), page.rightPadModes,
-                                                            v => page.setPad("centerPad", v)) })
-                    }
-                }
-                const paddles = page.paddles >= 4 ? ["l4", "l5", "r4", "r5"] : page.paddles >= 2 ? ["l4", "r4"] : []
-                if (paddles.length) {
-                    rows.push({ heading: qsTr("Back paddles") })
-                    for (const name of paddles) {
-                        rows.push({
-                            text: name.toUpperCase(),
-                            detail: page.buttonDetail(name, true),
-                            action: () => page.pick(name.toUpperCase(), page.buttonCurrent(name, true), page.paddleTargets, v => {
-                                if (v === "turbo…") Qt.callLater(() => page.pickTurbo(name.toUpperCase(), target => page.setButton(name, { press: target, turbo: 80 })))
-                                else if (v === "key…") Qt.callLater(() => page.pickKey(name.toUpperCase(), k => page.setButton(name, k)))
-                                else page.setButton(name, v)
-                            }),
-                        })
-                    }
-                }
-            }
-            rows.push({
-                text: page.section === "buttons" ? qsTr("Reset buttons and sticks")
-                    : page.section === "extras" ? qsTr("Reset gyro, trackpads and paddles")
-                    : qsTr("Reset all to default"),
-                subtitle: qsTr("The controller as it is"),
-                action: () => page.resetSection(),
-            })
-            rows.push({ text: qsTr("Done"), action: () => page.finish() })
-            return rows
-        }
+        items: page.rowsOnly ? [] : page.section === "buttons" ? page.buttonRows.concat(page.done) : page.section === "extras" ? page.extraRows.concat(page.done)
+             : page.buttonRows.filter(r => r.key !== "reset").concat(page.extraRows.filter(r => r.key !== "reset"),
+                                      [{ text: qsTr("Reset all to default"), action: () => page.resetSection("all") }], page.done)
     }
 
-    OptionsSheet { id: picker; parent: page; anchors.fill: parent; returnFocus: menu }
+    OptionsSheet { id: picker; parent: page.pickerHost || page; anchors.fill: parent; returnFocus: page.pickedFrom || menu }
 }

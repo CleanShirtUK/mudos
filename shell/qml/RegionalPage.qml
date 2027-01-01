@@ -4,13 +4,11 @@ import Mudos
 SubPage {
     id: page
     title: qsTr("Language and region")
+    category: "language"
     property var onChosen: null
     readonly property bool hasLanguages: Regional.languages.length > 1
     property string view: hasLanguages ? "" : "formats"
     property string group: ""
-    readonly property date example: new Date(2026, 10, 23, 21, 5)
-    readonly property var preview: Qt.locale(list.selected && list.selected.localeId !== undefined
-                                             ? list.selected.localeId : Regional.format)
     // The formats go by language, hundreds of them, A to Z: LT and RT go to
     // the letter before or after.
     readonly property bool byLetter: view === "formats" && !group
@@ -82,16 +80,6 @@ SubPage {
         }
     }
 
-    aside: ({
-        title: qsTr("Example"),
-        about: qsTr("How the console writes dates, times and numbers."),
-        facts: [
-            { label: qsTr("Date"), value: Format.date(page.example, Locale.ShortFormat, page.preview) },
-            { label: qsTr("Time"), value: Format.time(page.example, page.preview) },
-            { label: qsTr("Number"), value: Format.number(1234.5, 2, page.preview) },
-        ]
-    })
-
     MenuList {
         id: list
         width: page.listWidth
@@ -99,7 +87,7 @@ SubPage {
         focus: true
         items: page.view === "language"
             ? Regional.languages.map(entry => ({
-                text: entry.name, detail: Regional.language === entry.id ? qsTr("Selected") : "",
+                text: entry.name, inUse: Regional.language === entry.id,
                 action: () => {
                     if (Regional.setLanguage(entry.id)) page.showView("")
                     else page.shell.toast(qsTr("Could not save language"), "bad")
@@ -108,19 +96,17 @@ SubPage {
             : page.group
             ? Regional.formats(page.group).map(entry => ({
                 text: entry.name, localeId: entry.id,
-                detail: Regional.formatId === entry.id ? qsTr("Selected") : "",
+                inUse: Regional.formatId === entry.id,
                 action: () => page.useFormat(entry.id)
               }))
             : page.view === "formats"
             ? [{ text: qsTr("System default"), localeId: Regional.systemFormat,
-                 detail: Regional.formatId ? "" : qsTr("Selected"), action: () => page.useFormat("") }]
-                .concat([{ heading: qsTr("Common") }], page.common.map(name => page.groupRow(name, "")),
-                        [{ heading: qsTr("All languages") }], Regional.groups.map(name => page.groupRow(name, name.charAt(0))))
-            : [{ text: qsTr("Dates and numbers"), detail: Regional.formatId ? Regional.formatLabel : qsTr("System default"),
+                 inUse: !Regional.formatId, action: () => page.useFormat("") }]
+                .concat(page.common.map(name => page.groupRow(name, "")), Regional.groups.map(name => page.groupRow(name, name.charAt(0))))
+            : [{ text: qsTr("Dates and numbers"),
                  action: () => page.showView("formats") }]
                 .concat(page.hasLanguages ? [{
                     text: qsTr("Language"),
-                    detail: (Regional.languages.find(entry => entry.id === Regional.language) || {}).name || "",
                     action: () => page.showView("language")
                 }] : [])
     }

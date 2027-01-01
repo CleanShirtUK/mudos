@@ -8,6 +8,29 @@ import Mudos
 SubPage {
     id: page
     title: qsTr("Frame generation")
+    // Hard-edged: Settings, Performance, with the overlay and the power limit
+    // over it.
+    property bool all: false
+    category: "performance"
+    property var overlay: ({ level: 0, levels: [] })
+    ConsoleControls { id: controls; shell: page.shell; Component.onCompleted: if (page.all) refresh() }
+    readonly property var flatRows: [
+        { key: "overlay", text: qsTr("Performance overlay"), busy: Busy.text("overlay-default"),
+          panel: { about: qsTr("For all games, unless a game has its own choice."), current: page.overlay.level,
+                   options: [0, 1, 2, 3, 4].map(l => ({ value: l, text: page.shell.perfLevelName(l) })),
+                   pick: l => Busy.run("overlay-default", qsTr("Changing to %1…").arg(page.shell.perfLevelName(l)), "perfoverlay.set", { level: l, liveOnly: false }, r => {
+                       if (!r) return
+                       page.overlay = r
+                       page.shell.perfOverlay = r
+                   }) } },
+    ].concat(controls.handheld.supported ? [controls.powerLimitRow] : [], [{ heading: qsTr("Frame generation, for every game that uses it") }],
+             menu.rows.map(r => Object.assign({}, r, r.enabled === false && !page.fetching ? { about: page.need } : {})))
+    readonly property string need: page.fetching ? qsTr("Downloading Lossless Scaling from Steam…")
+        : page.job ? (page.job.progress >= 0 ? qsTr("Installing Lossless Scaling: %1%").arg(Format.number(Math.round(page.job.progress * 100)))
+                                                  : qsTr("Installing Lossless Scaling…"))
+        : !page.status.layer || page.status.losslessInstalled ? (page.status.reason || "")
+        : page.status.losslessOwned ? qsTr("You have Lossless Scaling in your Steam library. Install it once to use frame generation.")
+        : qsTr("Frame generation needs Lossless Scaling, which is not in your Steam library. Buy it on Steam and sign in to Steam here.")
     property var status: ({})
     readonly property var s: status.settings || {}
     readonly property var job: shell.jobFor(status.losslessId || "")
@@ -32,7 +55,7 @@ SubPage {
     function set(params) {
         Busy.run("framegen", qsTr("Changing…"), "framegen.set", params, r => page.status = r, { about: Object.keys(params)[0] })
     }
-    Component.onCompleted: load()
+    Component.onCompleted: { load(); if (all) Backend.call("perfoverlay.status", {}, (r, err) => { if (!err && r) page.overlay = r }) }
     // Lossless Scaling finishing its download makes the page ready.
     Connections {
         target: Backend
@@ -41,22 +64,15 @@ SubPage {
 
     readonly property var flows: [{ value: 1.0, text: qsTr("Best") }, { value: 0.8, text: qsTr("Balanced") },
                                   { value: 0.6, text: qsTr("Fast") }, { value: 0.4, text: qsTr("Fastest") }]
-    function flowText(v) {
-        const f = flows.find(x => Math.abs(x.value - v) < 0.01)
-        return f ? f.text : qsTr("%1%").arg(Format.number(Math.round(v * 100)))
-    }
-
-    aside: ({
-        title: qsTr("How it works"),
-        about: qsTr("Makes slow games look smoother by drawing extra frames between the real ones. The game reacts to your buttons a little later. It uses Lossless Scaling, which you buy on Steam."),
-        note: qsTr("These settings do nothing until you turn it on for a game: open the game's page, then More, Frame generation.") })
+    readonly property string everyGame: qsTr("Changes every game that uses it. To turn it on, open a game, then More..., Frame generation.")
+    aside: menu.selected && menu.selected.panel ? menu.selected.panel : ({ title: qsTr("Frame generation"), note: everyGame })
 
     Column {
         anchors { left: parent.left; right: parent.right; top: parent.top }
         spacing: 32
 
         Rectangle {   // what is still needed, if anything
-            visible: !!page.status.reason
+            visible: !!page.status.reason && !page.all
             width: page.listWidth
             height: needText.implicitHeight + 40
             radius: Theme.radius
@@ -65,12 +81,7 @@ SubPage {
             Text {
                 id: needText
                 anchors { fill: parent; margins: 20 }
-                text: page.fetching ? qsTr("Downloading Lossless Scaling from Steam…")
-                    : page.job ? (page.job.progress >= 0 ? qsTr("Installing Lossless Scaling: %1%").arg(Format.number(Math.round(page.job.progress * 100)))
-                                                              : qsTr("Installing Lossless Scaling…"))
-                    : !page.status.layer || page.status.losslessInstalled ? (page.status.reason || "")
-                    : page.status.losslessOwned ? qsTr("You have Lossless Scaling in your Steam library. Install it once to use frame generation.")
-                    : qsTr("Frame generation needs Lossless Scaling, which is not in your Steam library. Buy it on Steam and sign in to Steam here.")
+                text: page.need
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
@@ -82,37 +93,32 @@ SubPage {
             id: menu
             focus: true
             width: page.listWidth
-            rowHeight: 88
-            items: {
+            height: page.all ? page.area.height : implicitHeight
+            items: page.all ? page.flatRows : rows
+            readonly property var rows: {
                 const st = page.status, s = page.s
                 if (!st.settings) return []
                 const rows = []
                 if (st.reason && st.layer && st.losslessOwned && !st.losslessInstalled && !page.job && !page.fetching)
-                    rows.push({ text: qsTr("Install Lossless Scaling"), detail: qsTr("About 10 MB"), busy: Busy.text("lossless"),
+                    rows.push({ text: qsTr("Install Lossless Scaling"), about: page.need, busy: Busy.text("lossless"),
                                 action: () => Busy.run("lossless", qsTr("Starting the download…"), "framegen.installLossless", {}, () => page.fetching = true) })
                 const ready = !st.reason
-                rows.push({ text: qsTr("Frames shown"), busy: Busy.about("framegen") === "multiplier" ? Busy.text("framegen") : "", detail: qsTr("%1 times").arg(Format.number(s.multiplier)), enabled: ready,
-                            action: () => options.choose({ label: qsTr("Frames shown"), current: s.multiplier,
-                                choices: (st.multipliers || [2, 3, 4]).map(m => ({ value: m, text: qsTr("%1 times").arg(Format.number(m)),
-                                    subtitle: qsTr("%1 a second look like %2").arg(Format.number(30)).arg(Format.number(30 * m)) })),
-                                pick: (v) => page.set({ multiplier: v }) }) })
-                rows.push({ text: qsTr("Quality"), busy: Busy.about("framegen") === "flowScale" ? Busy.text("framegen") : "", detail: page.flowText(s.flowScale), enabled: ready,
-                            action: () => options.choose({ label: qsTr("Quality"), current: s.flowScale,
-                                choices: page.flows, pick: (v) => page.set({ flowScale: v }) }) })
-                rows.push({ text: qsTr("Use less graphics power"), busy: Busy.about("framegen") === "performance" ? Busy.text("framegen") : "", detail: s.performance ? qsTr("On") : qsTr("Off"), enabled: ready,
-                            action: () => options.choose({ label: qsTr("Use less graphics power"), current: s.performance,
-                                choices: [{ value: true, text: qsTr("On"), subtitle: qsTr("Best for this console") },
-                                          { value: false, text: qsTr("Off"), subtitle: qsTr("Looks slightly better") }],
-                                pick: (v) => page.set({ performance: v }) }) })
+                const row = (key, text, about, choices, current) => rows.push({
+                    key: key, text: text, enabled: ready, busy: Busy.about("framegen") === key ? Busy.text("framegen") : "",
+                    panel: { title: text, about: about, options: choices, current: current, note: page.everyGame,
+                             pick: v => page.set({ [key]: v }) } })
+                row("multiplier", qsTr("Frame rate multiplier"),
+                    qsTr("2 times makes 30 FPS look like 60. More looks smoother, but the game reacts to your buttons a little later."),
+                    (st.multipliers || [2, 3, 4]).map(m => ({ value: m, text: qsTr("%1 times").arg(Format.number(m)) })), s.multiplier)
+                const near = page.flows.find(f => Math.abs(f.value - s.flowScale) < 0.01)
+                row("flowScale", qsTr("Flow quality"), qsTr("How carefully the extra frames are made. Lower uses less power."),
+                    page.flows, near ? near.value : s.flowScale)
+                const light = Ui.onOff(s.performance)
+                row("performance", qsTr("Performance mode"), qsTr("Makes the extra frames with less graphics power."), light.options, light.current)
+                rows[rows.length - 1].panel.toggle = true
                 return rows
             }
         }
     }
 
-    OptionsSheet {
-        id: options
-        parent: page          // over the whole page, not just its body
-        anchors.fill: parent
-        returnFocus: menu
-    }
 }

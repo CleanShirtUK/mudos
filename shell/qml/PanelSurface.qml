@@ -2,38 +2,21 @@ import QtQuick
 import Mudos
 import "layouts/blades" as Blades
 
-// Take the guide's metal sheet and shade it like its title band so white
-// panel text stays legible. Liquid uses the same refraction as Glass.
+// What a dialog, a sheet or a menu is on: glass, a hard-edged block, or, on
+// Blades, silver, with dark words as on its pages.
 Item {
     id: panel
     property real radius: Theme.radiusLarge
     property bool solid: true
-    // Off: lays out what is on it but draws no panel (a SideSheet draws it).
+    // Off: lays out what is on it but draws no panel (its owner does).
     property bool drawn: true
-    property string bladeForm: ""
-    property string bladeLabel: ""
-    property real bladeHeader: 132
-    property real bladeFooter: 100
-    readonly property bool blade: Theme.layout === "blades"
-    readonly property bool guideBlade: blade && bladeForm === "guide"
-    readonly property bool bladeNotice: blade && bladeForm === "notice"
-    // How far the guide sheet's edge bows: lists on it follow the curve
-    // (MenuList.curveRef: this panel).
-    readonly property real curveBulge: 22
-    // The guide sheet's curved metal edge (OBS-03): `spineGap` in from the
-    // right at its middle, `spineStrip` wide, bowing in by curveBulge at the
-    // top and foot. The sheet, its bands and the strip all meet along
-    // spineX(y), the strip's inner curve.
-    readonly property real spineGap: 8
-    readonly property real spineStrip: 64
-    function spineX(y) {
-        if (!guideBlade || height <= 0) return width
-        const t = (y - height / 2) / (height / 2)
-        return width - spineGap - spineStrip - curveBulge * t * t
-    }
-    // The right margin that keeps straight-edged content (a header, a grid)
-    // clear of the strip at every height: its furthest-in point and a gap.
-    readonly property real bladeRightInset: guideBlade ? spineGap + spineStrip + curveBulge + 28 : 0
+    // "left" or "right": a sheet at that side of the screen. Hard-edged, it is
+    // flush with the screen (`flush`: its owner leaves no gap) with one line
+    // down its inner edge; else a panel like any other.
+    property string side: ""
+    readonly property bool flush: Theme.hard && side !== ""
+    readonly property bool blade: Theme.bladed
+    readonly property bool sheet: blade && side === "right"     // full height, with a band at its top and foot
 
     // Liquid: the panel as drawn, for a selection on it to bend (LiquidGlass).
     readonly property Item liquidSurface: blade ? null : panelGlass.liquidSurface
@@ -41,7 +24,7 @@ Item {
     Glass {
         id: panelGlass
         anchors.fill: parent
-        visible: !panel.blade && panel.drawn
+        visible: !panel.blade && panel.drawn && !panel.flush
         radius: panel.radius
         solid: panel.solid
         // Kept out of the picture of the screen it takes as it opens (Liquid):
@@ -50,63 +33,40 @@ Item {
         covers: panel.parent && panel.width >= panel.parent.width && panel.height >= panel.parent.height
                 ? panel.parent : panel
     }
-    Loader {
+    Rectangle {
+        visible: panel.flush && panel.drawn
         anchors.fill: parent
-        active: panel.blade
-        sourceComponent: Component {
-            Item {
-                Blades.BladeMetal {   // under the strip, ending well short of its outer edge
-                    width: parent.width - (panel.guideBlade ? panel.spineGap + panel.curveBulge + 10 : 0)
-                    height: parent.height
-                }
-                Rectangle {
-                    visible: !panel.guideBlade && !panel.bladeNotice
-                    anchors.fill: parent
-                    gradient: Gradient {
-                        GradientStop { position: 0; color: Theme.fade(Theme.background, 0.64) }
-                        GradientStop { position: 1; color: Theme.fade(Theme.background, 0.82) }
-                    }
-                    border.color: Theme.glassRim
-                }
-                Blades.BladeBand {   // its end follows the edge's curve (OBS-03)
-                    visible: panel.guideBlade
-                    width: parent.width - panel.spineGap - panel.curveBulge - 10
-                    height: panel.bladeHeader
-                    bulge: panel.curveBulge
-                    bladeHeight: parent.height
-                    lineInset: panel.spineStrip - panel.curveBulge - 10
-                }
-                Blades.BladeBand {
-                    visible: panel.guideBlade
-                    anchors.bottom: parent.bottom
-                    width: parent.width - panel.spineGap - panel.curveBulge - 10
-                    height: panel.bladeFooter
-                    footer: true
-                    bulge: panel.curveBulge
-                    bladeHeight: parent.height
-                    bladeY: parent.height - height
-                    lineInset: panel.spineStrip - panel.curveBulge - 10
-                }
-                Blades.BladeEdge {   // only its strip: the sheet shows up to its curve
-                    visible: panel.guideBlade
-                    clipInner: true
-                    inner: parent.width - panel.spineGap
-                    reach: panel.spineStrip + panel.curveBulge + 2 * shadowW
-                    strip: panel.spineStrip
-                    bulge: panel.curveBulge
-                    height: parent.height
-                    grooveTop: parent.height * 0.25
-                    labelSize: 28
-                    label: panel.bladeLabel
-                }
-                Rectangle {
-                    visible: panel.bladeNotice
-                    anchors.right: parent.right
-                    height: parent.height
-                    width: 10
-                    color: "#c6cdd2"
-                }
+        color: Theme.glass
+        Rectangle {
+            x: panel.side === "left" ? parent.width - width : 0
+            width: Theme.edge
+            height: parent.height
+            color: Theme.glassRim
+        }
+    }
+    Loader {   // Blades: a sheet of silver, or a card of it
+        anchors.fill: parent
+        active: panel.blade && panel.drawn
+        sourceComponent: panel.sheet ? sheetOfIt : cardOfIt
+    }
+    Component {
+        id: sheetOfIt
+        Item {
+            Blades.BladePage { anchors.fill: parent; tint: "#c9ccce"; swirl: 0; headY: 132; footY: height - 128 }
+            Blades.BladeEdge { rightSide: true; inner: -46; strip: 50; bulge: 26; reach: 130; alone: true; height: parent.height; tabTop: 190; glow: "#9aa0a3" }
+        }
+    }
+    Component {
+        id: cardOfIt
+        Rectangle {
+            radius: panel.radius
+            gradient: Gradient {
+                GradientStop { position: 0; color: "#e9ebec" }
+                GradientStop { position: 1; color: "#c3c7ca" }
             }
+            border.width: 2
+            border.color: Qt.rgba(0, 0, 0, 0.55)
+            Rectangle { anchors { fill: parent; margins: 2 } radius: parent.radius - 2; color: "transparent"; border.width: 2; border.color: Qt.rgba(1, 1, 1, 0.7) }
         }
     }
 }

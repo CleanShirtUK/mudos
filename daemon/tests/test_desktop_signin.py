@@ -1,5 +1,5 @@
 """Mudos Desktop sign-ins: EA's qrc:// hand-off and cookies, Discord/Fluxer
-closing by themselves, Battle.net's runtime callback, and the new stores in
+closing by themselves, the Battle.net app callback, and the new stores in
 onboarding and Settings (with their pinned CLIs)."""
 
 from __future__ import annotations

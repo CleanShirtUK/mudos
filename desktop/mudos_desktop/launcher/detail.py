@@ -243,6 +243,7 @@ class GameDetailDialog(Adw.Dialog):
 
         # Common Runner Toggles (F3)
         self._toggles: dict = {}
+        self._toggle_defaults: dict = {}    # what each does when nobody has set it
         self.wayland_row = Adw.SwitchRow(title="Native Wayland (PROTON_ENABLE_WAYLAND=1)",
                                          visible=self.proton_row.get_visible())
         self.hdr_row = Adw.SwitchRow(title="HDR Output (PROTON_ENABLE_HDR=1)",
@@ -534,8 +535,9 @@ class GameDetailDialog(Adw.Dialog):
         env_map = r.get("env") or {}
         self.env_row.set_text(" ".join(f"{k}={v}" for k, v in env_map.items()))
         self._toggles = dict(r.get("toggles") or {})
+        self._toggle_defaults = dict(r.get("toggleDefaults") or {})
         for key, setting in self._toggle_rows.items():
-            setting.show(bool(self._toggles.get(key)))
+            setting.show(bool(self._toggles.get(key, self._toggle_defaults.get(key))))
 
     def _send_proton(self, idx: int, answered) -> None:
         pid = self._runner_ids[idx] if idx < len(self._runner_ids) else ""
@@ -545,10 +547,10 @@ class GameDetailDialog(Adw.Dialog):
 
     def _send_toggle(self, key: str, active: bool, answered) -> None:
         def put(on: bool) -> None:
-            if on:
-                self._toggles[key] = True
-            else:
+            if on == bool(self._toggle_defaults.get(key)):
                 self._toggles.pop(key, None)
+            else:
+                self._toggles[key] = on
 
         def done(_r, err) -> None:
             answered(err)

@@ -70,7 +70,7 @@ RUNTIMES = (UBISOFT_RUNTIME, BATTLENET_RUNTIME)
 NAMES = {
     "epic": "Epic Games", "gog": "GOG", "ea": "EA", "ubisoft": "Ubisoft", "battlenet": "Battle.net",
     "xodus": "Xbox", "discord": "Discord", "fluxer": "Fluxer",
-    UBISOFT_RUNTIME: "Ubisoft Connect runtime", BATTLENET_RUNTIME: "Battle.net runtime",
+    UBISOFT_RUNTIME: "Ubisoft Connect app", BATTLENET_RUNTIME: "Battle.net app",
     "settings": "Keys and servers",
 }
 # Xodus keeps its Microsoft sign-in in the Secret Service keyring. Only the

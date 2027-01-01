@@ -50,7 +50,10 @@ class TuningTests(unittest.TestCase):
             })
             game = ctx.db.game("steam:620")
             with self.console(Path(td), ntsync=True):
-                env = ctx.tuning.env_for(game)
+                with patch("mudosd.tuning_db.display_supports_hdr", return_value=False):
+                    self.assertNotIn("PROTON_ENABLE_HDR", ctx.tuning.env_for(game))
+                with patch("mudosd.tuning_db.display_supports_hdr", return_value=True):
+                    env = ctx.tuning.env_for(game)
             self.assertEqual(env["PROTON_ENABLE_WAYLAND"], "1")
             self.assertEqual(env["PROTON_ENABLE_HDR"], "1")
             self.assertEqual(env["PROTON_NO_NTSYNC"], "0")
@@ -60,6 +63,38 @@ class TuningTests(unittest.TestCase):
             with patch("mudosd.tuning_db.shutil.which", return_value="/usr/bin/gamemoderun"):
                 ctx.tuning.wrap_spec(game, spec)
             self.assertEqual(spec.argv[0], "/usr/bin/gamemoderun")
+
+    def test_gamemode_is_off_on_a_handheld_until_it_is_turned_on(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self._make_ctx(Path(td), profile="handheld")
+            ctx.db.sync_provider("steam", [{"key": "1", "title": "A", "platform": "windows", "installed": True}])
+            def started():
+                spec = LaunchSpec(argv=["run"])
+                with patch("mudosd.tuning_db.shutil.which", return_value="/usr/bin/gamemoderun"):
+                    ctx.tuning.wrap_spec(ctx.db.game("steam:1"), spec)
+                return spec.argv
+            self.assertEqual(started(), ["run"])
+            self.assertFalse(ctx.runners.game_options("steam:1")["toggleDefaults"]["gamemode"])
+            with self.console(Path(td), ntsync=False):      # nothing left to recommend
+                self.assertEqual(ctx.tuning._recommended_preset(ctx.db.game("steam:1"), None)["label"], "")
+            ctx.runners.rpc_set_game("steam:1", toggles={"gamemode": True})
+            self.assertEqual(started(), ["/usr/bin/gamemoderun", "run"])
+
+    def test_gamemode_is_on_unless_turned_off_and_never_stops_a_start(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self._make_ctx(Path(td), profile="bc250")
+            for provider in ("steam", "romm"):
+                ctx.db.sync_provider(provider, [{"key": "1", "title": "A", "platform": "windows", "installed": True}])
+            def started(game_id, which="/usr/bin/gamemoderun"):
+                spec = LaunchSpec(argv=["run", "a"])
+                with patch("mudosd.tuning_db.shutil.which", return_value=which):
+                    ctx.tuning.wrap_spec(ctx.db.game(game_id), spec)
+                return spec.argv
+            self.assertEqual(started("steam:1"), ["/usr/bin/gamemoderun", "run", "a"])
+            self.assertEqual(started("steam:1", None), ["run", "a"])       # not installed
+            self.assertEqual(started("romm:1"), ["run", "a"])              # no such switch
+            ctx.runners.rpc_set_game("steam:1", toggles={"gamemode": False})
+            self.assertEqual(started("steam:1"), ["run", "a"])
 
     def test_apply_recommended_with_sharedeck_and_protonfix(self):
         with tempfile.TemporaryDirectory() as td:
@@ -73,7 +108,7 @@ class TuningTests(unittest.TestCase):
                 self.assertIn("40 FPS", info["recommended"]["label"])
                 applied = asyncio.run(ctx.tuning.rpc_apply_recommended("steam:1245620"))
                 self.assertEqual(applied["toggles"]["sync"], "ntsync")
-                self.assertTrue(applied["toggles"]["gamemode"])
+                self.assertNotIn("gamemode", applied["toggles"])    # off by default on a handheld
 
     def console(self, tmp: Path, *, ntsync: bool):
         """A console with or without /dev/ntsync."""
@@ -122,6 +157,7 @@ class TuningTests(unittest.TestCase):
     def test_recommended_leaves_ntsync_out_where_there_is_none(self):
         with tempfile.TemporaryDirectory() as td:
             ctx = self._sync_ctx(Path(td))
+            ctx.profile = "bc250"
             with patch("mudosd.tuning_db._http_exists", return_value=False), \
                  patch("mudosd.tuning_db._http_json", return_value=[]):
                 with self.console(Path(td), ntsync=True):
@@ -131,7 +167,7 @@ class TuningTests(unittest.TestCase):
                 with self.console(Path(td), ntsync=False):       # from the cache now
                     info = asyncio.run(ctx.tuning.rpc_for_game("steam:620"))
                     applied = asyncio.run(ctx.tuning.rpc_apply_recommended("steam:620"))
-                self.assertEqual(info["recommended"]["label"], "Handheld: GameMode")
+                self.assertEqual(info["recommended"]["label"], "BC-250: Wayland + GameMode")
                 self.assertNotIn("ntsync", info["sync"]["choices"])
                 self.assertNotIn("sync", applied["toggles"])
                 self.assertTrue(applied["toggles"]["gamemode"])

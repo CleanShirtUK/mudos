@@ -20,8 +20,10 @@ Item {
         : [Qt.lighter(tint, style.lift), tint, tint, Qt.lighter(tint, style.glow)]
     readonly property var positions: chrome ? [0, 0.48, 0.52, 1] : [0, 0.55, 0.56, 1]
 
-    // "liquid": a lens of thick glass, tinted, bending what is behind it.
+    // "liquid": a flat block of the colour (the glass is the panel's, not
+    // the choice's).
     LiquidGlass {
+        flat: true
         visible: gel.material === "liquid"
         anchors.fill: parent
         radius: gel.radius
@@ -29,7 +31,7 @@ Item {
         aberration: 0.25
         frost: 2
         shine: 1.1
-        tint: Theme.fade(gel.tint, 0.38)
+        tint: Theme.fade(gel.tint, 0.5)
     }
     // "brutal": a solid block of the colour with a hard edge (gel.border), in
     // the theme's own corner.

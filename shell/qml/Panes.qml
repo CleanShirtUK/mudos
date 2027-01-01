@@ -1,0 +1,59 @@
+pragma Singleton
+import QtQuick
+import Mudos
+
+// What the left pane of a hard-edged screen holds (PaneView): the categories
+// of Settings and of a game's own screens, each with the page that is its
+// right pane. Put a new setting where people would look for it.
+QtObject {
+    readonly property var settings: [
+        { key: "network", text: qsTr("Network"), page: "NetworkPage.qml" },
+        { key: "controllers", text: qsTr("Controllers"), page: "ControllersPage.qml" },
+        { key: "display", text: qsTr("Display"), page: "DisplaySleepPage.qml", props: { part: "display" } },
+        { key: "sound", text: qsTr("Sound"), page: "SoundPage.qml" },
+        { key: "appearance", text: qsTr("Appearance"), page: "AppearancePage.qml", props: { part: "looks" } },
+        { key: "power", text: qsTr("Power and sleep"), page: "DisplaySleepPage.qml", props: { part: "power" } },
+        { key: "storage", text: qsTr("Storage"), page: "StoragePage.qml" },
+        { key: "accounts", text: qsTr("Accounts"), page: "AccountsPage.qml" },
+        { key: "saves", text: qsTr("Saves"), page: "HomeSavesPage.qml" },
+        { key: "performance", text: qsTr("Performance"), page: "FrameGenPage.qml", props: { all: true } },
+        { key: "proton", text: qsTr("Proton"), page: "RunnersPage.qml" },
+        { key: "artwork", text: qsTr("Artwork"), page: "MetadataPage.qml" },
+        { key: "phone", text: qsTr("Phone and streaming"), page: "CompanionPage.qml" },
+        { key: "remote", text: qsTr("Remote access"), page: "RemoteAccessPage.qml" },
+        { key: "language", text: qsTr("Language and time"), page: "LanguagePage.qml" },
+        { key: "updates", text: qsTr("Updates"), page: "UpdatesPage.qml" },
+    ].concat(Ui.hardwareProfile === "bc250" ? [{ key: "bc250", text: qsTr("BC-250 hardware"), page: "Bc250TuningPage.qml" }] : [],
+             [{ key: "about", text: qsTr("About and reset"), page: "AboutPage.qml" }])
+
+    // A game's own screens, from More... on its page.
+    function game(offers) {
+        return [
+            { key: "manage", text: qsTr("Manage game"), page: "GameManagePage.qml" },
+            { key: "launch", text: qsTr("Launch options"), page: "GameLaunchOptionsPage.qml" },
+            { key: "performance", text: qsTr("Performance"), page: "GameManagePage.qml", props: { part: "performance" } },
+            { key: "controls", text: qsTr("Controls"), page: "GameManagePage.qml", props: { part: "controls" } },
+            { key: "artwork", text: qsTr("Artwork"), page: "ArtworkPage.qml" },
+            { key: "mods", text: qsTr("Mods"), page: "ModsPage.qml" },
+            { key: "achievements", text: qsTr("Achievements"), page: "AchievementsPage.qml" },
+        ].filter(r => offers[r.key] !== false)
+    }
+    // The menu over a running game.
+    function inGame(hasAchievements) {
+        return [
+            { key: "game", text: qsTr("This game"), page: "InGamePage.qml", props: { part: "game" } },
+            { key: "quick", text: qsTr("Quick settings"), page: "InGamePage.qml", props: { part: "quick" } },
+            { key: "performance", text: qsTr("Performance"), page: "InGamePage.qml", props: { part: "performance" } },
+            { key: "controls", text: qsTr("Controls"), page: "InGamePage.qml", props: { part: "controls" } },
+            hasAchievements ? { key: "achievements", text: qsTr("Achievements"), page: "AchievementsPage.qml" } : null,
+            { key: "friends", text: qsTr("Friends"), page: "FriendsPane.qml" },
+        ].filter(r => r)
+    }
+    // The networks friends are on.
+    function friends(networks) {
+        return [{ key: "", text: qsTr("All friends"), page: "FriendsPane.qml" }]
+            .concat((networks || []).map(n => ({ key: n.id, text: Format.providerName(n.id), page: "FriendsPane.qml", props: { network: n.id } })))
+    }
+    // The areas of the main bar, in the order the bumpers go through them.
+    readonly property var areas: ["home", "installed", "owned", "store", "search", "friends", "settings"]
+}

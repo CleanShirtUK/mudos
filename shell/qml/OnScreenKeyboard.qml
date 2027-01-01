@@ -129,18 +129,19 @@ FocusScope {
                                : wide ? Math.round(kb.keyUnit * 1.5)
                                : kb.keyUnit
                         height: kb.keyHeight
-                        radius: 10
+                        radius: Theme.corner(10)
                         color: (modelData === "⇧" && kb.shift) ? Theme.surfaceHigh : Theme.fade(Theme.surfaceHigh, 0.75)
-                        border.width: 1
-                        border.color: Theme.glassRim
-                        Gel { anchors.fill: parent; radius: parent.radius; visible: parent.on }
+                        border.width: Theme.glassy ? 0 : 1
+                        border.color: Theme.hard ? Theme.text : Theme.glassRim
+                        Gel { anchors.fill: parent; radius: parent.radius; visible: parent.on && !Theme.panes }
+                        ChosenBlock { anchors.fill: parent; radius: parent.radius; flat: true; visible: Theme.panes; chosen: parent.on; inUse: parent.modelData === "⇧" && kb.shift }
                         Text {
                             anchors.centerIn: parent
                             text: kb.label(parent.modelData)
                             color: parent.on ? Theme.selectedText : Theme.text
-                            font.family: Theme.font
+                            font.family: Theme.headingFont
                             font.pixelSize: parent.wide ? Theme.textSmall : Theme.textBody
-                            font.weight: Font.DemiBold
+                            font.weight: Theme.panes ? Theme.labelWeight : Font.DemiBold
                         }
                         TapHandler {
                             onTapped: {
@@ -156,6 +157,7 @@ FocusScope {
         }
     }
     HintBar {
+        seated: true
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 10 }
         hints: [
             { button: "x", text: qsTr("Delete") },

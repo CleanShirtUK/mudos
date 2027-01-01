@@ -6,7 +6,8 @@ import Mudos
 // selected thing is findable from across the room. anchors.fill the item; it
 // draws just outside. Width, glow and pulse come from the theme (Theme.focus).
 // With focus.offset, the thing also casts a solid shadow that far right and
-// down: the accent, darkened (focus.offsetShade), with no blur.
+// down, with no blur: focus.offsetColor (the accent darkened by
+// focus.offsetShade when empty), a dark line (focus.offsetLine) before it.
 Item {
     id: ring
     property real radius: Theme.radius
@@ -14,6 +15,9 @@ Item {
     readonly property var style: Theme.focus
     readonly property color edge: style.color === "accent" ? tint : Theme.named(style.color)
     anchors.margins: -style.gap
+    // Square corners stay square, however far out the ring sits.
+    readonly property real corner: radius > 0 ? radius + style.gap : 0
+    readonly property color cast: style.offsetColor || Qt.darker(tint, style.offsetShade)
 
     ShaderEffect {   // glow: fading smoothly out from the ring, no edge of its own
         id: glow
@@ -22,7 +26,7 @@ Item {
         anchors.margins: -spread
         readonly property real spread: ring.style.glowWidth * 1.8
         property size size: Qt.size(width, height)
-        property real radius: ring.radius + ring.style.gap
+        property real radius: ring.corner
         property real inset: spread
         property color color: Theme.fade(ring.tint, Math.min(1, ring.style.glowAlpha * 1.3))
         fragmentShader: "qrc:/shaders/ringglow.frag.qsb"
@@ -35,18 +39,18 @@ Item {
         }
     }
     Loader {   // the hard shadow: only the part that shows past the ring
-        active: ring.style.offset > 0
+        active: ring.style.offset > 0 && ring.corner > 0
         anchors.fill: parent
         sourceComponent: Shape {
             id: cast
             preferredRendererType: Shape.CurveRenderer
             readonly property real o: ring.style.offset
-            readonly property real r: Math.max(0.01, ring.radius + ring.style.gap)
+            readonly property real r: Math.max(0.01, ring.corner)
             readonly property real w: width - 1     // tucked a pixel under the ring
             readonly property real h: height - 1
             ShapePath {
                 strokeWidth: -1
-                fillColor: Qt.darker(ring.tint, ring.style.offsetShade)
+                fillColor: ring.cast
                 startX: cast.w - cast.r / 2; startY: cast.o
                 PathLine { x: cast.width + cast.o - cast.r; y: cast.o }
                 PathArc { x: cast.width + cast.o; y: cast.o + cast.r; radiusX: cast.r; radiusY: cast.r }
@@ -62,6 +66,16 @@ Item {
             }
         }
     }
+    Item {   // the same, square: a dark line along the ring, then the block
+        visible: ring.style.offset > 0 && ring.corner === 0
+        anchors.fill: parent
+        readonly property real o: ring.style.offset
+        readonly property real ink: ring.style.offsetLine
+        Rectangle { x: parent.width; y: 0; width: parent.ink; height: parent.height + parent.ink; color: Theme.background }
+        Rectangle { x: 0; y: parent.height; width: parent.width + parent.ink; height: parent.ink; color: Theme.background }
+        Rectangle { x: parent.width + parent.ink; y: parent.o; width: parent.o - parent.ink; height: parent.height; color: ring.cast }
+        Rectangle { x: parent.o; y: parent.height + parent.ink; width: parent.width; height: parent.o - parent.ink; color: ring.cast }
+    }
     Brackets {
         visible: ring.style.shape === "brackets"
         anchors.fill: parent
@@ -72,7 +86,7 @@ Item {
     Rectangle {   // ring
         visible: ring.style.shape !== "brackets"
         anchors.fill: parent
-        radius: ring.radius + ring.style.gap
+        radius: ring.corner
         color: "transparent"
         border.width: ring.style.width
         border.color: ring.edge

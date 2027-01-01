@@ -14,9 +14,9 @@ class PlainTest(unittest.TestCase):
 
     def test_four_tiers(self):
         for tier in ("platinum", "native", "verified_core"):
-            self.assertEqual(self.v(_badge(tier, "protondb")), "Runs great")
+            self.assertEqual(self.v(_badge(tier, "protondb")), "Should run great")
         for tier in ("gold", "playable"):
-            self.assertEqual(self.v(_badge(tier, "protondb")), "Runs well")
+            self.assertEqual(self.v(_badge(tier, "protondb")), "Should run well")
         for tier in ("silver", "bronze"):
             self.assertEqual(self.v(_badge(tier, "protondb")), "May have problems")
         self.assertEqual(self.v(_badge("borked", "protondb")), "Won't run")
@@ -25,7 +25,7 @@ class PlainTest(unittest.TestCase):
     def test_deck_verified_lifts_gold(self):
         b = {**_badge("gold", "protondb"), "deckStatus": "verified", "deckLabel": "Deck Verified"}
         p = plain(b)
-        self.assertEqual(p["plain"], "Runs great")
+        self.assertEqual(p["plain"], "Should run great")
         self.assertEqual(p["upstream"], "ProtonDB: Gold, Steam Deck: Verified")
 
     def test_deck_only_rating_does_not_claim_protondb(self):

@@ -53,25 +53,26 @@ FocusScope {
         anchors.centerIn: parent
         opacity: pour.fade
         width: 720
-        height: column.implicitHeight + 80
+        height: 40 + column.implicitHeight + 24 + keys.height + 40
         color: "transparent"
         Glass { anchors.fill: parent; solid: true }
         Column {
             id: column
-            anchors { fill: parent; margins: 40 }
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 40 }
             spacing: 24
             Text {
                 text: qsTr("Power")
                 color: Theme.text
-                font.family: Theme.displayFont
+                font.family: Theme.panes ? Theme.headingFont : Theme.displayFont
                 font.capitalization: Theme.displayCaps
                 font.letterSpacing: Theme.displaySpacing
-                font.pixelSize: Theme.textTitle
-                font.weight: Font.DemiBold
+                font.pixelSize: Theme.panes ? Theme.textLarge : Theme.textTitle
+                font.weight: Theme.panes ? Theme.headingWeight : Theme.displayWeight
             }
             MenuList {
                 id: menu
-                width: parent.width
+                x: -24                       // its words in line with the title
+                width: parent.width + 48
                 items: [
                     root.shell && root.shell.canSuspend ? { text: qsTr("Sleep"), action: () => root.power("system.sleep") } : null,
                     { text: qsTr("Restart"), action: () => root.power("system.restart") },
@@ -79,6 +80,12 @@ FocusScope {
                     { text: qsTr("Cancel"), action: () => root.close() },
                 ].filter(x => x)
             }
+        }
+        HintBar {
+            id: keys
+            seated: true
+            anchors { right: parent.right; bottom: parent.bottom; margins: 40 }
+            hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
         }
     }
 }

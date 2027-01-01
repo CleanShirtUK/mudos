@@ -4,6 +4,7 @@ import Mudos
 SubPage {
     id: page
     title: qsTr("Streaming")
+    category: "phone"
     hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
     aside: streaming.currentPanel
     loading: !streaming.loaded   // P8

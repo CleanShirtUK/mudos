@@ -131,9 +131,9 @@ FocusScope {
                 width: parent.width
                 text: root.request ? qsTr("Pair %1?").arg(root.request.name || qsTr("this device")) : qsTr("Pair a device")
                 color: Theme.text
-                font.family: Theme.font
+                font.family: Theme.headingFont
                 font.pixelSize: Theme.textLarge
-                font.weight: Font.DemiBold
+                font.weight: Theme.headingWeight
                 wrapMode: Text.WordWrap
             }
             Text {
@@ -203,6 +203,7 @@ FocusScope {
                 horizontalAlignment: Text.AlignHCenter
             }
             HintBar {
+                seated: true
                 anchors.right: parent.right
                 hints: root.request
                     ? [{ button: "a", text: root.cursor < 3 ? qsTr("Next") : qsTr("Pair") }, { button: "b", text: qsTr("Cancel") }]

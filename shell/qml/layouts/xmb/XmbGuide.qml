@@ -7,6 +7,7 @@ FocusScope {
     readonly property bool hasHints: true   // its own HintBar (GuideMenu adds none)
     id: root
     property var shell
+    property var askQuit: () => shell.quitGame()   // GuideMenu's question
     property var game: ({})
     property var frameGen: null
     readonly property bool hasFrameGen: !!frameGen
@@ -44,7 +45,7 @@ FocusScope {
                 { title: () => qsTr("Controller type") + ": " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"),
                   subtitle: "A cycles controller profiles", icon: "pointer",
                   action: () => root.shell.cycleGamepadMode() },
-                { title: "Quit game", icon: "quit", action: () => root.shell.quitGame() },
+                { title: "Quit game", icon: "quit", action: () => root.askQuit() },
             ].filter(x => x) },
             { name: "Power", icon: "power", model: [
                 root.shell && root.shell.canSuspend ? { title: "Sleep", icon: "moon", action: () => root.power("system.sleep") } : null,

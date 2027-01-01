@@ -1,10 +1,13 @@
 {
     "name": "Liquid",
     "author": "Mudos",
-    "description": "Thick glass that bends, splits and frosts the light behind it; a lens that flows between choices.",
+    "description": "A flat dark page with one piece of glass on it: what you have chosen, or the menu that floats over it.",
     "schema": 1,
     "layout": "liquid",
-    "liquid": { "refraction": 28, "aberration": 0.2 },
+    "liquid": {
+        "refraction": 28,
+        "aberration": 0.2
+    },
     "flavours": [
         { "id": "ocean", "name": "Ocean", "color": "#2f7bff" },
         { "id": "orchid", "name": "Orchid", "color": "#b45cff" },
@@ -14,24 +17,26 @@
     ],
     "defaultFlavour": "sunset",
     "colors": {
-        "background": "#0b080d",
-        "backgroundRaised": "#140e17",
-        "surface": "#1b141f",
-        "surfaceHigh": "#271d2c",
-        "line": "#40ffffff",
+        "background": "#0e0e12",
+        "backgroundRaised": "#15151a",
+        "surface": "#19191f",
+        "surfaceHigh": "#26262e",
+        "line": "#4a4a55",
         "text": "#ffffff",
-        "textDim": "#d0ffffff",
-        "textFaint": "#90ffffff",
+        "textDim": "#b9b9c4",
+        "textFaint": "#8d8d99",
         "selectedText": "#ffffff",
         "selectedTextDim": "#e0ffffff",
         "emboss": "#40000000",
-        "scrim": "#90000000",
+        "scrim": "#b8060608",
         "dim": "#60000000",
-        "neutralButton": "#40ffffff",
+        "neutralButton": "#34343e",
         "glyph": "#ffffff",
         "good": "#4ade80",
         "warn": "#fbbf24",
-        "bad": "#ff6b6b"
+        "bad": "#ff6b6b",
+        "accentText": "#b9b9c4",
+        "badge": "#0e0e12"
     },
     "tint": 0.0,
     "surface": {
@@ -45,32 +50,51 @@
         "brackets": 0,
         "accentLine": 0
     },
-    "gel": { "material": "liquid" },
+    "gel": {
+        "material": "liquid"
+    },
     "focus": {
         "width": 3,
-        "gap": 4,
-        "glowWidth": 10,
-        "glowAlpha": 0.3,
-        "pulse": 2200,
+        "gap": 3,
+        "glowWidth": 0,
+        "glowAlpha": 0,
+        "pulse": 0,
         "pulseLow": 0.5,
-        "shine": 0.8,
-        "shape": "ring"
+        "shine": 0,
+        "shape": "ring",
+        "color": "accent"
     },
-    "placeholder": { "lift": 1.2, "shade": 1.8, "shine": 0.3 },
-    "shape": { "radius": 22, "radiusLarge": 36, "corner": "round", "pill": true },
+    "placeholder": {
+        "lift": 1.2,
+        "shade": 1.8,
+        "shine": 0.3
+    },
+    "shape": {
+        "radius": 20,
+        "radiusLarge": 32,
+        "corner": "round",
+        "pill": true
+    },
     "type": {
         "font": "Inter",
         "display": "Inter",
-        "small": 22,
-        "body": 27,
-        "large": 34,
-        "title": 50,
-        "hero": 76
+        "small": 26,
+        "body": 32,
+        "large": 32,
+        "title": 32,
+        "hero": 76,
+        "labelWeight": 500,
+        "headingWeight": 700,
+        "displayWeight": 700,
+        "heroWeight": 800
     },
     "motion": {
         "fast": 140,
         "normal": 180,
         "choreography": "full",
-        "waves": { "react": 1.0, "follow": 1.0 }
+        "waves": {
+            "react": 1.0,
+            "follow": 1.0
+        }
     }
 }

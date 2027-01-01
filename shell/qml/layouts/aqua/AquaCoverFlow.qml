@@ -131,7 +131,7 @@ FocusScope {
                 if (flow.current.installed) flow.shell.launch(flow.current.id)
                 else flow.shell.install(flow.current.id)
                 event.accepted = true
-            } else if (event.key === Buttons.y && flow.currentRunning) { flow.shell.quitGame(); event.accepted = true }
+            } else if (event.key === Buttons.y && flow.currentRunning) { flow.shell.askQuitGame(); event.accepted = true }
         }
     }
     Column {
@@ -145,21 +145,22 @@ FocusScope {
             font.pixelSize: Theme.textLarge
             font.weight: Font.Bold
         }
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: {
+        Repeater {   // how it stands, a fact a line
+            model: {
                 const g = flow.current
-                if (!g) return flow.shell ? flow.shell.firstStepLine : ""
+                if (!g) return [flow.shell ? flow.shell.firstStepLine : ""]
                 const busy = Busy.text("install:" + g.id)
-                if (busy) return busy
-                if (flow.currentRunning && !flow.shell.launchCover) return Format.spaced([qsTr("Paused"), Format.sourceName(g)])
-                const parts = [Format.sourceName(g)]
-                if (g.lastPlayed) parts.push("Played " + Format.ago(g.lastPlayed))
-                return Format.spaced(parts)
+                return busy ? [busy] : [flow.currentRunning && !flow.shell.launchCover ? qsTr("Paused") : "", Format.madeFor(g),
+                                        g.lastPlayed ? qsTr("Played %1").arg(Format.ago(g.lastPlayed)) : ""].filter(x => x)
             }
-            color: "#a8a8a8"
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall
+            Text {
+                required property string modelData
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: modelData
+                color: "#a8a8a8"
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+            }
         }
     }
     HintBar {

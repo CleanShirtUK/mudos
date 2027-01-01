@@ -330,7 +330,7 @@ def _http_json(url: str, timeout: float = 15.0) -> Any:
 
 class XodusProvider(Provider):
     id = "xodus"
-    name = "Xbox / Game Pass (Xodus)"
+    name = "Xbox / Game Pass"
     kind = "store"
     needs_account = True
 

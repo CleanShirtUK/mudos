@@ -1114,7 +1114,7 @@ def watch_game_links(daemon: DaemonClient, get_parent: Callable[[], Gtk.Window |
 def open_battlenet_link_dialog(parent_win: Gtk.Window, daemon: DaemonClient, params: dict,
                                on_toast: Callable[[str], None],
                                on_closed: Callable[[], None] | None = None):
-    """Battle.net's runtime sign-in page, trusting only the runtime's own
+    """The Battle.net app sign-in page, trusting only the runtime's own
     loopback certificate (``localCert`` for ``localbattle.net``), and closed
     when the client has its token (``game.authConfirmed``) or has closed."""
     game_id = str(params.get("gameId") or "")
@@ -1239,7 +1239,7 @@ def open_battlenet_link_dialog(parent_win: Gtk.Window, daemon: DaemonClient, par
 
     def on_notify(method: str, p) -> bool:
         if method == "game.authConfirmed" and isinstance(p, dict) and p.get("gameId") == game_id:
-            finish("Battle.net runtime signed in")
+            finish("Battle.net app signed in")
         elif method == "game.state":
             if isinstance(p, dict) and p.get("gameId") == game_id:
                 stop_gone_timer()        # still (or again) running: Battle.net restarts itself

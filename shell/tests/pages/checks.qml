@@ -81,7 +81,7 @@ Item {
         }
         function test_the_recovery_list_shows_that_it_goes_on() {
             const menu = createTemporaryObject(recoveryMenu, root)
-            const arrow = find(menu, i => i.text === "\u25BE")
+            const arrow = find(menu, i => i.drop !== undefined && !!i.view)
             verify(arrow)
             const list = arrow.view
             tryVerify(() => list.contentHeight > list.height)
@@ -139,12 +139,14 @@ Item {
         function test_erase_needs_the_services_mark() {
             const page = open("StoragePage.qml")
             answer("storage.list", { drives: [drive({ formatId: "S1#4" })], defaultId: "" })
-            verify(page.menuItems[0].enabled !== false)
+            // Hard-edged, a drive is a row and what can be done with it is under it.
+            const erase = () => Theme.panes ? page.menuItems[0].rows[0] : page.menuItems[0]
+            verify(erase().enabled !== false)
             verify(page.same(page.drives[0], drive({ formatId: "S1#4" })))
             for (const none of [{}, { formatId: "" }, { formatId: null }]) {
                 page.drives = [drive(none)]
-                compare(page.menuItems[0].enabled, false)
-                verify(page.menuItems[0].subtitle)
+                compare(erase().enabled, false)
+                verify(erase().subtitle)
                 verify(!page.same(page.drives[0], drive(none)))
             }
         }
@@ -487,7 +489,7 @@ Item {
             return { networks: networks, friends: friends, unread: 0, ready: true }
         }
         Component { id: friendsView; FriendsView { width: 1200; height: 680; shell: root.shellItem } }
-        function listIn(item) { return find(item, i => i.hasOwnProperty("highlightRangeMode") && i.hasOwnProperty("flowing")) }
+        function listIn(item) { return find(item, i => i.visible && i.hasOwnProperty("highlightRangeMode") && i.hasOwnProperty("flowing")) }
         function strays(list) { return list.contentItem.children.filter(c => c.hasOwnProperty("lensBox") && c.index === -1 && c.visible).length }
         function test_friends_filter_leaves_no_rows_behind() {
             for (const material of ["gel", "liquid"]) {
@@ -551,15 +553,15 @@ Item {
                 return still >= 10
             }, 10000, "the list does not come to rest")
         }
-        function walk(list, what) {
+        function walk(list, what, across) {
             tryVerify(() => list.count === 30 && list.height > 0)
             list.forceActiveFocus()
-            for (const key of [Qt.Key_Down, Qt.Key_Up]) {
+            for (const key of across ? [Qt.Key_Right, Qt.Key_Left] : [Qt.Key_Down, Qt.Key_Up]) {
                 for (let i = 0; i < 29; i++) {
                     keyClick(key)
                     tryVerify(() => inView(list), 1500, what + ": row " + list.currentIndex + " is out of view")
                 }
-                compare(list.currentIndex, key === Qt.Key_Down ? 29 : 0)
+                compare(list.currentIndex, key === Qt.Key_Down || key === Qt.Key_Right ? 29 : 0)
             }
         }
         function jobsOf(count, progress) {
@@ -587,6 +589,169 @@ Item {
                 Themes.tokens = was
             }
         }
+        // Hard-edged, a row's choices open under it in the same list.
+        Component {
+            id: treeList
+            FocusScope {
+                id: holder
+                readonly property bool growsLists: true
+                readonly property real footRoom: 124
+                property var menu: null
+                property var chosen: []
+                property alias list: inner
+                width: 1368; height: 876
+                MenuList {
+                    id: inner
+                    anchors.fill: parent
+                    focus: true
+                    items: [
+                        { key: "a", text: "A", panel: { current: 1, pick: v => holder.chosen = holder.chosen.concat([v]), options: [{ text: "One", value: 1 }, { text: "Two", value: 2 }] } },
+                        { heading: "More" },
+                        { key: "b", text: "B", rows: [{ key: "b1", text: "B1", panel: { current: "x", pick: v => holder.chosen = holder.chosen.concat([v]), options: [{ text: "X", value: "x" }, { text: "Y", value: "y" }] } }] },
+                        { key: "c", text: "C", panel: { current: false, toggle: true, pick: v => holder.chosen = holder.chosen.concat([v]), options: [{ text: "On", value: true }, { text: "Off", value: false }] } },
+                    ]
+                }
+            }
+        }
+        Component {
+            id: inPanes
+            FocusScope {
+                property alias panes: panes
+                property int gone: 0
+                Keys.onPressed: event => { if (Buttons.is(event, Buttons.b)) { gone++; event.accepted = true } }
+                PagesView {
+                    id: panes
+                    anchors.fill: parent
+                    focus: true
+                    shell: root.shellItem
+                    title: "Settings"
+                    pages: [{ key: "language", text: "Language", page: "LanguagePage.qml" }]
+                }
+            }
+        }
+        // ---- search: the player's games and the stores together ----------------
+        Component { id: finder; SearchView { shell: root.shellItem; width: 1920; height: 1080 } }
+        function test_search_has_your_games_then_the_stores() {
+            if (!Theme.panes) return
+            const all = [{ id: "a", title: "Altered Beast", installed: false }, { id: "b", title: "Red Dead", installed: false },
+                         { id: "c", title: "Red Faction™", installed: true }, { id: "d", title: "Portal", installed: true }, { id: "e", title: "Bomber: Red", installed: false }]
+            Backend.games = { revision: 0, all: all, get: id => all.find(g => g.id === id) || {} }
+            const v = createTemporaryObject(finder, root)
+            verify(!v.keys.length)
+            v.typed = "red"
+            compare(v.keys, ["g:c", "g:b", "g:e", "g:a"])       // installed, owned; Red Dead, a word of it, the rest
+            compare(asked("store.search").length, 0)     // not at every letter
+            v.askStores()
+            v.askStores()
+            compare(asked("store.search").length, 1)
+            v.typed = "red "
+            compare(asked("store.search").length, 1)     // a space asks nothing new
+            const sold = [{ title: "Remastered", offers: [] }, { title: "RED FACTION", offers: [] }, { title: "Red Matter", offers: [] }]
+            answer("store.search", { items: sold })
+            compare(v.keys, ["g:c", "g:b", "g:e", "g:a", "s:1", "s:2"])      // what is the player's is not sold again
+            tryVerify(() => v.current && v.current.id === "c" && v.mine)
+            v.at = "store"
+            compare(v.keys, ["s:0", "s:1", "s:2"])
+            tryVerify(() => v.current && v.current.title === "RED FACTION" && !v.mine)
+            v.at = "installed"
+            compare(v.keys, ["g:c"])
+            // The stores failing leaves the player's own; a late answer to an
+            // earlier search is not shown.
+            v.at = "all"
+            v.typed = "portal"
+            v.askStores()
+            v.typed = "red"
+            answer("store.search", { items: [{ title: "Portal 2", offers: [] }] })
+            compare(v.keys, ["g:c", "g:b", "g:e", "g:a"])
+            v.askStores()
+            answer("store.search", null, "offline")
+            verify(v.failed && !v.loading)
+            compare(v.keys.length, 4)
+            v.arrive()
+            verify(!v.keys.length)
+            v.destroy()
+            Backend.games = null
+        }
+        // A page in a pane does not keep B: it leads to the categories, then out;
+        // in the in-game menu straight back to the game.
+        function test_b_leaves_a_page_in_a_pane() {
+            if (!Theme.panes) return
+            for (const over of [false, true]) {
+                const held = createTemporaryObject(inPanes, root, { width: 1920, height: 1080 })
+                held.panes.backLeaves = over
+                answer("system.timezone", { zone: "Europe/London", zones: [{ id: "Europe/London", region: "Europe", city: "London" }] })
+                held.forceActiveFocus()
+                tryVerify(() => held.panes.page && held.panes.page.activeFocus)
+                keyClick(Buttons.b)
+                compare(held.gone, over ? 1 : 0)
+                if (!over) {
+                    verify(!held.panes.page.activeFocus)
+                    keyClick(Buttons.b)
+                    compare(held.gone, 1)
+                }
+            }
+        }
+        // Which press leads where is the layout's (Nav): beside its categories a
+        // grid gives Left back to them; in tiers Left and Right turn the areas.
+        Component { id: covers; GridView { width: 400; height: 400; cellWidth: 200; cellHeight: 200; model: 6; delegate: Item { } } }
+        SignalSpy { id: turns; target: Nav; signalName: "turned" }
+        function test_left_and_right_are_the_layouts() {
+            if (!Theme.panes) return
+            compare(Nav.areas.includes("search"), !Nav.tiers)
+            const grid = createTemporaryObject(covers, root), press = (key, held) => ({ key: key, isAutoRepeat: !!held, accepted: false, modifiers: 0 })
+            let outs = 0
+            const out = () => outs++
+            turns.clear()
+            grid.currentIndex = 1
+            for (const key of [Qt.Key_Left, Qt.Key_Right]) {
+                const e = press(key)
+                compare(Nav.fromGrid(grid, 2, e, out), Nav.tiers)
+                compare(e.accepted, Nav.tiers)
+            }
+            compare(outs, 0)
+            compare(turns.count, Nav.tiers ? 2 : 0)
+            if (Nav.tiers) { compare(turns.signalArguments[0][0], -1); compare(turns.signalArguments[1][0], 1) }
+            grid.currentIndex = 2
+            verify(Nav.fromGrid(grid, 2, press(Qt.Key_Left), out))
+            compare(outs, Nav.tiers ? 0 : 1)
+            verify(Nav.fromGrid(grid, 2, press(Qt.Key_Left, true), out))      // held: no further
+            compare(outs, Nav.tiers ? 0 : 1)
+            compare(turns.count, Nav.tiers ? 3 : 0)
+            for (const e of [press(Qt.Key_Return), press(Buttons.b)]) verify(!Nav.sideways(e) && !e.accepted)
+            verify(Nav.goesIn(press(Qt.Key_Return)) && Nav.goesOut(press(Buttons.b)))
+            compare(Nav.goesIn(press(Qt.Key_Right)), !Nav.tiers)
+            compare(Nav.goesOut(press(Qt.Key_Left)), !Nav.tiers)
+        }
+        function test_a_row_opens_its_choices_under_it() {
+            if (!Theme.panes) return
+            const page = createTemporaryObject(treeList, root)
+            const list = page.list
+            const goIn = Nav.tiers ? Qt.Key_Return : Qt.Key_Right, goBack = Nav.tiers ? Buttons.b : Qt.Key_Left
+            list.forceActiveFocus()
+            verify(list.tree)
+            keyClick(goIn)
+            compare(list.openRow, 0)
+            compare(list.lit.text, "One")            // on the one in use
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            compare(page.chosen, [2])
+            compare(list.openRow, -1)                // chosen: shut, and on its row
+            compare(list.lit.text, "A")
+            keyClick(Qt.Key_Down)                    // over the heading
+            compare(list.lit.text, "B")
+            keyClick(goIn); keyClick(goIn)
+            compare(list.lit.text, "X")
+            keyClick(goBack)                    // back a level at a time
+            compare(list.lit.text, "B1")
+            keyClick(goBack)
+            compare(list.openRow, -1)
+            compare(list.lit.text, "B")
+            keyClick(Qt.Key_Down)
+            tryCompare(list, "currentIndex", 3)
+            keyClick(Qt.Key_Return)                  // On or off: at once, nothing opens
+            compare(page.chosen, [2, true])
+            compare(list.openRow, -1)
+        }
         function test_achievements_keep_the_selection_in_view() {
             Backend.games = { get: () => null }
             for (const material of ["gel", "liquid"]) {
@@ -594,7 +759,8 @@ Item {
                 const page = open("AchievementsPage.qml", { gameId: "steam:1" })
                 answer("achievements.forGame", { sourceName: "Steam", total: 30, unlocked: 3, items:
                     Array.from({ length: 30 }, (_, i) => ({ name: "A" + i, description: "", unlocked: i < 3, icon: "", iconLocked: "", rarity: -1 })) })
-                walk(listIn(page), "Achievements " + material)
+                if (Theme.bladed) walk(find(page, i => i.visible && i.cellWidth !== undefined), "Achievements " + material, true)
+                else walk(listIn(page), "Achievements " + material)
                 Themes.tokens = was
             }
             Backend.games = null
@@ -646,7 +812,7 @@ Item {
         function test_a_dialog_fades_in_place() {
             const dialog = createTemporaryObject(question, root)
             dialog.ask("Sure?", "It cannot be undone.", "Do it", null)
-            const panel = find(dialog, i => i.hasOwnProperty("backsContent") && i.hasOwnProperty("bladeForm"))
+            const panel = find(dialog, i => i.hasOwnProperty("backsContent") && i.hasOwnProperty("flush"))
             verify(panel)
             for (let i = 0; i < 20; i++) {
                 for (let p = panel; p && p !== root; p = p.parent) { compare(p.scale, 1); compare(p.transform.length, 0) }
@@ -666,8 +832,52 @@ Item {
             const top = find(panel, i => i.text === "Title"), foot = find(panel, i => i.text === "Note")
             tryVerify(() => panel.height === panel.implicitHeight)
             const a = top.mapToItem(panel, 0, 0), b = foot.mapToItem(panel, 0, foot.height)
-            compare(a.x, 32); compare(a.y, 32)
-            verify(Math.abs(panel.height - b.y - 32) <= 1, panel.height - b.y)
+            const room = Theme.panes ? 0 : Theme.inset      // hard-edged: no box, its words in line with the rows' beside it
+            compare(a.x, Theme.panes ? 24 : room); compare(a.y, room)
+            verify(Math.abs(panel.height - b.y - room) <= 1, panel.height - b.y)
+        }
+        Component { id: hintRow; HintBar { hints: [{ button: "a", text: "Open" }, { button: "b", text: "Back" }] } }
+        function test_button_hints_have_their_box_around_them() {
+            if (!Theme.panes || Theme.bladed) return      // on a blade they are on the band across its foot
+            const bare = createTemporaryObject(hintRow, root, { seated: true }), boxed = createTemporaryObject(hintRow, root, { areas: false })
+            compare(boxed.width, bare.width + 48)
+            compare(boxed.height, bare.height + 32)
+            compare(bare.shownHints.length, 2)
+            compare(createTemporaryObject(hintRow, root).shownHints[0].button, "bumpers")      // the areas, first on every screen
+        }
+        Component { id: block; ChosenBlock { width: 200; height: 72 } }
+        function test_only_what_is_chosen_is_bright() {
+            if (!Theme.hard) return
+            const at = (chosen, inUse, y) => grabImage(createTemporaryObject(block, root, { chosen: chosen, inUse: inUse, y: y, z: 1000 }))
+            const same = (image, x, y, c) => verify(Qt.colorEqual(image.pixel(x, y), c), image.pixel(x, y) + " is not " + c)
+            const chosen = at(true, false, 0), used = at(false, true, 100), both = at(true, true, 200)
+            same(chosen, 100, 36, Theme.accent)
+            same(both, 100, 36, Theme.accent)
+            same(both, 100, 9, Theme.accent)
+            same(used, 100, 36, Theme.neutralButton)
+            same(used, 100, 0, Theme.neutralButton)
+        }
+        function test_every_system_has_a_kind() {
+            compare(["windows", "linux", "arcade", "gba", "psp", "ps2", "snes"].map(p => Sources.kindOf(p)),
+                    ["pc", "pc", "arcade", "handheld", "handheld", "console", "console"])
+        }
+        Component { id: slab; GlassBlock { } }
+        function test_one_piece_of_glass_with_words_that_read() {
+            if (!Theme.glassy) return
+            verify(Theme.panes && !Theme.hard)
+            const made = (chosen, flat) => find(createTemporaryObject(block, root, { chosen: chosen, inUse: !chosen, flat: flat }), i => i.depth !== undefined && i.corner !== undefined)
+            verify(made(true, false))
+            verify(!made(true, true))           // on a sheet, which is the glass
+            verify(!made(false, false))         // where you are: flat
+            const lin = v => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+            const was = Theme.flavour, depth = createTemporaryObject(slab, root).depth
+            for (const f of Theme.flavours) {
+                Theme.flavour = f.id
+                const a = Theme.accent, l = 0.2126 * lin(a.r * depth) + 0.7152 * lin(a.g * depth) + 0.0722 * lin(a.b * depth)
+                verify(1.05 / (l + 0.05) >= 4.5, f.id + ": " + 1.05 / (l + 0.05))
+            }
+            Theme.flavour = was
+            compare(new Set([Theme.textSmall, Theme.textBody, Theme.textLarge, Theme.textTitle, Theme.textHero]).size, 3)
         }
         function test_words_read_on_the_selection() {
             if (!Themes.tokens.gel.autoText) return
@@ -679,6 +889,7 @@ Item {
                 Theme.flavour = f.id
                 for (const on of [Theme.accent, Theme.bad])      // a row, and one that erases something
                     verify(ratio(Theme.selectedText, on) >= 4.5, f.id + ": " + ratio(Theme.selectedText, on))
+                if (Theme.hard) verify(ratio(Theme.text, Theme.neutralButton) >= 4.5, "on the grey")
                 verify(ratio(Theme.accentText, Theme.glass) >= 4.5, f.id + " as words")
                 verify(ratio(Theme.accent, Theme.background) >= 3, f.id + " as an edge")
             }

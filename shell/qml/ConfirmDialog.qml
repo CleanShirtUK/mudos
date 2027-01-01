@@ -16,6 +16,7 @@ FocusScope {
     visible: false
     z: 100
     onVisibleChanged: Ui.modalShown(dialog, visible)
+    Component.onCompleted: { const over = Ui.whole(parent); if (over !== parent) parent = over }
     Component.onDestruction: Ui.modalShown(dialog, false)
 
     // danger false: a plain question, its answer selected first.
@@ -44,24 +45,30 @@ FocusScope {
     Rectangle { anchors.fill: parent; color: Theme.scrim; opacity: pour.fade }
     Rectangle {
         id: pourCard
-        anchors.centerIn: parent
+        // Blades: a sheet at the right, its question on the band across it.
+        x: Theme.bladed ? parent.width - width : (parent.width - width) / 2
+        y: Theme.bladed ? 0 : (parent.height - height) / 2
         opacity: pour.fade
         width: 760
-        height: 40 + col.implicitHeight + 24 + keys.height + 32
+        height: Theme.bladed ? parent.height : 40 + col.implicitHeight + 24 + keys.height + keys.anchors.margins
         color: "transparent"
-        PanelSurface { anchors.fill: parent; solid: true }
+        PanelSurface { anchors.fill: parent; solid: true; side: Theme.bladed ? "right" : "" }
         Column {
             id: col
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 40 }
-            spacing: 16
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 40; topMargin: Theme.bladed ? 16 : 40 }
+            spacing: Theme.panes ? 13 : 16
             Text {
                 width: parent.width
+                height: Theme.bladed ? 104 : implicitHeight
+                verticalAlignment: Theme.bladed ? Text.AlignVCenter : Text.AlignTop
+                fontSizeMode: Theme.bladed ? Text.Fit : Text.FixedSize
+                minimumPixelSize: Theme.textSmall
                 text: dialog.title
                 textFormat: Text.PlainText
-                color: Theme.text
-                font.family: Theme.font
+                color: Theme.barText
+                font.family: Theme.headingFont
                 font.pixelSize: Theme.textLarge
-                font.weight: Font.DemiBold
+                font.weight: Theme.headingWeight
                 wrapMode: Text.WordWrap
             }
             Text {
@@ -71,7 +78,7 @@ FocusScope {
                 textFormat: Text.PlainText
                 color: Theme.textDim
                 font.family: Theme.font
-                font.pixelSize: Theme.textBody
+                font.pixelSize: Theme.panes ? Theme.textSmall : Theme.textBody
                 wrapMode: Text.WordWrap
             }
             Item { width: 1; height: 8 }
@@ -91,7 +98,9 @@ FocusScope {
         }
         HintBar {
             id: keys
-            anchors { right: parent.right; bottom: parent.bottom; margins: 32 }
+            seated: true
+            ink: Theme.bladed ? Theme.barText : Theme.textDim
+            anchors { right: parent.right; bottom: parent.bottom; margins: Theme.panes ? Theme.inset : 32 }
             hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
         }
     }

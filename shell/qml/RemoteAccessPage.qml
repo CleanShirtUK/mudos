@@ -6,7 +6,8 @@ import Mudos
 // tab); and "Save logs", one archive for a bug report, in the Logs folder.
 SubPage {
     id: page
-    title: qsTr("Remote access")
+    title: qsTr("Remote access (SSH)")
+    category: "remote"
     property var status: ({})
     hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
 
@@ -60,70 +61,63 @@ SubPage {
 
     function lockAdmin() {
         confirm.ask(
-            qsTr("Lock admin account?"),
+            qsTr("Turn off admin password?"),
             qsTr("sudo and su - admin will stop accepting the admin password until you set a new one."),
-            qsTr("Lock admin"),
-            () => Busy.run("admin-lock", qsTr("Locking admin account…"), "remote.lockAdmin", {}, r => {
+            qsTr("Turn off"),
+            () => Busy.run("admin-lock", qsTr("Turning off admin password…"), "remote.lockAdmin", {}, r => {
                 page.status = r
-                page.shell.toast(qsTr("Admin account locked"), "good")
+                page.shell.toast(qsTr("Admin password is off"), "good")
             }), true)
     }
 
-    aside: ({
-        title: menu.selected && menu.selected.key ? menu.selected.key.name : qsTr("Remote access"),
-        about: menu.selected && menu.selected.key
-             ? qsTr("This computer can sign in as %1 while remote access is on. Its key's fingerprint: %2")
-                 .arg(menu.selected.key.account || "mudos").arg(menu.selected.key.id || "—")
-             : qsTr("For support and developers. Leave it off if unsure. A computer at home can control the console with SSH or the Companion terminal once turned on. sudo requires the separate admin account password."),
-        facts: page.status.enabled ? [
-            { label: qsTr("Console user"), value: page.status.command || "—" },
-            { label: qsTr("Administrator"), value: page.status.adminCommand || "—" },
-            { label: qsTr("Admin password"), value: page.adminConfigured ? qsTr("Set") : qsTr("Locked") },
-        ] : [
-            { label: qsTr("Admin password"), value: page.adminConfigured ? qsTr("Set") : qsTr("Locked") },
-        ],
-        note: page.status.keysError ? String(page.status.keysError)
-            : (page.keys.length || page.adminKeys.length) ? ""
-            : qsTr("To let a computer in: choose Add a computer, open the address shown there on that computer, and send its key or admin password from Remote access. Then approve it here.") })
+    readonly property var fingerprint: k => ({
+        title: k.name, about: Theme.panes ? qsTr("Fingerprint: %1").arg(k.id || "—") : "", facts: [{ label: qsTr("Account"), value: k.account || "mudos" }, { label: qsTr("Fingerprint"), value: k.id || "—" }] })
+    readonly property var addRow: ({ text: qsTr("Add a computer"),
+          panel: { title: qsTr("Add a computer"), facts: page.status.enabled ? [
+              { label: qsTr("Console user"), value: page.status.command || "—" },
+              { label: qsTr("Administrator"), value: page.status.adminCommand || "—" }] : [] },
+          action: Theme.panes && page.status.enabled ? undefined : () => page.shell.openCompanion() })
+    aside: menu.selected && menu.selected.panel || ({})
 
     MenuList {
         id: menu
         width: page.listWidth
-        rowHeight: 96
+        height: Theme.panes ? parent.height : implicitHeight
         focus: true
         items: [
-            { text: qsTr("Remote access"), detail: page.status.enabled ? qsTr("On") : qsTr("Off"), busy: Busy.text("remote"),
-              action: () => page.setEnabled(!page.status.enabled) },
-            { text: qsTr("Add a computer"),
-              action: () => page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }) },
-            { text: qsTr("Save logs"), detail: page.logs.length ? qsTr("%1 saved").arg(Format.number(page.logs.length)) : "", busy: Busy.text("logs"),
+            { text: qsTr("Remote access (SSH)"), busy: Busy.text("remote"),
+              panel: Object.assign({ title: qsTr("Remote access (SSH)"), note: page.status.keysError ? String(page.status.keysError) : "",
+                                     about: qsTr("Lets approved computers control this console by typed commands. Leave it off if unsure.") },
+                                   Ui.onOff(page.status.enabled, on => page.setEnabled(on))) },
+            { text: qsTr("Turn off admin password"), enabled: page.adminConfigured, busy: Busy.text("admin-lock"),
+              panel: { title: qsTr("Turn off admin password"), about: qsTr("Stops admin commands by password. Set a new one from Companion."),
+                       facts: [{ label: qsTr("Admin password"), value: page.adminConfigured ? qsTr("Set") : qsTr("Off") }] },
+              action: () => page.lockAdmin() },
+            { text: qsTr("Save system logs"), busy: Busy.text("logs"),
+              panel: { title: qsTr("Save system logs"), about: qsTr("For support. Find them in Companion, Files, Logs."),
+                       facts: page.logs.length ? [{ label: qsTr("Saved"), value: Format.number(page.logs.length) }] : [] },
               action: () => page.saveLogs() },
-        ].concat([{ heading: qsTr("Admin account") }])
-         .concat([
-             page.adminConfigured
-                 ? { text: qsTr("Lock admin account"), detail: qsTr("Password set"), busy: Busy.text("admin-lock"),
-                     action: () => page.lockAdmin() }
-                 : { text: qsTr("Admin password"), detail: qsTr("Locked — set from Companion"), enabled: false }
-         ])
+        ].concat(Theme.panes ? [] : [page.addRow])
          .concat(page.pending.length ? [{ heading: qsTr("Waiting for you") }] : [])
          .concat(page.pending.map(r => ({
              text: r.kind === "adminPassword" ? qsTr("Admin password (%1)").arg(r.deviceName)
                  : r.account === "admin" ? qsTr("%1 (admin)").arg(r.deviceName)
                  : r.deviceName,
-             detail: qsTr("Review"), action: () => page.shell.reviewRemoteKey(r)
+             action: () => page.shell.reviewRemoteKey(r)
          })))
-         .concat(page.keys.length ? [{ heading: qsTr("Console (mudos) SSH keys") }] : [])
+         .concat(page.keys.length || Theme.panes ? [{ heading: qsTr("Computers allowed to connect") }] : [])
          .concat(page.keys.map(k => ({
-              text: k.name, detail: qsTr("Remove"), key: k,
+              text: k.name, value: qsTr("Allowed"), about: qsTr("Fingerprint: %1").arg(k.id || "—"), panel: page.fingerprint(k),
               busy: Busy.text("remote-key:" + k.id),
               action: () => confirm.ask(qsTr("Remove %1?").arg(k.name),
                   qsTr("That computer can no longer sign in as mudos. Its key's fingerprint: %1").arg(k.id), qsTr("Remove"),
                   () => Busy.run("remote-key:" + k.id, qsTr("Removing %1…").arg(k.name), "remote.removeKey", { keyId: k.id, account: "mudos" }, r => {
                   page.status = r; page.shell.toast(qsTr("%1 removed").arg(k.name), "good")
               }), true) })))
-         .concat(page.adminKeys.length ? [{ heading: qsTr("Admin SSH keys") }] : [])
+         .concat(Theme.panes ? [page.addRow] : [])
+         .concat(page.adminKeys.length ? [{ heading: qsTr("Computers with admin access") }] : [])
          .concat(page.adminKeys.map(k => ({
-              text: k.name, detail: qsTr("Remove"), key: k,
+              text: k.name, value: qsTr("Allowed"), about: qsTr("Fingerprint: %1").arg(k.id || "—"), panel: page.fingerprint(k),
               busy: Busy.text("remote-key:admin:" + k.id),
               action: () => confirm.ask(qsTr("Remove %1?").arg(k.name),
                   qsTr("That computer can no longer sign in as admin. Its key's fingerprint: %1").arg(k.id), qsTr("Remove"),

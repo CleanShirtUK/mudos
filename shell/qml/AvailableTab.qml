@@ -1,11 +1,10 @@
 import QtQuick
 import Mudos
 
-// Everything you can install with one press, laid out like the Library: a
-// row of sources (all, each PC store, then each system, newest first) over
-// a grid of what each has left to install. Recomps and ports of games you
-// own get a chip of their own when any are ready. A source with nothing to list
-// yet says why, with the fix on A: sign in, retry, or wait while it updates.
+// Everything you can install with one press, laid out like the Library
+// (GameBrowser). Native versions of games you own get a tile of their own
+// when any are ready. A source with nothing to list yet says why, with the
+// fix on A: sign in, retry, or wait while it updates.
 GameBrowser {
     id: tab
     settingsKey: "available"
@@ -44,23 +43,32 @@ GameBrowser {
         }
     }
 
-    chips: {
+    kinds: {
         Backend.providers
-        const list = Sources.availableChips()
+        const list = Sources.kinds(true)
         if (tab.readyPorts.length)
-            list.splice(1, 0, { key: "ports", id: "", platform: "", name: qsTr("Remade classics"), ports: true })
+            list.splice(tab.flat ? list.length : 1, 0, { key: "ports", id: "", platform: "", name: qsTr("Fan-made PC versions"), ports: true,
+                                count: tab.readyPorts.length, covers: tab.readyPorts.slice(0, 3) })
         return list
     }
 
-    // Recomps & Ports: native versions of games you own, at hand, ready to
-    // install; each opens on its own page (PortPage), one press from there.
-    chipItems: (chip) => chip.ports ? tab.readyPorts : null
-    onItemOpened: (item) => tab.shell.push(Qt.resolvedUrl("PortPage.qml"), { shell: tab.shell, game: item })
+    // Native versions of games you own, at hand, ready to install; each opens
+    // on its own page (PortPage), one press from there.
+    pages: [{ key: "downloads", name: qsTr("Downloads"), page: "DownloadsPage.qml" }]
+    placeItems: (place) => place.ports ? tab.readyPorts : null
+    onItemOpened: (item) => tab.shell.push(Qt.resolvedUrl("PortPage.qml"), Object.assign({ shell: tab.shell, game: item },
+        tab.flat ? { zone: "owned", pane: tab.paneFor(tab.shell.pop) } : {}))
+    itemFacts: (item) => {
+        const p = (item || {}).port || {}
+        return [{ icon: "tools", text: p.project ? qsTr("By %1").arg(p.project) : "" }]
+            .concat((p.consoles || []).map(c => ({ icon: "gamepad", text: c })),
+                    [{ icon: "info", text: p.designation || "" }, { icon: "calendar", text: item && item.year ? String(item.year) : "" }])
+    }
 
-    chipState: (chip, count) => {
-        const p = chip.provider
+    placeState: (place, count) => {
+        const p = place.provider
         if (!p) {   // every source at once: nothing owned is known yet
-            if (count > 0 || chip.ports || tab.narrowed || !tab.shell) return null
+            if (count > 0 || place.ports || tab.narrowed || !tab.shell) return null
             if (tab.shell.signedOut)
                 return { text: tab.shell.firstStepLine, detail: qsTr("The games you own then show here, ready to install."),
                          action: tab.shell.firstStep, run: () => tab.shell.takeFirstStep() }
@@ -81,7 +89,7 @@ GameBrowser {
                      action: qsTr("Sign in"),
                      run: () => tab.shell.push(Qt.resolvedUrl("SignInPage.qml"), { shell: tab.shell, provider: p }) }
         if (count > 0) return null
-        if (p.refreshing || Busy.on("refresh:" + p.id)) return { text: qsTr("Checking your %1 library…").arg(p.name), busy: true }
+        if (p.refreshing || Busy.on("refresh:" + p.id)) return { text: qsTr("Checking your %1 games…").arg(p.name), busy: true }
         if (p.error)
             return { text: qsTr("Could not update %1").arg(p.name), detail: p.error,
                      action: qsTr("Retry"), run: () => Busy.run("refresh:" + p.id, "", "library.refresh", { provider: p.id }) }

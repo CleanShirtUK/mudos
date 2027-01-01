@@ -234,8 +234,11 @@ class Store:
             return memo
         ids: dict[str, set[str]] = {s: set() for s in STORES}
         titles: dict[str, set[str]] = {}
+        here = self._installed_keys = set()   # on this console: (store, id), and loose titles
         for g in self.ctx.db.games():
             store = g["provider"]
+            if g.get("installed"):
+                here |= {(store, str(g["key"])), norm_loose(g["title"])}
             if store in ids:
                 ids[store].add(str(g["key"]))
             titles.setdefault(norm_loose(g["title"]), set()).add(store)
@@ -250,6 +253,7 @@ class Store:
             owned |= titles.get(it["key"], set()) & set(STORES)
             # RomM, Flatpak and the rest count too: the game is already here.
             it["owned"] = sorted(owned)
+            it["installed"] = it["key"] in self._installed_keys or any((o["store"], o["id"]) in self._installed_keys for o in it["offers"])
             it["inLibrary"] = bool(owned) or bool(titles.get(it["key"]))
             priced = [o for o in it["offers"] if o["cents"] >= 0]
             best = min(priced, key=lambda o: o["cents"], default=None)

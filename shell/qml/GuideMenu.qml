@@ -13,25 +13,34 @@ FocusScope {
 
     function reset() {
         subPanel = ""
+        quitting.visible = false
+        if (Theme.panes && loader.item) { loader.item.reset(); Qt.callLater(() => loader.item.forceActiveFocus()); return }
         if (loader.item) Qt.callLater(() => loader.item.forceActiveFocus())
     }
     function openSubPanel(name) {
+        if (Theme.panes && loader.item) { loader.item.openPart(name); return }   // one menu: its categories
         subPanel = name
         if (name === "friends") Qt.callLater(() => { if (friendsLoader.item) { friendsLoader.item.reset(); friendsLoader.item.forceActiveFocus() } })
         else if (name === "quickSettings") Qt.callLater(() => { if (quickLoader.item) { quickLoader.item.reset(); quickLoader.item.forceActiveFocus() } })
+    }
+    // Quitting loses what the game has not saved: asked first, in every layout.
+    function askQuit() {
+        quitting.ask(qsTr("Quit %1?").arg(root.game.title || qsTr("the game")), qsTr("Anything you have not saved in the game is lost."),
+                     qsTr("Quit game"), () => root.shell.quitGame())
+    }
+    function askPower(name, go) {
+        quitting.ask(qsTr("%1?").arg(name), qsTr("Anything you have not saved in the game is lost."), name, go)
+    }
+    // Turning frame generation on restarts the game.
+    function askRestart(onYes) {
+        quitting.ask(qsTr("Turn on frame generation?"), qsTr("The game restarts to turn it on. Anything you have not saved in the game is lost."),
+                     qsTr("Turn on and restart"), onYes)
     }
     function closeSubPanel() {
         subPanel = ""
         if (loader.item) Qt.callLater(() => loader.item.forceActiveFocus())
     }
 
-    // Liquid: the Guide and Quick settings share one side sheet (SideSheet).
-    // Drawn here, it stays put as one changes to the other; only what is on
-    // it changes over.
-    readonly property bool liquid: Theme.layout === "liquid"
-    SideSheet {
-        visible: root.liquid && (root.subPanel === "" || root.subPanel === "quickSettings")
-    }
     Loader {
         id: loader
         anchors.fill: parent
@@ -41,6 +50,8 @@ FocusScope {
         onLoaded: {
             item.shell = Qt.binding(() => root.shell)
             item.game = Qt.binding(() => root.game || ({}))
+            item.askQuit = root.askQuit
+            if (Theme.panes) { item.askPower = root.askPower; item.askRestart = root.askRestart; item.ask = quitting.ask; item.reset() }
             item.focus = true
             if (root.activeFocus && root.subPanel === "") item.forceActiveFocus()
         }
@@ -65,6 +76,7 @@ FocusScope {
     }
 
     Loader {
+        id: controlsLoader
         anchors.fill: parent
         active: root.subPanel === "controls"
         focus: active
@@ -121,4 +133,5 @@ FocusScope {
             item.forceActiveFocus()
         }
     }
+    ConfirmDialog { id: quitting; anchors.fill: parent; returnFocus: loader.item }
 }

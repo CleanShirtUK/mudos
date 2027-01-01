@@ -15,32 +15,24 @@ FocusScope {
 
     // "main" | "wifi" | "bluetooth" | "downloads"
     property string view: "main"
-    property var audio: ({ available: false, volume: 100, muted: false, sinks: [], defaultSink: "" })
-    // `available` unknown until the first answer: "Checking…", not "Unavailable".
-    property var wifi: ({ enabled: false, connected: "", signal: 0, ip: "", networks: [] })
-    property var bt: ({ powered: false, discovering: false, devices: [] })
-    property var streaming: ({ installed: false, enabled: false })
+    ConsoleControls { id: controls; shell: root.shell }
+    property alias audio: controls.audio
+    property alias wifi: controls.wifi
+    property alias bt: controls.bt
+    property alias streaming: controls.streaming
     property var frameGen: null
-    property var handheld: ({ supported: false, battery: { present: false }, brightness: { available: false, percent: 100 }, tdp: { available: false, watts: 15, minW: 3, maxW: 15 }, display: { refreshHz: 60, optionsHz: [40, 45, 50, 60] } })
+    property alias handheld: controls.handheld
     property var bc250: null
     // Downloads waiting or under way (jobs.list), the running ones first.
     property var jobs: []
     // Inline Wi-Fi password entry
     property string pendingSsid: ""
     property string wifiPassword: ""
-    readonly property bool blade: Theme.layout === "blades"
-    // Liquid: on the side sheet (SideSheet) the Guide uses too; its tiles are
-    // glass under a lens that flows between them, its sliders liquid strips.
-    readonly property bool liquid: Theme.layout === "liquid"
-    function fadeIn() { if (liquid && Motion.full && visible) { opacity = 0; arriving.restart() } }
-    NumberAnimation { id: arriving; target: root; property: "opacity"; to: 1; duration: Motion.settleTime; easing.type: Motion.curve }
-    onVisibleChanged: fadeIn()
-    Component.onCompleted: fadeIn()
-    readonly property var activeTile: blade ? bladeList.selected && bladeList.selected.tile : mainList.tile
+    readonly property var activeTile: mainList.tile
     readonly property string heading: view === "wifi" ? "Wi-Fi" : view === "bluetooth" ? "Bluetooth"
                                       : view === "downloads" ? "Downloads" : "Quick settings"
 
-    function focusMain() { (blade ? bladeList : mainList).forceActiveFocus() }
+    function focusMain() { mainList.forceActiveFocus() }
 
     function reset() {
         view = "main"
@@ -50,14 +42,8 @@ FocusScope {
         Qt.callLater(root.focusMain)
     }
     function refreshAll() {
-        Backend.call("system.audioStatus", {}, (r, e) => { if (!e && r) root.audio = r })
-        Backend.call("system.wifiStatus", {}, (r, e) => { if (!e && r) root.wifi = r })
-        Backend.call("system.bluetoothStatus", {}, (r, e) => { if (!e && r) root.bt = r })
-        Backend.call("streaming.status", {}, (r, e) => { if (!e && r) root.streaming = r })
+        controls.refresh()
         Backend.call("framegen.status", {}, (r, e) => { root.frameGen = !e && r && r.running && r.running.active ? r : null })
-        Backend.call("handheld.status", {}, (r, e) => {
-            if (!e && r) { root.handheld = r; Ui.handheldStatus = r }
-        })
         if (Ui.hardwareProfile === "bc250")
             Backend.call("bc250.status", {}, (r, e) => { if (!e && r) root.bc250 = r })
         if (root.shell && root.shell.loadPerfOverlay) root.shell.loadPerfOverlay()
@@ -73,8 +59,7 @@ FocusScope {
     function jobLine(j) {
         if (j.state === "queued") return "Waiting"
         const pct = j.progress >= 0 ? qsTr("%1%").arg(Format.number(j.progress * 100)) : ""
-        const rate = j.rate > 0 ? qsTr("%1 MB/s").arg(Format.number(j.rate / 1e6, 1)) : ""
-        return Format.spaced([j.stage || "Downloading", pct, rate])
+        return pct || j.stage || qsTr("Downloading")   // the rest is on the Downloads page
     }
     // Progress as it happens, while the panel is open.
     Connections {
@@ -83,74 +68,13 @@ FocusScope {
         function onNotification(method, params) {
             if (method === "job.changed") root.refreshJobs()
             // Changed elsewhere (the Network page, a cable): the tile follows.
-            else if (method === "network.changed" && !Busy.on("wifi") && !Busy.on("wifi-join")) root.readWifi()
+            else if (method === "network.changed" && !Busy.on("wifi") && !Busy.on("wifi-join")) controls.readWifi()
         }
     }
-    function took(r) { root.handheld = r; Ui.handheldStatus = r }
-    function sliderFailed(e) { root.shell.toast(e, "bad"); root.refreshLevels() }
-    function refreshLevels() {
-        Backend.call("system.audioStatus", {}, (r, e) => { if (!e && r) root.audio = r })
-        Backend.call("handheld.status", {}, (r, e) => { if (!e && r) root.took(r) })
-    }
-    Nudge {
-        id: volumeNudge
-        method: "system.setVolume"; param: "volume"
-        actual: root.audio.volume || 0
-        onAnswered: (r) => root.audio = r
-        onFailed: (e) => root.sliderFailed(e)
-    }
-    Nudge {
-        id: brightnessNudge
-        method: "handheld.setBrightness"; param: "percent"
-        actual: (root.handheld.brightness && root.handheld.brightness.percent) || 100
-        onAnswered: (r) => root.took(r)
-        onFailed: (e) => root.sliderFailed(e)
-    }
-    Nudge {
-        id: tdpNudge
-        method: "handheld.setTdp"; param: "watts"
-        actual: (root.handheld.tdp && root.handheld.tdp.watts) || 15
-        onAnswered: (r) => root.took(r)
-        onFailed: (e) => root.sliderFailed(e)
-    }
-    function stepBrightness(delta) {
-        if (!handheld.brightness || !handheld.brightness.available) return
-        brightnessNudge.set(Math.max(5, Math.min(100, brightnessNudge.value + delta)))
-    }
-    function stepTdp(delta) {
-        const t = handheld.tdp || {}
-        tdpNudge.set(Math.max(t.minW || 3, Math.min(t.maxW || 15, tdpNudge.value + delta)))
-    }
-    function stepVolume(delta) {
-        if (!audio.available) return
-        volumeNudge.set(Math.max(0, Math.min(100, volumeNudge.value + delta)))
-    }
-    // The radios. "wifi" and "bluetooth" are the same names on the Network
-    // page, so both say what is happening whichever was pressed.
-    function readWifi(then) { Backend.call("system.wifiStatus", {}, (r, e) => { if (!e && r) root.wifi = r; if (then) then(!e && r) }) }
-    function readBluetooth(then) { Backend.call("system.bluetoothStatus", {}, (r, e) => { if (!e && r) root.bt = r; if (then) then(!e && r) }) }
-    function toggleWifi() {
-        if (Busy.on("wifi-join")) return
-        const on = !wifi.enabled
-        Busy.run("wifi", on ? qsTr("Turning Wi-Fi on…") : qsTr("Turning Wi-Fi off…"), "system.wifiSetEnabled", { enabled: on },
-                 r => { if (r) root.wifi = r }, { recheck: finish => root.readWifi(r => finish(!!r && r.enabled === on)) })
-    }
-    function toggleBluetooth() {
-        if (Busy.on("bluetooth-device")) return
-        const on = !bt.powered
-        Busy.run("bluetooth", on ? qsTr("Turning Bluetooth on…") : qsTr("Turning Bluetooth off…"), "system.bluetoothSetPowered", { powered: on },
-                 r => { if (r) root.bt = r }, { recheck: finish => root.readBluetooth(r => finish(!!r && r.powered === on)) })
-    }
-    function toggleStreaming() {
-        const on = !streaming.enabled
-        Busy.run("streaming", on ? qsTr("Turning streaming on…") : qsTr("Turning streaming off…"), "streaming.setEnabled", { enabled: on },
-                 r => { if (r) root.streaming = r })
-    }
+    // Auto, then each rate the screen has (the same setting as Display and sleep).
     function cycleRefresh() {
-        const opts = (handheld.display && handheld.display.optionsHz) || [40, 45, 50, 60]
-        const cur = (handheld.display && handheld.display.refreshHz) || 60
-        const nxt = opts[(opts.indexOf(cur) + 1) % opts.length]
-        Busy.run("refresh-rate", qsTr("Changing to %1 Hz…").arg(Format.number(nxt)), "handheld.setRefreshRate", { hz: nxt }, r => { if (r) root.took(r) })
+        const rates = [0].concat(Gamescope.refreshRates)
+        root.shell.setRefreshRate(rates[(rates.indexOf(root.shell.display.refreshHz || 0) + 1) % rates.length])
     }
     function fanName(p) { return p === "quiet" ? qsTr("Quiet") : p === "performance" ? qsTr("Performance") : qsTr("Balanced") }
     function cycleBc250Fan() {
@@ -165,15 +89,6 @@ FocusScope {
         const next = sinks[(sinks.findIndex(s => s.active) + 1) % sinks.length]
         Busy.run("sound-output", qsTr("Switching to %1…").arg(next.name), "system.setAudioSink", { sinkId: next.id }, r => { if (r) root.audio = r })
     }
-    // Joining takes NetworkManager up to a minute (a saved password first,
-    // then the network afresh).
-    function connectWifi(ssid, password) {
-        Busy.run("wifi-join", qsTr("Connecting to %1…").arg(ssid), "system.wifiConnect", { ssid: ssid, password: password || "" }, r => {
-            if (r) root.wifi = r
-            root.shell.toast(qsTr("Connected to %1").arg(ssid), "good")
-        }, { about: ssid, limit: 70000, recheck: finish => root.readWifi(r => finish(!!r && r.connected === ssid)) })
-    }
-
     Keys.onPressed: (event) => {
         if (event.accepted) return
         if (kb.visible) return
@@ -197,33 +112,33 @@ FocusScope {
     // {label, value, kind: "slider"|"tile", span, percent?, on?, step?, action?, toggle?, enabled?}
     readonly property var tiles: [
         { label: "Volume", kind: "slider", span: 2, icon: "volume",
-          value: !audio.available ? "Unavailable" : audio.muted ? "Muted" : qsTr("%1%").arg(Format.number(volumeNudge.value)),
-          percent: audio.muted ? 0 : Math.min(100, volumeNudge.value), enabled: audio.available, busy: Busy.text("mute"),
-          step: (d) => root.stepVolume(d * 5), hint: audio.muted ? "Unmute" : "Mute",
+          value: !audio.available ? "Unavailable" : audio.muted ? "Muted" : qsTr("%1%").arg(Format.number(controls.volumeNudge.value)),
+          percent: audio.muted ? 0 : Math.min(100, controls.volumeNudge.value), enabled: audio.available, busy: Busy.text("mute"),
+          step: (d) => controls.stepVolume(d * 5), hint: audio.muted ? "Unmute" : "Mute",
           action: () => Busy.run("mute", audio.muted ? qsTr("Unmuting…") : qsTr("Muting…"), "system.setMuted", { muted: !audio.muted },
                                  r => { if (r) root.audio = r }) },
         (handheld.supported && handheld.brightness && handheld.brightness.available)
             ? { label: "Brightness", kind: "slider", span: 2, icon: "sun",
-                value: qsTr("%1%").arg(Format.number(brightnessNudge.value)), percent: brightnessNudge.value,
-                step: (d) => root.stepBrightness(d * 10), hint: "Brighter",
-                action: () => root.stepBrightness(brightnessNudge.value >= 95 ? -75 : 15) } : null,
+                value: qsTr("%1%").arg(Format.number(controls.brightnessNudge.value)), percent: controls.brightnessNudge.value,
+                step: (d) => controls.stepBrightness(d * 10), hint: "Brighter",
+                action: () => controls.stepBrightness(controls.brightnessNudge.value >= 95 ? -75 : 15) } : null,
         handheld.supported
             ? { label: "Power limit", kind: "slider", span: 2, icon: "bolt",
-                value: qsTr("%1 W").arg(Format.number(tdpNudge.value)),
+                value: qsTr("%1 W").arg(Format.number(controls.tdpNudge.value)),
                 percent: (() => { const t = handheld.tdp || {}, lo = t.minW || 3, hi = t.maxW || 15
-                                  return Math.round(100 * ((tdpNudge.value - lo) / Math.max(1, hi - lo))) })(),
-                step: (d) => root.stepTdp(d), hint: "More power",
-                action: () => root.stepTdp(1) } : null,
+                                  return Math.round(100 * ((controls.tdpNudge.value - lo) / Math.max(1, hi - lo))) })(),
+                step: (d) => controls.stepTdp(d), hint: "More power",
+                action: () => controls.stepTdp(1) } : null,
         { label: "Wi-Fi", kind: "tile", span: 1, icon: "wifi",
           on: wifi.available && wifi.enabled && !!wifi.connected,
           value: wifi.available === undefined ? "Checking…" : !wifi.available ? "Unavailable" : !wifi.enabled ? "Off" : wifi.connected || "Not connected",
           hint: "Networks",
           busy: Busy.text("wifi") || Busy.text("wifi-join"),
-          toggle: wifi.available ? () => root.toggleWifi() : null,
+          toggle: wifi.available ? () => controls.toggleWifi() : null,
           toggleHint: wifi.enabled ? "Turn off" : "Turn on",
           action: () => {
               root.view = "wifi"
-              if (!Busy.on("wifi")) root.readWifi()
+              if (!Busy.on("wifi")) controls.readWifi()
               Qt.callLater(() => subList.forceActiveFocus())
           } },
         { label: "Bluetooth", kind: "tile", span: 1, icon: "bluetooth",
@@ -232,17 +147,17 @@ FocusScope {
                  : (bt.devices || []).filter(d => d.connected).length + " connected",
           hint: "Devices",
           busy: Busy.text("bluetooth") || Busy.text("bluetooth-device"),
-          toggle: bt.available ? () => root.toggleBluetooth() : null,
+          toggle: bt.available ? () => controls.toggleBluetooth() : null,
           toggleHint: bt.powered ? "Turn off" : "Turn on",
           action: () => {
               root.view = "bluetooth"
-              if (!Busy.on("bluetooth")) root.readBluetooth()
+              if (!Busy.on("bluetooth")) controls.readBluetooth()
               Qt.callLater(() => subList.forceActiveFocus())
           } },
         { label: "Downloads", kind: "tile", span: 1, icon: "download",
           on: root.jobs.some(j => j.state === "running"),
           // The figure beside the label: a long title is cut short, never that.
-          extraFirst: true,   // on one line (Blades), where the end is what is cut
+          extraFirst: true,   // the one said where there is room for one (Blades)
           extra: root.jobs.length && root.jobs[0].state === "running" && root.jobs[0].progress >= 0
                  ? qsTr("%1%").arg(Format.number(root.jobs[0].progress * 100)) : "",
           value: !root.jobs.length ? "None"
@@ -257,8 +172,8 @@ FocusScope {
         streaming.installed
             ? { label: "Streaming", kind: "tile", span: 1, icon: "stream", on: !!streaming.enabled,
                 value: streaming.enabled ? "On" : "Off", hint: streaming.enabled ? "Turn off" : "Turn on",
-                busy: Busy.text("streaming"), action: () => root.toggleStreaming() } : null,
-        { label: "Performance overlay", kind: "tile", span: 1, icon: "sparkle",
+                busy: Busy.text("streaming"), action: () => controls.toggleStreaming() } : null,
+        { label: Theme.panes ? qsTr("Performance") : qsTr("Performance overlay"), kind: "tile", span: 1, icon: "speed",
           on: !!(root.shell && root.shell.perfLiveLevel > 0),
           value: root.shell ? root.shell.perfLevelName() : "Off", hint: "Change",
           busy: Busy.text("overlay"),
@@ -274,15 +189,15 @@ FocusScope {
                 value: root.fanName((bc250.fan && bc250.fan.preset) || "balanced"),
                 extra: bc250.sensors && bc250.sensors.cpuTempC != null ? Format.temperature(bc250.sensors.cpuTempC) : "",
                 hint: "Change", action: () => root.cycleBc250Fan() } : null,
-        handheld.supported
-            ? { label: "Refresh rate", kind: "tile", span: 1, icon: "display", on: true,
-                value: ((handheld.display && handheld.display.refreshHz) || 60) + " Hz",
-                hint: "Change", busy: Busy.text("refresh-rate"), action: () => root.cycleRefresh() } : null,
+        root.shell && Gamescope.available && Gamescope.refreshRates.length > 0
+            ? { label: qsTr("Refresh rate"), kind: "tile", span: 1, icon: "display", on: true,
+                value: root.shell.refreshLabel(root.shell.display.refreshHz || 0),
+                hint: qsTr("Change"), busy: Busy.about("display") === "refreshHz" ? Busy.text("display") : "", action: () => root.cycleRefresh() } : null,
         { label: qsTr("Controller type"), kind: "tile", span: 1, icon: "gamepad", on: true,
           value: root.shell ? root.shell.gamepadModeName() : "Gamepad",
           hint: "Change", action: () => { if (root.shell) root.shell.cycleGamepadMode() } },
         root.frameGen
-            ? { label: "Frame generation", kind: "tile", span: 1, icon: "sparkle", on: true,
+            ? { label: "Frame generation", kind: "tile", span: 1, icon: "split", on: true,
                 value: root.frameGen.running.settings.multiplier + "×", hint: "Change", busy: Busy.text("framegen"),
                 action: () => {
                     const l = root.frameGen.multipliers, now = root.frameGen.running.settings.multiplier
@@ -311,7 +226,7 @@ FocusScope {
 
     readonly property var wifiItems: [
         { text: wifi.enabled ? "Turn Wi-Fi off" : "Turn Wi-Fi on",
-          busy: Busy.text("wifi"), enabled: !Busy.on("wifi-join"), action: () => root.toggleWifi() },
+          busy: Busy.text("wifi"), enabled: !Busy.on("wifi-join"), action: () => controls.toggleWifi() },
         wifi.enabled ? { text: "Scan for networks", busy: Busy.text("wifi-scan"), enabled: !Busy.on("wifi"),
           action: () => Busy.run("wifi-scan", qsTr("Scanning…"), "system.wifiScan", {}, r => { if (r) root.wifi = r }) } : null,
         wifi.connected ? { text: "Disconnect from " + wifi.connected, danger: true,
@@ -325,7 +240,7 @@ FocusScope {
         action: () => {
             if (n.active) return
             if (n.saved || !n.secured) {
-                root.connectWifi(n.ssid, "")
+                controls.connectWifi(n.ssid, "")
             } else {
                 root.pendingSsid = n.ssid
                 root.wifiPassword = ""
@@ -337,7 +252,7 @@ FocusScope {
 
     readonly property var btItems: [
         { text: bt.powered ? "Turn Bluetooth off" : "Turn Bluetooth on",
-          busy: Busy.text("bluetooth"), enabled: !Busy.on("bluetooth-device"), action: () => root.toggleBluetooth() },
+          busy: Busy.text("bluetooth"), enabled: !Busy.on("bluetooth-device"), action: () => controls.toggleBluetooth() },
         bt.powered ? { text: "Scan for devices", busy: Busy.text("bluetooth-scan"), enabled: !Busy.on("bluetooth"),
           action: () => Busy.run("bluetooth-scan", qsTr("Scanning…"), "system.bluetoothScan", { seconds: 6 }, r => { if (r) root.bt = r }) } : null,
     ].filter(x => x).concat(bt.powered ? (bt.devices || []).map(d => ({
@@ -352,7 +267,7 @@ FocusScope {
                      on ? "system.bluetoothConnect" : "system.bluetoothDisconnect", { address: d.address }, r => {
                 if (r) root.bt = r
                 root.shell.toast((on ? qsTr("Connected to %1") : qsTr("Disconnected %1")).arg(name), "good")
-            }, { about: d.address, limit: 70000, recheck: finish => root.readBluetooth(r => finish(!!r && (r.devices || []).some(x => x.address === d.address && !!x.connected === on))) })
+            }, { about: d.address, limit: 70000, recheck: finish => controls.readBluetooth(r => finish(!!r && (r.devices || []).some(x => x.address === d.address && !!x.connected === on))) })
         }
     })) : [])
 
@@ -364,40 +279,40 @@ FocusScope {
         .concat(root.jobs.length ? root.jobs.map(j => ({ text: j.title, subtitle: root.jobLine(j) }))
                                  : [{ text: qsTr("Nothing downloading"), enabled: false }])
 
-    Rectangle { anchors.fill: parent; color: Theme.scrim; visible: !root.liquid }
+    Rectangle { anchors.fill: parent; color: Theme.scrim }
     // At Home it draws the sheet; in a game the Guide's sheet is under it.
-    SideSheet { visible: root.liquid && root.atHome }
+
 
     PanelSurface {
         id: panel
-        drawn: !root.liquid
-        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: root.blade ? 0 : 24 }
-        width: root.blade ? Math.round(parent.width * 0.415) : 780
-        bladeForm: "guide"
-        bladeLabel: root.heading
-        readonly property int inset: root.blade ? 72 : 40
+        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: Theme.panes ? 0 : 24 }
+        width: 780
+        side: "left"
+        readonly property int inset: 40
 
         Column {
             id: header
+            visible: !Theme.panes      // the bar says it
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.inset; topMargin: 40
-                      rightMargin: root.blade ? panel.bladeRightInset : panel.inset }
+                      rightMargin: panel.inset }
             spacing: 8
             Text {
                 text: root.heading
-                color: root.blade ? "white" : Theme.text
+                color: Theme.text
                 font.family: Theme.displayFont
                 font.capitalization: Theme.displayCaps
                 font.letterSpacing: Theme.displaySpacing
                 font.pixelSize: Theme.textTitle
-                font.weight: Font.DemiBold
+                font.weight: Theme.displayWeight
             }
         }
 
         Flickable {
             id: mainList
-            visible: root.view === "main" && !root.blade
+            visible: root.view === "main"
             focus: visible && !kb.visible
-            anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: qHints.top; margins: 40; topMargin: 24; bottomMargin: 24 }
+            anchors { left: parent.left; right: parent.right; top: Theme.panes ? parent.top : header.bottom; bottom: qHints.top
+                      margins: 40; topMargin: Theme.panes ? 127 : 24; bottomMargin: Theme.panes ? 64 : 24 }
             interactive: false
             contentHeight: grid.height
             property int sel: 0
@@ -451,16 +366,6 @@ FocusScope {
                 property Item chosen: null
                 width: mainList.width
                 height: root.cells.length ? (root.cells[root.cells.length - 1].row + 1) * (mainList.cellH + mainList.gap) - mainList.gap : 0
-                // Liquid: the chosen tile is under a lens that flows between them.
-                FlowLens {
-                    visible: root.liquid
-                    // The tiles are made anew whenever the settings answer (a
-                    // new model): the chosen one says so itself.
-                    target: grid.chosen
-                    live: root.liquid && mainList.activeFocus && !!target
-                    radius: Theme.radius
-                    tint: Theme.fade(Theme.accent, 0.38)
-                }
                 Repeater {
                     id: tilesRep
                     model: root.tiles
@@ -483,18 +388,33 @@ FocusScope {
                                  * (Ui.fits(y, height, mainList.contentY, mainList.height) ? 1 : 0)
                         Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                         radius: Theme.radius
-                        color: modelData.on && !slider ? Theme.fade(Theme.accent, root.liquid ? 0.16 : 0.22)
-                             : root.liquid ? Qt.rgba(1, 1, 1, 0.05) : Theme.fade(Theme.surfaceHigh, 0.55)
-                        border.width: current && !root.liquid ? Theme.focusWidth : 1
-                        border.color: current && !root.liquid ? Theme.accent : Qt.rgba(1, 1, 1, root.liquid ? 0.12 : 0.10)
+                        z: current ? 1 : 0
+                        // Hard edges, chosen: the accent and its solid shadow, as every chosen thing.
+                        readonly property bool filled: Theme.panes && current
+                        readonly property color ink: filled ? Theme.selectedText : Theme.text
+                        readonly property color inkDim: filled ? Theme.selectedTextDim : Theme.textDim
+                        ChosenBlock { anchors.fill: parent; visible: tileItem.filled }
+                        Icon {
+                            x: 24
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: tileItem.modelData.icon || ""
+                            size: 36
+                            color: tileItem.modelData.on || tileItem.slider || tileItem.filled ? tileItem.ink : Theme.textDim
+                        }
+                        // (Hard edges: on is a solid block with an outline, off is a hole.)
+                        color: Theme.panes ? (modelData.on || slider ? Theme.surfaceHigh : "transparent")
+                             : modelData.on && !slider ? Theme.fade(Theme.accent, 0.22)
+                             : Theme.fade(Theme.surfaceHigh, 0.55)
+                        border.width: current ? Theme.focusWidth : Theme.panes ? 2 : 1
+                        border.color: current ? Theme.accent : Theme.panes ? (modelData.on || slider ? Theme.glassRim : Theme.line) : Qt.rgba(1, 1, 1, 0.10)
                         Text {
                             id: tLabel
-                            anchors { left: parent.left; top: parent.top; leftMargin: 24; topMargin: 18; right: tValue.left; rightMargin: 12 }
+                            anchors { left: parent.left; top: parent.top; leftMargin: 80; topMargin: 18; right: tValue.left; rightMargin: 12 }
                             text: tileItem.modelData.label
-                            color: Theme.textDim
+                            color: tileItem.inkDim
                             font.family: Theme.font
                             font.pixelSize: Theme.textSmall
-                            fontSizeMode: Text.HorizontalFit
+                            fontSizeMode: Theme.panes ? Text.FixedSize : Text.HorizontalFit
                             minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                             elide: Text.ElideRight
                         }
@@ -505,21 +425,21 @@ FocusScope {
                             anchors { right: parent.right; rightMargin: 24; top: parent.top; topMargin: 18 }
                             visible: text !== ""
                             text: tileItem.slider ? tileItem.modelData.busy || tileItem.modelData.value
-                                : tileItem.modelData.busy ? "" : tileItem.modelData.extra || ""
-                            color: tileItem.slider ? Theme.text : Theme.textDim
+                                : tileItem.modelData.busy || Theme.panes && tileItem.modelData.extraFirst ? "" : tileItem.modelData.extra || ""
+                            color: tileItem.slider ? tileItem.ink : tileItem.inkDim
                             font.family: Theme.font
                             font.pixelSize: Theme.textSmall
-                            font.weight: tileItem.slider ? Font.DemiBold : Font.Normal
+                            font.weight: tileItem.slider && !Theme.panes ? Font.DemiBold : Font.Normal
                         }
                         Text {
                             visible: !tileItem.slider
-                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 24; bottomMargin: 18 }
-                            text: tileItem.modelData.busy || tileItem.modelData.value
-                            color: Theme.text
-                            font.family: Theme.font
+                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 24; leftMargin: 80; bottomMargin: 18 }
+                            text: tileItem.modelData.busy || Theme.panes && tileItem.modelData.extraFirst && tileItem.modelData.extra || tileItem.modelData.value
+                            color: tileItem.ink
+                            font.family: Theme.headingFont
                             font.pixelSize: Theme.textBody
-                            font.weight: Font.DemiBold
-                            fontSizeMode: Text.HorizontalFit
+                            font.weight: Theme.panes ? Theme.labelWeight : Font.DemiBold
+                            fontSizeMode: Theme.panes ? Text.FixedSize : Text.HorizontalFit
                             minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                             elide: Text.ElideRight
                         }
@@ -529,23 +449,17 @@ FocusScope {
                             transformOrigin: Item.TopRight
                             scale: 0.6
                         }
-                        ProgressStrip {   // Liquid: the slider fills like liquid
-                            visible: tileItem.slider && root.liquid
-                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 24; bottomMargin: 30 }
-                            height: 10
-                            value: Math.max(0, Math.min(100, tileItem.modelData.percent || 0)) / 100
-                        }
                         Rectangle {   // the slider's track and fill
-                            visible: tileItem.slider && !root.liquid
-                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 24; bottomMargin: 30 }
+                            visible: tileItem.slider
+                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 24; leftMargin: 80; bottomMargin: 30 }
                             height: 10
-                            radius: 5
-                            color: Qt.rgba(1, 1, 1, 0.14)
+                            radius: Theme.corner(5)
+                            color: Theme.fade(tileItem.ink, 0.2)
                             Rectangle {
                                 width: parent.width * Math.max(0, Math.min(100, tileItem.modelData.percent || 0)) / 100
                                 height: parent.height
-                                radius: 5
-                                color: Theme.accent
+                                radius: Theme.corner(5)
+                                color: Theme.panes ? tileItem.ink : Theme.accent
                                 Behavior on width { NumberAnimation { duration: Theme.fast } }
                             }
                         }
@@ -564,40 +478,21 @@ FocusScope {
 
         MoreBelow { view: mainList }
         MenuList {
-            id: bladeList
-            visible: root.blade && root.view === "main"
-            focus: visible && !kb.visible
-            onBlade: true
-            curveRef: root.blade ? panel : null
-            anchors { left: parent.left; right: parent.right; top: parent.top; bottom: parent.bottom
-                      leftMargin: panel.inset; rightMargin: panel.spineGap + panel.spineStrip
-                      topMargin: 158; bottomMargin: 118 }
-            rowHeight: 70
-            items: root.tiles.map(t => ({
-                tile: t, text: t.label, detail: Format.spaced(t.extraFirst ? [t.extra, t.value] : [t.value, t.extra]), enabled: t.action || t.step ? t.enabled : undefined, busy: t.busy,   // the battery only tells: not greyed
-                level: t.kind === "slider" ? (t.percent || 0) / 100 : undefined,
-                action: t.action, adjust: t.kind === "slider" ? t.step : null, alternate: t.toggle
-            }))
-        }
-
-        MenuList {
             id: subList
             visible: root.view !== "main"
             focus: root.view !== "main" && !kb.visible
-            onBlade: root.blade
-            curveRef: root.blade ? panel : null
-            anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: qHints.top
-                      margins: panel.inset; topMargin: root.blade ? 60 : 24; bottomMargin: 24
-                      rightMargin: root.blade ? panel.spineGap + panel.spineStrip : panel.inset }
-            rowHeight: 84
+            anchors { left: parent.left; right: parent.right; top: Theme.panes ? parent.top : header.bottom; bottom: qHints.top
+                      margins: Theme.panes ? 16 : panel.inset; topMargin: Theme.panes ? 140 : 24; bottomMargin: Theme.panes ? 52 : 24
+                      rightMargin: Theme.panes ? 24 : panel.inset }
+            rowHeight: Theme.row
             items: root.view === "wifi" ? root.wifiItems : root.view === "downloads" ? root.downloadItems : root.btItems
         }
 
         HintBar {
             id: qHints
-            pill: !root.blade
+            seated: true
             anchors { left: parent.left; bottom: parent.bottom; leftMargin: panel.inset
-                      bottomMargin: root.blade ? Math.round((panel.bladeFooter - height) / 2) : 40 }
+                      bottomMargin: 40 }
             hints: root.view === "main"
                 ? (root.activeTile && root.activeTile.kind === "slider" && root.activeTile.enabled !== false
                    ? [{ button: "lr", text: "Adjust" }] : [])
@@ -640,7 +535,7 @@ FocusScope {
             root.pendingSsid = ""
             root.wifiPassword = ""
             subList.forceActiveFocus()
-            root.connectWifi(ssid, pw)
+            controls.connectWifi(ssid, pw)
         }
         onClosed: {
             kb.visible = false

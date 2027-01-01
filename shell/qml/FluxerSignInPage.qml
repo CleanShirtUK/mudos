@@ -3,6 +3,7 @@ import Mudos
 
 SubPage {
     id: page
+    category: "accounts"
     property var network: ({})
     property bool signedIn: !!network.signedIn
     property string account: network.account || ""
@@ -12,13 +13,6 @@ SubPage {
     property bool busy: false
     property string error: ""
     title: qsTr("Fluxer")
-    asideMinHeight: 540
-    aside: (page.url && !page.signedIn && !page.error) ? {
-        title: qsTr("Scan with your phone"),
-        about: qsTr("Or open %1 and enter the code.").arg(page.manualUrl.replace(/^https?:\/\//, "")),
-        facts: page.code ? [{ label: qsTr("Code"), value: page.code }] : [],
-        qr: page.url
-    } : null
     hints: (signedIn || error ? [{ button: "a", text: qsTr("Select") }] : [])
            .concat([{ button: "b", text: qsTr("Back") }])
 
@@ -63,12 +57,22 @@ SubPage {
         }
     }
 
-    Backing { target: fluxerBody; padding: 28 }
+    CodeCard {
+        id: codeCard
+        visible: !!page.url && !page.signedIn && !page.error
+        title: qsTr("Scan with your phone")
+        about: qsTr("Allow Mudos in Fluxer, and your friends and messages appear in Friends. The code lasts five minutes.")
+        url: page.url
+        message: page.code ? qsTr("Or open %1 and enter %2").arg(page.manualUrl.replace(/^https?:\/\//, "")).arg(page.code) : ""
+    }
+
+    Backing { quiet: true; target: fluxerBody; padding: Theme.inset }
     Column {
         id: fluxerBody
-        readonly property int inset: Theme.bareWallpaper ? 24 : 0   // the panel's edge in line with the title
-        x: inset; y: inset
-        width: (page.aside ? page.listWidth : Math.min(parent.width, 1050)) - 2 * inset
+        visible: !codeCard.visible
+        readonly property int inset: Theme.panes ? 24 : Theme.boxed ? Theme.inset : 0   // in line with the title
+        x: inset; y: Theme.panes ? 0 : inset
+        width: Math.min(parent.width, 1050) - 2 * inset
         spacing: 32
         Text {
             width: parent.width
@@ -78,7 +82,6 @@ SubPage {
             font.pixelSize: Theme.textBody
             text: page.signedIn ? (page.account ? qsTr("Signed in as %1").arg(page.account) : qsTr("Signed in to Fluxer"))
                 : page.error ? page.error
-                : page.code ? qsTr("Allow Mudos in Fluxer on your phone. Your friends and messages then appear in Friends. The code lasts five minutes.")
                 : qsTr("Getting a code from Fluxer…")
         }
         BusyDots { visible: page.busy && !page.signedIn }

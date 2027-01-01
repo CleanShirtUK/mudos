@@ -6,6 +6,7 @@ import Mudos
 SubPage {
     id: page
     title: qsTr("Time zone")
+    category: "language"
     property var info: ({ zones: [] })
     property string region: ""
     property var onChosen: null
@@ -24,9 +25,9 @@ SubPage {
     Component.onCompleted: refresh()
     readonly property var zones: info.zones || []
     readonly property var regions: zones.map(z => z.region).filter((r, i, all) => all.indexOf(r) === i)
-    function zone(id) { return zones.find(z => z.id === id) || null }
-    readonly property var current: zone(info.zone || "")
-    readonly property var suggested: info.suggested && info.suggested !== info.zone ? zone(info.suggested) : null
+    function zoneFor(id) { return zones.find(z => z.id === id) || null }
+    readonly property var current: zoneFor(info.zone || "")
+    readonly property var suggested: info.suggested && info.suggested !== info.zone ? zoneFor(info.suggested) : null
     function label(z) { return z ? (z.region === "Other" ? z.city : z.city + ", " + regionName(z.region)) : "" }
 
     // The zone list's own names for the oceans are adjectives ("Indian").
@@ -51,17 +52,12 @@ SubPage {
 
     function choose(id) {
         Busy.run("timezone", qsTr("Setting the time zone…"), "system.setTimezone", { zone: id }, () => {
-            page.shell.toast(qsTr("Time zone set: %1").arg(page.label(page.zone(id))), "good")
+            page.shell.toast(qsTr("Time zone set: %1").arg(page.label(page.zoneFor(id))), "good")
             const next = page.onChosen
             page.shell.pop(page)
             if (next) next(id)
         }, { about: id })
     }
-
-    aside: ({
-        title: page.current ? page.label(page.current) : qsTr("Not set"),
-        about: qsTr("Sets the clock on Home, in saves and in games. Pick the place nearest you."),
-        facts: page.current ? [{ label: qsTr("Difference from UTC"), value: page.current.offset }] : [] })
 
     MenuList {
         id: list
@@ -70,13 +66,13 @@ SubPage {
         focus: true
         items: page.region
             ? page.zones.filter(z => z.region === page.region).map(z => ({
-                  text: z.city, detail: z.id === page.info.zone ? z.offset + "  ✓" : z.offset,
+                  text: z.city, inUse: z.id === page.info.zone,
                   busy: Busy.about("timezone") === z.id ? Busy.text("timezone") : "",
                   action: () => page.choose(z.id) }))
-            : (page.suggested ? [{ text: qsTr("Use %1").arg(page.suggested.city), detail: qsTr("Suggested"), busy: Busy.text("timezone"),
+            : (page.suggested ? [{ text: qsTr("Use %1").arg(page.suggested.city), busy: Busy.text("timezone"),
                                    action: () => page.choose(page.suggested.id) }] : [])
               .concat(page.regions.map(r => ({
-                  text: page.regionName(r), detail: page.current && page.current.region === r ? page.current.city : "",
+                  text: page.regionName(r), inUse: !!page.current && page.current.region === r,
                   action: () => page.openRegion(r) })))
     }
 }

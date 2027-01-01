@@ -12,18 +12,19 @@ SubPage {
     readonly property bool movie: !!trailer && at === shots.length
     readonly property int count: shots.length + (trailer ? 1 : 0)
     property int at: 0
+    zone: "installed"
     property bool full: false
     title: game.title || ""
     subtitle: "About this game"
-    hints: (count > 1 ? [{ button: "lb", text: "Previous" }, { button: "rb", text: "Next" }] : [])
+    hints: (count > 1 ? Theme.panes ? [{ button: "lr", text: qsTr("Next") }] : [{ button: "lb", text: "Previous" }, { button: "rb", text: "Next" }] : [])
            .concat(count ? [{ button: "a", text: full ? "Smaller" : "Full screen" }] : [])
            .concat([{ button: "b", text: "Back" }])
     onBack: function() { if (page.full) { page.full = false; return true } return false }
 
     function step(d) { if (count) at = (at + d + count) % count }
     Keys.onPressed: (event) => {
-        if (event.key === Qt.Key_Left || event.key === Buttons.lb) { step(-1); event.accepted = true }
-        else if (event.key === Qt.Key_Right || event.key === Buttons.rb) { step(1); event.accepted = true }
+        if (event.key === Qt.Key_Left || !Theme.panes && event.key === Buttons.lb) { step(-1); event.accepted = true }
+        else if (event.key === Qt.Key_Right || !Theme.panes && event.key === Buttons.rb) { step(1); event.accepted = true }
         else if (Buttons.is(event, Buttons.a) && count) { full = !full; event.accepted = true }
         else if (event.key === Qt.Key_Down) { text.flick(1); event.accepted = true }
         else if (event.key === Qt.Key_Up) { text.flick(-1); event.accepted = true }
@@ -35,12 +36,16 @@ SubPage {
     readonly property real shotWidth: count ? Math.min(Math.round(area.height * 16 / 9) - 80,
         hasDescription ? Math.round(area.width * 0.5) : area.width) : 0
 
-    Backing { target: textBox; padding: 28; targetHeight: textCut.height }
+    // Its panel's edges are the page's, its words inside them.
+    readonly property int pad: Theme.boxed ? Theme.inset : 0
+    Backing { quiet: true; target: textBox; padding: page.pad; targetHeight: textCut.height }
     Item {
         id: textBox
         visible: page.hasDescription || !page.count
-        width: page.count ? Math.max(0, parent.width - page.shotWidth - page.gap) : Math.min(parent.width, 1100)
-        height: parent.height
+        x: page.pad
+        y: page.pad
+        width: (page.count ? Math.max(0, parent.width - page.shotWidth - page.gap) : Math.min(parent.width, 1180)) - 2 * page.pad
+        height: parent.height - 2 * page.pad
     // Cut only between lines, never through one (docs/themes/README.md,
     // "Never clip"): it scrolls a whole line at a time and shows down to the
     // last line that fits.
@@ -72,7 +77,7 @@ SubPage {
     }
     Column {
         visible: page.count > 0
-        x: page.hasDescription ? textBox.width + page.gap : Math.max(0, (parent.width - width) / 2)
+        x: page.hasDescription ? textBox.width + 2 * page.pad + page.gap : Math.max(0, (parent.width - width) / 2)
         width: page.shotWidth
         spacing: 16
         Rectangle {

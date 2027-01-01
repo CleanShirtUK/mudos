@@ -10,6 +10,8 @@ FlowLens {
     target: view ? view.currentItem : null
     live: !!view && view.activeFocus && !!target
     z: 0
+    slab: Theme.glassy
+    tint: slab ? Theme.accent : Theme.fade(Theme.accent, 0.5)
     radius: Theme.radius
     opacity: live && (!target || target.opacity > 0.5) ? 1 : 0
 }

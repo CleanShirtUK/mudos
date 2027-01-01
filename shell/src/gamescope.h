@@ -40,6 +40,7 @@ class Gamescope : public QObject {
     // Display refresh rate (Hz) reported by gamescope and selectable modes.
     Q_PROPERTY(int refreshRate READ refreshRate NOTIFY displayChanged)
     Q_PROPERTY(QVariantList refreshRates READ refreshRates NOTIFY displayChanged)
+    Q_PROPERTY(bool hdrSupported READ hdrSupported NOTIFY displayChanged)      // the connected display takes HDR
 
 public:
     // Not 769: that is the id Valve's Steam client puts on its own windows,
@@ -68,6 +69,7 @@ public:
     void setQuietWindows(const QStringList &patterns);
     int refreshRate() const { return m_refreshRate; }
     QVariantList refreshRates() const { return m_refreshRates; }
+    bool hdrSupported() const { return m_hdrSupported; }
 
     Q_INVOKABLE void setRefreshRate(int hz);
 
@@ -128,6 +130,8 @@ private:
     xcb_atom_t m_modeListExternal = 0, m_modeListInternal = 0;
     xcb_atom_t m_dynamicRefresh = 0, m_dynamicRefreshExternal = 0;
     xcb_atom_t m_dynamicRefreshGamePresence = 0;
+    xcb_atom_t m_supportsHdr = 0, m_hdrEnabled = 0;
+    bool m_hdrSupported = false;
     int m_refreshRate = 0;
     QVariantList m_refreshRates;
     QSet<xcb_window_t> m_ours;

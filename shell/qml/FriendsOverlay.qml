@@ -10,7 +10,6 @@ FocusScope {
     signal closed()
 
     property var activeFriend: null
-    readonly property bool blade: Theme.layout === "blades"
 
     function reset() {
         activeFriend = null
@@ -34,26 +33,26 @@ FocusScope {
 
     PanelSurface {
         id: panel
-        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: root.blade ? 0 : 24 }
-        width: root.activeFriend ? 980 : root.blade ? Math.round(parent.width * 0.415) : 760
-        bladeForm: "guide"
-        bladeLabel: "Friends"
-        readonly property int inset: root.blade ? 72 : 40
+        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: Theme.panes ? 0 : 24 }
+        width: root.activeFriend ? (Theme.panes ? 1340 : 980) : Theme.panes ? 780 : 760
+        side: "left"
+        readonly property int inset: 40
         Behavior on width { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
 
         Column {
             id: header
+            visible: !Theme.panes      // the bar says it
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.inset; topMargin: 40
-                      rightMargin: root.blade ? panel.bladeRightInset : panel.inset }
+                      rightMargin: panel.inset }
             spacing: 8
             Text {
                 text: root.activeFriend ? (root.activeFriend.name || "Chat") : "Friends"
-                color: root.blade ? "white" : Theme.text
+                color: Theme.text
                 font.family: Theme.displayFont
                 font.capitalization: Theme.displayCaps
                 font.letterSpacing: Theme.displaySpacing
                 font.pixelSize: Theme.textTitle
-                font.weight: Font.DemiBold
+                font.weight: Theme.displayWeight
                 fontSizeMode: Text.HorizontalFit
                 minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                 elide: Text.ElideRight
@@ -62,7 +61,7 @@ FocusScope {
             Text {
                 visible: text !== ""
                 text: root.activeFriend ? (root.activeFriend.activity || root.activeFriend.state || "") : ""
-                color: root.blade ? "white" : Theme.textDim
+                color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
                 fontSizeMode: Text.HorizontalFit
@@ -73,16 +72,15 @@ FocusScope {
         }
 
         FocusScope {
-            anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: overlayHints.top
-                      margins: panel.inset; topMargin: root.blade ? 68 : 24; bottomMargin: 24
-                      rightMargin: root.blade ? panel.bladeRightInset : panel.inset }
+            anchors { left: parent.left; right: parent.right; top: Theme.panes ? parent.top : header.bottom; bottom: overlayHints.top
+                      margins: panel.inset; topMargin: Theme.panes ? 127 : 24; bottomMargin: 24
+                      rightMargin: panel.inset }
             focus: true
 
             FriendsView {
                 id: view
                 anchors.fill: parent
                 compact: true
-                onBlade: root.blade
                 visible: !root.activeFriend
                 focus: !root.activeFriend
                 shell: root.shell
@@ -103,7 +101,6 @@ FocusScope {
                         shell: root.shell
                         friend: root.activeFriend
                         embedded: true
-                        onBlade: root.blade
                         onBackRequested: {
                             root.activeFriend = null
                             Qt.callLater(() => view.forceActiveFocus())
@@ -116,8 +113,8 @@ FocusScope {
 
         HintBar {
             id: overlayHints
-            anchors { left: parent.left; bottom: parent.bottom; leftMargin: panel.inset; bottomMargin: root.blade ? 33 : 40 }
-            pill: !root.blade
+            anchors { left: parent.left; bottom: parent.bottom; leftMargin: panel.inset; bottomMargin: 40 }
+            seated: true
             hints: [{ button: "a", text: "Select" }, { button: "b", text: root.activeFriend ? "Back to Friends" : "Back to Guide" }]
         }
     }

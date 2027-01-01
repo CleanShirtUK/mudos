@@ -409,7 +409,7 @@ class UbisoftProviderTests(unittest.IsolatedAsyncioTestCase):
             with patch.dict(os.environ, {"XDG_DATA_HOME": str(Path(td) / "xdg")}):
                 provider._save_auth({"signedIn": True, "username": "UbiUser"})
                 info = await provider.client()
-                self.assertEqual(info["name"], "Ubisoft Connect runtime")
+                self.assertEqual(info["name"], "Ubisoft Connect app")
                 self.assertFalse(info["signedIn"])
 
                 exe = provider.connect_prefix / "drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe"

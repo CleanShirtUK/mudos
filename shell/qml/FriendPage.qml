@@ -9,11 +9,13 @@ SubPage {
     id: page
     property var friend: ({})
     property bool embedded: false
-    property bool onBlade: false
-    readonly property color messageText: onBlade ? "#1a2024" : Theme.text
-    readonly property color messageDim: onBlade ? "#444b51" : Theme.textDim
+    readonly property color messageText: Theme.text
+    readonly property color messageDim: Theme.textDim
     signal backRequested()
     bare: embedded
+    zone: "friends"
+    // Hard-edged (FriendsPane): the conversation, its replies in lines under it.
+    readonly property bool flat: Theme.panes
     onBack: function() {
         if (keyboard.visible) { keyboard.close(); return true }
         if (embedded) { backRequested(); return true }
@@ -26,18 +28,18 @@ SubPage {
     property string draft: ""
     readonly property var running: shell && shell.runningGame && shell.runningGame.title ? shell.runningGame : null
     readonly property bool canChat: !!friend.canChat
-    title: friend.name || "Friend"
-    hints: keyboard.visible ? [{ button: "a", text: "Type" }, { button: "y", text: "Space" }, { button: "start", text: "Send" }, { button: "b", text: "Close" }]
-                            : actions.items.length ? [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
-                            : [{ button: "b", text: "Back" }]
+    title: friend.name || qsTr("Friend")
+    hints: keyboard.visible ? [{ button: "a", text: qsTr("Type") }, { button: "y", text: qsTr("Space") }, { button: "start", text: qsTr("Send") }, { button: "b", text: qsTr("Close") }]
+                            : actions.items.length ? [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
+                            : [{ button: "b", text: qsTr("Back") }]
     function status(f) {
-        if (f.state === "ingame") return "Playing " + (f.game || "a game")
-        if (f.state === "online") return f.network === "epic" ? "Online recently" : "Online"
-        if (f.state === "away") return "Away"
-        return f.lastSeen ? "Last seen " + Format.ago(f.lastSeen) : "Offline"
+        if (f.state === "ingame") return qsTr("Playing %1").arg(f.game || qsTr("a game"))
+        if (f.state === "online") return f.network === "epic" ? qsTr("Online recently") : qsTr("Online")
+        if (f.state === "away") return qsTr("Away")
+        return f.lastSeen ? qsTr("Last seen %1").arg(Format.ago(f.lastSeen)) : qsTr("Offline")
     }
 
-    readonly property var quick: ["Want to play?", "On my way", "Give me 5 minutes", "GG!", "Can't right now"]
+    readonly property var quick: [qsTr("Want to play?"), qsTr("On my way"), qsTr("Give me 5 minutes"), qsTr("GG!"), qsTr("Can't right now")]
 
     property int messageCount: 0
     // A message still on its way: "" or what it says.
@@ -112,10 +114,15 @@ SubPage {
         }
     }
 
-    Backing { target: who; padding: 20 }
+    // Its panel is as wide as the list under it, its words in line with the rows'.
+    readonly property int pad: Theme.boxed ? Theme.inset : 0
+    Backing { quiet: true; wanted: !page.flat; target: who; padding: page.pad }
     Row {   // who
         id: who
-        width: page.listWidth * 0.8
+        visible: !page.flat
+        x: page.pad
+        y: page.pad
+        width: actions.width - 2 * x
         spacing: 24
         Rectangle {
             width: 96; height: 96
@@ -157,60 +164,78 @@ SubPage {
                 font.family: Theme.font
                 font.pixelSize: Theme.textLarge
             }
-            Text {
+            Facts {
                 width: parent.width
-                text: Format.spaced([page.status(page.friend), Format.providerName(page.friend.network)])
-                color: page.onBlade ? page.messageDim : page.friend.state === "ingame" ? Theme.good : Theme.textDim
-                fontSizeMode: Text.HorizontalFit
-                minimumPixelSize: Math.round(Theme.textSmall * 0.8)
-                elide: Text.ElideRight
-                font.family: Theme.font
-                font.pixelSize: Theme.textSmall
+                ink: Theme.textDim
+                glyph: ink
+                items: [{ icon: page.friend.state === "ingame" ? "gamepad" : "user", text: page.status(page.friend), tone: page.friend.state === "ingame" ? "good" : "" },
+                        { icon: "chat", text: Format.providerName(page.friend.network) }]
             }
         }
     }
 
     MenuList {
         id: actions
-        focus: !keyboard.visible
-        y: who.height + 36
+        visible: !page.flat
+        focus: !page.flat && !keyboard.visible
+        y: who.height + 2 * page.pad + (page.pad ? 24 : 36)
         width: page.listWidth * 0.8
         height: parent.height - y
-        rowHeight: 84
-        items: [
-            page.canChat ? { text: "Reply", detail: page.sending.some(t => !page.quick.includes(t)) ? qsTr("Sending…") : "", action: () => { keyboard.visible = true; keyboard.forceActiveFocus() } } : null,
+        rowHeight: Theme.row
+        items: page.replies
+    }
+    readonly property var replies: [
+            page.canChat ? { text: qsTr("Reply"), detail: page.sending.some(t => !page.quick.includes(t)) ? qsTr("Sending…") : "", action: () => { keyboard.visible = true; keyboard.forceActiveFocus() } } : null,
             page.running && page.friend.canInvite
-                ? { text: "Invite to " + page.running.title, busy: Busy.text("invite:" + page.friend.key), action: () =>
+                ? { text: qsTr("Invite to %1").arg(page.running.title), busy: Busy.text("invite:" + page.friend.key), action: () =>
                     Busy.run("invite:" + page.friend.key, qsTr("Inviting %1…").arg(page.friend.name), "social.invite", { key: page.friend.key },
                              () => page.shell.toast(qsTr("Invited %1").arg(page.friend.name), "good")) } : null,
             page.friend.state === "ingame" && page.friend.game
-                ? { text: "Join: " + page.friend.game,
-                    detail: page.friend.installed ? "" : page.friend.gameId ? "Not installed" : "Not owned",
+                ? { text: (page.flat ? qsTr("Join %1") : qsTr("Join: %1")).arg(page.friend.game),
+                    detail: Theme.panes || page.friend.installed ? "" : page.friend.gameId ? qsTr("Not installed") : qsTr("Not owned"),
                     enabled: !!page.friend.installed && !page.running,
                     busy: Busy.text("join"),
                     action: () => Busy.run("join", qsTr("Starting %1…").arg(page.friend.game), "social.join", { key: page.friend.key }, () =>
                         page.shell.toast("Starting " + page.friend.game + ". Join " + page.friend.name
                                          + " from the game's friends or invite screen.", "good"),
                         { limit: 180000, recheck: finish => page.shell.recheckRunning(finish) }) } : null
-        ].concat(page.canChat ? page.quick.map(q => ({ text: "“" + q + "”", detail: "Send",
+        ].concat(page.canChat ? page.quick.map(q => ({ text: "“" + q + "”",
                                                           busy: page.sending.includes(q) ? qsTr("Sending…") : "", action: () => page.send(q) })) : [])
          .filter(x => x)
+    ButtonFlow {
+        id: answers
+        visible: page.flat && !keyboard.visible
+        focus: page.flat && !keyboard.visible
+        x: 24
+        y: (Theme.bladed ? parent.height - 8 : 724) - height
+        width: parent.width - 2 * x + 16
+        // Reply and what it says at a press first, then the game.
+        items: page.flat ? page.replies.filter(r => r.text[0] === "“" || r.text === qsTr("Reply")).concat(page.replies.filter(r => r.text[0] !== "“" && r.text !== qsTr("Reply"))) : []
+        Keys.onUpPressed: event => {   // back through what was said, then the bar
+            if (thread.atYBeginning) { event.accepted = false; return }
+            thread.contentY = Math.max(thread.originY, thread.contentY - thread.height * 0.6)
+        }
+        Keys.onDownPressed: event => {
+            if (!thread.atYEnd) thread.contentY = Math.min(thread.originY + thread.contentHeight - thread.height, thread.contentY + thread.height * 0.6)
+            else if (!event.isAutoRepeat) Sounds.play("edge")
+        }
+        Keys.priority: Keys.AfterItem
     }
 
     // ---- the conversation ----
     Item {
         id: pane
-        x: actions.width + 48
-        width: parent.width - x
-        height: keyboard.visible ? parent.height - keyboard.height - 24 : parent.height
-        Glass { anchors.fill: parent; radius: Theme.radiusLarge }
+        x: page.flat ? 24 : actions.width + 48
+        width: page.flat ? parent.width - 48 : parent.width - x
+        height: keyboard.visible ? parent.height - keyboard.height - 24 : page.flat ? answers.y - 24 : parent.height
+        Glass { visible: !page.flat; anchors.fill: parent; radius: Theme.radiusLarge; quiet: true }
 
         ListView {
             id: thread
-            anchors { fill: parent; margins: 28; bottomMargin: draftBox.visible ? draftBox.height + 40 : 28 }
+            anchors { fill: parent; margins: page.flat ? 0 : 32; bottomMargin: draftBox.visible ? draftBox.height + 40 : page.flat ? 0 : 32 }
             spacing: 14
             clip: true
-            layer.enabled: (thread.contentY - thread.originY > 2) || (thread.contentHeight + thread.originY - thread.contentY > thread.height + 2)
+            layer.enabled: !page.flat && (thread.contentY - thread.originY > 2) || (thread.contentHeight + thread.originY - thread.contentY > thread.height + 2)
             layer.effect: MultiEffect {
                 maskEnabled: true
                 maskSource: threadFade
@@ -226,21 +251,21 @@ SubPage {
                 Rectangle {
                     id: bubble
                     anchors.right: modelData.mine ? parent.right : undefined
-                    width: Math.min(body.implicitWidth + 48, thread.width * 0.75)
-                    height: body.implicitHeight + 28
+                    width: Math.min(body.implicitWidth + 48, thread.width * (page.flat ? 0.5 : 0.75))
+                    height: body.implicitHeight + (Theme.panes ? 32 : 28)
                     radius: Theme.radius
-                    color: page.onBlade ? (modelData.mine ? "#d8e8cc" : "#dde4e9")
+                    color: Theme.panes ? (modelData.mine ? Theme.neutralButton : Theme.surface)
                                         : modelData.mine ? Theme.fade(Theme.accent, 0.55) : Theme.glassLight
                     Text {
                         id: body
                         anchors.centerIn: parent
-                        width: Math.min(implicitWidth, thread.width * 0.75 - 48)
+                        width: Math.min(implicitWidth, thread.width * (page.flat ? 0.5 : 0.75) - 48)
                         text: modelData.text
                         color: page.messageText
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                         font.family: Theme.font
-                        font.pixelSize: Theme.textBody
+                        font.pixelSize: Theme.panes ? Theme.textSmall : Theme.textBody
                     }
                 }
             }
@@ -256,11 +281,10 @@ SubPage {
             width: parent.width - 80
             horizontalAlignment: Text.AlignHCenter
             visible: page.messages.length === 0
-            text: !page.loaded ? "Loading…"
+            text: !page.loaded ? qsTr("Loading…")
                 : page.error ? page.error
-                : !page.canChat ? Format.providerName(page.friend.network) + " chat isn't available on the console. "
-                                  + page.friend.name + " is " + (page.friend.state === "offline" ? "offline." : "online.")
-                : "No messages yet. Say hello."
+                : !page.canChat ? qsTr("%1 chat isn't available on the console.").arg(Format.providerName(page.friend.network))
+                : qsTr("No messages yet. Say hello.")
             color: page.messageDim
             wrapMode: Text.WordWrap
             font.family: Theme.font
@@ -269,7 +293,7 @@ SubPage {
         Text {
             anchors { left: parent.left; leftMargin: 32; bottom: draftBox.visible ? draftBox.top : parent.bottom; bottomMargin: 12 }
             visible: page.typing
-            text: page.friend.name + " is typing…"
+            text: qsTr("%1 is typing…").arg(page.friend.name)
             color: page.messageDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
@@ -280,13 +304,13 @@ SubPage {
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 20 }
             height: 72
             radius: Theme.pill(72)
-            color: page.onBlade ? "#edf1f3" : Theme.glassLight
+            color: Theme.glassLight
             border.width: 2
             border.color: Theme.accent
             Text {
                 anchors { fill: parent; leftMargin: 28; rightMargin: 28 }
                 verticalAlignment: Text.AlignVCenter
-                text: page.draft || "Message " + page.friend.name
+                text: page.draft || qsTr("Message %1").arg(page.friend.name)
                 color: page.draft ? page.messageText : page.messageDim
                 elide: Text.ElideLeft
                 font.family: Theme.font
@@ -300,7 +324,7 @@ SubPage {
         visible: false
         z: 5
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom }
-        function close() { visible = false; actions.forceActiveFocus() }
+        function close() { visible = false; (page.flat ? answers : actions).forceActiveFocus() }
         onTyped: (text) => page.draft = page.draft + text
         onBackspace: page.draft = page.draft.slice(0, -1)
         onEnter: { page.send(page.draft); page.draft = ""; close() }

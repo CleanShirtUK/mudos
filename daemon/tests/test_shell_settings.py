@@ -83,7 +83,7 @@ class NoController(unittest.TestCase):
         # A failed library.providers left Accounts with only RetroAchievements
         # and the chat apps, and no reason.
         text = (QML / "AccountsMenu.qml").read_text()
-        self.assertIn("subtitle: Backend.providersError", text)
+        self.assertIn("about: Backend.providersError", text)
         self.assertIn("Backend.retryProviders()", text)
         backend = (QML.parent / "src" / "backend.cpp").read_text()
         self.assertIn("setProvidersError(err)", backend)
@@ -101,7 +101,7 @@ class Erasing(unittest.TestCase):
         self.assertIn('Boot::reinstall() { reset("reinstall"); }', boot)
         self.assertIn('Boot::factoryRestore() { reset("erase"); }', boot)
         self.assertNotIn("mudos-reset:factory", boot)
-        for page in ("ResetPage", "RecoveryMenu"):
+        for page in ("ResetRows", "RecoveryMenu"):
             text = (QML / f"{page}.qml").read_text()
             asked = text.split('qsTr("Restart into the installer?")', 1)[1].split("Erase everything", 1)[0]
             self.assertIn("Boot.reinstall()", asked, page)
@@ -111,7 +111,7 @@ class Erasing(unittest.TestCase):
         # mudos-reset refuses (exit 3) without an installer that can be used.
         text = (QML / "ResetFailure.qml").read_text()
         self.assertIn("code === 3", text)
-        for page in ("ResetPage", "RecoveryMenu"):
+        for page in ("ResetRows", "RecoveryMenu"):
             self.assertIn("ResetFailure {", (QML / f"{page}.qml").read_text(), page)
 
     def test_system_says_what_it_could_not_read(self):

@@ -6,6 +6,7 @@ import Mudos
 FocusScope {
     id: root
     property var shell
+    property var askQuit: () => shell.quitGame()   // GuideMenu's question
     property var game: ({})
     property var frameGen: null
     onActiveFocusChanged: if (activeFocus) {
@@ -21,7 +22,7 @@ FocusScope {
         root.shell && root.shell.achievementsLine() ? { text: "Achievements: " + root.shell.achievementsLine(), action: () => root.shell.openAchievements() } : null,
         root.frameGen ? { text: root.shell.frameGenText(root.frameGen), action: () => root.nextMultiplier() } : null,
         { text: qsTr("Controller type") + ": " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"), action: () => root.shell.cycleGamepadMode() },
-        { text: "Quit game", danger: true, action: () => root.shell.quitGame() },
+        { text: "Quit game", danger: true, action: () => root.askQuit() },
     ].filter(x => x)
     Keys.onPressed: (event) => {
         if (Buttons.is(event, Buttons.b)) { shell.resumeGame(); event.accepted = true }

@@ -11,6 +11,7 @@ SubPage {
     property string provider: ""
     property string platform: ""
     title: qsTr("Launch options")
+    zone: "installed"
 
     property var opts: ({ proton: "", effectiveProton: null, launchArgs: "", env: ({}), toggles: ({}), installed: [] })
     property var tuning: null
@@ -25,12 +26,13 @@ SubPage {
     onRetry: () => refresh()
     function refresh() {
         Backend.call("runners.game", { gameId: page.gameId }, (r, err) => {
-            if (page.answered(err || (r ? "" : qsTr("no answer")))) page.opts = r
+            if (page && page.answered(err || (r ? "" : qsTr("no answer")))) page.opts = r
         })
         refreshTuning()
     }
     function refreshTuning() {
         Backend.call("tuning.forGame", { gameId: page.gameId }, (r, err) => {
+            if (!page) return
             if (!err) { page.tuning = r || null; page.tuningLoaded = true }
             else if (!page.tuningLoaded) page.loadError = String(err)
         })
@@ -74,155 +76,84 @@ SubPage {
         }
     }
 
-    function toggleOption(key, values) {
-        const cur = (page.opts.toggles || {})[key]
-        let next
-        if (values && values.length) {
-            // Nothing saved, or a choice that is not offered, stands at the first.
-            const idx = Math.max(0, values.indexOf(cur))
-            next = values[(idx + 1) % values.length]
-        } else {
-            next = !cur
-        }
+    // What it does by itself ("auto", or `byDefault` for a switch) is not saved.
+    function setToggle(key, value, byDefault) {
         const toggles = Object.assign({}, page.opts.toggles || {})
-        if (next === false || next === "" || next === "auto") delete toggles[key]
-        else toggles[key] = next
+        if (value === "auto" || value === !!byDefault) delete toggles[key]
+        else toggles[key] = value
         savePatch({ toggles: toggles }, "", key)
     }
-
-    asideMinHeight: 540
-    aside: {
-        const eff = page.opts.effectiveProton
-        const facts = []
-        if (page.isPcGame)
-            facts.push({ label: qsTr("Proton"), value: page.opts.proton || (eff ? eff.name : qsTr("Automatic")) })
-        facts.push({ label: qsTr("Launch arguments"), value: page.opts.launchArgs || qsTr("None") })
-        const envKeys = Object.keys(page.opts.env || {})
-        facts.push({ label: qsTr("Extra settings"), value: envKeys.length ? envKeys.join(", ") : qsTr("None") })
-        // Where "Runs well" on the game's page comes from.
-        const compat = (Backend.games.get(page.gameId) || {}).compat
-        if (compat && compat.upstream) facts.push({ label: qsTr("How others rate it"), value: compat.upstream })
-        if (page.tuning && page.tuning.umuId)
-            facts.push({ label: qsTr("Known fix for this game"), value: page.tuning.hasFix ? qsTr("Used") : qsTr("None"),
-                         tone: page.tuning.hasFix ? "good" : "" })
-        return ({
-            title: page.gameTitle,
-            about: page.isPcGame ? qsTr("Most games need nothing here. If this one won't start, try another Proton version first. Proton is what runs Windows games on this console.")
-                                 : qsTr("Most games need nothing here."),
-            facts: facts,
-            note: qsTr("A change counts from the next time you start the game.")
-                  + (page.tuning && page.tuning.summary ? "\n" + page.tuning.summary : "")
-        })
+    // A row that is on or off: what it is called, and what it is for.
+    function onOffRow(key, text, about, on, byDefault) {
+        return { key: key, text: text, panel: Object.assign({ title: text, about: about }, Ui.onOff(on, v => page.setToggle(key, v, byDefault))) }
     }
 
+    aside: menu.selected && menu.selected.panel || ({})
     readonly property var menuItems: {
         const items = []
         const toggles = page.opts.toggles || {}
         const t = page.tuning
 
-        // 1. Recommended community preset (F3)
+        // Recommended community preset (F3)
         if (t && t.recommended && t.recommended.label) {
             items.push({
                 key: "recommended", text: qsTr("Use the recommended settings"),
-                subtitle: t.recommended.label,
-                detail: "",
+                panel: { title: qsTr("Use the recommended settings"), about: t.recommended.label },
                 action: () => Busy.run("launch-options", qsTr("Saving…"), "tuning.applyRecommended", { gameId: page.gameId }, () => {
                     page.refresh(); page.shell.toast(qsTr("Saved for the next time you start it."), "good")
                 }, { about: "recommended" })
             })
         }
-
-        // 2. Proton version selector (F4 — PC/Windows games)
         if (page.isPcGame) {
+            // The one the console uses is saved as no choice: the game follows it.
             const eff = page.opts.effectiveProton
+            const standard = page.opts.defaultProton || ""
             items.push({
                 key: "proton", text: qsTr("Proton version"),
-                subtitle: qsTr("If it won't start, try another"),
-                detail: page.opts.proton || (eff ? eff.name : qsTr("Automatic")),
-                action: () => {
-                    const choices = [{ value: "", text: qsTr("Default"), detail: eff ? eff.name : qsTr("Automatic") }]
-                    for (const r of (page.opts.installed || []))
-                        choices.push({ value: r.id, text: r.name, detail: r.source })
-                    sheet.title = qsTr("Proton version")
-                    sheet.rows = [{
-                        label: qsTr("Proton version"),
-                        value: page.opts.proton || (eff ? eff.name : qsTr("Automatic")),
-                        current: page.opts.proton || "",
-                        choices: choices,
-                        pick: (v) => page.savePatch({ proton: v }, qsTr("Saved for the next time you start it."))
-                    }, {
-                        label: qsTr("Get another version…"),
-                        action: () => page.shell.push(Qt.resolvedUrl("RunnersPage.qml"), { shell: page.shell })
-                    }]
-                    sheet.show()
-                }
+                panel: { title: qsTr("Proton version"), about: qsTr("Proton runs Windows games. Try another version if this game won't start."),
+                         options: (page.opts.installed || []).map(x => ({ text: x.name, value: x.id })),
+                         current: page.opts.proton || (eff ? eff.id : standard),
+                         pick: v => page.savePatch({ proton: v === standard ? "" : v }, qsTr("Saved for the next time you start it.")) }
             })
         }
-
-        // 3. Custom Launch Arguments (F4 — ALL games)
         items.push({
-            key: "launchArgs", text: qsTr("Launch arguments"),
-            subtitle: page.opts.launchArgs || qsTr("Words a fix guide asks you to add, such as -dx11"),
-            detail: page.opts.launchArgs ? qsTr("Edit") : qsTr("None"),
+            key: "launchArgs", text: qsTr("Launch arguments"), value: page.opts.launchArgs || qsTr("None"), hint: qsTr("Change"),
+            panel: { title: qsTr("Launch arguments"), about: qsTr("Arguments such as -dx11, or a wrapper with %command%."),
+                     facts: page.opts.launchArgs && !Theme.panes ? [{ label: qsTr("In use"), value: page.opts.launchArgs }] : [] },
             action: () => page.openOsk("args", page.opts.launchArgs || "")
         })
-
-        // 4. Environment Variables (F4 — ALL games)
-        const envObj = page.opts.env || {}
-        const envKeys = Object.keys(envObj)
+        const env = page.opts.env || {}, names = Object.keys(env)
         items.push({
-            key: "env", text: qsTr("Add an extra setting"),
-            subtitle: qsTr("NAME=value, when a fix guide asks for it"),
-            detail: qsTr("Add"),
+            key: "env", text: qsTr("Environment variables"), value: names.length ? Format.number(names.length) : qsTr("None"),
+            panel: { title: qsTr("Environment variables"), about: qsTr("NAME=value, one at a time. Add a name again to change it."),
+                     options: !names.length ? [] : [{ text: qsTr("Add"), action: () => page.openOsk("env", "") }].concat(names.map(k => ({
+                         text: qsTr("Remove %1").arg(k + "=" + env[k]), action: () => {
+                             const copy = Object.assign({}, page.opts.env || {})
+                             delete copy[k]
+                             page.savePatch({ env: copy }, qsTr("Removed %1").arg(k), "env")
+                         } }))) },
             action: () => page.openOsk("env", "")
         })
-        for (const k of envKeys) {
-            items.push({
-                text: k + "=" + envObj[k],
-                key: "env:" + k, subtitle: "",
-                detail: qsTr("Remove"),
-                action: () => {
-                    const copy = Object.assign({}, page.opts.env || {})
-                    delete copy[k]
-                    page.savePatch({ env: copy }, qsTr("Removed %1").arg(k), "env:" + k)
-                }
-            })
-        }
-
-        // 5. Common Runner Options (F3)
         if (page.isPcGame) {
             // Only what works on this console with this Proton (B42).
-            const syncChoices = (t && t.sync && t.sync.choices) || ["auto"]
-            const syncNames = { auto: qsTr("Auto"), none: qsTr("Off") }
-            const syncSaved = toggles.sync || "auto"
-            const syncWorks = syncChoices.includes(syncSaved)
+            const sync = (t && t.sync && t.sync.choices) || ["auto"]
+            const hdr = page.onOffRow("hdr", qsTr("HDR"), qsTr("Lets supported games use HDR. Needs an HDR display."), toggles.hdr)
+            if (!Gamescope.hdrSupported) { hdr.enabled = false; hdr.panel.note = qsTr("This display doesn't support HDR.") }
+            // On by itself, but not on a handheld, where it costs battery.
+            const gameModeByDefault = (page.opts.toggleDefaults || {}).gamemode !== false
             items.push(
-                { key: "wayland", text: qsTr("Wayland window"), subtitle: qsTr("Can look sharper and run smoother; not every game likes it"),
-                  detail: toggles.wayland ? qsTr("On") : qsTr("Off"), action: () => page.toggleOption("wayland") },
-                { key: "hdr", text: qsTr("HDR"), subtitle: qsTr("Brighter highlights on an HDR TV, for games that support it"),
-                  detail: toggles.hdr ? qsTr("On") : qsTr("Off"), action: () => page.toggleOption("hdr") },
-                { key: "sync", text: qsTr("Processor sharing"),
-                  subtitle: syncWorks ? qsTr("For stutters or freezes. Auto suits nearly every game")
-                                      : qsTr("%1 is saved but doesn't work here. Using Auto").arg(syncSaved),
-                  detail: syncWorks ? (syncNames[syncSaved] || syncSaved) : syncNames.auto,
-                  action: () => page.toggleOption("sync", syncChoices) },
-                { key: "wined3d", text: qsTr("Old-games mode"), subtitle: qsTr("Try it for an older game that shows a black screen or crashes"),
-                  detail: toggles.wined3d ? qsTr("On") : qsTr("Off"), action: () => page.toggleOption("wined3d") },
-                { key: "gamemode", text: qsTr("Game mode"), subtitle: qsTr("Asks the system to put this game first"),
-                  detail: toggles.gamemode ? qsTr("On") : qsTr("Off"), action: () => page.toggleOption("gamemode") },
-                { key: "protonLog", text: qsTr("Problem log"), subtitle: qsTr("Writes a detailed log while it plays, for reporting a problem"),
-                  detail: toggles.protonLog ? qsTr("On") : qsTr("Off"), action: () => page.toggleOption("protonLog") }
-            )
-        } else if (["romm", "emulation"].includes(page.provider)) {
-            items.push(
-                { key: "emuScale", text: qsTr("Sharpness"), subtitle: qsTr("Draws 3D games at a higher resolution: sharper, but harder work"),
-                  detail: toggles.emuScale || "Auto", action: () => page.toggleOption("emuScale", ["auto", "1x", "2x", "3x", "4x"]) },
-                { key: "emuBackend", text: qsTr("Graphics mode"), subtitle: qsTr("Automatic is best; try the other if the picture is wrong"),
-                  detail: toggles.emuBackend || "Auto", action: () => page.toggleOption("emuBackend", ["auto", "vulkan", "opengl"]) },
-                { key: "widescreen", text: qsTr("Widescreen"), subtitle: qsTr("Fills a modern TV, in games that allow it"),
-                  detail: toggles.widescreen ? qsTr("On") : qsTr("Off"), action: () => page.toggleOption("widescreen") },
-                { key: "shader", text: qsTr("Screen look"), subtitle: qsTr("Make it look like an old TV (CRT) or handheld screen (LCD)"),
-                  detail: toggles.shader || "Off", action: () => page.toggleOption("shader", ["auto", "crt", "lcd", "sharp"]) }
+                page.onOffRow("wayland", qsTr("Proton Wayland driver"), qsTr("Skips the older X11 layer. Some games won't start with it."), toggles.wayland),
+                hdr,
+                { key: "sync", text: qsTr("Wine sync method"),
+                  panel: { title: qsTr("Wine sync method"), about: qsTr("Try another if the game stutters or freezes. Auto suits nearly every game."),
+                           options: sync.map(v => ({ value: v, text: v === "auto" ? qsTr("Auto") : v === "none" ? qsTr("Off") : v })),
+                           current: sync.includes(toggles.sync) ? toggles.sync : "auto", pick: v => page.setToggle("sync", v) } },
+                page.onOffRow("wined3d", qsTr("Use WineD3D (OpenGL)"), qsTr("For older games with a black screen or crashes. Usually slower."), toggles.wined3d),
+                page.onOffRow("gamemode", qsTr("Feral GameMode"),
+                              gameModeByDefault ? qsTr("Gives the game priority over background tasks. Turn it off only to track down a problem.")
+                                                : qsTr("Gives the game priority over background tasks. Uses more battery."),
+                              toggles.gamemode === undefined ? gameModeByDefault : toggles.gamemode, gameModeByDefault),
+                page.onOffRow("protonLog", qsTr("Proton log"), qsTr("Writes a detailed log while you play. Find it in Companion, Files, Home."), toggles.protonLog)
             )
         }
         const at = Busy.about("launch-options")
@@ -234,48 +165,41 @@ SubPage {
         anchors { top: parent.top; bottom: parent.bottom; left: parent.left }
         width: page.listWidth
         focus: !keyboard.visible
-        rowHeight: 88
         items: page.menuItems
     }
 
-    // On-Screen Keyboard overlay for Launch Args / Env Vars
-    Rectangle {
-        visible: keyboard.visible
-        z: 10
-        anchors.fill: parent
-        color: Theme.fade(Theme.scrim, 0.85)
-    }
-    Rectangle {
-        visible: keyboard.visible
-        z: 11
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: keyboard.top; bottomMargin: 24 }
-        width: Math.min(parent.width - 80, 1100)
-        height: 84
-        radius: Theme.pill(84)
-        color: Theme.background
-        border.color: Theme.accent
-        border.width: 2
-        Text {
-            anchors { fill: parent; leftMargin: 28; rightMargin: 28 }
-            verticalAlignment: Text.AlignVCenter
-            text: page.typed ? page.typed + "▏"
-                 : (page.editingField === "env" ? "KEY=VALUE (e.g. PROTON_ENABLE_WAYLAND=1)" : "e.g. --fullscreen or gamemoderun %command% -dx11")
-            color: page.typed ? Theme.text : Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textBody
-            elide: Text.ElideLeft
+    Whole {
+        dims: keyboard.visible
+        Rectangle {
+            visible: keyboard.visible
+            z: 11
+            anchors { horizontalCenter: parent.horizontalCenter; bottom: keyboard.top; bottomMargin: 24 }
+            width: Math.min(parent.width - 80, 1100)
+            height: 84
+            radius: Theme.pill(84)
+            color: Theme.background
+            border.color: Theme.hard ? Theme.text : Theme.accent
+            border.width: 2
+            Text {
+                anchors { fill: parent; leftMargin: 28; rightMargin: 28 }
+                verticalAlignment: Text.AlignVCenter
+                text: page.typed ? page.typed + "▏"
+                     : (page.editingField === "env" ? "KEY=VALUE (e.g. PROTON_ENABLE_WAYLAND=1)" : "e.g. --fullscreen or gamemoderun %command% -dx11")
+                color: page.typed ? Theme.text : Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.textBody
+                elide: Text.ElideLeft
+            }
+        }
+        OnScreenKeyboard {
+            id: keyboard
+            visible: false
+            z: 11
+            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 24 }
+            onTyped: (t) => page.typed = page.typed + t
+            onBackspace: page.typed = page.typed.slice(0, -1)
+            onEnter: page.commitOsk()
+            onClosed: { keyboard.visible = false; menu.forceActiveFocus() }
         }
     }
-    OnScreenKeyboard {
-        id: keyboard
-        visible: false
-        z: 11
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 24 }
-        onTyped: (t) => page.typed = page.typed + t
-        onBackspace: page.typed = page.typed.slice(0, -1)
-        onEnter: page.commitOsk()
-        onClosed: { keyboard.visible = false; menu.forceActiveFocus() }
-    }
-
-    OptionsSheet { id: sheet; parent: page; anchors.fill: parent; returnFocus: menu }
 }

@@ -30,14 +30,35 @@ FocusScope {
     property string typed: ""
     readonly property bool searching: results !== null
     readonly property bool typing: keyboard.visible
-    readonly property var current: searching
+    // Hard-edged: the categories are down the left (PaneView), and each fills
+    // the right pane (covers, or wide tiles for what is free to keep).
+    readonly property bool flat: Theme.panes
+    readonly property var categoryRows: {
+        if (!flat) return []
+        const order = ["deals", "free", "soon", "top", "new", "f2p"], at = s => s.id === "ports" ? 100 : order.includes(s.id) ? order.indexOf(s.id) : 50
+        return sections.filter(s => (s.items || []).length).slice().sort((a, b) => at(a) - at(b)).map(s => Object.assign({ key: s.id, text: s.title }, s))
+    }
+    property string shelfId: ""
+    readonly property int shelfAt: Math.max(0, categoryRows.findIndex(s => s.id === shelfId))
+    readonly property var shelf: categoryRows[shelfAt] || ({ id: "", items: [] })
+    readonly property bool tiled: !Theme.bladed && (shelf.id === "free" || shelf.id === "soon")
+    function openShelf(id) {
+        results = null
+        query = ""
+        shelfId = id
+        covers.toStart()
+        tiles.currentIndex = 0
+    }
+    function arrive() { if (categoryRows.length) openShelf(categoryRows[0].id) }
+    readonly property Item opening: flat ? flatFront : front
+    readonly property var current: flat && !searching ? (shelf.items[tiled ? tiles.currentIndex : covers.currentIndex] || null) : searching
         ? (grid.currentIndex >= 0 && results.length ? results[grid.currentIndex] : null)
         : (front.onSpot && spot ? spot.game : null)
     readonly property var hints: typing ? [] : (current ? [{ button: "a", text: current.port ? qsTr("Open") : qsTr("Buy options") }]
                                                 : !searching && sections.length ? [{ button: "a", text: qsTr("Open") }] : [])
         .concat(!searching ? [{ button: "x", text: homeLoading ? qsTr("Refreshing…") : (unavailable.length || error) ? qsTr("Retry") : qsTr("Refresh") }] : [])
         .concat([{ button: "y", text: qsTr("Search") }])
-        .concat(searching ? [{ button: "b", text: qsTr("Clear search") }] : [])
+        .concat(searching ? [{ button: "b", text: qsTr("Clear search") }] : flat ? [{ button: "b", text: qsTr("Back") }] : [])
 
     // Progress (store.homeProgress) brings only the shelves that changed,
     // and every shelf's id in order: the rest are the ones it sent before.
@@ -71,7 +92,7 @@ FocusScope {
         const all = r.sections || []
         const ports = all.filter(x => String(x.id).startsWith("ports"))
         const rest = all.filter(x => !String(x.id).startsWith("ports"))
-        const merged = ports.length ? [{ id: "ports", title: qsTr("Remade classics"),
+        const merged = ports.length ? [{ id: "ports", title: qsTr("Fan-made PC versions"),
                                          items: [].concat(...ports.map(x => x.items || [])) }] : []
         sections = merged.concat(rest)
         unavailable = r.unavailable || []
@@ -156,7 +177,7 @@ FocusScope {
     function clearSearch() {
         results = null
         query = ""
-        front.forceActiveFocus()
+        opening.forceActiveFocus()
     }
     function openKeyboard() {
         typed = query
@@ -165,7 +186,8 @@ FocusScope {
     }
     function open(game) {
         if (!game) return
-        view.shell.push(Qt.resolvedUrl(game.port ? "PortPage.qml" : "StoreGamePage.qml"), { shell: view.shell, game: game })
+        view.shell.push(Qt.resolvedUrl(game.port ? "PortPage.qml" : "StoreGamePage.qml"), Object.assign({ shell: view.shell, game: game },
+            flat ? { pane: { title: pane.title, rows: categoryRows, at: pane.at, pick: id => { view.shell.pop(); view.openShelf(id) } } } : {}))
     }
     // Which ports' games are at hand changed: their shelves again.
     Connections {
@@ -209,19 +231,21 @@ FocusScope {
         if (g) {
             const o = best(g)
             return { game: g, kicker: qsTr("Free to keep"),
-                     line: o.until ? qsTr("Free on %1 until %2").arg(Format.providerName(o.store)).arg(Format.date(new Date(o.until)))
-                                   : qsTr("Free on %1").arg(Format.providerName(o.store)) }
+                     facts: [{ icon: "bag", text: qsTr("Free on %1").arg(Format.providerName(o.store)) },
+                             { icon: "calendar", text: o.until ? qsTr("Until %1").arg(Format.date(new Date(o.until))) : "" }] }
         }
         g = first("deals")
         if (g) {
             const o = best(g)
             return { game: g, kicker: qsTr("Deal"),
-                     line: "−" + (g.discount || o.discount || 0) + "%, " + (o.price || "") + (o.original ? " " + qsTr("(was %1)").arg(o.original) : "") }
+                     facts: [{ icon: "tag", text: qsTr("%1% off").arg(Format.number(g.discount || o.discount || 0)) },
+                             { icon: "cart", text: o.original ? qsTr("%1, was %2").arg(o.price || "").arg(o.original) : o.price || "" },
+                             { icon: "bag", text: o.store ? Format.providerName(o.store) : "" }] }
         }
         g = first("top")
-        if (g) return { game: g, kicker: qsTr("Top seller"), line: best(g).price || "" }
+        if (g) return { game: g, kicker: qsTr("Top seller"), facts: [{ icon: "cart", text: best(g).price || "" }] }
         const any = view.sections.find(x => x.items.length)
-        return any ? { game: any.items[0], kicker: any.title, line: best(any.items[0]).price || "" } : null
+        return any ? { game: any.items[0], kicker: any.title, facts: [{ icon: "cart", text: best(any.items[0]).price || "" }] } : null
     }
     // What a category's card says under its name.
     function categoryLine(sec) {
@@ -244,8 +268,8 @@ FocusScope {
         anchors.fill: parent
         // Shown from the start, in its final shape: empty cards and an empty
         // spotlight until the stores answer (no pop-in).
-        visible: !view.searching && (view.sections.length > 0 || view.homeLoading)
-        focus: !view.searching
+        visible: !view.flat && !view.searching && (view.sections.length > 0 || view.homeLoading)
+        focus: !view.searching && !view.flat
         readonly property bool onSpot: spotlight.activeFocus
 
         Halo { target: note; visible: note.visible }
@@ -265,98 +289,22 @@ FocusScope {
             font.pixelSize: Theme.textSmall
         }
 
-        Item {
+        Spotlight {
             id: spotlight
             focus: !!view.spot
             // Its room is kept while the stores answer (an empty spotlight);
             // only if none of them has a game at all does it go.
             visible: !!view.spot || view.homeLoading
+            waiting: view.homeLoading
             x: view.sideMargin
             y: 12
             width: parent.width - 2 * view.sideMargin
             height: visible ? 340 : 0
-            readonly property bool selected: activeFocus
-            Placeholder {
-                anchors.fill: parent
-                shape: "panel"
-                visible: !view.spot
-            }
-            LiquidGlass {
-                visible: Theme.surfaceStyle.material === "liquid" && !!view.spot
-                anchors { fill: parent; margins: -8 }
-                radius: Theme.radiusLarge + 8
-                bevel: 10
-                refraction: spotlight.selected ? 28 : 18
-                aberration: spotlight.selected ? 0.3 : 0.15
-                frost: 2
-                shine: spotlight.selected ? 1.1 : 0.7
-                tint: spotlight.selected ? Theme.fade(Theme.accent, 0.16) : Qt.rgba(1, 1, 1, 0.05)
-            }
-            Rounded {
-                anchors.fill: parent
-                radius: Theme.radiusLarge
-                visible: !!view.spot
-                Rectangle { anchors.fill: parent; color: Theme.surface }
-                GameArt {
-                    anchors.fill: parent
-                    kind: "hero"
-                    readonly property var g: view.spot ? view.spot.game : null
-                    art: g ? ({ cover: (g.art || {}).cover || "", landscape: (g.art || {}).wide || "",
-                                hero: (g.art || {}).hero || (g.art || {}).wide || "" }) : ({})
-                    title: g ? g.title || "" : ""
-                    provider: g && g.port ? "ports" : "other"
-                }
-                Rectangle {   // the words sit on a shade, not on the art
-                    anchors.fill: parent
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0.0; color: Theme.fade(Theme.scrim, 0.9) }
-                        GradientStop { position: 0.45; color: Theme.fade(Theme.scrim, 0.55) }
-                        GradientStop { position: 0.75; color: "transparent" }
-                    }
-                }
-            }
-            // the words: outside the rounded layer, on its shade
-            Column {
-                visible: !!view.spot
-                anchors { left: parent.left; leftMargin: 40; verticalCenter: parent.verticalCenter }
-                width: Math.min(760, parent.width * 0.55)
-                spacing: 8
-                Text {
-                    text: view.spot ? view.spot.kicker.toUpperCase() : ""
-                    color: Theme.accentText
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSmall
-                    font.weight: Font.Bold
-                    font.letterSpacing: 2
-                }
-                Text {
-                    width: parent.width
-                    text: view.spot ? view.spot.game.title || "" : ""
-                    color: "white"
-                    font.family: Theme.displayFont
-                    font.pixelSize: Theme.textTitle
-                    font.weight: Font.Bold
-                    wrapMode: Text.WordWrap
-                    maximumLineCount: 2
-                    elide: Text.ElideRight
-                }
-                Text {
-                    width: parent.width
-                    visible: text !== ""
-                    text: view.spot ? view.spot.line : ""
-                    color: Qt.rgba(1, 1, 1, 0.85)
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textBody
-                    elide: Text.ElideRight
-                }
-            }
-            FocusRing { anchors.fill: parent; radius: Theme.radiusLarge; visible: spotlight.selected }
-            TapHandler { onTapped: { Ui.touchMode = true; spotlight.forceActiveFocus(); view.open(view.spot.game) } }
-            Keys.onPressed: (event) => {
-                if (Buttons.is(event, Buttons.a)) { view.open(view.spot.game); event.accepted = true }
-                else if (event.key === Qt.Key_Down) { categories.forceActiveFocus(); event.accepted = true }
-            }
+            game: view.spot ? view.spot.game : null
+            kicker: view.spot ? view.spot.kicker : ""
+            facts: view.spot ? view.spot.facts : []
+            onChosen: view.open(view.spot.game)
+            Keys.onDownPressed: categories.forceActiveFocus()
         }
 
         // The categories as a grid as wide as the spotlight, four across (three
@@ -424,35 +372,144 @@ FocusScope {
         }
     }
 
+    function toList() { pane.toCategories() }
+    PaneView {
+        id: pane
+        visible: view.flat
+        focus: view.flat
+        anchors.fill: parent
+        title: qsTr("Store")
+        halved: true
+        info: !wide || !view.current ? null : ({ kicker: view.current.port ? qsTr("Native version") : heading, title: view.current.title || "", art: view.current.art,
+                facts: Format.offerFacts(view.current), about: view.current.description || "" })
+        rows: view.categoryRows
+        at: view.searching ? "" : view.shelf.id
+        heading: !view.searching ? view.shelf.title || "" : qsTr("Search")
+        detail: !view.searching || !view.query ? "" : view.loading ? qsTr("Searching for “%1”…").arg(view.query) : Format.games(view.results.length)
+        hints: view.hints
+        hintsOn: !view.typing
+        onOpened: key => view.openShelf(key)
+        onBack: () => { if (!view.searching) return false; view.clearSearch(); return true }
+    }
+    FocusScope {
+        id: flatFront
+        parent: view.flat ? pane.slot : view
+        anchors.fill: parent
+        visible: view.flat && !view.searching
+        focus: view.flat && !view.searching
+        ListView {
+            id: tiles
+            readonly property int many: Math.max(1, Math.min(3, count))
+            visible: view.tiled
+            focus: view.tiled
+            x: 24
+            width: 1332                  // the chosen one's shadow shows past its edge
+            height: 752
+            clip: true
+            bottomMargin: 12
+            spacing: 36
+            model: view.tiled ? view.shelf.items : []
+            preferredHighlightBegin: topMargin
+            preferredHighlightEnd: height - bottomMargin
+            highlightRangeMode: ListView.ApplyRange
+            highlightMoveDuration: Theme.normal
+            delegate: FreeTile {
+                required property var modelData
+                required property int index
+                width: tiles.width - 12
+                height: (740 - (tiles.many - 1) * 36) / tiles.many
+                game: modelData
+                selected: ListView.isCurrentItem && tiles.activeFocus
+                onActivated: { tiles.currentIndex = index; view.open(modelData) }
+            }
+            Keys.onPressed: (event) => {
+                if (event.key === Qt.Key_Left) return
+                Sounds.step(tiles, event)
+                if (Buttons.is(event, Buttons.a)) { view.open(view.current); event.accepted = true }
+            }
+        }
+        BlockGrid {
+            id: covers
+            visible: !view.tiled && (count > 0 || view.homeLoading)
+            focus: !view.tiled
+            clip: true
+            model: view.flat && !view.tiled ? view.shelf.items : []
+            delegate: storeBlock
+            Keys.onPressed: (event) => {
+                if (Nav.fromGrid(covers, covers.columns, event, pane.toCategories)) return
+                Sounds.step(covers, event)
+                if (Buttons.is(event, Buttons.a)) { view.open(view.current); event.accepted = true }
+            }
+            Grid {   // empty cards until the stores answer (no pop-in)
+                parent: covers.contentItem
+                visible: view.homeLoading && covers.count === 0
+                columns: covers.columns
+                Repeater {
+                    model: 21
+                    Item { width: covers.cellWidth; height: covers.cellHeight
+                           Placeholder { anchors.centerIn: parent; shape: "card"; width: covers.cardWidth; height: covers.cardHeight } }
+                }
+            }
+        }
+    }
+    Component {
+        id: storeBlock
+        Item {
+            id: blockCell
+            required property var modelData
+            required property int index
+            readonly property var offer: Format.offerTag(modelData)
+            width: GridView.view ? GridView.view.cellWidth : 0
+            height: GridView.view ? GridView.view.cellHeight : 0
+            z: block.selected ? 2 : 1
+            BlockCard {
+                id: block
+                anchors.centerIn: parent
+                art: ({ cover: (blockCell.modelData.art || {}).cover || (blockCell.modelData.art || {}).wide || "" })
+                title: blockCell.modelData.title || ""
+                tag: blockCell.offer.tag
+                deal: blockCell.offer.deal
+                price: blockCell.offer.price
+                selected: blockCell.GridView.isCurrentItem && blockCell.GridView.view.activeFocus
+                onActivated: { blockCell.GridView.view.currentIndex = blockCell.index; view.open(blockCell.modelData) }
+            }
+        }
+    }
+
     // ---- search results: a grid that fits the view -----------------------------
     // Search results scroll in a band above the hints: a card on its way out
     // is cut at the band's edge, never drawn over the tabs or the hints.
     Item {
         id: resultsBand
+        parent: view.flat ? pane.slot : view
         clip: true
-        anchors { fill: parent; bottomMargin: view.footRoom - 8 }
+        anchors { fill: parent; topMargin: view.flat && !Theme.bladed ? -20 : 0; bottomMargin: view.flat ? 0 : view.footRoom - 8 }
         visible: view.searching
     GridView {
         id: grid
         // Under its heading, as many whole rows as the Library's.
-        readonly property var fit: Ui.gridFit(resultsBand.width - 2 * view.sideMargin, resultsBand.height - 56, Theme.cardGap)
-        x: view.sideMargin - fit.gapX / 2
+        readonly property var fit: view.flat ? Ui.paneFit(resultsBand.width)
+                                 : Ui.gridFit(resultsBand.width - 2 * view.sideMargin, resultsBand.height - 56, Theme.cardGap)
+        x: Theme.bladed ? 0 : (view.flat ? 24 : view.sideMargin) - fit.gapX / 2
         width: fit.width
-        height: parent.height
+        height: Theme.bladed ? Ui.wholeRows(parent.height, activeFocus) : parent.height
+        readonly property int headRoom: view.flat ? 0 : 56      // its heading
         visible: view.searching
         focus: view.searching
         model: view.results || []
         cellWidth: fit.cellWidth
         cellHeight: fit.cellHeight
         keyNavigationEnabled: true
+        bottomMargin: Theme.bladed ? 44 : view.flat ? 108 : 0
         highlightRangeMode: GridView.ApplyRange
-        preferredHighlightBegin: 56
-        preferredHighlightEnd: Math.max(56 + cellHeight, height)
+        preferredHighlightBegin: headRoom
+        preferredHighlightEnd: Math.max(headRoom + cellHeight, height - bottomMargin)
         highlightMoveDuration: Theme.normal
         cacheBuffer: 1200
         header: Item {
             width: grid.width
-            height: 56
+            height: grid.headRoom
+            visible: !view.flat       // the pane's title says it
             Halo { target: resultsFor }   // a label: a soft glow behind it
             Text {
             id: resultsFor
@@ -476,7 +533,7 @@ FocusScope {
         Grid {
             parent: grid.contentItem
             visible: view.loading && grid.count === 0
-            y: 56
+            y: grid.headRoom
             columns: grid.fit.columns
             Repeater {
                 model: grid.fit.columns * grid.fit.rows
@@ -492,7 +549,10 @@ FocusScope {
                 }
             }
         }
-        delegate: Item {
+        delegate: view.flat ? storeBlock : resultPlain
+        Component {
+        id: resultPlain
+        Item {
             readonly property Item lensTarget: resultCard
             required property var modelData
             required property int index
@@ -511,13 +571,21 @@ FocusScope {
                 selected: grid.activeFocus && parent.index === grid.currentIndex
             }
         }
+        }
         Keys.onPressed: (event) => {
+            if (view.flat && Nav.fromGrid(grid, grid.fit.columns, event, pane.toCategories)) return
             Sounds.step(grid, event)
             if (Buttons.is(event, Buttons.a)) { view.open(view.current); event.accepted = true }
         }
     }
     }
 
+    Notice {
+        parent: resultsBand
+        anchors.centerIn: parent
+        visible: view.flat && view.searching && !view.loading && grid.count === 0 && !view.typing
+        text: qsTr("Nothing found for “%1”").arg(view.query)
+    }
     Notice {   // failed, or nothing at all (while loading: the empty cards)
         anchors.centerIn: parent
         visible: !view.searching && view.sections.length === 0 && !view.homeLoading
@@ -527,9 +595,14 @@ FocusScope {
     }
     BusyDots {   // a search or background refresh on its way, over what is shown
         anchors { right: parent.right; rightMargin: view.sideMargin; top: parent.top }
-        visible: (view.searching && view.loading) || (view.homeLoading && view.loaded && view.sections.length > 0)
+        visible: !view.flat && (view.searching && view.loading) || !view.flat && (view.homeLoading && view.loaded && view.sections.length > 0)
     }
 
+    Rectangle {
+        visible: view.flat && view.typing
+        anchors { fill: parent; topMargin: Theme.barHeight }
+        color: Theme.fade("#000000", 0.8)
+    }
     Rectangle {   // what is being typed
         visible: keyboard.visible
         z: 5
@@ -538,7 +611,7 @@ FocusScope {
         height: 84
         radius: Theme.pill(84)
         color: Theme.background
-        border.color: Theme.accent
+        border.color: Theme.hard ? Theme.text : Theme.accent
         border.width: 2
         Text {
             anchors { fill: parent; leftMargin: 28; rightMargin: 28 }
@@ -554,11 +627,11 @@ FocusScope {
         id: keyboard
         visible: false
         z: 5
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom }
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: view.flat ? 147 : 0 }
         // never wider than the room it is in
         scale: Math.min(1, view.width / width)
         transformOrigin: Item.Bottom
-        function close() { visible = false; (view.searching ? grid : front).forceActiveFocus() }
+        function close() { visible = false; (view.searching ? grid : view.opening).forceActiveFocus() }
         onTyped: (text) => view.typed = view.typed + text
         onBackspace: view.typed = view.typed.slice(0, -1)
         onEnter: { close(); view.search(view.typed) }

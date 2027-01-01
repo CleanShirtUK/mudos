@@ -48,25 +48,27 @@ FocusScope {
     readonly property bool complete: requireAll ? fields.every(f => f.optional || filled(f)) : fields.some(f => filled(f))
 
     // While a field is being typed there is only that field, above the keyboard.
-    Backing { target: column; padding: column.inset }
+    Backing { quiet: Theme.panes; target: column; padding: column.inset }
     Column {
         id: column
         visible: !keyboard.visible
-        readonly property int inset: Theme.bareWallpaper ? 24 : 0   // the panel's edge in line with the page's
-        anchors { top: parent.top; topMargin: inset; horizontalCenter: parent.horizontalCenter }
-        width: Math.min(1100, parent.width - 2 * inset)
+        readonly property int inset: Theme.boxed ? Theme.inset : 0   // the panel's edge in line with the page's
+        y: inset
+        x: Theme.panes ? 24 : Math.round((parent.width - width) / 2)   // no box: in line with the title
+        width: Math.min(Theme.panes ? 1085 : 1100, parent.width - 2 * inset)
         spacing: 32
         Text {
             width: parent.width
             text: root.message
             color: root.error ? Theme.bad : Theme.textDim
             font.family: Theme.font
-            font.pixelSize: Theme.textBody
+            font.pixelSize: Theme.panes ? Theme.textSmall : Theme.textBody
             wrapMode: Text.WordWrap
-            lineHeight: 1.2
+            lineHeight: Theme.panes ? 1 : 1.2
         }
         MenuList {
             id: list
+            valuesBeside: true
             width: parent.width
             backed: false      // the panel behind the column backs it
             focus: true
@@ -91,7 +93,7 @@ FocusScope {
         height: 96
         radius: Theme.pill(height)
         color: Theme.surface
-        border.color: Theme.accent
+        border.color: Theme.hard ? Theme.text : Theme.accent
         border.width: 2
         Text {
             anchors { fill: parent; leftMargin: 32; rightMargin: 32 }
@@ -107,7 +109,7 @@ FocusScope {
             }
             color: Theme.text
             font.family: Theme.font
-            font.pixelSize: Theme.textLarge
+            font.pixelSize: Theme.panes ? Theme.textBody : Theme.textLarge
         }
     }
 

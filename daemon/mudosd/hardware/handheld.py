@@ -54,8 +54,6 @@ def detect_handheld_model(dmi_root: Path = DMI_ROOT) -> dict[str, Any]:
             "name": "Steam Deck OLED",
             "minTdpW": 3,
             "maxTdpW": 15,
-            "refreshRates": [40, 45, 60, 72, 90],
-            "defaultRefresh": 90,
             "touchscreen": True,
         }
     if "jupiter" in combined:
@@ -64,8 +62,6 @@ def detect_handheld_model(dmi_root: Path = DMI_ROOT) -> dict[str, Any]:
             "name": "Steam Deck LCD",
             "minTdpW": 3,
             "maxTdpW": 15,
-            "refreshRates": [40, 45, 50, 60],
-            "defaultRefresh": 60,
             "touchscreen": True,
         }
     return {
@@ -73,8 +69,6 @@ def detect_handheld_model(dmi_root: Path = DMI_ROOT) -> dict[str, Any]:
         "name": prod or "Handheld PC",
         "minTdpW": 3,
         "maxTdpW": 30,
-        "refreshRates": [40, 45, 60],
-        "defaultRefresh": 60,
         "touchscreen": True,
     }
 
@@ -185,6 +179,23 @@ class HandheldHardware:
     def __init__(self, ctx: "Context") -> None:
         self.ctx = ctx
 
+    async def restore(self) -> None:
+        """The power limit the player chose, set again: the hardware forgets it
+        when the console restarts."""
+        saved = self.ctx.db.setting("handheld.tdpW", None)
+        if saved is None:
+            return
+        model = detect_handheld_model()
+        watts = max(model["minTdpW"], min(model["maxTdpW"], int(saved)))
+        if read_tdp_watts() == watts:
+            return
+        try:
+            await self._run_helper(f"handheld-tdp:{watts}")
+        except RpcError as err:
+            log.warning("the power limit of %s W was not set again: %s", watts, err)
+            return
+        self._push()
+
     async def _run_helper(self, action: str) -> None:
         try:
             await procutil.run_helper(action, timeout=20)
@@ -201,7 +212,6 @@ class HandheldHardware:
         tdp_sys = read_tdp_watts()
         saved_tdp = self.ctx.db.setting("handheld.tdpW", None)
         tdp_w = int(tdp_sys if tdp_sys is not None else (saved_tdp or model["maxTdpW"]))
-        saved_hz = int(self.ctx.db.setting("handheld.refreshHz", model["defaultRefresh"]) or model["defaultRefresh"])
         supported = self.ctx.profile == "handheld" or model["id"].startswith("steam-deck") or bat["present"]
         return {
             "supported": supported,
@@ -213,10 +223,6 @@ class HandheldHardware:
                 "minW": model["minTdpW"],
                 "maxW": model["maxTdpW"],
                 "available": tdp_sys is not None or bool(shutil.which("ryzenadj")),
-            },
-            "display": {
-                "refreshHz": saved_hz,
-                "optionsHz": model["refreshRates"],
             },
         }
 
@@ -245,14 +251,5 @@ class HandheldHardware:
         w = max(model["minTdpW"], min(model["maxTdpW"], int(watts)))
         await self._run_helper(f"handheld-tdp:{w}")
         self.ctx.db.set_setting("handheld.tdpW", w)
-        self._push()
-        return self.rpc_status()
-
-    def rpc_set_refresh_rate(self, hz: int) -> dict[str, Any]:
-        model = detect_handheld_model()
-        val = int(hz)
-        if val not in model["refreshRates"]:
-            raise RpcError(f"Unsupported refresh rate {val} Hz (allowed: {model['refreshRates']}).")
-        self.ctx.db.set_setting("handheld.refreshHz", val)
         self._push()
         return self.rpc_status()

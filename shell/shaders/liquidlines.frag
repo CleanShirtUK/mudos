@@ -21,6 +21,7 @@ layout(std140, binding = 0) uniform buf {
     float frontAmp;  // its height
     float reveal;    // 0..1: drawn in from the left (boot); 1 = all there
     float light;     // 0..1: the whole field's luminance (Motion.lineLight)
+    float quiet;     // 0..1: the ribbons held back, behind something to read
 };
 
 float ribbon(vec2 uv, float baseY, float amp1, float freq1, float phase1, float speed1,
@@ -91,6 +92,8 @@ void main() {
     glow *= 1.0 + surge * 0.6 + crest * 0.45;
     // Drawn in from the left (boot): a soft leading edge.
     glow *= smoothstep(reveal * 1.25 - 0.25, reveal * 1.25 - 0.02, uv.x) * -1.0 + 1.0;
+
+    glow *= mix(1.0, 0.16, quiet);
 
     vec3 col = bg + glow;
     col = col / (1.0 + col * 0.28);

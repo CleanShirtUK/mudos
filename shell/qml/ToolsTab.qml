@@ -7,11 +7,8 @@ FocusScope {
     id: tab
     property var shell
     property real topInset: 150      // room for the layout's own bar
-    // A footer band the layout draws at the bottom of this space (Blades):
-    // the content stops above it and the hints sit in it, with no fade.
-    property real footer: 0
     property bool showTitle: true
-    readonly property real side: footer > 0 ? 6 : Theme.margin   // from the edges    // off where the layout names the space itself
+    readonly property real side: Theme.margin   // from the edges
     property var frameGen: ({})
     property var companion: ({})
 
@@ -25,7 +22,7 @@ FocusScope {
     readonly property var finished: Backend.jobs.filter(j => j.state === "done" || j.state === "failed")
 
     readonly property var items: [
-        { id: "framegen", text: qsTr("Frame generation"), icon: "sparkle",
+        { id: "framegen", text: qsTr("Frame generation"), icon: "split",
           detail: !frameGen.settings ? "" : frameGen.reason ? qsTr("Needs setting up") : "",
           action: () => tab.shell.push(Qt.resolvedUrl("FrameGenPage.qml"), { shell: tab.shell }),
           panel: { title: qsTr("Frame generation"),
@@ -64,7 +61,7 @@ FocusScope {
         font.capitalization: Theme.displayCaps
         font.letterSpacing: Theme.displaySpacing
         font.pixelSize: Theme.textTitle
-        font.weight: Font.DemiBold
+        font.weight: Theme.displayWeight
     }
     MenuList {
         id: menu
@@ -73,7 +70,7 @@ FocusScope {
         y: tab.topInset + (tab.showTitle ? 90 : 0)
         // Narrower where the layout leaves less room (Blades), so the panel keeps some.
         width: Math.min(Theme.hubListWidth, Math.round((tab.width - 2 * tab.side - 48) * 0.6))
-        rowHeight: 104
+        rowHeight: Theme.rowTall
         height: parent.height - y - 150
         items: tab.items
     }
@@ -85,9 +82,8 @@ FocusScope {
         detail: (tab.items[menu.currentIndex] || {}).panel || {}
     }
     HintBar {
-        pill: tab.footer <= 0
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin
-                  rightMargin: tab.footer > 0 ? 6 : Theme.margin; bottomMargin: tab.footer > 0 ? (tab.footer - height) / 2 : 48 }
+                  rightMargin: Theme.margin; bottomMargin: 48 }
         hints: [{ button: "a", text: qsTr("Open") }]
     }
 }

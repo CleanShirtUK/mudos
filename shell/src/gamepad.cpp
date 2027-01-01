@@ -860,6 +860,11 @@ Gamepad::Gamepad(QObject *parent) : QObject(parent) {
     if (!qEnvironmentVariableIsSet("MUDOS_NO_GAMEPAD")) m_thread.start();
     else m_ready = true;
 
+    // gamescope moves the X focus a moment after the base layer changes, which
+    // took the highlight out of a menu just opened, and its first press with it.
+    if (qEnvironmentVariableIsSet("GAMESCOPE_WAYLAND_DISPLAY"))
+        connect(qGuiApp, &QGuiApplication::focusWindowChanged, this, &Gamepad::focusTarget, Qt::QueuedConnection);
+
     m_repeat.setTimerType(Qt::PreciseTimer);
     connect(&m_repeat, &QTimer::timeout, this, &Gamepad::onRepeat);
 
