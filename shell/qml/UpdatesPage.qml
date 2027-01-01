@@ -8,6 +8,8 @@ import Mudos
 SubPage {
     id: page
     title: qsTr("Updates")
+    category: "updates"
+    detail: page.loaded && !page.inSnapshot ? (page.status.checking ? qsTr("Checking…") : page.status.checked ? qsTr("Checked %1").arg(page.when(page.status.checked).toLowerCase()) : qsTr("Not checked yet")) : ""
     property var status: ({})
     hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
 
@@ -60,24 +62,6 @@ SubPage {
     readonly property string runningLabel: page.run.scope === "mudos" ? qsTr("Updating Mudos…")
         : page.run.scope === "system" ? qsTr("Updating system…")
         : qsTr("Updating…")
-    readonly property string mudosFact: page.running && page.run.scope === "mudos"
-        ? (page.run.progress >= 0 ? qsTr("%1%").arg(Format.number(page.run.progress * 100)) : qsTr("Updating"))
-        : page.release ? qsTr("%1 is ready").arg(page.release.tag)
-        : page.version(page.status.installed)
-    readonly property string packagesFact: page.running && page.run.scope === "system"
-        ? (page.run.progress >= 0 ? qsTr("%1%").arg(Format.number(page.run.progress * 100)) : qsTr("Updating"))
-        : page.status.checking ? qsTr("Checking…")
-        : page.packagesAvailable
-            ? (page.status.packages === 1 ? qsTr("1 update")
-               : qsTr("%1 updates").arg(Format.number(page.status.packages)))
-        : page.status.error ? qsTr("Couldn’t check")
-        : page.status.unavailable ? qsTr("Unavailable")
-        : page.status.checked ? qsTr("Up to date") : qsTr("Not checked yet")
-
-    // Beside the two rows when there is nothing to install: never "Up to date"
-    // unless a check said so.
-    readonly property string nothingNew: page.status.checking ? "" : page.status.error ? qsTr("Couldn’t check")
-        : page.status.unavailable ? qsTr("Unavailable") : page.status.checked ? qsTr("Up to date") : ""
 
     loading: !loaded   // P8: dots until the daemon first answers
     onRetry: () => refresh()
@@ -106,17 +90,26 @@ SubPage {
             : qsTr("%1 h ago").arg(Format.number(Math.round(mins / 60)))
     }
 
-    aside: ({
-        title: page.inSnapshot
-               ? (page.bootRepairNeeded
+    readonly property bool upToDate: !page.status.checking && !page.status.error && !page.status.unavailable && !!page.status.checked
+    function updatePanel(title, about, available, upToDate, facts) {
+        return { title: title,
+                 about: page.running ? qsTr("The console is updating and will restart automatically when finished.")
+                      : !available && page.upToDate && !Theme.panes ? upToDate : about,   // hard-edged: the row's value says so
+                 facts: facts.concat([{ label: qsTr("Last checked"), value: page.status.checking ? qsTr("Checking…") : page.when(page.status.checked) }]),
+                 note: page.running ? (page.run.log && page.run.log.length ? page.run.log[page.run.log.length - 1] : "")
+                     : available && page.status.playing ? qsTr("Quit the game first")
+                     : page.status.error || page.status.lastResult || "" }
+    }
+    // (Hard-edged: what is the matter, at the foot of the list.)
+    readonly property var snapshotPanel: page.inSnapshot ? page.aside : null
+    aside: !page.inSnapshot ? (menu.selected && menu.selected.panel || ({})) : ({
+        title: page.bootRepairNeeded
                   ? (page.bootRepairState === "reboot-pending" ? qsTr("Restart needed")
                      : page.bootRepairState === "restore-in-progress" ? qsTr("Keeping this version…")
                      : page.bootRepairState === "invalid" ? qsTr("Restore status unavailable")
                      : qsTr("Boot menu update needed"))
-                  : qsTr("Earlier version running"))
-               : qsTr("Updates"),
-        about: page.inSnapshot
-               ? (page.bootRepairNeeded
+                  : qsTr("Earlier version running"),
+        about: page.bootRepairNeeded
                   ? (page.bootRepairState === "reboot-pending"
                      ? qsTr("The earlier version was restored and the boot menu was updated, but the console could not restart. Do not restore it again; restart to finish.")
                      : page.bootRepairState === "restore-in-progress"
@@ -124,29 +117,30 @@ SubPage {
                      : page.bootRepairState === "invalid"
                      ? qsTr("A restore of this earlier version may have started, but its status could not be read. Do not restore it again.")
                      : qsTr("The earlier version was restored, so do not restore it again. Only the boot menu update failed. Retry updating the boot menu."))
-                  : qsTr("Mudos keeps copies of the system from before updates, and the console started from one of them. Updates wait until you keep this version or go back to the latest one."))
-               : page.running
-               ? qsTr("The console is updating and will restart automatically when finished.")
-               : page.status.restart === "reboot" ? qsTr("The update is installed. Restart the console to start using it.")
-               : page.status.restart === "session" ? qsTr("The update is installed. Restart the console's screen to start using it (a few seconds).")
-               : (page.mudosAvailable || page.packagesAvailable)
-                 ? qsTr("Where it can, Mudos keeps the version you have now, to go back to from the recovery menu.")
-               : qsTr("Games and apps update by themselves when nothing is playing. Mudos and the system wait for you."),
-        facts: (page.inSnapshot ? [{ label: qsTr("Earlier version"), value: Format.number(page.snapshot) }] : []).concat([
-            { label: qsTr("Mudos"), value: page.mudosFact },
-            { label: qsTr("System"), value: page.packagesFact,
-              tone: page.status.error && !page.packagesAvailable ? "bad" : "" },
-            { label: qsTr("Last checked"), value: page.status.checking ? qsTr("Checking…") : page.when(page.status.checked) },
-        ]).concat(page.status.gamesWaiting ? [{ label: qsTr("Games"), value: qsTr("Update after you quit") }] : []),
-        note: page.inSnapshot ? "" : page.running && page.run.log && page.run.log.length ? page.run.log[page.run.log.length - 1]
-              : page.status.error || page.status.lastResult || (page.release && page.release.notes ? page.release.notes.split("\n")[0] : "") })
+                  : qsTr("Mudos keeps copies of the system from before updates, and the console started from one of them. Updates wait until you keep this version or go back to the latest one."),
+        facts: [{ label: qsTr("Earlier version"), value: Format.number(page.snapshot) },
+                { label: qsTr("Version"), value: page.version(page.status.installed) }] })
 
+    readonly property var flatRows: {
+        if (page.inSnapshot) return menu.rows.concat([{ heading: page.snapshotPanel.title, facts: [{ label: page.snapshotPanel.about }].concat(page.snapshotPanel.facts) }])
+        return menu.rows.map(r => {
+            const t = r.text, p = r.panel || {}, blocked = page.status.playing ? qsTr("Quit the game first") : ""
+            if (t === qsTr("Update Mudos")) return Object.assign({}, r, { key: "mudos", about: p.note && page.mudosAvailable ? p.note : p.about,
+                value: page.release ? qsTr("%1 is ready").arg(page.release.tag) : page.mudosAvailable ? qsTr("Update available") : page.status.error ? qsTr("Couldn’t check") : page.upToDate ? qsTr("Up to date") : qsTr("Not checked yet") })
+            if (t === qsTr("Update system")) return Object.assign({}, r, { key: "system", about: page.packagesAvailable && blocked ? blocked : p.about,
+                value: page.packagesAvailable ? (page.status.packages === 1 ? qsTr("1 update") : qsTr("%1 updates").arg(Format.number(page.status.packages || 0))) : page.status.error ? qsTr("Couldn’t check") : page.upToDate ? qsTr("Up to date") : qsTr("Not checked yet") })
+            if (t === qsTr("Check for updates")) return Object.assign({}, r, { key: "check", value: "", about: "" })
+            return r
+        }).concat(!page.running && !page.status.checking && (page.status.error || page.status.lastResult)
+            ? [{ heading: page.status.error ? qsTr("The last check didn't work") : qsTr("Last time"), facts: [{ label: page.status.error || page.status.lastResult }] }] : [])
+    }
     MenuList {
         id: menu
         width: page.listWidth
-        rowHeight: 96
         focus: true
-        items: page.inSnapshot ? (page.bootRepairNeeded ? ((page.bootRepairState === "restore-in-progress" || page.bootRepairState === "invalid") ? [
+        height: parent.height
+        items: Theme.panes ? page.flatRows : rows
+        readonly property var rows: page.inSnapshot ? (page.bootRepairNeeded ? ((page.bootRepairState === "restore-in-progress" || page.bootRepairState === "invalid") ? [
             { text: page.bootRepairState === "invalid" ? qsTr("Restore status unavailable") : qsTr("Keeping this version…"),
               busy: page.bootRepairState === "restore-in-progress" ? qsTr("Working…") : "",
               subtitle: page.bootRepairState === "invalid"
@@ -172,36 +166,39 @@ SubPage {
               enabled: !page.restoring,
               action: () => page.returnToMain() },
         ]) : [].concat(
-            page.running ? [{ text: page.runningLabel, detail: page.run.stage || "", enabled: false, action: () => {} }] : [],
+            page.running ? [{ text: page.runningLabel, busy: page.run.stage || qsTr("Working…"), enabled: false,
+                              panel: page.updatePanel(page.runningLabel, "", true, "", page.run.progress >= 0
+                                  ? [{ label: qsTr("Progress"), value: qsTr("%1%").arg(Format.number(page.run.progress * 100)) }] : []) }] : [],
             !page.running && page.status.restart
-                ? [{ text: qsTr("Restart now"), detail: page.status.restart === "session" ? qsTr("A few seconds") : "",
-                     busy: Busy.text("updates.restart"),
+                ? [{ text: qsTr("Restart now"), busy: Busy.text("updates.restart"),
+                     panel: { title: qsTr("Restart now"),
+                              about: page.status.restart === "session" ? qsTr("The update is installed. Restart the console's screen to start using it (a few seconds).")
+                                                                       : qsTr("The update is installed. Restart the console to start using it.") },
                      action: () => page.shell.beginUpdateRestart(page.status.restart) }] : [],
             [{ text: qsTr("Update Mudos"),
-               detail: page.release ? page.release.tag
-                       : page.nothingNew,
-               subtitle: page.mudosAvailable && page.status.playing ? qsTr("Quit the game first") : "",
                enabled: !page.running && page.mudosAvailable && !page.status.playing,
                busy: Busy.text("updates.installMudos"),
+               panel: page.updatePanel(qsTr("Update Mudos"), qsTr("Updates Mudos and its store tools."), page.mudosAvailable, qsTr("Mudos is up to date."),
+                                       [{ label: qsTr("Version"), value: page.version(page.status.installed) }]
+                                       .concat(page.release ? [{ label: qsTr("New version"), value: page.release.tag }] : [])),
                action: () => page.call("updates.installMudos", qsTr("Starting the update…"), {}, () => page.shell.beginUpdate("mudos")) },
              { text: qsTr("Update system"),
-               detail: page.packagesAvailable
-                       ? (page.status.packages === 1 ? qsTr("1 update") : qsTr("%1 updates").arg(Format.number(page.status.packages)))
-                       : page.nothingNew,
-               subtitle: page.packagesAvailable && page.status.playing ? qsTr("Quit the game first") : qsTr("Drivers and the software under Mudos"),
                enabled: !page.running && page.packagesAvailable && !page.status.playing,
                busy: Busy.text("updates.installSystem"),
+               panel: page.updatePanel(qsTr("Update system"), qsTr("Updates drivers, emulators and system software."), page.packagesAvailable, qsTr("The system is up to date."),
+                                       page.packagesAvailable ? [{ label: qsTr("Ready"), value: page.status.packages === 1 ? qsTr("1 update") : qsTr("%1 updates").arg(Format.number(page.status.packages)) }] : []),
                action: () => page.call("updates.installSystem", qsTr("Starting the update…"), {}, () => page.shell.beginUpdate("system")) },
              { text: qsTr("Check for updates"),
                busy: page.status.checking ? qsTr("Checking…") : Busy.text("updates.check"),
                enabled: !page.running,
-               action: () => page.call("updates.check", qsTr("Checking…")) }],
-            [{ text: qsTr("Get early versions"), detail: page.dev ? qsTr("On") : qsTr("Off"), enabled: !page.running,
-               subtitle: qsTr("New features sooner, with more faults"),
-               busy: Busy.text("updates.setChannel"),
-               action: () => page.call("updates.setChannel", qsTr("Changing…"), { channel: page.dev ? "main" : "dev" },
-                                       r => page.shell.toast(page.dev ? qsTr("You now get early versions of Mudos")
-                                                                      : qsTr("You now get finished versions of Mudos only"), "info")) }])
+               panel: { title: qsTr("Check for updates"),
+                        facts: [{ label: qsTr("Last checked"), value: page.status.checking ? qsTr("Checking…") : page.when(page.status.checked) }],
+                        note: page.status.error || page.status.lastResult || "" },
+               action: () => page.call("updates.check", qsTr("Checking…")) },
+             { text: qsTr("Mudos beta updates"), enabled: !page.running, busy: Busy.text("updates.setChannel"),
+               panel: Object.assign({ title: qsTr("Mudos beta updates"), about: qsTr("Turning this on switches Mudos to the dev channel. Updates may break existing features. We don't recommend it for everyday use.") },
+                   Ui.onOff(page.dev, on => page.call("updates.setChannel", qsTr("Changing…"), { channel: on ? "dev" : "main" },
+                       r => page.shell.toast(on ? qsTr("You now get beta versions of Mudos") : qsTr("You now get finished versions of Mudos only"), "info")))) }])
     }
     ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: menu }
 }

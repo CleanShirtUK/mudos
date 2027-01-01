@@ -1,8 +1,8 @@
 import QtQuick
 import Mudos
 
-// The selection as one piece of liquid glass that slides from choice to choice
-// (Liquid): quick, on the console's one curve (Motion.curve), landing exactly
+// The selection as one block that slides from choice to choice (Liquid): glass
+// on a page (`slab`), flat on what is glass itself: quick, on the console's one curve (Motion.curve), landing exactly
 // with no stretch, overshoot or wobble.
 //
 // Put it beside its targets, in their parent: as a ListView's or GridView's
@@ -21,8 +21,9 @@ Item {
     property real aberration: 0.25
     property real frost: 2
     property real shine: 1.1
-    property color tint: Theme.fade(Theme.accent, 0.38)
+    property color tint: Theme.fade(Theme.accent, 0.5)
     property real hollow: 0
+    property bool slab: false
     property alias glass: glassItem
     default property alias content: extra.data
 
@@ -89,6 +90,8 @@ Item {
 
     LiquidGlass {
         id: glassItem
+        visible: !lens.slab
+        flat: true
         anchors.fill: parent
         radius: lens.radius
         bevel: lens.bevel
@@ -98,6 +101,11 @@ Item {
         shine: lens.shine
         tint: lens.tint
         hollow: lens.hollow
+    }
+    Loader {
+        anchors.fill: parent
+        active: lens.slab
+        sourceComponent: GlassBlock { radius: lens.radius; tint: lens.tint }
     }
     Item { id: extra; anchors.fill: parent }
 }

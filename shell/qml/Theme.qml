@@ -54,22 +54,28 @@ QtObject {
     function named(name) { return name === "accent" ? accent : name === "accent2" ? accent2 : name === "line" ? lineHighContrast : name }
 
     // ---- colours: dark base leaning towards the flavour -------------------------
-    readonly property color background: lean(c.background, 0.75)
+    // Blades: a page is the colour of the blade it was opened from, which the
+    // layout's Home says as the player turns to it.
+    property color blade: bladed ? t.blades.colors[0] : c.background
+    readonly property color background: bladed ? Qt.tint(blade, Qt.rgba(1, 1, 1, 0.3)) : lean(c.background, 0.75)
     readonly property color backgroundRaised: lean(c.backgroundRaised, 1)
     readonly property color surface: lean(c.surface, 1.25)
     readonly property color surfaceHigh: lean(c.surfaceHigh, 1.75)
-    readonly property color line: Qt.tint(c.line, fade(lineHighContrast, 0.55))
+    readonly property color line: hard ? c.line : Qt.tint(c.line, fade(lineHighContrast, 0.55))
     readonly property color text: c.text
     readonly property color textDim: c.textDim
     readonly property color textFaint: c.textFaint
     // Words on the selection. gel.autoText: dark or light, whichever reads on
     // the accent the player picked, for a selection that is a solid block of it.
     readonly property color selectedText: t.gel.autoText ? on(accent) : c.selectedText
-    readonly property color selectedTextDim: t.gel.autoText ? fade(on(accent), 0.82) : c.selectedTextDim
+    readonly property color selectedTextDim: hard ? neutralButton : t.gel.autoText ? fade(on(accent), 0.82) : c.selectedTextDim
     readonly property color emboss: c.emboss                // shadow under text on gel
     readonly property color good: c.good
     readonly property color warn: c.warn
     readonly property color bad: c.bad
+    // A label on a cover (Recomp, Native port): the accent, unless the theme
+    // keeps that for what is chosen.
+    readonly property color badge: c.badge || accent
     readonly property color scrim: c.scrim                  // behind dialogs
     readonly property color dim: c.dim                      // over art: "not installed"
     readonly property color neutralButton: c.neutralButton  // glyphs for non-face buttons
@@ -77,9 +83,27 @@ QtObject {
 
     // ---- materials ------------------------------------------------------------
     readonly property var surfaceStyle: t.surface
+    // Hard-edged blocks (surface.material "brutal"): one outline, on what you
+    // act on; what only informs (a side panel, the button hints) has none.
+    readonly property bool hard: surfaceStyle.material === "brutal"
+    // Glass over flat, solid pages: what is chosen is the one piece of glass on
+    // the screen, or the dialog, sheet or menu that floats over it.
+    readonly property bool glassy: panes && surfaceStyle.material === "liquid"
+    // Coloured pages with dark words, between the blades or, once one is gone
+    // into, with the screen to themselves; what is chosen is a wash of white.
+    readonly property bool bladed: layout === "blades"
+    // Words on the bands across the top and foot of a screen.
+    readonly property color barText: bladed ? "#ffffff" : text
+    // A line between two parts of a screen (Theme.edge wide).
+    readonly property color rule: hard ? text : fade(text, 0.12)
+    // Flat, behind where you are or what is in use (ChosenBlock).
+    readonly property color resting: neutralButton
+    // The outline of something small that can be chosen (a chip, a key).
+    readonly property int edge: hard ? surfaceStyle.rimWidth : 1
+    readonly property int chosenLift: hard ? 6 : 0      // how far the solid shadow of a chosen block falls (ChosenBlock)
     readonly property color glass: surfaceStyle.fill        // legible over anything
     readonly property color glassLight: surfaceStyle.fillLight
-    readonly property color glassRim: Qt.tint(surfaceStyle.rim, fade(lineHighContrast, 0.42))
+    readonly property color glassRim: hard ? surfaceStyle.rim : Qt.tint(surfaceStyle.rim, fade(lineHighContrast, 0.42))
     readonly property color glassShine: surfaceStyle.shine
     readonly property var gel: t.gel
     readonly property var focus: t.focus
@@ -95,27 +119,62 @@ QtObject {
     readonly property string font: t.type.font
     // Headings, tabs and titles; body text stays in `font`.
     readonly property string displayFont: t.type.display || t.type.font
+    // Panel titles, shelf headings, tabs and chips; empty: `font`.
+    readonly property string headingFont: t.type.heading || t.type.font
+    // Small capitals over a group of rows; empty: `font`.
+    readonly property string labelFont: t.type.label || t.type.font
+    readonly property int displayWeight: t.type.displayWeight
+    // The one big name on a screen, over its art (a game, Welcome).
+    readonly property string heroFont: t.type.heroFont || displayFont
+    readonly property int heroWeight: t.type.heroWeight || displayWeight
+    // Anything you can highlight or open, and the names of things.
+    readonly property int labelWeight: t.type.labelWeight || Font.DemiBold
+    // Over a group of rows: small capitals, unless the theme writes them plainly.
+    readonly property int labelCaps: panes ? Font.MixedCase : Font.AllUppercase
+    readonly property real labelSpacing: panes ? 0 : 1.5
+    // A game's title at the size it is given, or a step down where a wide
+    // display face would break it over lines: one face throughout, whatever
+    // the title's length.
+    function titleSize(name, width) {
+        const n = (name || "").length
+        return !panes && n > 34 ? textTitle : textHero
+    }
+    readonly property int headingWeight: t.type.headingWeight
     readonly property int displayCaps: t.type.displayCaps ? Font.AllUppercase : Font.MixedCase
     readonly property real displaySpacing: t.type.displaySpacing
     readonly property int textSmall: t.type.small
     readonly property int textBody: t.type.body
+    // The words on a cover's small badge, and the badge round them.
+    readonly property int textBadge: panes ? textSmall : textSmall - 5
+    readonly property int badgeHeight: Math.round(textBadge * 1.42)
     readonly property int textLarge: t.type.large
     readonly property int textTitle: t.type.title
     readonly property int textHero: t.type.hero
 
     // ---- shape and layout -------------------------------------------------------
     readonly property int margin: 96          // TV-safe horizontal margin: not the theme's to change
-    readonly property int listWidth: 1000   // menus and settings lists, on every page
-    readonly property int hubListWidth: 760 // a list with a detail panel beside it (Tools, System)
+    readonly property int listWidth: panes ? 1776 : 1000   // menus and settings lists, on every page
+    readonly property int hubListWidth: panes ? 746 : 760 // a list with a detail panel beside it (Tools, System)
     readonly property int gap: 24
-    // Between two covers, side by side and one above the other: glass has a
-    // bezel round each card, so it needs more to leave the same air.
-    readonly property int cardGap: surfaceStyle.material === "liquid" ? 40 : 32
+    // From a panel's edge to its words, whatever the panel: a list's rows sit
+    // 16 in and their words 24 further, and everything else lines up with them.
+    readonly property int inset: 40
+    // The two heights a list's rows come in, on every page: one line, or a
+    // line with another under it.
+    readonly property int row: 84
+    readonly property int footHeight: bladed ? 176 : 0    // the band across the foot, with the buttons
+    readonly property int barHeight: bladed ? 128 : 92     // the bar across the top of every screen (TopBar)
+    readonly property int rowTall: 96
+    // Between two covers, side by side and one above the other.
+    readonly property int cardGap: panes ? 36 : 32
     readonly property int radius: t.shape.radius
     readonly property int radiusLarge: t.shape.radiusLarge
     readonly property var shape: t.shape
     // Capsule-shaped things (chips, tabs, toasts): a pill, or the theme's corner.
     function pill(h) { return shape.pill ? h / 2 : radius }
+    // A corner of its own size (a key, a picture's frame): square where the
+    // theme's corners are.
+    function corner(r) { return radius > 0 ? r : 0 }
     readonly property int focusWidth: focus.width
 
     // ---- layout: how the console is arranged -------------------------------------
@@ -128,17 +187,24 @@ QtObject {
     readonly property var layouts: ({
         tabs:      { file: "Tabs",      parts: ["Home", "Frame", "Guide", "Backdrop"] },
         aqua:      { file: "Aqua",      parts: ["Home", "Frame", "Guide", "Backdrop"] },
-        blades:    { file: "Blades",    parts: ["Home", "Frame", "Guide", "Backdrop"] },
+        blades:    { file: "Blades",    parts: ["Home", "Guide", "Backdrop"] },
         xmb:       { file: "Xmb",       parts: ["Home", "Frame", "Guide", "Backdrop"] },
         teletext:  { file: "Teletext",  parts: ["Home", "Frame", "Guide", "Backdrop"] },
-        liquid:    { file: "Liquid",    parts: ["Home", "Frame", "Guide", "Backdrop"] },
+        liquid:    { file: "Liquid",    parts: ["Backdrop"] },
     })
     readonly property string layout: layouts[t.layout] ? t.layout : "tabs"
+    // The console as one bar, categories on the left and choices on the right,
+    // lists that open in place: every theme whose Home is that of "tabs". How
+    // those look is the theme's (`hard`, `glassy`, `bladed`).
+    readonly property bool panes: layout === "tabs" || layout === "blades" || !layouts[layout].parts.includes("Home")
     // Layouts whose pages float on the wallpaper, with no panel of their own
     // under what they show. There nothing to read is drawn straight on the
     // wallpaper (docs/themes/README.md, "Nothing on the bare wallpaper"): menus,
     // loading and empty messages get a panel behind them (Backing.qml).
     readonly property bool bareWallpaper: layout === "liquid" || layout === "tabs"
+    // Whether a panel behind words (Backing) draws a box there: with panes,
+    // words are on the plain background, in line with the title.
+    readonly property bool boxed: bareWallpaper && !panes
     function part(name) {
         const id = layouts[layout].parts.includes(name) ? layout : "tabs"
         return Qt.resolvedUrl("layouts/" + id + "/" + layouts[id].file + name + ".qml")

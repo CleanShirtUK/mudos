@@ -11,9 +11,8 @@ FocusScope {
     property string gameId: ""
     property var info: null          // achievements.forGame
     property string show: "all"      // all, unlocked, locked
-    readonly property bool blade: Theme.layout === "blades"
-    readonly property color mainText: blade ? "#1a2024" : Theme.text
-    readonly property color secondaryText: blade ? "#444b51" : Theme.textDim
+    readonly property color mainText: Theme.text
+    readonly property color secondaryText: Theme.textDim
     signal closed()
 
     function reset() {
@@ -86,27 +85,26 @@ FocusScope {
 
     PanelSurface {
         id: panel
-        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: root.blade ? 0 : 24 }
-        width: root.blade ? Math.round(parent.width * 0.47) : 900
-        bladeForm: "guide"
-        bladeLabel: "Achievements"
-        bladeHeader: 160
-        readonly property int inset: root.blade ? 72 : 40
+        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: Theme.panes ? 0 : 24 }
+        width: 900
+        side: "left"
+        readonly property int inset: 40
 
         Column {
             id: header
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.inset; topMargin: 40
-                      rightMargin: root.blade ? panel.bladeRightInset : panel.inset }
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.inset; topMargin: Theme.panes ? 140 : 40
+                      rightMargin: panel.inset }
             spacing: 8
             Text {
                 width: parent.width
-                text: "Achievements"
-                color: root.blade ? "white" : Theme.text
+                visible: !Theme.panes     // the bar says it
+                text: qsTr("Achievements")
+                color: Theme.text
                 font.family: Theme.displayFont
                 font.capitalization: Theme.displayCaps
                 font.letterSpacing: Theme.displaySpacing
                 font.pixelSize: Theme.textTitle
-                font.weight: Font.DemiBold
+                font.weight: Theme.displayWeight
             }
             Text {
                 width: parent.width
@@ -115,7 +113,7 @@ FocusScope {
                     : root.info.signIn || root.info.error
                       || (root.info.total ? root.info.unlocked + " of " + root.info.total + " unlocked"
                                           : "This game has no achievements.")
-                color: root.blade ? "white" : root.info && (root.info.signIn || root.info.error) ? Theme.warn : Theme.textDim
+                color: root.info && (root.info.signIn || root.info.error) ? Theme.warn : Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
                 wrapMode: Text.WordWrap
@@ -131,7 +129,7 @@ FocusScope {
         Item {
             id: viewport
             anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: hints.top
-                      leftMargin: panel.inset; rightMargin: root.blade ? panel.bladeRightInset : panel.inset
+                      leftMargin: panel.inset; rightMargin: panel.inset
                       topMargin: 24; bottomMargin: 24 }
         Item {
             id: list
@@ -152,12 +150,15 @@ FocusScope {
                 required property int index
                 readonly property bool current: index === root.at
                 readonly property bool hiddenOne: root.secret(modelData)
-                width: list.width
+                width: list.width - Theme.focus.offset
+                z: current ? 1 : 0
+                readonly property bool filled: Theme.panes && current
                 // The selected one opens up to its whole description.
                 height: Math.max(88, words.implicitHeight + 32)
-                radius: root.blade ? 4 : Theme.radius
-                color: root.blade ? (current ? "#e9ffffff" : "#28ffffff") : current ? Theme.surfaceHigh : Theme.surface
-                border.width: current && !root.blade ? 3 : 0
+                radius: Theme.radius
+                ChosenBlock { anchors.fill: parent; visible: filled }
+                color: Theme.panes ? "transparent" : current ? Theme.surfaceHigh : Theme.surface
+                border.width: current && !filled ? 3 : 0
                 border.color: Theme.accent
                 Rectangle {
                     id: tile
@@ -191,11 +192,11 @@ FocusScope {
                     Text {
                         width: parent.width
                         text: hiddenOne ? "Hidden achievement" : modelData.name
-                        color: modelData.unlocked ? root.mainText : root.secondaryText
-                        font.family: Theme.font
-                        font.pixelSize: Theme.textBody - 2
-                        font.weight: modelData.unlocked ? Font.DemiBold : Font.Normal
-                        fontSizeMode: Text.HorizontalFit
+                        color: filled ? Theme.selectedText : modelData.unlocked ? root.mainText : root.secondaryText
+                        font.family: Theme.headingFont
+                        font.pixelSize: Theme.panes ? Theme.textBody : Theme.textBody - 2
+                        font.weight: Theme.panes ? Theme.labelWeight : modelData.unlocked ? Font.DemiBold : Font.Normal
+                        fontSizeMode: Theme.panes ? Text.FixedSize : Text.HorizontalFit
                         minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                         elide: Text.ElideRight
                     }
@@ -203,9 +204,9 @@ FocusScope {
                         width: parent.width + 16 + status.width   // the status is only beside the name
                         visible: text !== ""
                         text: hiddenOne ? (current ? "Keep playing to find out what it is." : "") : (modelData.description || "")
-                        color: root.secondaryText
+                        color: filled ? Theme.selectedTextDim : root.secondaryText
                         font.family: Theme.font
-                        font.pixelSize: Theme.textSmall - 2
+                        font.pixelSize: Theme.panes ? Theme.textSmall : Theme.textSmall - 2
                         wrapMode: current ? Text.WordWrap : Text.NoWrap
                         elide: current ? Text.ElideNone : Text.ElideRight
                     }
@@ -215,9 +216,9 @@ FocusScope {
                     anchors { right: parent.right; rightMargin: 20; top: parent.top; topMargin: 18 }
                     text: modelData.unlocked ? (modelData.unlockedAt ? "✓  " + Format.ago(modelData.unlockedAt) : "✓")
                         : modelData.rarity >= 0 ? qsTr("%1% have it").arg(Format.number(modelData.rarity, 1)) : qsTr("Locked")
-                    color: modelData.unlocked ? (root.blade ? "#275a23" : Theme.good) : root.secondaryText
+                    color: filled ? Theme.selectedTextDim : modelData.unlocked ? Theme.good : root.secondaryText
                     font.family: Theme.font
-                    font.pixelSize: Theme.textSmall - 2
+                    font.pixelSize: Theme.panes ? Theme.textSmall : Theme.textSmall - 2
                 }
             }
             }
@@ -235,8 +236,8 @@ FocusScope {
 
         HintBar {
             id: hints
-            anchors { left: parent.left; bottom: parent.bottom; leftMargin: panel.inset; bottomMargin: root.blade ? 33 : 40 }
-            pill: !root.blade
+            anchors { left: parent.left; bottom: parent.bottom; leftMargin: panel.inset; bottomMargin: 40 }
+            seated: true
             hints: [{ button: "x", text: root.show === "all" ? "Unlocked only" : root.show === "unlocked" ? "Locked only" : "Show all" },
                     { button: "y", text: "Check again" }, { button: "b", text: "Back to Guide" }]
         }

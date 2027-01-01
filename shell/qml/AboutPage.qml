@@ -5,6 +5,7 @@ import Mudos
 SubPage {
     id: page
     title: qsTr("About this console")
+    category: "about"
     property var info: ({})
     loading: !loaded
     onRetry: refresh
@@ -26,13 +27,25 @@ SubPage {
     readonly property var facts: [
         { label: qsTr("Version"), value: Format.release(page.info.version) || qsTr("Not a release") },
     ].concat(Backend.connected ? [] : [{ label: qsTr("Mudos service"), value: qsTr("Not running"), tone: "bad" }], [
-        { label: qsTr("Name on the network"), value: page.info.hostname || "" },
+        { label: Theme.panes ? qsTr("Network name") : qsTr("Name on the network"), value: page.info.hostname || "" },
         { label: qsTr("Address"), value: page.info.address || qsTr("Not connected") },
         { label: qsTr("Controllers"), value: qsTr("%1 connected").arg(Format.number(Gamepad.controllers.length)) },
         { label: qsTr("On for"), value: page.uptime(page.info.uptime) },
     ])
+    // Hard-edged: Settings, About and reset.
+    ResetRows { id: resets; shell: page.shell; host: page; returnFocus: list }
+    hints: Theme.panes ? [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }] : [{ button: "b", text: qsTr("Back") }]
+    MenuList {
+        id: list
+        visible: Theme.panes
+        focus: Theme.panes
+        anchors.fill: parent
+        items: !Theme.panes ? [] : resets.items.concat([{ heading: qsTr("About this console"),
+            facts: page.facts.filter(f => f.label !== qsTr("Controllers")).concat(page.hardware.facts).filter(f => f.value) }])
+    }
     asideMinHeight: factsPanel.implicitHeight
-    aside: ({
+    aside: page.hardware
+    readonly property var hardware: ({
         title: qsTr("Hardware"),
         facts: [
             { label: qsTr("Processor"), value: page.info.cpu || "" },
@@ -40,12 +53,13 @@ SubPage {
             { label: qsTr("Memory"), value: page.info.memory ? Format.bytes(page.info.memory) : "" },
             { label: qsTr("System"), value: page.info.os || "" },
             { label: qsTr("Kernel"), value: page.info.kernel || "" },
+            { label: qsTr("Xbox games"), value: qsTr("With Xodus") },
         ] })
 
     DetailPanel {
         id: factsPanel
-        anchors { left: parent.left; top: parent.top }
-        width: page.listWidth
+        visible: !Theme.panes
+        width: page.listWidth - x
         height: implicitHeight
         detail: ({ title: qsTr("Console"), facts: page.facts })
     }

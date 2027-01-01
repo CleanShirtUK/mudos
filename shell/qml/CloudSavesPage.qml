@@ -11,15 +11,17 @@ SubPage {
     property bool pendingConfirm: false
     property bool leaving: false
     readonly property bool server: service.id === "nextcloud" || service.id === "webdav"
-    title: service.name
+    category: "saves"
+    title: Theme.panes ? qsTr("Sign in to %1").arg(service.name) : service.name
     subtitle: qsTr("Saves")
-    asideMinHeight: 620
-    aside: approval.url && !migrationMessage ? {
-        title: qsTr("Scan with your phone"),
-        about: qsTr("Then allow Mudos on the page that opens."),
-        qr: approval.url,
-        facts: approval.code ? [{ label: qsTr("Code"), value: approval.code }] : []
-    } : null
+    CodeCard {
+        id: codeCard
+        visible: !!page.approval.url && !page.migrationMessage && !page.problem
+        title: qsTr("Scan with your phone")
+        about: qsTr("Then allow Mudos on the page that opens.")
+        url: page.approval.url || ""
+        message: page.approval.code ? qsTr("Code: %1").arg(page.approval.code) : ""
+    }
     Connections {
         target: Backend
         function onNotification(method, params) {
@@ -87,7 +89,7 @@ SubPage {
     FormSignIn {
         id: form
         visible: !page.problem && !page.migrationMessage && (page.approval.enterCode || (page.server && !page.approval.url))
-        width: page.aside ? page.listWidth : parent.width
+        width: parent.width
         height: parent.height
         fields: page.approval.enterCode ? [{id: "code", label: qsTr("Code from %1").arg(page.service.name), kind: "secret"}]
              : [{id: "address", label: qsTr("Server address"), value: "https://"}].concat(
@@ -100,12 +102,12 @@ SubPage {
         busy: page.busy ? qsTr("Connecting…") : ""
         onSubmitted: values => page.approval.enterCode ? page.poll(values.code) : page.start(values)
     }
-    Backing { target: cloudStatus; padding: 28 }
+    Backing { quiet: true; target: cloudStatus; padding: Theme.inset }
     Text {
         id: cloudStatus
-        readonly property int inset: Theme.bareWallpaper ? 24 : 0   // the panel's edge in line with the title
+        readonly property int inset: Theme.boxed ? Theme.inset : 0   // the panel's edge in line with the title
         x: inset; y: inset
-        visible: !form.visible
+        visible: !form.visible && !codeCard.visible
         width: page.listWidth - 2 * inset
         text: page.problem ? page.problem
               : page.migrationMessage ? page.migrationMessage

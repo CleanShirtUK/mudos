@@ -91,7 +91,10 @@ public:
     QPointF pointerPos() const { return m_pointerPos; }
     Q_INVOKABLE void pointerClick();
 
-    Q_INVOKABLE void rumble(int durationMs = 120);
+    // Shakes one controller (its `id` in controllers), and only that one.
+    // `rumbled` says whether it could: a controller without motors, or one
+    // that has gone, could not.
+    Q_INVOKABLE void rumble(int id, int durationMs);
     // A press and release, as the pad sends them (previews: MUDOS_PREVIEW_SEQ "keys").
     Q_INVOKABLE void tap(int key) { sendKey(key, true, false); sendKey(key, false, false); }
 
@@ -107,6 +110,7 @@ signals:
     void guideHeld();       // ~0.8 s hold: quick power menu
     void guideKeyboardRequested();   // Guide + X: toggle on-screen keyboard anywhere
     void anyInput();        // for idle/dim tracking
+    void rumbled(int id, bool ok);
     void mouseModeChanged();
     void profileChanged();
     void pointerItemChanged();

@@ -10,12 +10,16 @@ SubPage {
     property string gameTitle: ""
     property bool isNew: false
     property var onSaved: null
+    property bool rowsOnly: false         // another list draws its rows (ControlRows), and each change is saved
+    property bool keepsType: false        // only for the input type used just now (gamepad.setGame)
+    zone: gameId ? "installed" : "settings"
+    pane: gameId ? null : ({ title: qsTr("Settings"), rows: Panes.settings, at: "controllers" })
     property var onClose: () => shell.pop()
 
-    title: gameId ? qsTr("Controls: %1").arg(gameTitle || qsTr("this game"))
-                  : isNew ? qsTr("New controls") : profName
+    title: gameId ? qsTr("Remap keyboard and mouse")
+                  : isNew ? qsTr("Keyboard and mouse profile") : profName
     hints: editingName ? []   // the keyboard shows its own
-        : [{ button: "a", text: qsTr("Change") }, { button: "b", text: qsTr("Back") }]
+        : [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
 
     property string profId: ""
     property string profName: qsTr("My controls")
@@ -37,8 +41,14 @@ SubPage {
         return true
     }
 
-    Component.onCompleted: {
-        const src = initialProfile || {
+    Component.onCompleted: { read(initialProfile); if (!rowsOnly) menu.forceActiveFocus() }
+    // What the game uses changed elsewhere.
+    function take(profile) { if (!saving && !saver.running) read(profile) }
+    Timer { id: saver; interval: 250; onTriggered: page.saving ? restart() : page.save() }
+    Component.onDestruction: if (rowsOnly && saver.running) save()
+    function edited() { if (rowsOnly) saver.restart() }
+    function read(profile) {
+        const src = (!rowsOnly || profile && profile.mode === "kbm") && profile || {
             name: qsTr("My controls"),
             leftStick: "wasd",
             rightStick: "mouse",
@@ -58,7 +68,6 @@ SubPage {
         relativeMouse = src.relativeMouse !== undefined ? !!src.relativeMouse : true
         mouseSpeed = src.mouseSpeed || 1200
         bindings = Object.assign({}, src.bindings || {})
-        menu.forceActiveFocus()
     }
 
     readonly property var stickChoices: [
@@ -68,11 +77,6 @@ SubPage {
         { value: "scroll", text: qsTr("Mouse wheel") },
         { value: "none", text: qsTr("Nothing") },
     ]
-    function stickLabel(v) {
-        const hit = stickChoices.find(c => c.value === v)
-        return hit ? hit.text : v
-    }
-
     readonly property var bindingChoices: [
         { value: "", text: qsTr("Nothing") },
         { value: "mouse:1", text: qsTr("Left mouse button") },
@@ -118,12 +122,6 @@ SubPage {
         { value: "key:F5", text: qsTr("F5 (Quicksave)") },
         { value: "key:F9", text: qsTr("F9 (Quickload)") },
     ]
-    function bindingLabel(v) {
-        if (!v) return qsTr("Nothing")
-        const hit = bindingChoices.find(c => c.value === v)
-        return hit ? hit.text : v.replace(/^(key|mouse):/, "")
-    }
-
     readonly property var buttonSpecs: [
         { id: "a", name: qsTr("%1 button").arg("A") },
         { id: "b", name: qsTr("%1 button").arg("B") },
@@ -161,12 +159,12 @@ SubPage {
         saving = true
         const payload = buildPayload()
         if (gameId) {
-            Backend.call("gamepad.setGame", { gameId: gameId, mode: "custom", customProfile: payload }, (r, err) => {
+            Backend.call("gamepad.setGame", { gameId: gameId, mode: "custom", customProfile: payload, keepType: keepsType }, (r, err) => {
                 page.saving = false
                 if (err) { shell.toast(err, "bad"); return }
-                shell.toast(qsTr("Controls saved for %1").arg(gameTitle || qsTr("this game")), "good")
+                if (!page.rowsOnly) shell.toast(qsTr("Controls saved for %1").arg(gameTitle || qsTr("this game")), "good")
                 if (page.onSaved) page.onSaved(r)
-                page.onClose()
+                if (!page.rowsOnly) page.onClose()
             })
         } else {
             Backend.call("gamepad.saveProfile", { profile: payload }, (r, err) => {
@@ -174,30 +172,67 @@ SubPage {
                 if (err) { shell.toast(err, "bad"); return }
                 shell.toast(qsTr("%1 saved").arg(payload.name), "good")
                 if (page.onSaved) page.onSaved(r)
-                page.onClose()
+                if (!page.rowsOnly) page.onClose()
             })
         }
     }
 
-    function pickBinding(btnId, btnName) {
-        picker.title = btnName
-        picker.choose({
-            label: btnName,
-            current: bindings[btnId] || "",
-            choices: bindingChoices,
-            pick: (val) => {
-                const next = Object.assign({}, bindings)
-                next[btnId] = val
-                bindings = next
-            },
-        })
+    // A row whose choices are beside the list.
+    function choice(text, about, options, current, pick) {
+        return { text: text, panel: { title: text, about: about, options: options, current: current, pick: v => { pick(v); edited() } } }
+    }
+    function bind(id, value) {
+        const next = Object.assign({}, bindings)
+        next[id] = value
+        bindings = next
     }
 
-    aside: editingName ? null : ({
-        title: qsTr("Your own controls"),
-        about: qsTr("For games made for a keyboard and mouse. Choose what each button on your controller does, then Save."),
-        note: page.gameId ? "" : qsTr("To use them, press Guide during a game."),
-    })
+    aside: editingName || !menu.selected ? null : menu.selected.panel || ({ title: menu.selected.text })
+
+    readonly property var rows: {
+        const rows = []
+        if (!page.rowsOnly) rows.push({
+            text: qsTr("Save"), busy: page.saving ? qsTr("Saving…") : "",
+            action: () => page.save(),
+            panel: { title: qsTr("Save"),
+                     about: page.gameId ? qsTr("Choose which key or click each button sends in this game, then save.")
+                                        : qsTr("Choose which key or click each button sends. Any game can use this profile."),
+                     note: page.gameId ? "" : qsTr("To use it, press Guide during a game, then Controls.") },
+        })
+        if (!page.gameId) {
+            rows.push({
+                text: qsTr("Name"),
+                action: () => { page.editingName = true; Qt.callLater(() => nameKb.forceActiveFocus()) },
+                panel: { title: qsTr("Name"), about: page.profName },
+            })
+        }
+        rows.push(page.choice(qsTr("Left stick"), qsTr("What moving the left stick does."), page.stickChoices, page.leftStick, v => page.leftStick = v))
+        rows.push(page.choice(qsTr("Right stick"), qsTr("What moving the right stick does."), page.stickChoices, page.rightStick, v => page.rightStick = v))
+        rows.push(page.choice(qsTr("The mouse stick"), qsTr("Most games look around with the mouse. Menus and strategy games use a pointer."),
+                              [{ text: qsTr("Looks around"), value: true }, { text: qsTr("Moves a pointer"), value: false }],
+                              page.relativeMouse, v => page.relativeMouse = v))
+        rows.push(page.choice(qsTr("Mouse speed"), qsTr("How fast the stick moves the mouse."),
+                              [600, 900, 1200, 1500, 1800, 2200, 2600].map(v => ({ text: qsTr("%1%").arg(Format.number(v / 12)), value: v })),
+                              page.mouseSpeed, v => page.mouseSpeed = v))
+        for (const b of page.buttonSpecs) {
+            const bid = b.id
+            rows.push(page.choice(b.name, qsTr("The key or click it sends."), page.bindingChoices, page.bindings[bid] || "", v => page.bind(bid, v)))
+        }
+        if (!page.gameId && !page.isNew && page.profId) {
+            rows.push({
+                text: qsTr("Delete"), busy: Busy.text("profile:" + page.profId),
+                danger: true,
+                panel: { title: qsTr("Delete"), about: qsTr("Games that use these controls go back to the plain controller.") },
+                action: () => confirm.ask(qsTr("Delete %1?").arg(page.profName),
+                                          qsTr("Games that use these controls go back to the plain controller."),
+                                          qsTr("Delete"), () => {
+                    Busy.run("profile:" + page.profId, qsTr("Deleting…"), "gamepad.deleteProfile", { id: page.profId },
+                             () => { shell.toast(qsTr("Deleted"), "good"); shell.pop(page) })
+                }),
+            })
+        }
+        return rows
+    }
 
     MenuList {
         id: menu
@@ -205,73 +240,7 @@ SubPage {
         anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
         width: page.listWidth
         focus: true
-        items: {
-            const rows = []
-            rows.push({
-                text: qsTr("Save"), busy: page.saving ? qsTr("Saving…") : "",
-                action: () => page.save(),
-            })
-            if (!page.gameId) {
-                rows.push({
-                    text: qsTr("Name"),
-                    detail: page.profName,
-                    action: () => { page.editingName = true; Qt.callLater(() => nameKb.forceActiveFocus()) },
-                })
-            }
-            rows.push({
-                text: qsTr("Left stick"),
-                detail: page.stickLabel(page.leftStick),
-                action: () => {
-                    picker.title = qsTr("Left stick")
-                    picker.choose({ label: qsTr("Left stick"), current: page.leftStick, choices: page.stickChoices,
-                                    pick: (v) => { page.leftStick = v } })
-                },
-            })
-            rows.push({
-                text: qsTr("Right stick"),
-                detail: page.stickLabel(page.rightStick),
-                action: () => {
-                    picker.title = qsTr("Right stick")
-                    picker.choose({ label: qsTr("Right stick"), current: page.rightStick, choices: page.stickChoices,
-                                    pick: (v) => { page.rightStick = v } })
-                },
-            })
-            rows.push({
-                text: qsTr("The mouse stick"),
-                detail: page.relativeMouse ? qsTr("Looks around") : qsTr("Moves a pointer"),
-                action: () => { page.relativeMouse = !page.relativeMouse },
-            })
-            rows.push({
-                text: qsTr("Mouse speed"),
-                detail: qsTr("%1%").arg(Format.number(page.mouseSpeed / 12)),
-                action: () => {
-                    const speeds = [600, 900, 1200, 1500, 1800, 2200, 2600]
-                    const idx = speeds.indexOf(page.mouseSpeed)
-                    page.mouseSpeed = speeds[(idx + 1) % speeds.length]
-                },
-            })
-            for (const b of page.buttonSpecs) {
-                const bid = b.id, bname = b.name
-                rows.push({
-                    text: bname,
-                    detail: page.bindingLabel(page.bindings[bid] || ""),
-                    action: () => page.pickBinding(bid, bname),
-                })
-            }
-            if (!page.gameId && !page.isNew && page.profId) {
-                rows.push({
-                    text: qsTr("Delete"), busy: Busy.text("profile:" + page.profId),
-                    danger: true,
-                    action: () => confirm.ask(qsTr("Delete %1?").arg(page.profName),
-                                              qsTr("Games that use these controls go back to the plain controller."),
-                                              qsTr("Delete"), () => {
-                        Busy.run("profile:" + page.profId, qsTr("Deleting…"), "gamepad.deleteProfile", { id: page.profId },
-                                 () => { shell.toast(qsTr("Deleted"), "good"); shell.pop(page) })
-                    }),
-                })
-            }
-            return rows
-        }
+        items: page.rowsOnly ? [] : page.rows
     }
 
     // Inline rename keyboard
@@ -309,6 +278,5 @@ SubPage {
         }
     }
 
-    OptionsSheet { id: picker; parent: page; anchors.fill: parent; returnFocus: menu }
     ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: menu }
 }

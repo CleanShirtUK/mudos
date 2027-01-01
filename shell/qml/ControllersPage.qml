@@ -5,8 +5,30 @@ import Mudos
 SubPage {
     id: page
     title: qsTr("Controllers")
+    category: "controllers"
     hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
 
+    ConsoleControls { id: controls; shell: page.shell; Component.onCompleted: readBluetooth() }
+    onPadsChanged: controls.readBluetooth()
+    // The name it was paired by, which is its own; the one Linux gives it is
+    // often its type's ("Microsoft X-Box One pad"). Only for the very device
+    // (its address), and not where it says less ("Wireless Controller").
+    function nameOf(pad) {
+        const plain = /^(generic|usb|hid|bluetooth|wireless|controller|gamepad|joystick|[\s-])+$/i
+        const known = pad.address ? Array.prototype.slice.call(controls.bt.devices || []).find(d => String(d.address).toUpperCase() === pad.address) : null
+        const paired = known && known.name && known.name !== known.address ? known.name : ""
+        return paired && (!plain.test(paired) || !pad.name || plain.test(pad.name)) ? paired : pad.name || qsTr("Controller")
+    }
+    property int shaken: 0        // the one asked to shake: what comes back is about it
+    function shake(pad) { page.shaken = pad.id; Gamepad.rumble(pad.id, 300) }
+    Connections {
+        target: Gamepad
+        function onRumbled(id, ok) {
+            if (id !== page.shaken || ok) return
+            const pad = page.pads.find(p => p.id === id)
+            page.shell.toast(pad ? qsTr("%1 can't shake").arg(page.nameOf(pad)) : qsTr("That controller is no longer connected"), "warn")
+        }
+    }
     readonly property var pads: Gamepad.controllers.slice()
         .sort((a, b) => (a.player < 0 ? 99 : a.player) - (b.player < 0 ? 99 : b.player))
     property var profiles: (shell && shell.gamepadProfiles) ? shell.gamepadProfiles : []
@@ -83,25 +105,28 @@ SubPage {
             rows.push({
                 kind: "pad",
                 pad: c,
-                text: c.name,
-                subtitle: c.wired ? qsTr("Wired or charging") : c.battery >= 0 ? qsTr("Battery %1%").arg(Format.number(c.battery)) : qsTr("Wireless"),
+                text: page.nameOf(c),
                 detail: c.player >= 0 ? qsTr("Player %1").arg(Format.number(c.player + 1)) : qsTr("Connected"),
-                action: () => Gamepad.rumble(300),
+                hint: qsTr("Shake"),
+                action: () => page.shake(c),
             })
         }
         rows.push({
             kind: "pair",
             text: page.pairing ? qsTr("Stop searching") : qsTr("Pair a controller"),
-            detail: page.pairingText,
             action: () => page.setPairing(!page.pairing),
         })
         rows.push({
             kind: "buttons",
-            text: qsTr("A and B in Nintendo games"),
-            detail: page.buttons === "names" ? qsTr("By letter") : qsTr("By position"),
+            text: qsTr("Nintendo button layout"),
             busy: Busy.text("buttons"),
-            action: () => Busy.run("buttons", qsTr("Changing…"), "gamepad.setButtons", { mode: page.buttons === "names" ? "positions" : "names" },
-                                   r => page.buttons = r.mode),
+            panel: {
+                title: qsTr("Nintendo button layout"),
+                about: qsTr("Match A, B, X and Y by letter or by position."),
+                options: [{ text: qsTr("By letter"), value: "names" }, { text: qsTr("By position"), value: "positions" }],
+                current: page.buttons,
+                pick: v => Busy.run("buttons", qsTr("Changing…"), "gamepad.setButtons", { mode: v }, r => page.buttons = r.mode),
+            },
         })
         rows.push({ heading: qsTr("Playing keyboard and mouse games") })
         // Mudos's own plain controller is no set of keys: nothing to see or change.
@@ -111,7 +136,7 @@ SubPage {
                 // One of the player's own, from before: the editor makes keyboard
                 // and mouse controls only, and would lose what it is.
                 rows.push({
-                    kind: "plain", profile: prof, text: prof.name, detail: qsTr("Delete"), danger: true,
+                    kind: "plain", profile: prof, text: prof.name, danger: true,
                     busy: Busy.text("profile:" + prof.id),
                     action: () => confirm.ask(qsTr("Delete %1?").arg(prof.name), qsTr("Games that use it go back to the usual controls."), qsTr("Delete"),
                         () => Busy.run("profile:" + prof.id, qsTr("Deleting…"), "gamepad.deleteProfile", { id: prof.id }, () => page.shell.loadGamepadProfiles())),
@@ -121,8 +146,7 @@ SubPage {
             rows.push({
                 kind: "profile",
                 profile: prof,
-                text: prof.builtin ? qsTr("Keyboard and mouse") : prof.name,
-                detail: prof.builtin ? qsTr("Make your own from this") : qsTr("Change"),
+                text: prof.builtin ? qsTr("Keyboard and mouse profile") : prof.name,
                 // One that came with Mudos stays as it is: A starts a copy.
                 action: () => prof.builtin
                     ? page.openEditor({ initialProfile: Object.assign({}, prof, { id: "", name: qsTr("My controls") }), isNew: true })
@@ -132,38 +156,39 @@ SubPage {
         return rows
     }
 
+    readonly property var pairingHelp: [
+        { label: qsTr("Xbox"), value: qsTr("Hold the small button on the top edge") },
+        { label: qsTr("PlayStation"), value: qsTr("Hold Create (or Share) and PS") },
+        { label: qsTr("Switch Pro, 8BitDo"), value: qsTr("Hold the small button on the top edge") },
+    ]
+    readonly property var flatRows: page.allRows.filter(r => !r.heading).map(r => {
+        const p = page.panelOf(r) || {}
+        r.quiet = r.kind !== "pair" || !page.pairing
+        if (r.kind === "pad") return Object.assign({}, r, { key: "pad:" + r.pad.id, value: r.detail + ", " + p.facts[0].value.toLowerCase(), about: p.about })
+        if (r.kind === "pair") return Object.assign({}, r, { key: "pair", value: page.pairingText,
+            about: page.pairing && !Theme.bladed ? qsTr("Turn on pairing on the controller.") : p.about })
+        return Object.assign({ about: p.about }, r, r.kind === "buttons" ? {} : { key: "profile:" + r.profile.id, opens: true })
+    })
     readonly property var selectedRow: allRows[list.currentIndex] || null
-    aside: {
-        const r = selectedRow
+    aside: Theme.panes ? null : panelOf(selectedRow)
+    function panelOf(r) {
         if (!r) return null
         if (r.kind === "pad") {
             const pad = r.pad
             return {
-                title: pad.name,
-                about: pad.player >= 0 ? qsTr("Games use this controller for player %1. Press A to make it shake.").arg(Format.number(pad.player + 1))
-                                       : qsTr("All player places are taken. Press A to make it shake."),
+                title: page.nameOf(pad),
+                about: pad.player >= 0 ? qsTr("Press A to make it shake.") : qsTr("All player places are taken. Press A to make it shake."),
+                facts: [{ label: qsTr("Power"), value: pad.wired ? qsTr("Wired or charging") : pad.battery >= 0 ? qsTr("Battery %1%").arg(Format.number(pad.battery)) : qsTr("Wireless") }],
             }
         }
         if (r.kind === "pair") {
             return {
                 title: qsTr("Pair a controller"),
-                about: qsTr("For a wireless (Bluetooth) controller. Press A, then turn on pairing on the controller:"),
-                facts: [
-                    { label: qsTr("Xbox"), value: qsTr("Hold the small button on the top edge") },
-                    { label: qsTr("PlayStation"), value: qsTr("Hold Create (or Share) and PS") },
-                    { label: qsTr("Switch Pro, 8BitDo"), value: qsTr("Hold the small button on the top edge") },
-                ],
+                about: page.pairingText || qsTr("Press A, then turn on pairing on the controller."),
+                facts: page.pairingHelp,
             }
         }
-        if (r.kind === "buttons") {
-            return {
-                title: qsTr("A and B in Nintendo games"),
-                about: page.buttons === "names"
-                    ? qsTr("By letter: when a game says A, press the button marked A on your controller.")
-                    : qsTr("By position: buttons sit where they are on a Nintendo controller. When a game says A, press the button on the right."),
-                note: qsTr("Used from the next start of a NES, SNES, Game Boy, DS, GameCube, Wii or Switch game."),
-            }
-        }
+        if (r.panel) return r.panel
         if (r.kind === "plain") return {
             title: r.profile.name,
             about: qsTr("The game sees your controller as a controller, not as a keyboard and mouse. Choose it for a game with the Guide button while you play."),
@@ -171,15 +196,11 @@ SubPage {
         if (r.kind === "profile") {
             const p = r.profile
             return {
-                title: p.name,
-                about: qsTr("For games made for a keyboard and mouse: your controller presses the keys. Choose it for a game with the Guide button while you play."),
-                facts: [
-                    { label: qsTr("Left stick"), value: page.stickText(p.leftStick || "wasd") },
-                    { label: qsTr("Right stick"), value: page.stickText(p.rightStick || "mouse") },
-                ],
+                title: p.builtin ? qsTr("Keyboard and mouse profile") : p.name,
+                about: qsTr("Choose which key or click each button sends. Any game can use this profile."),
             }
         }
-        return null
+        return ({})
     }
 
     MenuList {
@@ -187,7 +208,7 @@ SubPage {
         anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
         width: page.listWidth
         focus: true
-        items: page.allRows
+        items: Theme.panes ? page.flatRows : page.allRows
     }
     ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: list }
 }

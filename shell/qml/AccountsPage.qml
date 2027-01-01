@@ -4,6 +4,7 @@ import Mudos
 SubPage {
     id: page
     title: qsTr("Accounts")
+    category: "accounts"
     hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
     aside: accounts.currentPanel
 

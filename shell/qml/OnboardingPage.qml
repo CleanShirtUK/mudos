@@ -22,7 +22,7 @@ FocusScope {
     property var tz: ({})
     function refreshTime() {
         Backend.call("system.timezone", {}, (r, e) => {
-            if (e || !r || page.finishing) return      // the last step was answered: it stays
+            if (!page || e || !r || page.finishing) return      // the last step was answered: it stays
             const first = !page.tz.zones
             page.tz = r
             if (first) {
@@ -57,7 +57,7 @@ FocusScope {
     property int pinWait: 0
     function refreshSeed() {
         Backend.call("seed.status", {}, (r, e) => {
-            if (e || !r || page.finishing) return
+            if (!page || e || !r || page.finishing) return
             page.seedStatus = r
             if (r.retryIn > 0) page.pinWait = r.retryIn
             if (!page.seedChecked && page.at === "welcome") {
@@ -220,6 +220,17 @@ FocusScope {
 
     // The theme's page frame round it, as for every settings page (SubPage).
     readonly property string title: qsTr("Setup")
+    readonly property bool busyScreen: true   // it must not be left
+    onShellChanged: if (shell) shell.settingUp = true
+    Component.onDestruction: if (shell) shell.settingUp = false
+    readonly property string zone: ""
+    readonly property var pane: null
+    readonly property string detail: ""
+    readonly property bool hasAside: false
+    readonly property string loadError: ""
+    function leaveBar() { body.focus = true }
+    // The accounts list's A or Right: into the chosen one's options (DetailPanel).
+    function enterOptions(list) { return side.enter(list) }
     readonly property var hints: at === "pin"
         ? [{ button: "a", text: qsTr("Type") }, { button: "x", text: qsTr("Delete") },
            { button: "y", text: qsTr("I don't have it") }, { button: "start", text: qsTr("Skip") }, { button: "b", text: qsTr("Back") }]
@@ -258,12 +269,12 @@ FocusScope {
               { label: qsTr("How"), value: qsTr("Each step is tested") },
               { label: qsTr("Takes"), value: qsTr("About 20 minutes") },
           ],
-          note: qsTr("It is also in System › Advanced › BC-250 hardware.") },
+          note: Theme.panes ? qsTr("It is also in Settings, BC-250 hardware.") : qsTr("It is also in System › Advanced › BC-250 hardware.") },
         ready: { title: qsTr("Good to know"),
           facts: [
               { label: qsTr("Pause a game"), value: qsTr("Press Guide") },
               { label: page.shell && page.shell.canSuspend ? qsTr("Sleep or turn off") : qsTr("Turn off"), value: qsTr("Hold Guide") },
-              { label: qsTr("Accounts and Wi-Fi"), value: qsTr("Open System") },
+              { label: qsTr("Accounts and Wi-Fi"), value: Theme.panes ? qsTr("Open Settings") : qsTr("Open System") },
           ],
           note: qsTr("Guide is the button with the logo, in the middle of the controller.") },
     })
@@ -275,15 +286,17 @@ FocusScope {
         y: page.area.y
         width: page.area.width
         height: page.area.height
-        Backing { target: column; padding: 24 }
+        Backing { quiet: true; target: column; padding: Theme.inset }
         // Inset, so the panel's edge is in line with the title, the list under
         // it and the panel beside it.
-        readonly property int inset: Theme.bareWallpaper ? 24 : 0
+        readonly property int inset: Theme.boxed ? Theme.inset : 0
         Column {
             id: column
-            x: body.inset; y: body.inset
+            x: body.inset + (Theme.panes ? 24 : 0); y: body.inset
             width: Theme.hubListWidth - 2 * body.inset
             spacing: 24
+            readonly property string heading: ({ welcome: qsTr("Welcome"), pin: qsTr("Unlock your accounts"), steam: qsTr("Steam"), time: qsTr("Time zone"), region: qsTr("Dates and numbers"),
+                         accounts: qsTr("Your accounts"), bc250: qsTr("BC-250 tuning"), ready: qsTr("Ready to play") })[page.at]
             Image {
                 visible: page.at === "welcome"
                 source: "qrc:/qt/qml/Mudos/assets/mudos-lockup-color-on-dark.svg"
@@ -298,11 +311,12 @@ FocusScope {
                 color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
-                font.weight: Font.DemiBold
+                font.weight: Theme.panes ? Theme.labelWeight : Theme.displayWeight
             }
+            HeroTitle { visible: Theme.panes; width: page.width - 2 * Theme.margin; size: Theme.textHero; text: column.heading }
             Text {
-                text: ({ welcome: qsTr("Welcome"), pin: qsTr("Unlock your accounts"), steam: qsTr("Steam"), time: qsTr("Time zone"), region: qsTr("Dates and numbers"),
-                         accounts: qsTr("Your accounts"), bc250: qsTr("BC-250 tuning"), ready: qsTr("Ready to play") })[page.at]
+                visible: !Theme.panes
+                text: column.heading
                 color: Theme.text
                 font.family: Theme.displayFont
                 font.capitalization: Theme.displayCaps
@@ -314,14 +328,15 @@ FocusScope {
                 minimumPixelSize: Theme.textLarge
             }
             Text {
+                id: intro
                 width: parent.width
                 wrapMode: Text.WordWrap
-                lineHeight: 1.2
+                lineHeight: Theme.panes ? 1 : 1.2
                 color: Theme.textDim
                 font.family: Theme.font
-                font.pixelSize: Theme.textBody
+                font.pixelSize: Theme.panes ? Theme.textSmall : Theme.textBody
                 text: ({
-                    welcome: Boot.online ? qsTr("Let's get your games onto this console.") : qsTr("Let's get your games onto this console. Connect to Wi-Fi first, or do it later in System."),
+                    welcome: Boot.online ? qsTr("Let's get your games onto this console.") : Theme.panes ? qsTr("Let's get your games onto this console. Connect to Wi-Fi first, or do it later in Settings.") : qsTr("Let's get your games onto this console. Connect to Wi-Fi first, or do it later in System."),
                     pin: qsTr("Enter the 6-digit PIN Mudos Desktop showed when it made your USB stick."),
                     steam: page.steamAccount && !page.steamClient
                         ? qsTr("One more code to scan. Many games check with Steam before they start, and this lets them.")
@@ -342,7 +357,7 @@ FocusScope {
         AccountsMenu {
             id: accounts
             visible: page.at === "accounts"
-            anchors { left: parent.left; top: column.bottom; topMargin: 24 + body.inset }
+            anchors { left: parent.left; leftMargin: Theme.panes ? 24 : 0; top: column.bottom; topMargin: 24 + body.inset }
             width: Theme.hubListWidth
             height: parent.height - y
             shell: page.shell
@@ -370,7 +385,7 @@ FocusScope {
 
         MenuList {
             id: buttons
-            anchors { left: parent.left; top: column.bottom; topMargin: 24 + body.inset }
+            anchors { left: parent.left; leftMargin: Theme.panes ? 24 : 0; top: column.bottom; topMargin: 24 + body.inset }
             width: Theme.hubListWidth
             visible: page.at !== "accounts" && page.at !== "pin"
             focus: page.at !== "accounts" && page.at !== "pin"
@@ -414,14 +429,21 @@ FocusScope {
         }
 
         DetailPanel {
+            id: side
             // Only where it adds something the step does not say itself.
             visible: Object.keys(detail).length > 0
-            anchors { left: parent.left; leftMargin: Theme.hubListWidth + 48; right: parent.right; top: parent.top }
+            anchors { left: parent.left; leftMargin: Theme.hubListWidth + (Theme.panes ? 110 : 48); right: parent.right; top: parent.top; topMargin: Theme.panes ? column.y + intro.y : 0 }   // clear of a long title
             // Never past the area: the Ready to play list ran into the hint bar.
-            maxHeight: parent.height
-            height: Math.min(implicitHeight, parent.height)
+            maxHeight: parent.height - y
+            height: Math.min(implicitHeight, maxHeight)
             detail: page.at === "accounts" ? (accounts.currentPanel || {}) : (page.panels[page.at] || {})
         }
+    }
+    HintBar {   // (elsewhere the frame has them)
+        visible: Theme.panes && hints.length > 0
+        areas: false
+        anchors { right: parent.right; bottom: parent.bottom; rightMargin: rise; bottomMargin: rise }
+        hints: Theme.panes ? page.hints : []
     }
     ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: pinEntry }
 }

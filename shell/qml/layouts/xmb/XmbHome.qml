@@ -42,8 +42,8 @@ FocusScope {
     GameFilter { id: installed; installedOnly: true; sort: "recent" }
     readonly property var gameEntries: {
         installed.revision
-        const list = [{ title: "Library", subtitle: "Every game, by where it comes from", icon: "library",
-                        folder: { name: "Library", icon: "library", make: () => libraryFolders() } }]
+        const list = [{ title: qsTr("Installed"), subtitle: "Every game, by where it comes from", icon: "library",
+                        folder: { name: qsTr("Installed"), icon: "library", make: () => libraryFolders() } }]
         for (let i = 0; i < installed.count; i++) list.push({ game: installed.get(i) })
         return list
     }
@@ -115,7 +115,7 @@ FocusScope {
             { name: "Settings", icon: "gear", model: system.items.map(x => Object.assign({ title: x.text }, x)) },
             { name: "Tools", icon: "tools", model: tools.items.map(x => Object.assign({ title: x.text }, x)) },
             { name: "Game", icon: "gamepad", model: home.gameEntries },
-            { name: qsTr("Ready to install"), icon: "bag", model: home.storeEntries },
+            { name: qsTr("Owned"), icon: "bag", model: home.storeEntries },
             { name: "Store", icon: "cart", model: home.shopEntries },
             { name: "Friends", icon: "people", model: home.friendEntries },
         ]
@@ -135,7 +135,7 @@ FocusScope {
             options.open([
                 g.installed ? { text: running ? "Resume" : "Play", action: () => home.shell.launch(g.id) }
                             : { text: "Install", action: () => home.shell.install(g.id) },
-                running ? { text: "Quit game", danger: true, action: () => home.shell.quitGame() } : null,
+                running ? { text: "Quit game", danger: true, action: () => home.shell.askQuitGame() } : null,
                 { text: "Information", action: () => home.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"),
                                                                      { shell: home.shell, gameId: g.id }) },
                 { text: g.favourite ? "Remove from favourites" : "Add to favourites",

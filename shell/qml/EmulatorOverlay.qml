@@ -10,7 +10,6 @@ FocusScope {
     property bool saving: false
     property string message: ""
     property int previousIndex: 0
-    readonly property bool blade: Theme.layout === "blades"
     readonly property bool needsRestart: rows.some(row => row.pending && row.timing === "restart")
     signal closed()
 
@@ -19,6 +18,19 @@ FocusScope {
         return row.timing === "resume" ? qsTr("Changes when you go back to the game.") : qsTr("Changes when the game restarts.")
     }
 
+    // Hard-edged: rows of the in-game menu, under Game settings (TabsGuide).
+    readonly property var items: Theme.panes ? rows.map(row => asides(row)).concat([
+        { key: "scope", text: scope === "game" ? qsTr("Set for all games") : qsTr("Set for this game"), enabled: !saving, action: () => change("", scope === "game" ? "system" : "game") },
+        { key: "reset", text: scope === "game" ? qsTr("Same as other games") : qsTr("Back to standard settings"), enabled: !saving,
+          about: scope === "game" ? qsTr("Forgets what you changed for this game.") : qsTr("For every game on this system, except what you changed for one game."),
+          action: () => change("reset", scope) },
+    ], needsRestart ? [{ key: "restart", text: qsTr("Restart the game"), about: qsTr("So that your changes are used."), enabled: !saving, action: restart }] : []) : []
+    function asides(row) {
+        return { key: row.key, text: row.title, enabled: !saving, panel: {
+            title: row.title, about: [row.help, timing(row)].filter(x => x).join(" "),
+            options: (row.choices || []).map(v => ({ text: choiceLabel(row, v), value: v })), current: row.value,
+            pick: v => change(row.key, scope, v) } }
+    }
     function choiceLabel(row, value) {
         return row.choiceLabels && row.choiceLabels[value] ? row.choiceLabels[value] : value
     }
@@ -41,8 +53,9 @@ FocusScope {
             message = changed ? timing(changed) : action === "reset" ? qsTr("Standard settings are back.") : ""
         })
     }
+    property var ask: null           // who asks, where this is not itself on screen
     function restart() {
-        confirm.ask(qsTr("Restart the game?"), qsTr("Save in the game first: progress you have not saved is lost."),
+        (ask || confirm.ask)(qsTr("Restart the game?"), qsTr("Save in the game first: progress you have not saved is lost."),
                     qsTr("Restart"), () => shell.restartGame())
     }
     function choose(row) {
@@ -82,13 +95,11 @@ FocusScope {
     Rectangle { anchors.fill: parent; color: Theme.scrim }
     PanelSurface {
         id: panel
-        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: root.blade ? 0 : 24 }
-        width: root.blade ? Math.round(parent.width * 0.46) : 875
-        bladeForm: "guide"
-        bladeLabel: qsTr("Game settings")
-        bladeFooter: 198
-        readonly property int leftInset: root.blade ? 72 : 48
-        readonly property int rightInset: root.blade ? bladeRightInset : 48
+        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: 24 }
+        width: 875
+        side: "left"
+        readonly property int leftInset: 48
+        readonly property int rightInset: 48
 
         Text {
             id: heading
@@ -98,18 +109,16 @@ FocusScope {
             elide: Text.ElideRight
             font.family: Theme.displayFont
             font.pixelSize: Theme.textTitle
-            color: root.blade ? "white" : Theme.text
+            color: Theme.text
         }
 
         MenuList {
             id: menu
             anchors { left: heading.left; right: parent.right; top: parent.top; bottom: foot.top
-                      rightMargin: root.blade ? panel.spineGap + panel.spineStrip : panel.rightInset
-                      topMargin: root.blade ? 151 : 135; bottomMargin: 18 }
+                      rightMargin: panel.rightInset
+                      topMargin: 135; bottomMargin: 18 }
             focus: true
-            onBlade: root.blade
-            curveRef: root.blade ? panel : null
-            rowHeight: 80
+            rowHeight: Theme.row
             snapMode: ListView.SnapToItem
             items: root.picker
                 ? (root.picker.choices || []).map(value => ({
@@ -146,7 +155,7 @@ FocusScope {
                     text: root.message || (root.picker ? root.timing(root.picker) : (menu.selected || {}).help) || ""
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall
-                    color: root.blade ? "white" : Theme.textDim
+                    color: Theme.textDim
                 }
                 Text {
                     width: parent.width
@@ -157,12 +166,12 @@ FocusScope {
                     elide: Text.ElideRight
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall
-                    color: root.blade ? "white" : Theme.textDim
+                    color: Theme.textDim
                 }
             }
             HintBar {
                 anchors { right: parent.right; bottom: parent.bottom }
-                pill: !root.blade
+                seated: true
                 hints: [{button: "a", text: qsTr("Select")}, {button: "b", text: qsTr("Back")}]
                        .concat(root.picker ? [] : [{button: "y", text: root.scope === "game" ? qsTr("Set for all games") : qsTr("Set for this game")}])
             }

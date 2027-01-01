@@ -19,7 +19,7 @@ Item {
     width: implicitWidth
     height: implicitHeight
 
-    Backing { target: body; padding: 32 }
+    Backing { target: body; padding: 32; quiet: true }
     Column {
         id: body
         spacing: 20

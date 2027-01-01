@@ -265,15 +265,15 @@ FocusScope {
                     visible: entryItem.chosen && text !== ""
                     text: {
                         const e = entryItem.entry
-                        if (e.subtitle !== undefined) return Format.spaced([bar.said(e.subtitle), e.detail])
+                        if (e.subtitle !== undefined) return [bar.said(e.subtitle), e.detail].filter(x => x).join("\n")   // a fact a line
                         const g = e.game
                         if (!g) return e.detail || ""
                         const busy = Busy.text("install:" + g.id) || Busy.text("favourite:" + g.id)
                         if (busy) return busy
                         if (bar.runningId === g.id) return "Paused"
-                        const parts = [Format.sourceName(g)]
-                        if (g.lastPlayed) parts.push("Played " + Format.ago(g.lastPlayed))
-                        return Format.spaced(parts)
+                        const parts = [Format.madeFor(g)]
+                        if (g.lastPlayed) parts.push(qsTr("Played %1").arg(Format.ago(g.lastPlayed)))
+                        return parts.join("\n")
                     }
                     color: Theme.textDim
                     font.family: Theme.font

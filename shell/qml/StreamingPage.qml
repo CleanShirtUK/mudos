@@ -3,7 +3,8 @@ import Mudos
 
 SubPage {
     id: page
-    title: qsTr("Streaming")
+    title: Theme.panes ? qsTr("Sunshine") : qsTr("Streaming")
+    category: "sunshine"
     hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
     aside: streaming.currentPanel
     loading: !streaming.loaded   // P8

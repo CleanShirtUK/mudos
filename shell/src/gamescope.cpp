@@ -1,9 +1,19 @@
 #include "gamescope.h"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QLoggingCategory>
+#include <QProcess>
 #include <QQuickWindow>
+#include <QSaveFile>
 #include <QSocketNotifier>
 #include <algorithm>
+#include <drm/drm.h>
+#include <drm/drm_mode.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 #include <cstdlib>
 #include <functional>
 #include <utility>
@@ -57,8 +67,13 @@ Gamescope::Gamescope(QObject *parent) : QObject(parent) {
     m_displayIsExternal = atom("GAMESCOPE_DISPLAY_IS_EXTERNAL");
     m_modeListExternal = atom("GAMESCOPE_DISPLAY_MODE_LIST_EXTERNAL");
     m_modeListInternal = atom("GAMESCOPE_DISPLAY_MODE_LIST_INTERNAL");
+    m_supportsHdr = atom("GAMESCOPE_DISPLAY_SUPPORTS_HDR");
+    m_hdrEnabled = atom("GAMESCOPE_DISPLAY_HDR_ENABLED");
     m_dynamicRefresh = atom("GAMESCOPE_DYNAMIC_REFRESH");
     m_dynamicRefreshExternal = atom("GAMESCOPE_DYNAMIC_REFRESH_EXTERNAL");
+    m_modeNudge = atom("GAMESCOPE_DISPLAY_MODE_NUDGE");
+    m_xwaylandMode = atom("GAMESCOPE_XWAYLAND_MODE_CONTROL");
+    m_ownSize = QSize(it.data->width_in_pixels, it.data->height_in_pixels);
     m_dynamicRefreshGamePresence = atom("GAMESCOPE_DISPLAY_DYNAMIC_REFRESH_BASED_ON_GAME_PRESENCE");
 
     // Hear about every new top-level window so game windows can be tagged,
@@ -199,13 +214,149 @@ QString Gamescope::rootString(xcb_atom_t a) {
     return value;
 }
 
+namespace {
+// What the display in use shows now, asked of the kernel (gamescope doesn't
+// say): the size of the one active output.
+QSize shownMode() {
+    const QDir dri(QStringLiteral("/dev/dri"));
+    for (const QString &name : dri.entryList({QStringLiteral("card*")}, QDir::System)) {
+        const int fd = ::open(dri.filePath(name).toLocal8Bit().constData(), O_RDWR | O_CLOEXEC);
+        if (fd < 0) continue;
+        QSize size;
+        drm_mode_card_res res{};
+        if (::ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res) == 0 && res.count_crtcs > 0) {
+            QList<quint32> crtcs(res.count_crtcs);
+            drm_mode_card_res ask{};
+            ask.count_crtcs = res.count_crtcs;
+            ask.crtc_id_ptr = quint64(reinterpret_cast<quintptr>(crtcs.data()));
+            if (::ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &ask) == 0)
+                for (quint32 id : std::as_const(crtcs)) {
+                    drm_mode_crtc crtc{};
+                    crtc.crtc_id = id;
+                    if (::ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &crtc) == 0 && crtc.mode_valid) {
+                        size = QSize(crtc.mode.hdisplay, crtc.mode.vdisplay);
+                        break;
+                    }
+                }
+        }
+        ::close(fd);
+        if (size.isValid()) return size;
+    }
+    return {};
+}
+QString sizeName(const QSize &s) { return s.isValid() ? QStringLiteral("%1x%2").arg(s.width()).arg(s.height()) : QString(); }
+QSize sizeOf(const QString &name) {
+    const QStringList p = name.split(QLatin1Char('x'));
+    return p.size() == 2 ? QSize(p[0].toInt(), p[1].toInt()) : QSize();
+}
+}  // namespace
+
+// What the menus and games are drawn at follows the display, or they would
+// only be scaled to it.
+void Gamescope::drawAt(const QSize &size) {
+    setCardinal(m_root, m_xwaylandMode, {0u, quint32(size.width()), quint32(size.height()), 0u});
+}
+
+// One line a display in the file gamescope reads its choice from.
+void Gamescope::saveMode(const QString &size, const QByteArray &info) {
+    const auto field = [&](const char *name) {
+        const QRegularExpressionMatch m = QRegularExpression(
+            QStringLiteral("- %1:[ \\t]*(.*)").arg(QLatin1String(name))).match(QString::fromUtf8(info));
+        return m.hasMatch() ? m.captured(1).trimmed() : QString();
+    };
+    const QString make = field("Display Make"), model = field("Display Model");
+    const QString display = !make.isEmpty() && !model.isEmpty() ? make + QLatin1Char(' ') + model
+                          : !model.isEmpty() ? model : QStringLiteral("External screen");
+    int hz = 0;     // the fastest it has at that size
+    static const QRegularExpression re(QStringLiteral("(\\d+x\\d+)@(\\d+)"));
+    for (auto it = re.globalMatch(rootString(m_modeListExternal)); it.hasNext();) {
+        const auto m = it.next();
+        if (m.captured(1) == size) hz = qMax(hz, m.captured(2).toInt());
+    }
+    const QString path = qEnvironmentVariable("GAMESCOPE_MODE_SAVE_FILE");
+    QStringList lines;
+    if (QFile old(path); old.open(QIODevice::ReadOnly))
+        lines = QString::fromUtf8(old.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    lines.removeIf([&](const QString &l) { return l.startsWith(display + QLatin1Char(':')); });
+    lines.append(QStringLiteral("%1:%2@%3").arg(display, size).arg(hz));
+    QDir().mkpath(QFileInfo(path).path());
+    // Until the player says it is good (keepResolution), what there was before
+    // is beside it: a start before that puts it back (mudos-session).
+    const QString before = path + QStringLiteral(".before");
+    if (!QFile::exists(before) && !QFile::copy(path, before)) { QFile none(before); none.open(QIODevice::WriteOnly); }
+    QSaveFile out(path);
+    if (!out.open(QIODevice::WriteOnly)) { qCWarning(lcGs) << "cannot keep the resolution in" << path; return; }
+    out.write(lines.join(QLatin1Char('\n')).toUtf8() + '\n');
+    out.commit();
+}
+
+void Gamescope::setResolution(const QString &size) {
+    if (!m_conn || !m_resolutions.contains(size)) { emit resolutionSet(size, false); return; }
+    m_wanted = size;
+    auto *info = new QProcess(this);
+    const auto asked = [this, info, size] {
+        info->deleteLater();
+        saveMode(size, info->readAllStandardOutput());
+        setCardinal(m_root, m_modeNudge, {1u});
+        checkResolution(20);
+    };
+    connect(info, &QProcess::finished, this, asked);
+    connect(info, &QProcess::errorOccurred, this, [asked](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) asked(); });
+    info->start(QStringLiteral("gamescopectl"), {});
+}
+
+void Gamescope::keepResolution() {
+    QFile::remove(qEnvironmentVariable("GAMESCOPE_MODE_SAVE_FILE") + QStringLiteral(".before"));
+}
+
+// gamescope changes the display some frames later.
+void Gamescope::checkResolution(int tries) {
+    QTimer::singleShot(150, this, [this, tries] {
+        const bool there = sizeName(shownMode()) == m_wanted;
+        if (!there && tries > 0) { checkResolution(tries - 1); return; }
+        if (there) { drawAt(sizeOf(m_wanted)); m_resized = true; }
+        else qCWarning(lcGs) << "the display did not change to" << m_wanted;
+        updateDisplay();
+        emit resolutionSet(m_wanted, there);
+    });
+}
+
 void Gamescope::updateDisplay() {
     if (!m_conn) return;
     const int rate = int(rootCardinal(m_refreshFeedback));
     const bool external = rootCardinal(m_displayIsExternal) != 0;
     const QString modes = rootString(external ? m_modeListExternal : m_modeListInternal);
+    const QSize now = shownMode();
+    // (A handheld's own display is fitted on its side.)
+    const QString shown = sizeName(external || now.width() >= now.height() ? now : now.transposed());
+    QStringList sizes;
+    if (external && qEnvironmentVariableIsSet("GAMESCOPE_MODE_SAVE_FILE")) {
+        static const QRegularExpression size(QStringLiteral("(\\d+x\\d+)@"));
+        for (auto s = size.globalMatch(modes); s.hasNext();) {
+            const QString name = s.next().captured(1);
+            if (sizeOf(name).height() >= 720 && !sizes.contains(name)) sizes.append(name);   // (the menus need that much)
+        }
+        std::sort(sizes.begin(), sizes.end(), [](const QString &a, const QString &b) {
+            const QSize x = sizeOf(a), y = sizeOf(b);
+            return x.width() * x.height() > y.width() * y.height();
+        });
+    }
+    // Docked where a resolution was chosen before, or back on its own display.
+    if (external && !m_resized && shown != m_resolution && QFileInfo::exists(qEnvironmentVariable("GAMESCOPE_MODE_SAVE_FILE"))) {
+        QFile kept(qEnvironmentVariable("GAMESCOPE_MODE_SAVE_FILE"));
+        if (kept.open(QIODevice::ReadOnly) && QString::fromUtf8(kept.readAll()).contains(QLatin1Char(':') + shown + QLatin1Char('@'))) {
+            drawAt(now);
+            m_resized = true;
+        }
+    } else if (!external && m_resized) {
+        drawAt(m_ownSize);
+        m_resized = false;
+    }
     QSet<int> unique;
-    static const QRegularExpression re(QStringLiteral("@(\\d+(?:\\.\\d+)?)"));
+    // The rates it has at the size it shows.
+    const QRegularExpression re(external && !shown.isEmpty() && modes.contains(shown + QLatin1Char('@'))
+                                ? QRegularExpression::escape(shown) + QStringLiteral("@(\\d+(?:\\.\\d+)?)")
+                                : QStringLiteral("@(\\d+(?:\\.\\d+)?)"));
     auto it = re.globalMatch(modes);
     while (it.hasNext()) {
         const auto m = it.next();
@@ -227,7 +378,18 @@ void Gamescope::updateDisplay() {
     QVariantList list;
     list.reserve(sorted.size());
     for (int hz : sorted) list.append(hz);
-    if (rate != m_refreshRate || list != m_refreshRates) {
+    const bool hdr = rootCardinal(m_supportsHdr) != 0;
+    if (hdr && !m_hdrSupported) {
+        // Output goes to HDR only while a game shows it: the menus and every
+        // other game stay as they are on any display.
+        QProcess::startDetached(QStringLiteral("gamescopectl"), {QStringLiteral("hdr_content_driven"), QStringLiteral("1")});
+        setCardinal(m_root, m_hdrEnabled, {1u});
+        qCInfo(lcGs) << "the display takes HDR: on for games that use it";
+    }
+    if (rate != m_refreshRate || list != m_refreshRates || hdr != m_hdrSupported || shown != m_resolution || sizes != m_resolutions) {
+        m_resolution = shown;
+        m_resolutions = sizes;
+        m_hdrSupported = hdr;
         m_refreshRate = rate;
         m_refreshRates = list;
         emit displayChanged();
@@ -388,7 +550,7 @@ void Gamescope::readEvents() {
             if (prop->window == m_root) {
                 if (prop->atom == m_focusedApp || prop->atom == m_focusedWindow)
                     updateShown();
-                if (prop->atom == m_refreshFeedback || prop->atom == m_displayIsExternal
+                if (prop->atom == m_supportsHdr || prop->atom == m_refreshFeedback || prop->atom == m_displayIsExternal
                     || prop->atom == m_modeListExternal || prop->atom == m_modeListInternal)
                     updateDisplay();
             }

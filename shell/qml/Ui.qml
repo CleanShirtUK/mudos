@@ -3,8 +3,15 @@ import QtQuick
 
 // Shell-wide state no single page owns.
 QtObject {
+    // A switch's two options, for its panel (DetailPanel): pick(true or false).
+    function onOff(on, pick) {
+        return { options: [{ text: qsTr("On"), value: true }, { text: qsTr("Off"), value: false }], current: !!on, pick: pick, toggle: true }
+    }
     // Side sheets open now (OptionsSheet): the top bar steps back under them.
     property int sheetsOpen: 0
+    // How much of the top right, from the screen's edge, a page needs kept
+    // clear of notices: a code to scan is there.
+    property real cornerTaken: 0
     // Sheets and questions on screen. While one is open, the button hints of
     // the page behind it step back (HintBar): its own say what works now.
     property var modals: []
@@ -19,6 +26,12 @@ QtObject {
     function behindModal(item) {
         return modals.some(m => m && m.parent && within(item, m.parent) && !within(item, m))
     }
+    // What covers the whole screen (a question, a sheet, the keyboard) belongs
+    // to the page that fills it, not to one drawn in its right pane.
+    function whole(item) {
+        if (Theme.panes) for (let p = item; p; p = p.parent) if (p.wholeScreen === true) return p
+        return item
+    }
     // Stores that need an account are here, and none has one.
     function nobodySignedIn(providers) {
         const stores = (providers || []).filter(p => p.available && p.needsAccount)
@@ -31,23 +44,17 @@ QtObject {
     // Pages over the home screen.
     property int pagesOpen: 0
     // Liquid glass: the scene glass refracts (a texture of the backdrop, made
-    // by the console window's backdrop), and the game art it shows.
+    // by the console window's backdrop).
     property Item liquidScene: null
-    property var liquidHero: null
     // The background of the page on screen (PageArt): drawn into that scene,
     // so glass on the page refracts the page's own art.
     property Item liquidPageArt: null
     // The console's stage (backdrop, pages, overlays), which solid panels
     // keep a picture of as they open, and how many such panels are open.
     property Item liquidStage: null
-    // The sub-page whose veil (LiquidFrame) the backdrop draws into that
-    // scene, under the page's glass title.
-    property Item liquidVeil: null
-    // Home's Friends and System spaces: their shade, drawn in that scene.
-    property bool liquidShade: false
     // Liquid's panel shade: every panel's glass and every card on the
     // backdrop that carries words (Store tiles) is darkened by this much.
-    readonly property color liquidPanelShade: Qt.rgba(0.04, 0.05, 0.08, 0.55)
+    readonly property color liquidPanelShade: Qt.rgba(0.09, 0.085, 0.11, 0.86)
     property int liquidPanels: 0
     // Those panels (Glass.countedPanel): a lens looks for its own among these
     // (LiquidGlass.panel) instead of searching the items around it.
@@ -66,8 +73,16 @@ QtObject {
     // last cards end flush with the space's sides, so the view is `gapX` wider
     // than it (`width`, starting `gapX / 2` before it). `height` is what the
     // rows take: never part of a row more.
-    function gridFit(w, h, gap) {
-        const rows = Math.max(1, Math.round(h / 400)), rowH = Math.max(gap + 1, h / rows)
+    // Beside the categories (PaneView): five covers across, or, on a blade, a
+    // list with a game to a row.
+    // (As many whole rows as there is room for, and the chosen one's growth.)
+    function wholeRows(h, chosen) { return chosen ? Math.floor((h - 44) / 74) * 74 + 44 : Math.floor(h / 74) * 74 }
+    function paneFit(w, foot) {
+        return Theme.bladed ? { columns: 1, rows: 9, cardWidth: w, cardHeight: 74, gapX: 0, gapY: 0, cellWidth: w, cellHeight: 74, width: w }
+            : { columns: 5, rows: 3, cardWidth: 232, cardHeight: 348 + (foot || 0), gapX: 40, gapY: 40, cellWidth: 272, cellHeight: 388 + (foot || 0), width: 1360.5 }
+    }
+    function gridFit(w, h, gap, wanted) {
+        const rows = wanted || Math.max(1, Math.round(h / 400)), rowH = Math.max(gap + 1, h / rows)
         const tall = Math.min(360, rowH - gap)
         let cardW = tall * 2 / 3
         let cols = Math.max(1, Math.floor((w + gap) / (cardW + gap)))

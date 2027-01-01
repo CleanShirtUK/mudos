@@ -1,10 +1,13 @@
 import QtQuick
 import Mudos
 
-// One game: art, facts, and every action for it.
+// One game. Its art with its name, the facts that matter and what can be done
+// with it in one row of buttons; under that, a press down, its achievements
+// and everything else there is to know. The page moves up as a whole.
 FocusScope {
     id: page
     property var shell
+    readonly property string zone: "installed"
     property string gameId: ""
     property var game: Backend.games.get(gameId)
     // Its own download, or a native version's being installed for it (that
@@ -46,7 +49,7 @@ FocusScope {
     }
     Component.onCompleted: {
         followPartnerInstall()
-        actions.forceActiveFocus()
+        front.forceActiveFocus()
         loadDetails()
     }
     function loadDetails() {
@@ -69,7 +72,8 @@ FocusScope {
     // The description on the page: whole sentences only (F22); the rest is
     // in About this game.
     readonly property string fullText: (game && game.description || "").replace(/\s+/g, " ").trim()
-    readonly property string shortText: Format.sentences(fullText, 360)
+        .replace(/^["\u201c]([^"\u201c\u201d]*)["\u201d]$/, "$1")     // a store's own text wrapped in quotes
+    readonly property string shortText: Format.sentences(fullText, 700)
     function openAbout() {
         shell.push(Qt.resolvedUrl("GameAboutPage.qml"), { shell: shell, game: page.game, shots: page.shots, trailer: page.trailer })
     }
@@ -99,6 +103,9 @@ FocusScope {
                                + Format.ago(s.syncedAt)
         return "Synced with " + s.serviceName + " each time you play"
     }
+    // In two words, for its button: nothing syncs "a while ago" there.
+    readonly property string savesState: !saves || Busy.text("saves:" + gameId) !== "" || saves.state === "syncing" ? "syncing"
+        : saves.syncedAt && !["conflict", "error", "empty"].includes(saves.state) ? "synced" : "unsynced"
     function openSaves() {
         const s = page.saves, g = page.game
         const sync = () => Busy.run("saves:" + g.id, qsTr("Syncing saves…"), "saves.sync", { gameId: g.id }, r => {
@@ -107,7 +114,8 @@ FocusScope {
         const resolve = (keep) => Busy.run("saves:" + g.id, qsTr("Syncing saves…"), "saves.resolve", { gameId: g.id, keep: keep }, r => {
             page.saves = r; shell.toast("Saves synced", "good")
         }, { limit: 180000 })
-        savesSheet.title = "Cloud saves"
+        savesSheet.title = qsTr("Cloud saves")
+        savesSheet.note = page.savesLine(s)
         savesSheet.rows = s.state === "conflict" ? [
             { label: "Keep this console's saves", value: "Replaces " + s.serviceName + "'s",
               action: () => resolve("local") },
@@ -150,6 +158,8 @@ FocusScope {
                 page.saves = params
             if (method === "achievements.changed" && params.gameId === page.gameId)
                 page.achievements = Object.assign({}, page.achievements || {}, params)
+            if (method === "perfoverlay.changed")     // (from the Guide, or Settings)
+                page.loadPerfOverlay()
             if (method === "gamepad.changed")
                 page.loadGamepadMode()
         }
@@ -170,44 +180,43 @@ FocusScope {
 
     Keys.onPressed: (event) => {
         if (Buttons.is(event, Buttons.b)) { shell.pop(); event.accepted = true }
-        // More… from anywhere on the page: launch options, artwork, moving it.
+        // More from anywhere on the page: launch options, artwork, moving it.
         else if (Buttons.is(event, Buttons.y) && game && game.id) { page.openMore(); event.accepted = true }
+        else if (event.key === Qt.Key_Down && !lower) { page.goLower(); event.accepted = true }
     }
 
-    // The menu: the same rows for every game, in the same places (no rows
-    // arriving as replies come in, no menu of a different length from one
-    // game to the next). A row that does not apply is greyed out and says
-    // why; the variable lists (ports, community clients) are behind Other
-    // versions.
+    // What the game can do: first the one thing to do with it now (Play,
+    // Install: larger), then the rest, always in the same order. What does not
+    // apply to this game is left out, not greyed. The variable lists (ports, community clients) are behind Other versions.
     readonly property var actionItems: {
         const g = game
         if (!g || !g.id) return []
         const items = []
-        const grey = (text, why) => ({ text: text, subtitle: why, enabled: false })
+        const grey = (text, why) => ({ key: "main", icon: "play", text: text, subtitle: why, enabled: false })
 
         // 1. What to do with it now.
         const launcher = g.partnerLauncher ? Format.providerName(g.partnerLauncher) : ""
         const partnerProv = g.partnerLauncher ? Backend.providers.find(p => p.id === g.partnerLauncher) : null
         if (running) {
-            items.push({ text: qsTr("Resume"), action: () => shell.resumeGame() })
+            items.push({ key: "main", icon: "play", text: qsTr("Resume"), action: () => shell.resumeGame() })
         } else if (job) {
             const part = job.progress >= 0 ? qsTr("%1%").arg(Format.number(job.progress * 100)) : ""
             items.push(job.kind === "install"
-                       ? { text: qsTr("Pause download"), subtitle: Format.timeLeft(job) || job.stage, detail: part,
+                       ? { key: "main", icon: "pause", text: qsTr("Pause download"), subtitle: Format.timeLeft(job) || job.stage, detail: part,
                            busy: Busy.text("job:" + job.id), action: () => shell.pauseDownload(confirm, job) }
-                       : { text: job.stage || qsTr("Working…"), detail: part, enabled: false })
+                       : { key: "main", text: job.stage || qsTr("Working…"), detail: part, enabled: false })
         } else if (page.pausedJob) {
-            items.push({ text: qsTr("Resume download"),
+            items.push({ key: "main", icon: "download", text: qsTr("Resume download"),
                          subtitle: pausedJob.downloaded > 0 && pausedJob.resumable !== false ? qsTr("%1 kept").arg(Format.bytes(pausedJob.downloaded)) : "",
                          busy: Busy.text("job:" + pausedJob.id), action: () => shell.pauseDownload(confirm, pausedJob) })
         } else if (g.unsupported) {
             items.push(grey(qsTr("Play"), qsTr("Cannot run on this console")))
         } else if (g.installed && page.rescued && !page.activeClient) {
             // The original cannot start here: a community client first.
-            items.push({ text: qsTr("Play"), subtitle: qsTr("Choose a community client first"),
+            items.push({ key: "main", icon: "play", text: qsTr("Play"), subtitle: qsTr("Choose a community client first"),
                          action: () => page.openVersions() })
         } else if (g.installed) {
-            items.push({ text: qsTr("Play"), subtitle: page.activeClient ? qsTr("With %1").arg(page.activeClient.name)
+            items.push({ key: "main", icon: "play", text: qsTr("Play"), subtitle: page.activeClient ? qsTr("With %1").arg(page.activeClient.name)
                                                  : page.clients.some(c => c.installed) ? qsTr("Original game")
                                                  : page.ports.some(p => p.installed)
                                                  ? (page.playingWith ? qsTr("With %1").arg(page.playingWith) : qsTr("Original game"))
@@ -215,17 +224,17 @@ FocusScope {
         } else if (g.partnerLauncher && (g.partnerAccountFlow || g.partnerNativeInstall || g.partnerGuidedInstall)
                    && g.partnerAccountSignedIn && !g.partnerXboxLinked && partnerProv && partnerProv.xboxLink) {
             // Installing needs the Xbox account linked: that first.
-            items.push({ text: qsTr("Link Xbox account"),
+            items.push({ key: "main", text: qsTr("Link Xbox account"),
                          subtitle: qsTr("Connect Xbox to %1 for Game Pass access").arg(launcher),
                          action: () => shell.openXboxLinkPage(partnerProv, null) })
         } else if (g.partnerLauncher && g.partnerLinkUrl && !(g.partnerAccountFlow || g.partnerNativeInstall || g.partnerGuidedInstall)
                    && !g.partnerReady) {
-            items.push({ text: qsTr("Link Xbox account"),
+            items.push({ key: "main", text: qsTr("Link Xbox account"),
                          subtitle: qsTr("Connect Xbox to %1 for Game Pass access").arg(launcher),
                          action: () => shell.openPartnerLinkPage(g.partnerLauncher, launcher, g.partnerLinkUrl, null) })
         } else if (g.partnerLauncher) {
             const flow = g.partnerAccountFlow || g.partnerNativeInstall || g.partnerGuidedInstall
-            items.push({ text: qsTr("Install"),
+            items.push({ key: "main", icon: "download", text: qsTr("Install"),
                          subtitle: flow ? (!g.partnerAccountSignedIn ? qsTr("Sign in to %1 to install").arg(launcher)
                                            : !g.partnerXboxLinked ? qsTr("Link Xbox account to %1").arg(launcher)
                                            : !g.partnerClientReady ? qsTr("Finish %1 runtime sign-in").arg(launcher)
@@ -237,85 +246,50 @@ FocusScope {
                          detail: flow ? Format.bytes(g.downloadSize) : "",
                          busy: shell.installBusy(g.id), action: () => shell.installPartner(g.id) })
         } else {
-            items.push({ text: qsTr("Install"), detail: Format.bytes(g.downloadSize), busy: shell.installBusy(g.id),
+            items.push({ key: "main", icon: "download", text: qsTr("Install"), detail: Format.bytes(g.downloadSize), busy: shell.installBusy(g.id),
                          action: () => shell.install(g.id) })
         }
 
         // 2. Other versions: native ports and community clients.
         const versions = page.versionRows()
-        items.push(!page.portsIn ? grey(qsTr("Other versions"), qsTr("Checking…"))
-                   : versions.length && !running && !job
-                   ? { text: qsTr("Other versions"),
-                       subtitle: page.versionsLine(), busy: Busy.text("version:" + g.id),
-                       action: () => page.openVersions() }
-                   : grey(qsTr("Other versions"), running || job ? running ? qsTr("Quit the game first") : qsTr("Once the download has finished")
-                                                  : qsTr("There is only one version of this game")))
+        if (versions.length && !running && !job)
+            items.push({ key: "versions", icon: "versions", text: qsTr("Change version"),
+                         subtitle: page.versionsLine(), busy: Busy.text("version:" + g.id),
+                         action: () => page.openVersions() })
 
-        // 3. Achievements.
-        const a = page.achievements
-        items.push(!page.achievementsIn ? grey(qsTr("Achievements"), qsTr("Checking…"))
-                   : a && a.supported && (a.total > 0 || a.signIn)
-                   ? { text: qsTr("Achievements"),
-                       subtitle: a.signIn ? a.signIn
-                                 : qsTr("%1 of %2 unlocked").arg(a.unlocked).arg(a.total) + ", " + a.sourceName,
-                       detail: a.total ? Math.floor(100 * a.unlocked / a.total) + "%" : "",
-                       action: () => shell.push(Qt.resolvedUrl("AchievementsPage.qml"), { shell: shell, gameId: g.id }) }
-                   : grey(qsTr("Achievements"), qsTr("This game has none")))
+        // 3. Mods.
+        if (g.supportsMods && !running && !g.unsupported)
+            items.push({ key: "mods", icon: "tools", text: qsTr("Mods"), action: () => Theme.panes ? page.openScreens("mods") : shell.push(Qt.resolvedUrl("ModsPage.qml"), {
+                             shell: shell, gameId: g.id, gameTitle: g.title }) })
 
         // 4. Cloud saves.
         const sv = page.saves
-        items.push(!page.savesIn ? grey(qsTr("Cloud saves"), qsTr("Checking…"))
-                   : sv && sv.supported && (g.installed || sv.syncedAt)
-                   ? { text: qsTr("Cloud saves"), subtitle: page.savesLine(sv),
-                       detail: sv.state === "conflict" ? qsTr("Choose") : "", busy: Busy.text("saves:" + g.id),
-                       action: () => page.openSaves() }
-                   : grey(qsTr("Cloud saves"), sv && sv.supported ? qsTr("Once it is installed")
-                                               : qsTr("This game does not back up its saves")))
+        if (sv && sv.supported && (g.installed || sv.syncedAt))
+            items.push({ key: "saves", icon: "cloud-" + (page.savesState === "syncing" ? "syncing" : page.savesState),
+                         text: page.savesState === "syncing" ? qsTr("Syncing saves") : page.savesState === "synced" ? qsTr("Saves synced") : qsTr("Saves not synced"),
+                         subtitle: page.savesLine(sv),
+                         action: () => page.openSaves() })
 
-        // 5. Mods.
-        items.push(g.supportsMods && !running && !g.unsupported
-                   ? { text: qsTr("Mods"), action: () => shell.push(Qt.resolvedUrl("ModsPage.qml"), {
-                         shell: shell, gameId: g.id, gameTitle: g.title }) }
-                   : grey(qsTr("Mods"), g.supportsMods ? (running ? qsTr("Quit the game first") : qsTr("This game cannot run here")) : qsTr("No mods can be found for this game")))
-
-        // 6. About this game.
-        const more = page.shortText.length < page.fullText.length
-        items.push(page.trailer || page.shots.length || more
-                   ? { text: qsTr("About this game"),
-                       subtitle: [more ? qsTr("The full description") : "",
-                                  page.trailer ? qsTr("Trailer") : "",
-                                  page.shots.length === 1 ? qsTr("1 screenshot") : page.shots.length ? qsTr("%1 screenshots").arg(page.shots.length) : ""].filter(x => x).join(", "),
-                       action: () => page.openAbout() }
-                   : grey(qsTr("About this game"), qsTr("It is all shown here already")))
-
-        // 7. Uninstall (Quit game while it runs, Cancel while it downloads).
-        const hasInstalledPorts = !!(g.ports && g.ports.length > 0)
+        // 5. Uninstall (Quit game while it runs, Cancel while it downloads).
         if (running)
-            items.push({ text: qsTr("Quit game"), danger: true, action: () => shell.quitGame() })
+            items.push({ key: "remove", text: qsTr("Quit game"), danger: true,
+                         action: () => confirm.ask(qsTr("Quit %1?").arg(g.title), qsTr("Anything you have not saved in the game is lost."),
+                                                   qsTr("Quit game"), () => shell.quitGame()) })
         else if (job || page.pausedJob) {
             const waiting = job || page.pausedJob
             items.push(waiting.kind === "install"
-                       ? { text: qsTr("Cancel download"), danger: true, busy: Busy.text("job:" + waiting.id),
+                       ? { key: "remove", text: qsTr("Cancel download"), danger: true, busy: Busy.text("job:" + waiting.id),
                            action: () => shell.cancelDownload(confirm, waiting) }
-                       : { text: waiting.kind === "uninstall" ? qsTr("Cancel uninstall")
+                       : { key: "remove", text: waiting.kind === "uninstall" ? qsTr("Cancel uninstall")
                                  : waiting.kind === "move" ? qsTr("Cancel move") : qsTr("Cancel"), danger: true, busy: Busy.text("job:" + waiting.id),
                            action: () => shell.cancelDownload(confirm, waiting) })
         }
-        else if (g.installed && (page.hasOwnInstall || hasInstalledPorts) && !g.managedInstall && !g.driveDisconnected)
-            items.push({ text: qsTr("Uninstall"), detail: g.installSize > 0 ? Format.bytes(g.installSize) : "", danger: true, busy: Busy.text("uninstall:" + g.id),
-                         action: () => confirm.ask(qsTr("Uninstall %1?").arg(g.title),
-                                                   page.hasOwnInstall ? qsTr("Your saves stay on the console.")
-                                                                      : qsTr("Removes the installed native version. Your saves stay on the console."),
-                                                   qsTr("Uninstall"),
-                                                   () => Busy.run("uninstall:" + g.id, qsTr("Uninstalling…"), "library.uninstall", { gameId: g.id })) })
-        else
-            items.push(grey(qsTr("Uninstall"), g.installed && g.driveDisconnected ? qsTr("Reconnect %1 first").arg(g.storageName || qsTr("its drive"))
-                                              : g.installed && g.managedInstall ? qsTr("From %1").arg(launcher || Format.providerName(g.provider))
-                                              : g.installed ? qsTr("See Other versions")
-                                              : qsTr("Not installed")))
+        else if (page.canUninstall)
+            items.push({ key: "remove", icon: "trash", text: qsTr("Uninstall"), danger: true, busy: Busy.text("uninstall:" + g.id),
+                         action: () => page.askUninstall(confirm) })
 
-        // 8. Everything else.
-        items.push({ text: qsTr("More…"), busy: Busy.text("more:" + g.id), action: () => page.openMore() })
+        // 6. Everything else.
+        items.push({ key: "more", button: Theme.panes ? "" : "y", text: qsTr("More..."), busy: Busy.text("more:" + g.id), action: () => page.openMore() })
         return items
     }
 
@@ -331,6 +305,19 @@ FocusScope {
         const g = game
         if (!g || !g.id || g.unsupported || g.partnerLauncher) return []
         const rows = []
+        const change = (method, params, done) => Busy.run("version:" + g.id, qsTr("Changing the version…"), method, Object.assign({ gameId: g.id }, params), done)
+        const installedPorts = page.ports.filter(p => p.installed)
+        if (installedPorts.length) rows.push({
+              label: qsTr("Game version"), value: page.playingWith || qsTr("Original game"),
+              current: g.playVia || "game",
+              choices: [{ value: "game", text: qsTr("Original game"),
+                          detail: page.hasOwnInstall ? "" : qsTr("Installs it") }]
+                       .concat(installedPorts.map(p => ({ value: p.gameId, text: p.project }))),
+              pick: (v) => {
+                  if (v === "game" && !page.hasOwnInstall)
+                      change( "library.setPlayWith", { via: "game" }, () => shell.installGame(g.id))
+                  else change( "library.setPlayWith", { via: v })
+              } })
         // A native version of it (a fan-made port or recompilation): one
         // press, one download. Built on the game's own files: a PC game not
         // installed yet is fetched from its store as part of the same job.
@@ -343,7 +330,6 @@ FocusScope {
                         action: () => shell.installPort(g.id, p.slug) })
         for (const p of page.ports.filter(p => p.installed))
             rows.push({ label: qsTr("Uninstall %1").arg(p.project), danger: true,
-                        subtitle: qsTr("Installed. Which version Play starts is in More…"),
                         action: () => confirm.ask(qsTr("Uninstall %1?").arg(p.project), qsTr("The game itself stays."), qsTr("Uninstall"),
                                                   () => Busy.run("version:" + g.id, qsTr("Removing %1…").arg(p.project), "library.uninstall", { gameId: p.gameId })) })
         // Community clients: install one, choose whether Play uses it, remove it.
@@ -377,69 +363,68 @@ FocusScope {
         return rows
     }
     function openVersions() {
-        versionsSheet.title = qsTr("Other versions")
+        versionsSheet.title = qsTr("Change version")
+        versionsSheet.note = qsTr("Play this game without an emulator, or with a community client.")
         versionsSheet.rows = versionRows()
         versionsSheet.show()
     }
 
-    function openMore() {
+    // ---- what its own screens ask of it (GameManagePage) ----------------------
+    readonly property real moveNeeds: (game && game.installSize || 0) + 128 * 1024 * 1024
+    readonly property var otherDrives: {
+        const g = game || {}
+        if (!g.installed || !hasOwnInstall || g.canMove === false || g.driveDisconnected || g.managedInstall) return []
+        return ((storageInfo || {}).drives || []).filter(d => d.ready && d.id !== (g.storageId || "internal"))
+    }
+    function moveGame(id, ask) {
+        const g = game, dest = otherDrives.find(d => d.id === id)
+        if (!dest) return
+        const size = g.installSize || 0
+        const from = g.storageName || qsTr("Internal storage")
+        const body = (size > 0
+            ? qsTr("Moves %1 from %2 to %3.").arg(Format.bytes(size)).arg(from).arg(dest.name)
+            : qsTr("Moves this game from %1 to %2.").arg(from).arg(dest.name))
+            + (size > 0 && dest.free ? " " + qsTr("About %1 will remain free on %2.").arg(Format.bytes(Math.max(0, dest.free - size))).arg(dest.name) : "")
+            + " " + qsTr("The original copy is only removed after the copy finishes safely.")
+        ask.ask(qsTr("Move %1 to %2?").arg(g.title).arg(dest.name), body, qsTr("Move"),
+                () => Busy.run("move:" + g.id, qsTr("Starting the move…"), "storage.moveGame",
+                               { gameId: g.id, targetStorageId: id },
+                               () => shell.toast(qsTr("Moving %1 to %2…").arg(g.title).arg(dest.name), "info")))
+    }
+    readonly property bool canUninstall: !!game && !!game.installed && !running && !job && !pausedJob
+        && (hasOwnInstall || !!(game.ports && game.ports.length > 0)) && !game.managedInstall && !game.driveDisconnected
+    function askUninstall(ask) {
         const g = game
-        // One of its choices, sent: the "More…" row it came from says so.
+        ask.ask(qsTr("Uninstall %1?").arg(g.title),
+                page.hasOwnInstall ? qsTr("Your saves stay on the console.")
+                                   : qsTr("Removes the installed native version. Your saves stay on the console."),
+                qsTr("Uninstall"),
+                () => Busy.run("uninstall:" + g.id, qsTr("Uninstalling…"), "library.uninstall", { gameId: g.id }))
+    }
+    // Hard-edged, its own screens: open on one of them.
+    function openScreens(at) { shell.push(Qt.resolvedUrl("GameScreens.qml"), { shell: shell, owner: page, at: at || "manage" }) }
+
+    function openMore() {
+        if (Theme.panes) { openScreens(); return }
+        const g = game
+        // One of its choices, sent: the "More" button it came from says so.
         const change = (text, method, params, done) => Busy.run("more:" + g.id, text, method, Object.assign({ gameId: g.id }, params), done)
-        const installedPorts = page.ports.filter(p => p.installed)
-        // Always the same rows; one that does not apply is greyed out.
-        const portRows = [installedPorts.length ? {
-              label: qsTr("Game version"), value: page.playingWith || qsTr("Original game"),
-              current: g.playVia || "game",
-              choices: [{ value: "game", text: qsTr("Original game"),
-                          detail: page.hasOwnInstall ? "" : qsTr("Installs it") }]
-                       .concat(installedPorts.map(p => ({ value: p.gameId, text: p.project }))),
-              pick: (v) => {
-                  if (v === "game" && !page.hasOwnInstall)
-                      change(qsTr("Changing the version…"), "library.setPlayWith", { via: "game" }, () => shell.installGame(g.id))
-                  else change(qsTr("Changing the version…"), "library.setPlayWith", { via: v })
-              } }
-            : { label: qsTr("Game version"), value: qsTr("Original game"), enabled: false,
-                subtitle: qsTr("There is only one version of this game") }]
-            const readyDrives = ((page.storageInfo || {}).drives || []).filter(d => d.ready)
-            const needBytes = (g.installSize || 0) + 128 * 1024 * 1024
-            const movable = g.installed && page.hasOwnInstall && g.canMove !== false && !g.driveDisconnected && !g.managedInstall
-            const otherDrives = movable ? readyDrives.filter(d => d.id !== (g.storageId || "internal")) : []
-            const moveRows = [otherDrives.length ? {
-                label: qsTr("Move to another drive"),
-                value: g.storageName || qsTr("Internal Storage"),
-                current: "",
-                choices: otherDrives.map(d => {
-                    const fits = !d.free || d.free >= needBytes
-                    return {
-                        value: d.id,
-                        text: d.name,
-                        enabled: fits,
-                        subtitle: fits ? "" : qsTr("Not enough space (%1 free)").arg(Format.bytes(d.free || 0)),
-                        detail: fits ? qsTr("%1 free").arg(Format.bytes(d.free || 0)) : ""
-                    }
-                }),
-                pick: (sid) => {
-                    const dest = otherDrives.find(d => d.id === sid)
-                    if (!dest) return
-                    const size = g.installSize || 0
-                    const srcName = g.storageName || qsTr("Internal Storage")
-                    const afterFree = dest.free ? Math.max(0, dest.free - size) : 0
-                    const body = (size > 0
-                        ? qsTr("Moves %1 from %2 to %3.").arg(Format.bytes(size)).arg(srcName).arg(dest.name)
-                        : qsTr("Moves this game from %1 to %2.").arg(srcName).arg(dest.name))
-                        + (size > 0 && dest.free ? " " + qsTr("About %1 will remain free on %2.").arg(Format.bytes(afterFree)).arg(dest.name) : "")
-                        + " " + qsTr("The original copy is only removed after the copy finishes safely.")
-                    confirm.ask(qsTr("Move %1 to %2?").arg(g.title).arg(dest.name), body, qsTr("Move"),
-                                () => Busy.run("move:" + g.id, qsTr("Starting the move…"), "storage.moveGame",
-                                               { gameId: g.id, targetStorageId: sid },
-                                               () => shell.toast(qsTr("Moving %1 to %2…").arg(g.title).arg(dest.name), "info")))
+        const moveRows = !page.otherDrives.length ? [] : [{
+            label: qsTr("Move to another drive"),
+            value: g.storageName || qsTr("Internal storage"),
+            current: "",
+            choices: page.otherDrives.map(d => {
+                const fits = !d.free || d.free >= page.moveNeeds
+                return {
+                    value: d.id,
+                    text: d.name,
+                    enabled: fits,
+                    subtitle: fits ? "" : qsTr("Not enough space (%1 free)").arg(Format.bytes(d.free || 0)),
+                    detail: fits ? qsTr("%1 free").arg(Format.bytes(d.free || 0)) : ""
                 }
-            } : { label: qsTr("Move to another drive"), enabled: false,
-                  subtitle: !g.installed ? qsTr("Not installed")
-                            : g.moveReason ? g.moveReason
-                            : !movable ? qsTr("Its store decides where it is kept")
-                            : qsTr("No other drive connected") }]
+            }),
+            pick: id => page.moveGame(id, confirm)
+        }]
             more.rows = [
             { label: g.favourite ? qsTr("Remove from favourites") : qsTr("Add to favourites"),
               action: () => change(g.favourite ? qsTr("Removing from favourites…") : qsTr("Adding to favourites…"),
@@ -447,14 +432,13 @@ FocusScope {
                   shell.toast(g.favourite ? "Removed from favourites" : "Added to favourites", "good", "", g.favourite ? "" : "favourite")
               }) }].concat(moveRows, [
             { label: qsTr("Launch options"),
-              subtitle: qsTr("If it won't start, or for extra settings"),
               action: () => shell.push(Qt.resolvedUrl("GameLaunchOptionsPage.qml"), {
                   shell: shell, gameId: g.id, gameTitle: g.title || "",
                   provider: g.provider || "", platform: g.platform || ""
               }) },
             { label: qsTr("Change artwork"),
               action: () => shell.push(Qt.resolvedUrl("ArtworkPage.qml"), { shell: shell, gameId: g.id }) },
-            { label: qsTr("Refresh pictures and description"),
+            { label: qsTr("Refresh artwork and details"),
               action: () => change(qsTr("Asking for its info…"), "metadata.refresh", {}, () => shell.toast("Looking up " + g.title + "…", "info")) },
             page.frameGen && page.frameGen.reason
             ? { label: "Frame generation", value: "Not set up",   // the Tools page says what is missing
@@ -546,84 +530,135 @@ FocusScope {
                       shell.toast(qsTr("Controller type for %1: %2").arg(g.title).arg(r.profile ? r.profile.name : v), "good")
                   })
               } },
-            { label: g.hidden ? qsTr("Show in the library again") : qsTr("Hide from the library"),
+            { label: g.hidden ? qsTr("Stop hiding this game") : qsTr("Hide this game"),
               action: () => change(g.hidden ? qsTr("Showing it again…") : qsTr("Hiding it…"), "library.setHidden", { hidden: !g.hidden }, () => {
-                  shell.toast(g.hidden ? g.title + " is back in the library"
-                                            : g.title + " is hidden. Options › Show › Hidden games lists it.", "good")
-              }) }]).concat(portRows)
+                  shell.toast(g.hidden ? qsTr("%1 is no longer hidden").arg(g.title)
+                                            : qsTr("%1 is hidden. To bring it back, open Options, Show, Hidden games.").arg(g.title), "good")
+              }) }],
+            page.hasMore ? [{ label: qsTr("About this game"), action: () => page.openAbout() }] : [])
         more.show()
     }
 
-    // The art, its shading and the actions' panel: what the actions' glass
-    // sits on (PageArt), so under Liquid the selection refracts the art.
+    // Words for the top of the page: what to know before playing it.
+    readonly property string notice: {
+        const g = game || {}
+        const launcher = Format.providerName(g.partnerLauncher || g.provider || "") || ""
+        return g.unsupported ? qsTr("This game cannot run here. %1").arg(g.unsupported)
+             : rescued ? g.vanillaUnsupported
+             : g.warning ? g.warning
+             : g.driveDisconnected ? qsTr("Its drive is not connected. Connect %1 to play.").arg(g.storageName || qsTr("the drive"))
+             : g.entitlement === "gamepass" && !g.installed ? qsTr("Included with Game Pass. %1 installs and starts it.").arg(launcher)
+             : Format.slowStart(g) || ""
+    }
+    readonly property var achievementCards: {
+        const a = achievements
+        return !a || !a.supported ? [] : a.signIn ? [{ name: qsTr("Sign in to see them"), description: a.signIn }]
+             : a.total > 0 ? (a.items || []).slice(0, 12) : []
+    }
+    function openAchievements() { if (Theme.panes) openScreens("achievements"); else shell.push(Qt.resolvedUrl("AchievementsPage.qml"), { shell: shell, gameId: gameId }) }
+    // Pictures, a trailer or a longer text than the page has room for.
+    readonly property bool hasMore: shots.length > 0 || trailer !== "" || fullText.length > 320
+    readonly property Item front: Theme.panes ? blocks : body
+    Loader {
+        id: blocks
+        anchors.fill: parent
+        active: Theme.panes
+        visible: active
+        focus: active
+        sourceComponent: Theme.bladed ? bladePage : blockPage
+        Component { id: blockPage; BlockGame { owner: page; focus: true } }
+        Component { id: bladePage; BladeGame { owner: page; focus: true } }
+    }
+
+    // ---- the page (other themes) ----------------------------------------------
+    readonly property real heroHeight: 760      // the art, down to what is under it
+    readonly property real barHeight: 92        // the name and the clock, once moved up
+    property bool lower: false                  // the player is under the art
+    readonly property real wide: page.width - 2 * Theme.margin
+    function goLower() {
+        lower = true
+        ;(trophies.visible ? trophies : allOfIt).forceActiveFocus()
+        Sounds.play("move-shelf")
+    }
+    function goUpper() { lower = false; actions.forceActiveFocus(); Sounds.play("move-shelf") }
+
+    // The art and its shading (PageArt): what the page's glass sits on. Hard-
+    // edged, the art ends in a line and moves up with the page; else it stays
+    // behind the whole page and darkens towards the foot.
     PageArt {
+        visible: !Theme.panes
         owner: page
-        GameArt {
-            anchors.fill: parent
-            kind: "hero"
-            art: page.game.art || {}
-            title: ""
-            provider: page.game.provider || ""
-        }
-        Rectangle {
-            anchors.fill: parent
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: Theme.fade(Theme.background, 0.96) }
-                GradientStop { position: 0.5; color: Theme.fade(Theme.background, 0.78) }
-                GradientStop { position: 0.62; color: Theme.fade(Theme.background, 0.4) }
-                GradientStop { position: 1.0; color: Theme.fade(Theme.background, 0.55) }
+        Rectangle { anchors.fill: parent; color: Theme.background }
+        Item {
+            y: Theme.panes ? body.y : 0
+            width: page.width
+            height: Theme.panes ? page.heroHeight : page.height
+            clip: true
+            GameArt {
+                anchors.fill: parent
+                kind: "hero"
+                art: page.game.art || {}
+                title: ""
+                provider: page.game.provider || ""
+            }
+            Rectangle {   // dark behind the words
+                anchors.fill: parent
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: Theme.fade(Theme.background, 0.95) }
+                    GradientStop { position: 0.54; color: Theme.fade(Theme.background, 0.78) }
+                    GradientStop { position: 0.8; color: Theme.fade(Theme.background, 0.14) }
+                    GradientStop { position: 1.0; color: Theme.fade(Theme.background, 0.06) }
+                }
             }
         }
         Rectangle {
-            id: actionsPanel
-            x: page.width - Theme.margin - page.actionsWidth
-            y: page.contentTop - 16
-            width: page.actionsWidth
-            height: Math.min(page.height - y - page.bottomRoom + 16, actions.height + 32)
-            radius: Theme.radius
-            // A theme of hard-edged blocks has no see-through panels.
-            readonly property bool hard: Theme.surfaceStyle.material === "brutal"
-            color: hard ? Theme.glass : Theme.fade(Theme.background, 0.78)
-            border.width: hard ? Theme.surfaceStyle.rimWidth : 1
-            border.color: hard ? Theme.surfaceStyle.rim : Theme.fade(Theme.text, 0.08)
+            visible: !Theme.panes
+            anchors.fill: parent
+            gradient: Gradient {   // the clock's end, then the foot
+                GradientStop { position: 0.0; color: Theme.fade(Theme.background, 0.7) }
+                GradientStop { position: 0.16; color: Theme.fade(Theme.background, 0) }
+                GradientStop { position: 0.45; color: Theme.fade(Theme.background, 0) }
+                GradientStop { position: 0.72; color: Theme.fade(Theme.background, 0.86) }
+                GradientStop { position: 1.0; color: Theme.fade(Theme.background, 0.95) }
+            }
+        }
+        Rectangle {
+            visible: !Theme.panes
+            anchors.fill: parent
+            color: Theme.fade(Theme.background, 0.9)
+            opacity: page.lower ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Motion.moveTime } }
+        }
+        Rectangle {
+            visible: Theme.panes
+            y: body.y + page.heroHeight
+            width: page.width
+            height: Theme.edge
+            color: Theme.glassRim
         }
     }
 
-    // OBS-02: two columns that use the whole screen. The facts on the left,
-    // every action in a column of its own on the right, as tall as the
-    // screen allows, its rows sized so the whole list fits: never scrolled.
-    readonly property real contentTop: 140
-    readonly property real bottomRoom: 150      // the hints
-    readonly property real actionsWidth: Math.min(700, Math.round(page.width * 0.36))
+    FocusScope {
+        id: body
+        visible: !Theme.panes
+        focus: !Theme.panes
+        width: page.width
+        height: page.height
+        y: page.lower ? page.barHeight - page.heroHeight : 0
+        Behavior on y { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
 
     Halo { target: info }   // over the art: a soft glow behind the words
     Column {
         id: info
-        anchors { left: parent.left; top: parent.top; leftMargin: Theme.margin; topMargin: page.contentTop }
-        width: Math.min(960, actionsPanel.x - Theme.margin - 64)
+        x: Theme.margin
+        y: 100
+        width: Math.min(1060, page.wide)
         spacing: 24
-        Row {
-            spacing: 24
-            Text {
-                text: Format.sourceName(page.game)
-                color: Theme.accentText
-                font.family: Theme.font
-                font.pixelSize: Theme.textSmall
-                font.weight: Font.DemiBold
-                font.capitalization: Font.AllUppercase
-                font.letterSpacing: 2
-            }
-            Text {
-                visible: !!page.game.favourite
-                text: "★ " + qsTr("Favourite")
-                color: Theme.text
-                font.family: Theme.font
-                font.pixelSize: Theme.textSmall
-            }
-        }
+        opacity: page.lower ? 0 : 1      // the bar has the name by then
+        Behavior on opacity { NumberAnimation { duration: Motion.moveTime } }
         Text {
-            width: parent.width
+            width: status.x - Theme.margin - 64
             text: page.game.title || ""
             textFormat: Text.PlainText
             color: Theme.text
@@ -631,72 +666,10 @@ FocusScope {
             font.capitalization: Theme.displayCaps
             font.letterSpacing: Theme.displaySpacing
             // Whole, never cut (F22): a long title is set smaller instead.
-            font.pixelSize: (page.game.title || "").length > 34 ? Theme.textTitle : Theme.textHero
+            font.pixelSize: Theme.titleSize(page.game.title, width)
             font.weight: Font.Bold
             wrapMode: Text.Wrap       // between letters too, for a name without spaces
             maximumLineCount: 4       // far past any real title
-            elide: Text.ElideRight
-        }
-        Text {
-            visible: !!(page.game && page.game.fileHint)
-            width: parent.width
-            text: qsTr("ROM file: %1").arg((page.game && page.game.fileHint) || "")
-            textFormat: Text.PlainText
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall
-            wrapMode: Text.Wrap
-            maximumLineCount: 2
-            elide: Text.ElideRight
-        }
-        Column {
-            width: parent.width
-            spacing: 8
-            Facts {   // what the game is
-                width: parent.width
-                items: [page.game.year ? String(page.game.year) : "", (page.game.genres || []).slice(0, 3).join(", "), page.game.developer || ""]
-            }
-            Facts {   // how good it is, and how it runs here
-                width: parent.width
-                ink: Theme.textDim
-                items: {
-                    const g = page.game, c = g.compat && g.compat.label ? g.compat : null
-                    // The plain answer; the rating it comes from is in Launch options.
-                    return [g.rating ? qsTr("Rated %1").arg(Format.number(g.rating)) : "",
-                            // Which build is on the console (Steam has both for some games).
-                            g.provider !== "steam" || !g.installed ? "" : g.platform === "windows" ? qsTr("Windows version") : qsTr("Linux version"),
-                            c ? c.plain || c.label : ""]
-                }
-            }
-        }
-        Facts {   // on this console: its size (or the download's), and the time spent in it
-            width: parent.width
-            ink: Theme.textDim
-            items: {
-                const g = page.game
-                const size = Format.bytes(g.installed ? g.installSize : g.downloadSize || g.installSize)
-                const readyCount = ((page.storageInfo || {}).drives || []).filter(d => d.ready).length
-                const showDrive = g.installed && g.storageName && (readyCount > 1 || (g.storageId && g.storageId !== "internal"))
-                const known = g.installed ? g.installSize : g.downloadSize || g.installSize
-                return [!known ? (showDrive ? (g.driveDisconnected ? qsTr("On %1, disconnected") : qsTr("On %1")).arg(g.storageName) : "")
-                        : !g.installed ? qsTr("%1 download").arg(size)
-                        : !showDrive ? qsTr("%1 installed").arg(size)
-                        : (g.driveDisconnected ? qsTr("%1 on %2, disconnected") : qsTr("%1 on %2")).arg(size).arg(g.storageName),
-                        g.playtime >= 60 ? qsTr("%1 played").arg(Format.duration(g.playtime)) : "",
-                        g.lastPlayed ? qsTr("Last played %1").arg(Format.ago(g.lastPlayed)) : ""]
-            }
-        }
-        Text {
-            width: parent.width
-            visible: !!page.shortText
-            text: page.shortText
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textBody
-            wrapMode: Text.WordWrap
-            lineHeight: 1.15
-            // The rest is in About this game: the facts never run under the hints.
-            maximumLineCount: 7
             elide: Text.ElideRight
         }
         Rectangle {   // a Game Pass title under its publisher: how it is played
@@ -709,7 +682,7 @@ FocusScope {
             Text {
                 id: gamePassText
                 anchors { fill: parent; margins: 24 }
-                readonly property string launcher: Format.providerName(page.game.partnerLauncher || page.game.provider)
+                readonly property string launcher: Format.providerName(page.game.partnerLauncher || page.game.provider || "") || ""
                 text: {
                     const g = page.game
                     const head = qsTr("Included with Game Pass. %1 installs and starts it.").arg(launcher)
@@ -783,43 +756,293 @@ FocusScope {
         Column {   // install progress
             visible: !!page.job
             width: parent.width
-            spacing: 8
+            spacing: 16
             Text {
-                text: page.job ? page.job.stage + (page.job.progress >= 0 ? "\u00a0\u00a0\u00a0 " + qsTr("%1%").arg(Format.number(page.job.progress * 100)) : "")
-                                 + (page.job.rate > 0 ? "\u00a0\u00a0\u00a0 " + Format.bytes(page.job.rate) + "/s" : "") : ""
+                text: page.job ? page.job.stage || "" : ""
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody
+                font.weight: Font.DemiBold
             }
             ProgressStrip { width: parent.width; height: 10; value: page.job ? page.job.progress : 0 }
+            Facts {
+                width: parent.width
+                items: !page.job ? [] : [
+                    { icon: "disk", text: page.job.total > 0 && page.job.downloaded > 0 ? qsTr("%1 of %2").arg(Format.bytes(page.job.downloaded)).arg(Format.bytes(page.job.total)) : "" },
+                    { icon: "speed", text: page.job.rate > 0 ? Format.bytes(page.job.rate) + qsTr("/s") : "" }]
+            }
+        }
+        // The facts that matter most, a line each, and beside them what the
+        // game is. The rest are under the art.
+        Row {
+            id: about
+            width: parent.width
+            spacing: 56
+            readonly property real room: Math.max(0, actions.y - 32 - info.y - y)
+            Facts {
+                id: gameFacts
+                width: 380
+                room: Math.min(about.room, 5 * (line + spacing))
+                items: page.mainFacts
+            }
+            Text {
+                visible: maximumLineCount > 0 && text !== ""
+                width: parent.width - (gameFacts.visible ? gameFacts.width + parent.spacing : 0)
+                text: page.shortText
+                textFormat: Text.PlainText
+                color: Theme.text
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+                wrapMode: Text.WordWrap
+                lineHeight: gameFacts.line + gameFacts.spacing   // level with the facts
+                lineHeightMode: Text.FixedHeight
+                maximumLineCount: Math.max(0, Math.min(6, Math.floor(about.room / lineHeight)))
+                elide: Text.ElideRight
+            }
         }
     }
-    MenuList {
+    ActionRow {
         id: actions
-        settle: 600   // Install turns into Pause under the finger
-        // As many rows as there are actions, shrunk (to a floor that still
-        // holds a subtitle) when there are more than the full size fits.
-        readonly property real room: page.height - page.contentTop - page.bottomRoom
-        readonly property int rows: Math.max(1, page.actionItems.length)
-        // On the panel (in PageArt, so placed by its coordinates: the art fills the page).
-        x: actionsPanel.x + 16
-        y: actionsPanel.y + 16
-        width: actionsPanel.width - 32
-        backed: false   // actionsPanel is its panel
-        rowHeight: Math.max(64, Math.min(84, Math.floor((room - spacing * (rows - 1)) / rows)))
-        height: Math.min(implicitHeight, room)
-        interactive: contentHeight > height
+        y: page.heroHeight - 164
+        width: page.width
         focus: true
-        items: page.actionItems
+        settle: 600   // Install turns into Pause under the finger
+        opacity: page.lower ? 0 : 1
+        Behavior on opacity { NumberAnimation { duration: Theme.fast } }
+        items: page.settled ? page.actionItems : page.actionItems.slice(0, 1)
+    }
+    Text {   // about the chosen one: which version plays, how the saves stand
+        x: Theme.margin
+        y: actions.y + actions.height + 18
+        width: page.wide
+        // Why it cannot run is said above already.
+        text: actions.selected && !page.game.unsupported ? actions.selected.subtitle || "" : ""
+        opacity: page.lower ? 0 : 1
+        Behavior on opacity { NumberAnimation { duration: Theme.fast } }
+        textFormat: Text.PlainText
+        color: Theme.textDim
+        font.family: Theme.font
+        font.pixelSize: Theme.textSmall
+        elide: Text.ElideRight
     }
 
-    ConfirmDialog { id: confirm; anchors.fill: parent; returnFocus: actions }
-    OptionsSheet { id: more; anchors.fill: parent; title: page.game.title || ""; returnFocus: actions }
-    OptionsSheet { id: savesSheet; anchors.fill: parent; returnFocus: actions }
-    OptionsSheet { id: versionsSheet; anchors.fill: parent; returnFocus: actions }
+    // ---- under the art: achievements, then all there is to know --------------
+    component Heading: Text {
+        color: Theme.text
+        textFormat: Text.PlainText
+        font.family: Theme.headingFont
+        font.pixelSize: Theme.textBody
+        font.weight: Font.Bold
+    }
+    Column {
+        y: page.heroHeight + 28
+        width: page.width
+        // All of it together, once it is known what there is (no pop-in).
+        opacity: page.achievementsIn || patience.done ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: Theme.fast } }
+        Timer { id: patience; property bool done: false; interval: 2000; running: true; onTriggered: done = true }
+        FocusScope {
+            id: trophies
+            readonly property var a: page.achievements
+            readonly property var cards: page.achievementCards
+            visible: cards.length > 0
+            width: page.width
+            height: 304
+            Row {
+                x: Theme.margin
+                spacing: 24
+                Heading { text: qsTr("Achievements") }
+                Heading {
+                    text: trophies.a && trophies.a.total > 0 ? qsTr("%1 of %2").arg(Format.number(trophies.a.unlocked)).arg(Format.number(trophies.a.total)) : ""
+                    color: Theme.textDim
+                    font.weight: Font.Normal
+                }
+            }
+            ListView {
+                id: trophyRow
+                focus: true
+                y: 64
+                width: page.width
+                height: 184
+                orientation: ListView.Horizontal
+                leftMargin: Theme.margin
+                rightMargin: Theme.margin
+                spacing: 28
+                highlightRangeMode: ListView.ApplyRange
+                preferredHighlightBegin: Theme.margin
+                preferredHighlightEnd: width - Theme.margin
+                highlightMoveDuration: Theme.normal
+                model: trophies.cards.length
+                delegate: AchievementCard {
+                    required property int index
+                    entry: trophies.cards[index] || ({})
+                    selected: ListView.isCurrentItem && trophyRow.activeFocus
+                    z: selected ? 1 : 0
+                    onTapped: trophies.open()
+                }
+                Keys.onPressed: (event) => Sounds.step(trophyRow, event, "across")
+            }
+            function open() { page.openAchievements() }
+            Keys.onPressed: (event) => {
+                if (event.key === Qt.Key_Up) { page.goUpper(); event.accepted = true }
+                else if (event.key === Qt.Key_Down) {   // all of it shows already: only to what can be chosen
+                    if (allOfIt.openable) { allOfIt.forceActiveFocus(); Sounds.play("move-shelf") }
+                    event.accepted = true
+                }
+                else if (Buttons.is(event, Buttons.a)) { open(); event.accepted = true }
+            }
+        }
+        Rectangle { visible: trophies.visible; width: parent.width; height: Theme.edge; color: Theme.panes ? Theme.line : Theme.fade(Theme.text, 0.14) }
+        FocusScope {
+            id: allOfIt
+            width: page.width
+            height: 560
+            readonly property real lead: trophies.visible ? 36 : 0
+            // Pictures and the trailer; without any, a button for a long text.
+            readonly property var media: (page.trailer ? [{ trailer: true, picture: page.shots[0] || "" }] : []).concat(page.shots.slice(0, 11).map(s => ({ picture: s })))
+            readonly property bool openable: media.length > 0 || words.truncated
+            readonly property int lines: media.length ? 5 : 6
+            Heading { x: Theme.margin; y: allOfIt.lead; text: qsTr("About") }
+            Text {
+                id: words
+                x: Theme.margin
+                y: allOfIt.lead + 60
+                width: 760
+                text: page.fullText || qsTr("No description or media available for this game.")
+                textFormat: Text.PlainText
+                color: Theme.text
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+                wrapMode: Text.WordWrap
+                lineHeight: restOne.line + restOne.spacing
+                lineHeightMode: Text.FixedHeight
+                maximumLineCount: allOfIt.lines
+                elide: Text.ElideRight
+            }
+            Facts { id: restOne; x: 974; y: words.y; width: 400; items: page.restFacts.slice(0, allOfIt.lines) }
+            Facts { x: 1413; y: words.y; width: 411; items: page.restFacts.slice(allOfIt.lines, 2 * allOfIt.lines) }
+            ListView {
+                id: pictures
+                focus: allOfIt.media.length > 0
+                visible: allOfIt.media.length > 0
+                y: words.y + 5 * words.lineHeight + 24
+                width: page.width
+                height: 160
+                orientation: ListView.Horizontal
+                leftMargin: Theme.margin
+                rightMargin: Theme.margin
+                spacing: 28
+                highlightRangeMode: ListView.ApplyRange
+                preferredHighlightBegin: Theme.margin
+                preferredHighlightEnd: width - Theme.margin
+                highlightMoveDuration: Theme.normal
+                model: allOfIt.media.length
+                delegate: Item {
+                    id: shot
+                    required property int index
+                    readonly property var it: allOfIt.media[index] || ({})
+                    readonly property bool chosen: ListView.isCurrentItem && pictures.activeFocus
+                    width: 284
+                    height: 160
+                    z: chosen ? 1 : 0
+                    Rounded {
+                        anchors.fill: parent
+                        Rectangle { anchors.fill: parent; color: Theme.surfaceHigh }
+                        Image { anchors.fill: parent; source: shot.it.picture || ""; sourceSize: Qt.size(568, 320); fillMode: Image.PreserveAspectCrop; asynchronous: true }
+                        Rectangle { anchors.fill: parent; color: Qt.rgba(0, 0, 0, shot.it.trailer ? 0.5 : 0) }
+                    }
+                    Row {
+                        anchors.centerIn: parent
+                        visible: !!shot.it.trailer
+                        spacing: 12
+                        Icon { name: "play"; size: 32; color: "white"; anchors.verticalCenter: parent.verticalCenter }
+                        Heading { text: qsTr("Trailer"); color: "white" }
+                    }
+                    CardChosen { anchors.fill: parent; selected: shot.chosen }
+                    TapHandler { onTapped: { Ui.touchMode = true; page.openAbout() } }
+                }
+                Keys.onPressed: (event) => Sounds.step(pictures, event, "across")
+            }
+            ActionButton {
+                visible: allOfIt.openable && !allOfIt.media.length
+                x: Theme.margin
+                y: words.y + 6 * words.lineHeight + 20
+                text: qsTr("Read it all")
+                selected: allOfIt.activeFocus
+                onTapped: page.openAbout()
+            }
+            Keys.onPressed: (event) => {
+                if (event.key === Qt.Key_Up) {
+                    if (trophies.visible) { trophies.forceActiveFocus(); Sounds.play("move-shelf") } else page.goUpper()
+                    event.accepted = true
+                } else if (Buttons.is(event, Buttons.a) && openable) { page.openAbout(); event.accepted = true }
+            }
+        }
+    }
+    }
 
-    HintBar {
-        anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
-        hints: [{ button: "a", text: "Select" }, { button: "y", text: "More" }, { button: "b", text: "Back" }]
+    // The name, once the art has gone, and the clock: over the page.
+    Rectangle {
+        visible: !Theme.panes
+        width: page.width
+        height: page.barHeight
+        color: Theme.panes ? Theme.background : "transparent"
+        opacity: page.lower ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: Motion.moveTime } }
+        Rectangle { visible: Theme.panes; anchors.bottom: parent.bottom; width: parent.width; height: Theme.edge; color: Theme.glassRim }
+        Text {
+            anchors { left: parent.left; leftMargin: Theme.margin; verticalCenter: parent.verticalCenter }
+            width: status.x - Theme.margin - 64
+            text: page.game.title || ""
+            textFormat: Text.PlainText
+            color: Theme.text
+            font.family: Theme.displayFont
+            font.capitalization: Theme.displayCaps
+            font.letterSpacing: Theme.displaySpacing
+            font.pixelSize: 44
+            font.weight: Font.Bold
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Theme.textSmall
+            elide: Text.ElideRight
+        }
+    }
+    StatusRow { id: status; visible: !Theme.panes; anchors { right: parent.right; rightMargin: Theme.margin } y: (page.barHeight - height) / 2 }
+
+    // Its facts (Format.facts), with what only this page knows: which drive it
+    // is on, which build it is.
+    readonly property var gameFactList: {
+        const g = game
+        if (!g || !g.id) return []
+        const drives = ((storageInfo || {}).drives || []).filter(d => d.ready).length
+        const list = Format.facts(g, ["developer"])
+        const at = list.findIndex(f => f.key === "size")
+        const own = [{ icon: "folder", text: g.installed && g.storageName && (drives > 1 || (g.storageId && g.storageId !== "internal")) ? qsTr("On %1").arg(g.storageName) : "" },
+                     // Steam has both builds of some games.
+                     { icon: "tools", text: g.provider !== "steam" || !g.installed ? "" : g.platform === "windows" ? qsTr("Windows version") : qsTr("Linux version") }]
+        list.splice(at < 0 ? list.length : at + 1, 0, ...own)
+        return (g.favourite ? [{ key: "favourite", icon: "star", text: qsTr("Favourite") }] : [])
+            .concat(list, [{ icon: "user", text: g.developer ? qsTr("By %1").arg(g.developer) : "" }, { icon: "folder", text: g.fileHint || "" }])
+    }
+    // Beside its name: where it is from, when it was played and how it runs;
+    // everything else is under the art.
+    readonly property var mainFacts: ["favourite", "source", "played", "time"].concat(game && game.installed ? [] : ["size"], game && game.unsupported ? [] : ["runs"], ["rating"])
+        .map(k => gameFactList.find(f => f.key === k)).filter(f => f)
+    readonly property var restFacts: gameFactList.filter(f => f.text && !gameFacts.shown.includes(f) && !(game.unsupported && f.key === "runs"))
+    // The rest of the actions come together, once it is known which there are
+    // (moments; or without the slow ones, after half a second).
+    property bool settled: portsIn && savesIn
+    Timer { running: true; interval: 500; onTriggered: page.settled = true }
+
+    ConfirmDialog { id: confirm; anchors.fill: parent; returnFocus: page.front }
+    OptionsSheet { id: more; plain: true; anchors.fill: parent; title: page.game.title || ""; returnFocus: page.front }
+    OptionsSheet { id: savesSheet; anchors.fill: parent; returnFocus: page.front }
+    OptionsSheet { id: versionsSheet; anchors.fill: parent; returnFocus: page.front }
+
+    HintBar {   // the buttons say theirs; under the art there are none
+        visible: !Theme.panes
+        seated: true
+        anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 44 }
+        hints: !page.lower ? [] : (allOfIt.activeFocus && !allOfIt.openable ? [] : [{ button: "a", text: qsTr("Open") }])
+               .concat([{ button: "y", text: qsTr("More") }, { button: "b", text: qsTr("Back") }])
     }
 }

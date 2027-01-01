@@ -217,7 +217,7 @@ FocusScope {
             Text {
                 width: parent.width
                 text: root.failed
-                    ? qsTr("Your previous version is unchanged. You can try again from System › Updates.")
+                    ? Theme.panes ? qsTr("Your previous version is unchanged. You can try again from Settings, Updates.") : qsTr("Your previous version is unchanged. You can try again from System › Updates.")
                     : qsTr("Do not turn off the console. It will restart automatically when the update finishes.")
                 color: Theme.textDim
                 font.family: Theme.font
@@ -225,6 +225,7 @@ FocusScope {
                 wrapMode: Text.WordWrap
             }
             HintBar {
+                seated: true
                 visible: root.failed
                 anchors.right: parent.right
                 hints: [{ button: "a", text: qsTr("Continue") }]

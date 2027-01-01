@@ -6,34 +6,53 @@ Row {
     id: hint
     required property string button   // "a", "b", "x", ...
     property string text: ""
+    property color ink: Theme.textDim
     spacing: 12
 
-    Gel {
+    // Every button is drawn the same way: a flat key, square or round as the
+    // theme's corners are. The face buttons are told apart by their letter's
+    // colour, as on the controller.
+    Rectangle {   // the two bumpers (or triggers), said once: this is the left one
+        visible: hint.button === "bumpers" || hint.button === "triggers"
+        anchors.verticalCenter: parent.verticalCenter
+        width: cap.width; height: 40
+        radius: cap.radius
+        color: cap.color
+        Text {
+            anchors.centerIn: parent
+            text: Buttons.label(hint.button === "triggers" ? "lt" : "lb")
+            color: glyph.color
+            font: glyph.font
+        }
+    }
+    Rectangle {
         id: cap
         anchors.verticalCenter: parent.verticalCenter
         readonly property bool face: ["a", "b", "x", "y"].indexOf(hint.button) >= 0
-        // Menu and View are small round buttons with icons, not words.
+        // Menu and View carry drawn icons, not words.
         readonly property bool small: hint.button === "start" || hint.button === "select"
         readonly property bool drawn: small && Gamepad.style !== "nintendo"
-        readonly property bool round: face || small
-        width: round ? 40 : Math.max(56, glyph.implicitWidth + 20)
+        width: face || small ? 40 : Math.max(52, glyph.implicitWidth + (Theme.panes ? 16 : 20))
         height: 40
-        radius: round ? 20 : Math.min(12, Theme.radius)
-        material: Theme.gel.material === "brutal" ? "brutal" : "gel"
-        chamfer: false
-        // Face buttons in their colour; the rest smoked glass.
-        tint: face ? Qt.darker(Buttons.color(hint.button), 1.15) : Theme.neutralButton
+        radius: Theme.corner(20)
+        color: Theme.bladed ? "#b0161b1e" : Theme.neutralButton
+        readonly property color tone: ({ a: "#3f9a2c", b: "#c8261d", x: "#2463b8", y: "#e2b41a" })[hint.button] || "black"
+        gradient: Theme.bladed && face ? ball : null
+        Gradient {   // Blades: the glossy button itself
+            id: ball
+            GradientStop { position: 0.0; color: Qt.lighter(cap.tone, 1.55) }
+            GradientStop { position: 0.5; color: cap.tone }
+            GradientStop { position: 1.0; color: Qt.darker(cap.tone, 1.7) }
+        }
         Text {
             id: glyph
             visible: !cap.drawn
             anchors.centerIn: parent
-            text: Buttons.label(hint.button)
-            color: Theme.glyph
-            style: Text.Raised
-            styleColor: Theme.emboss
-            font.family: Theme.font
-            font.pixelSize: cap.round ? 22 : 18
-            font.weight: Font.Bold
+            text: Buttons.label(hint.button === "bumpers" ? "rb" : hint.button === "triggers" ? "rt" : hint.button)
+            color: cap.face && Theme.bladed ? "#ffffff" : cap.face ? Qt.lighter(Buttons.color(hint.button), 1.35) : Theme.glyph
+            font.family: Theme.panes ? Theme.headingFont : Theme.font
+            font.pixelSize: Theme.panes ? Theme.textSmall : cap.face ? 24 : 18
+            font.weight: Theme.panes ? Theme.labelWeight : Font.Bold
         }
         Column {   // Menu / Options: three bars
             visible: cap.drawn && hint.button === "start"
@@ -61,7 +80,7 @@ Row {
     RollText {   // a new label for the same button rolls in (Liquid)
         anchors.verticalCenter: parent.verticalCenter
         text: hint.text
-        color: Theme.textDim
+        color: hint.ink
         font.family: Theme.font
         font.pixelSize: Theme.textSmall
     }

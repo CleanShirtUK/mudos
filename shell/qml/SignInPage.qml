@@ -27,6 +27,7 @@ SubPage {
     // "account" (Code 1), then "client" (Code 2).
     property string part: clientOnly ? "client" : "account"
     readonly property bool onClient: part === "client"
+    category: "accounts"
     title: qsTr("Sign in to %1").arg(provider.name || "")
     // Failed (not a form, which shows it and stays): A starts over.
     readonly property bool canRetry: !!error && !retrying && !(request && request.method === "form")
@@ -114,7 +115,7 @@ SubPage {
         }
         done(qsTr("Signed in to %1").arg(p.name))
     }
-    readonly property string withoutClient: qsTr("Signed in to %1. Some games need the second code: do it later in System › Accounts.").arg(provider.name || "")
+    readonly property string withoutClient: qsTr("Signed in to %1. Some games need the second code: do it later in Settings, Accounts.").arg(provider.name || "")
     function skipClient() {
         Backend.call("library.cancelClientSignIn", { provider: provider.id })
         done(page.withoutClient)
@@ -201,59 +202,17 @@ SubPage {
     }
 
     // ---- QR --------------------------------------------------------------
-    Backing { target: qrBody; padding: 32 }
-    Column {
-        id: qrBody
+    CodeCard {
+        readonly property bool several: page.twoStep || page.clientOnly
         visible: !page.error && !!page.request && page.request.method === "qr"
-        anchors.centerIn: parent
-        spacing: page.twoStep || page.clientOnly ? 24 : 36
         // Two codes: which one this is, and why there are two.
-        Text {
-            visible: page.twoStep || page.clientOnly
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: !page.numbered ? qsTr("Scan once more")
-                  : qsTr("Code %1 of %2").arg(Format.number(page.onClient ? 2 : 1)).arg(Format.number(2))
-            color: Theme.text
-            font.family: Theme.font
-            font.pixelSize: Theme.textTitle
-            font.weight: Font.Bold
-        }
-        Text {
-            visible: page.twoStep && !page.clientOnly
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.min(1000, page.width - 2 * Theme.margin - 64)
-            text: page.onClient
-                  ? qsTr("Many games check with Steam before they start. This code lets them.")
-                  : qsTr("Steam asks for two codes, one after the other. The first is for your library and downloads.")
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall
-            wrapMode: Text.WordWrap
-            horizontalAlignment: Text.AlignHCenter
-        }
-        Rectangle {
-            anchors.horizontalCenter: parent.horizontalCenter
-            // Smaller beside the two-code explanation, so it all fits.
-            width: page.twoStep || page.clientOnly ? 380 : 440; height: width
-            radius: Theme.radius
-            color: "white"
-            Image {
-                anchors { fill: parent; margins: 24 }
-                source: page.request && page.request.method === "qr" ? "image://qr/" + encodeURIComponent(page.request.url) : ""
-                smooth: false
-                fillMode: Image.PreserveAspectFit
-            }
-        }
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: 900
-            text: page.request ? page.request.message : ""
-            color: Theme.text
-            font.family: Theme.font
-            font.pixelSize: Theme.textBody
-            wrapMode: Text.WordWrap
-            horizontalAlignment: Text.AlignHCenter
-        }
+        title: !several ? qsTr("Scan with your phone") : !page.numbered ? qsTr("Scan once more")
+               : qsTr("Code %1 of %2").arg(Format.number(page.onClient ? 2 : 1)).arg(Format.number(2))
+        about: !page.twoStep || page.clientOnly ? ""
+               : page.onClient ? qsTr("Many games check with Steam before they start. This code lets them.")
+               : qsTr("Steam asks for two codes, one after the other. The first is for your games and downloads.")
+        url: page.request && page.request.method === "qr" ? page.request.url : ""
+        message: page.request ? page.request.message || "" : ""
     }
 
     function toggleKeyboard() {

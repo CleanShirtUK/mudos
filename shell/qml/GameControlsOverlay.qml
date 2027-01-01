@@ -14,7 +14,6 @@ FocusScope {
     property bool saving: false
     property string savingMode: ""      // which of its rows is being saved
     readonly property var profile: shell.activeGamepadProfile
-    readonly property bool blade: Theme.layout === "blades"
     // What the last action came to, on the sheet itself: a toast alone can be
     // missed, and the Guide is where the player is looking.
     property string note: ""
@@ -23,17 +22,70 @@ FocusScope {
     signal closed()
 
     function focusMenu() { menu.forceActiveFocus() }
-    function saveMode(mode) {
+    function save(what, method, params) {
         if (saving) return
         saving = true
-        savingMode = mode
-        Backend.call("gamepad.setGame", {gameId: shell.runningId, mode: mode}, (result, error) => {
+        savingMode = what
+        Backend.call(method, Object.assign({ gameId: shell.runningId }, params), (result, error) => {
             saving = false
             if (error) { say(error, true); shell.toast(error, "bad"); return }
             say("")
             shell.rememberGameControls(result)
         })
     }
+    function saveMode(mode) { save(mode, "gamepad.setGame", { mode: mode }) }
+    function saveType() { save("type", "gamepad.setGameType", { type: type }) }
+
+    readonly property bool steamGame: shell.runningId.startsWith("steam:")
+    // (Hard-edged they are rows of the in-game menu: TabsGuide, whose list is
+    // `list`; what they change opens under them.)
+    property var list: null
+    Loader {
+        id: inPlace
+        active: Theme.panes && !!root.list && root.shell.runningId !== "" && !root.shell.managedLauncherRunning
+        sourceComponent: ControlRows {
+            shell: root.shell
+            gameId: root.shell.runningId
+            gameTitle: root.gameTitle
+            profile: root.profile
+            list: root.list
+            keepsType: true
+            onSaved: result => root.shell.rememberGameControls(result)
+        }
+    }
+    function placed(name, item) { return inPlace.item ? Object.assign({}, inPlace.item[name]) : item }
+    readonly property string type: profile && profile.mode === "kbm" ? "kbm" : "gamepad"
+    readonly property string savedType: shell.gameControls && shell.gameControls.profile ? shell.gameControls.profile.mode : type
+    // What the game is played with now is what there is to remap.
+    readonly property var items: shell.managedLauncherRunning ? [
+        row(qsTr("Launcher keyboard and mouse controls"), qsTr("A store's own app is open: the controller works its pointer and keys."), { enabled: false })
+    ] : [
+        type === "kbm" ? placed("keysRow", row(qsTr("Remap keyboard and mouse"), "", { enabled: !saving, action: () => { page = "kbm"; editing = true } }))
+                       : placed("remapRow", row(qsTr("Remap gamepad"), "", { enabled: !saving, action: () => { page = "remap"; editing = true } })),
+        row(qsTr("Input type"), "", Theme.panes ? {} : { detail: shell.inputTypeName(type), action: () => shell.cycleGamepadMode() }, !Theme.panes ? {} : {
+            options: ["gamepad", "kbm"].map(t => ({ text: shell.inputTypeName(t), value: t })), current: type, pick: t => shell.useInputType(t) }),
+        row(qsTr("Set as default for this game"), "",
+            { enabled: !saving && type !== savedType, value: "", busy: saving && savingMode === "type" ? qsTr("Saving…") : "", action: () => saveType() }),
+    ].concat(shell.gameControls && shell.gameControls.saved ? [
+        row(qsTr("Restore game default"), "", { enabled: !saving, busy: saving && savingMode === "default" ? qsTr("Saving…") : "", action: () => askRestore() })
+    ] : [], [
+        placed("extrasRow", row(qsTr("Gyro, trackpads and paddles"), "",
+            { enabled: !saving && hasExtras, detail: hasExtras ? "" : qsTr("Unavailable"), action: () => { page = "layout"; editing = true } })),
+        placed("steamRow", row(qsTr("Steam Input layouts"), "",
+            { enabled: !saving && steamGame, detail: steamGame ? "" : qsTr("Unavailable"), action: () => { page = "steam"; editing = true } })),
+        row(qsTr("Controllers"), "",
+            { enabled: !saving, value: qsTr("%1 connected").arg(Format.number(Gamepad.controllers.length)), action: () => { page = "controllers"; editing = true } })
+    ])
+    property var ask: null             // the in-game menu's own question (TabsGuide); otherwise `question`
+    function askRestore() {
+        (ask || question.ask)(qsTr("Restore this game's default?"),
+            qsTr("The input type goes back to the game's default. Buttons and keys you remapped for this game are removed."),
+            qsTr("Restore default"), () => saveMode("default"))
+    }
+    function row(text, about, more, panel) {
+        return Object.assign({ text: text, panel: Object.assign({ title: text, about: about }, panel || {}) }, more)
+    }
+    readonly property var aside: menu.selected && menu.selected.panel || ({})
 
     Keys.onPressed: event => {
         if (!editing && Buttons.is(event, Buttons.b)) {
@@ -46,22 +98,20 @@ FocusScope {
         id: panel
         // Flush with the screen's top, left and foot like every guide sheet
         // (FB-02); the gap stays only on the right, beside the game. Liquid's
-        // sheets float (SideSheet): the same gap all round.
+        // sheets float (PanelSurface): the same gap all round.
         readonly property bool floats: Theme.surfaceStyle.material === "liquid"
+        side: "left"
         anchors.fill: parent
         anchors.margins: floats ? 24 : 0
-        anchors.rightMargin: floats ? 24 : root.blade ? 30 : 40
+        anchors.rightMargin: floats ? 24 : flush ? 0 : 40
         visible: !root.editing
-        bladeForm: "guide"
-        bladeLabel: "Controls"
-        bladeHeader: 196   // the title and the profile's name, inside the band
-        readonly property int leftInset: root.blade ? 72 : 52
-        readonly property int rightInset: root.blade ? bladeRightInset : 65
+        readonly property int leftInset: 52
+        readonly property int rightInset: 65
         Text {
             id: title
             x: panel.leftInset; y: 34
             text: qsTr("Controls")
-            color: root.blade ? "white" : Theme.text
+            color: Theme.text
             font.family: Theme.displayFont
             font.pixelSize: Theme.textTitle
         }
@@ -69,71 +119,56 @@ FocusScope {
             x: title.x
             y: title.y + title.height + 4
             text: root.profile ? root.profile.name : ""
-            color: root.blade ? "white" : Theme.textDim
+            color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textBody
         }
         MenuList {
             id: menu
-            x: title.x; y: root.blade ? 220 : 180
+            x: title.x; y: 180
             width: Math.min(550, parent.width * 0.31)
-            height: noteText.y - y - 16
-            onBlade: root.blade
-            curveRef: root.blade ? panel : null
-            items: root.shell.managedLauncherRunning ? [
-                {text: qsTr("Launcher keyboard and mouse controls"), enabled: false}
-            ] : [
-                {text: qsTr("Remap gamepad"), subtitle: qsTr("Buttons, triggers and sticks"),
-                 enabled: !root.saving,
-                 action: () => { root.page = "remap"; root.editing = true }},
-                {text: qsTr("Switch controller type"), subtitle: qsTr("Until you close the game"), action: () => root.shell.cycleGamepadMode()},
-                {text: qsTr("Use this mode for this game"), enabled: !root.saving && !!root.profile,
-                 busy: root.saving && root.savingMode !== "default" ? qsTr("Saving…") : "",
-                 action: () => {
-                     if (!root.profile.id.startsWith("game:")) root.saveMode(root.profile.id)
-                 }, subtitle: root.profile && root.profile.id.startsWith("game:") ? qsTr("Custom mapping already saved") : ""},
-                {text: qsTr("Gyro, trackpads and paddles"),
-                 enabled: !root.saving && root.hasExtras,
-                 subtitle: root.hasExtras ? qsTr("Motion aim, touchpads and back buttons") : qsTr("Not supported by this controller"),
-                 action: () => { root.page = "layout"; root.editing = true }},
-                {text: qsTr("Shared controls"), enabled: !root.saving && root.shell.runningId.startsWith("steam:"),
-                 subtitle: root.shell.runningId.startsWith("steam:") ? qsTr("Made by other Steam players") : qsTr("For Steam games"),
-                 action: () => { root.page = "steam"; root.editing = true }},
-                {text: qsTr("Edit keyboard and mouse mapping"), enabled: !root.saving,
-                 action: () => { root.page = "kbm"; root.editing = true }},
-                {text: qsTr("Use the recommended mode"), enabled: !root.saving,
-                 busy: root.saving && root.savingMode === "default" ? qsTr("Saving…") : "", action: () => root.saveMode("default")},
-                {text: qsTr("Controllers"), subtitle: qsTr("Button names, profiles and players"),
-                 enabled: !root.saving, action: () => { root.page = "controllers"; root.editing = true }}
-            ]
+            height: noteText.y - 16 - y
+            items: root.items
         }
         Text {   // what the last action came to (an error stays until the next one)
             id: noteText
             x: menu.x
             width: menu.width
-            y: parent.height - (root.blade ? panel.bladeFooter : 100) - Math.max(height, 1) - 22
+            y: parent.height - 100 - Math.max(height, 1) - 22
             visible: text !== ""
             text: root.note
             wrapMode: Text.WordWrap
             maximumLineCount: 4
             elide: Text.ElideRight
-            color: root.noteBad ? (root.blade ? "#86291e" : Theme.bad) : (root.blade ? "#1a2024" : Theme.text)
+            color: root.noteBad ? Theme.bad : Theme.text
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
             font.weight: Font.DemiBold
         }
+        Text {   // what the chosen row is for, over the map
+            id: aboutText
+            anchors { left: menu.right; leftMargin: 40; right: parent.right; rightMargin: panel.rightInset
+                      top: parent.top; topMargin: 110 }
+            text: [root.aside.about || "", root.aside.note || ""].filter(x => x).join(" ")
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            horizontalAlignment: Text.AlignHCenter
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+        }
         ControllerMap {
             anchors { left: menu.right; leftMargin: 40; right: parent.right; rightMargin: panel.rightInset
-                      top: parent.top; topMargin: root.blade ? 220 : 155
-                      bottom: parent.bottom; bottomMargin: root.blade ? panel.bladeFooter + 24 : 100 }
+                      top: aboutText.bottom; topMargin: 24
+                      bottom: parent.bottom; bottomMargin: 100 }
             profile: root.profile
-            onBlade: root.blade
         }
         HintBar {   // on Blades, in the foot band's left end, clear of the curved edge
-            pill: !root.blade
-            anchors { bottom: parent.bottom; bottomMargin: root.blade ? Math.round((panel.bladeFooter - height) / 2) : 35
-                      right: root.blade ? undefined : parent.right; rightMargin: panel.rightInset
-                      left: root.blade ? parent.left : undefined; leftMargin: panel.leftInset }
+            seated: true
+            anchors { bottom: parent.bottom; bottomMargin: 35
+                      right: parent.right; rightMargin: panel.rightInset
+                      }
             hints: [{button: "a", text: qsTr("Select")}, {button: "b", text: qsTr("Back")}]
         }
     }
@@ -148,6 +183,7 @@ FocusScope {
         id: kbmEditor
         GamepadProfileEditor {
             shell: root.shell
+            keepsType: true
             gameId: root.shell.runningId
             gameTitle: root.gameTitle
             initialProfile: root.profile && root.profile.mode === "kbm" ? root.profile
@@ -160,6 +196,7 @@ FocusScope {
         id: layoutEditor
         GameLayoutEditor {
             shell: root.shell
+            keepsType: true
             gameId: root.shell.runningId
             gameTitle: root.gameTitle
             initialProfile: root.profile
@@ -207,4 +244,5 @@ FocusScope {
             }
         }
     }
+    ConfirmDialog { id: question; anchors.fill: parent; returnFocus: menu }
 }

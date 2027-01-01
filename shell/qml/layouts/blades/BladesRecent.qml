@@ -1,222 +1,168 @@
 import QtQuick
 import Mudos
 
-// The Home blade: installed games down the left, most recent first; the one
-// selected gets its hero art and what there is to know about it on the right.
+// The Home blade: what was played last, newest first, and at the foot Search.
+// Beside them, the chosen game: its picture in a frame, its facts, and what it
+// is.
 FocusScope {
     id: blade
     property var shell
-    readonly property var currentEntry: list.currentIndex >= 0 && list.currentIndex < feed.items.length ? feed.items[list.currentIndex] : null
-    readonly property var current: currentEntry ? currentEntry.game : null
-    readonly property bool currentRunning: !!current && shell.runningId === current.id
-
-    HomeFeed {
-        id: feed
-        runningId: blade.shell ? blade.shell.runningId : ""
-        onCountChanged: if (count && (list.currentIndex < 0 || list.currentIndex >= count)) list.currentIndex = 0
+    signal searching()
+    HomeFeed { id: feed; maxAvailable: 0; runningId: blade.shell ? blade.shell.runningId : "" }
+    readonly property var entry: feed.items[list.currentIndex] || null
+    readonly property var current: entry ? entry.game : null
+    readonly property bool running: !!current && !!shell && shell.runningId === current.id
+    readonly property real listTop: Theme.barHeight + 24
+    readonly property real room: Ui.wholeRows(finder.y - 24 - listTop, true)   // the list's
+    readonly property real col: 600
+    function openGame() { if (current) shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: shell, gameId: current.id }) }
+    function play(event) {
+        if (event.key === Buttons.x && current) { shell.launch(current.id); event.accepted = true }
+        else if (event.key === Buttons.y && running) { shell.askQuitGame(); event.accepted = true }
     }
 
-    Rectangle {   // the list sits in a shallow tray
-        visible: feed.count > 0
-        x: list.x - 8; y: list.y - 8
-        width: list.width + 16; height: list.height + 16
-        radius: 16
-        color: Qt.rgba(0, 0, 0, 0.10)
-        border.color: Qt.rgba(1, 1, 1, 0.32)
-        border.width: 2
+    Text {
+        x: 60; y: Theme.barHeight - 18 - height
+        text: qsTr("Home")
+        color: Theme.barText
+        style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.4)
+        font.family: Theme.headingFont
+        font.pixelSize: Theme.textLarge
     }
-    ListView {
-        id: list
-        focus: true
-        x: 10; y: 10
-        width: Math.round(parent.width * 0.41)
-        height: Math.max(86, Math.floor((parent.height - y - 94 + spacing) / (86 + spacing)) * (86 + spacing) - spacing)
-        model: feed.model
-        keyNavigationEnabled: true
-        highlightRangeMode: ListView.ApplyRange
-        preferredHighlightBegin: 0
-        preferredHighlightEnd: height - 90
-        highlightMoveDuration: Theme.fast
-        spacing: 4
-        delegate: Item {
-            // Never clipped (docs/themes/README.md): shown while all of it is in view.
-            opacity: Ui.fits(y, height, list.contentY, list.height) ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
-            id: row
-            required property string key
-            readonly property var modelData: feed.entryFor(key)
-            readonly property var game: modelData.game
-            readonly property string badge: modelData.badge || ""
-            readonly property bool chosen: ListView.isCurrentItem && list.activeFocus
-            width: list.width
-            height: 86
-            Rectangle {
-                anchors.fill: parent
-                radius: 4
-                visible: row.chosen
-                gradient: Gradient {
-                    GradientStop { position: 0; color: "#ffffff" }
-                    GradientStop { position: 1; color: "#dfe6ea" }
-                }
-                border.color: Qt.rgba(0, 0, 0, 0.15)
-            }
-            Rectangle {
-                anchors.fill: parent
-                radius: 4
-                visible: !row.chosen
-                color: Qt.rgba(1, 1, 1, 0.07)
-            }
-            GameArt {
-                id: thumb
-                x: 8; anchors.verticalCenter: parent.verticalCenter
-                width: 48; height: 70
-                art: row.game.art; title: ""; provider: row.game.provider || ""
-            }
-            Column {
-                anchors { left: thumb.right; leftMargin: 20; right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
-                Text {
-                    width: parent.width
-                    text: row.game.title || ""
-                    textFormat: Text.PlainText
-                    color: row.chosen ? "#1d2328" : "white"
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textBody
-                    fontSizeMode: Text.HorizontalFit
-                    minimumPixelSize: Theme.textSmall
-                    elide: Text.ElideRight
-                }
-                Text {
-                    width: parent.width
-                    text: Busy.text("install:" + row.game.id) || Format.spaced([Format.sourceName(row.game), row.badge === "Paused" ? qsTr("Paused") : row.game.installed ? "" : qsTr("Ready to install")])
-                    color: row.chosen ? "#4a5359" : Qt.rgba(1, 1, 1, 0.8)
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSmall
-                    fontSizeMode: Text.HorizontalFit
-                    minimumPixelSize: Math.round(Theme.textSmall * 0.8)
-                    elide: Text.ElideRight
-                }
-            }
-        }
-        Keys.onPressed: (event) => {
-            Sounds.step(list, event, true)
-            if (!blade.current) {
-                if (Buttons.is(event, Buttons.a)) { blade.shell.takeFirstStep(); event.accepted = true }
-                return
-            }
-            // OBS-01: A always opens the game's page (as SteamOS does);
-            // X is the shortcut: Play / Resume, or Install.
-            if (Buttons.is(event, Buttons.a)) {
-                blade.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: blade.shell, gameId: blade.current.id })
-                event.accepted = true
-            } else if (event.key === Buttons.x) {
-                if (blade.current.installed) blade.shell.launch(blade.current.id)
-                else blade.shell.install(blade.current.id)
-                event.accepted = true
-            } else if (event.key === Buttons.y && blade.currentRunning) { blade.shell.quitGame(); event.accepted = true }
-        }
-    }
-    // OBS-06: the selected game's hero art as a header, not the whole side,
-    // and what there is to know about it below: when it was last played,
-    // for how long, its genre, who it is for, and what it is.
+
+    // ---- played last -------------------------------------------------------------
     Item {
-        id: preview
+        x: 36; y: blade.listTop
+        width: blade.col; height: blade.room
+        BlockGrid {
+            id: list
+            focus: true
+            clip: true
+            model: feed.model
+            delegate: Item {
+                id: cell
+                required property int index
+                required property string key
+                readonly property var entry: feed.entryFor(key)
+                width: list.cellWidth; height: list.cellHeight
+                BlockCard {
+                    width: list.cardWidth; height: list.cardHeight
+                    art: cell.entry.game.art
+                    title: cell.entry.game.title || ""
+                    about: Format.madeFor(cell.entry.game)
+                    readonly property var job: blade.shell && cell.entry.game.id ? blade.shell.jobFor(cell.entry.game.id) : null
+                    progress: job ? job.progress : -2
+                    selected: cell.GridView.isCurrentItem && list.activeFocus
+                    onActivated: { list.currentIndex = cell.index; list.forceActiveFocus(); blade.openGame() }
+                }
+            }
+            Keys.onPressed: (event) => {
+                if (Nav.sideways(event)) return
+                if (event.key === Qt.Key_Up && currentIndex <= 0) { if (!event.isAutoRepeat) Sounds.play("edge"); event.accepted = true }
+                else if (event.key === Qt.Key_Down && currentIndex >= count - 1) { if (!event.isAutoRepeat) { Sounds.play("move"); finder.forceActiveFocus() } event.accepted = true }
+                else if (Buttons.is(event, Buttons.a) && blade.current) { Sounds.play("confirm"); blade.openGame(); event.accepted = true }
+                else { blade.play(event); if (!event.accepted) Sounds.step(list, event) }
+            }
+        }
+    }
+    BladeGroove {
+        visible: feed.count > 0
+        x: 36 + blade.col - 6; y: blade.listTop
+        width: 20; height: blade.room
+        open: list.activeFocus
+        from: list.currentIndex * 74 - list.contentY - 2
+        to: from + 74 + 44 + 2
+    }
+
+    // ---- search, where the original had its disc tray -----------------------------
+    Item {
+        id: finder
+        x: 36; y: parent.height - Theme.footHeight - 92
+        width: parent.width - 2 * x; height: 72
+        Keys.onPressed: (event) => {
+            if (event.key === Qt.Key_Up) { Sounds.play("move"); list.forceActiveFocus(); event.accepted = true }
+            else if (event.key === Qt.Key_Down) { if (!event.isAutoRepeat) Sounds.play("edge"); event.accepted = true }
+            else if (Buttons.is(event, Buttons.a)) { Sounds.play("confirm"); blade.searching(); event.accepted = true }
+        }
+        Rectangle { x: 20; y: 6; width: parent.width - 20; height: 60; radius: 30; color: Qt.rgba(0, 0, 0, 0.06); border.width: 2; border.color: Qt.rgba(0, 0, 0, 0.36) }
+        BladeLight { visible: finder.activeFocus; x: 20; y: 6; width: parent.width - 20; height: 60; tile: true; radius: 30 }
+        Rectangle {
+            width: 72; height: 72; radius: 36
+            color: Theme.background
+            border.width: 2; border.color: Qt.rgba(0, 0, 0, 0.42)
+            Icon { anchors.centerIn: parent; name: "search"; size: 34; color: Theme.text }
+        }
+        Text {
+            x: 100; anchors.verticalCenter: parent.verticalCenter
+            text: qsTr("Search your games and every store")
+            color: Theme.text
+            font.family: Theme.headingFont
+            font.pixelSize: Theme.textBody
+        }
+        TapHandler { onTapped: { Ui.touchMode = true; blade.searching() } }
+    }
+
+    // ---- the chosen one ---------------------------------------------------------
+    Item {
+        id: about
         visible: !!blade.current
         readonly property var g: blade.current || ({})
-        anchors { left: list.right; leftMargin: 32; top: list.top
-                  right: parent.right; rightMargin: 10; bottom: list.bottom }
-        Rectangle {
-            id: header
-            anchors { top: parent.top; left: parent.left; right: parent.right }
-            // Wide art's own shape (about 2:1), at most two fifths of the side.
-            height: Math.round(Math.min(width / 2.1, parent.height * 0.4))
-            color: "#eef3f6"
-            radius: 6
-            GameArt {
-                anchors { fill: parent; margins: 6 }
-                kind: "hero"        // hero, else landscape, else the cover, else a placeholder
-                art: preview.g.art || ({})
-                title: ""           // named just below
-                provider: preview.g.provider || ""
-            }
+        x: 36 + blade.col + 52; y: blade.listTop
+        width: parent.width - x - 50
+        height: finder.y - y - 24
+        Rectangle {   // a picture in a frame of light
+            id: frame
+            width: parent.width; height: Math.round(width * 0.44)
+            radius: Theme.radius
+            color: Qt.rgba(1, 1, 1, 0.5)
+            border.width: 2; border.color: Qt.rgba(0, 0, 0, 0.45)
+            GameArt { anchors { fill: parent; margins: 9 } kind: "hero"; art: about.g.art || ({}); title: ""; provider: about.g.provider || "" }
         }
-        Column {
-            id: about
-            anchors { top: header.bottom; topMargin: 22; left: parent.left; leftMargin: 4; right: parent.right; rightMargin: 4 }
-            spacing: 14
-            Text {
-                width: parent.width
-                text: preview.g.title || ""
-                textFormat: Text.PlainText
-                color: "white"
-                font.family: Theme.displayFont
-                font.pixelSize: Theme.textTitle
-                font.weight: Font.Bold
-                fontSizeMode: Text.HorizontalFit
-                minimumPixelSize: Theme.textBody
-                elide: Text.ElideRight
-            }
-            Grid {
-                id: facts
-                width: parent.width
-                columns: 2
-                columnSpacing: 28
-                rowSpacing: 6
-                readonly property var rows: Format.gameFacts(preview.g)
-                Repeater {
-                    model: facts.rows.length * 2
-                    Text {
-                        required property int index
-                        readonly property bool label: index % 2 === 0
-                        width: label ? Math.min(implicitWidth, facts.width * 0.3) : facts.width - facts.columnSpacing - labelWidth.width
-                        text: facts.rows[Math.floor(index / 2)][label ? 0 : 1]
-                        color: label ? Qt.rgba(1, 1, 1, 0.8) : Qt.rgba(1, 1, 1, 0.92)
-                        font.family: Theme.font
-                        font.pixelSize: Theme.textSmall
-                        font.weight: label ? Font.DemiBold : Font.Normal
-                        font.capitalization: label ? Font.AllUppercase : Font.MixedCase
-                        font.letterSpacing: label ? 1 : 0
-                        elide: Text.ElideRight
-                    }
-                }
-                TextMetrics {   // the widest label, so values line up
-                    id: labelWidth
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSmall
-                    font.weight: Font.DemiBold
-                    font.capitalization: Font.AllUppercase
-                    font.letterSpacing: 1
-                    text: qsTr("Last played").length > qsTr("Developer").length ? qsTr("Last played") : qsTr("Developer")
-                }
-            }
+        Text {
+            id: name
+            y: frame.height + 20
+            width: parent.width
+            text: about.g.title || ""
+            textFormat: Text.PlainText
+            color: Theme.text
+            font.family: Theme.headingFont
+            font.pixelSize: Theme.textBody
+            font.weight: Font.Bold
+            elide: Text.ElideRight
         }
-        Text {   // what it is, in as many lines as fit
-            anchors { top: about.bottom; topMargin: 16; left: about.left; right: about.right; bottom: parent.bottom }
-            visible: !!preview.g.description
-            text: (preview.g.description || "").replace(/\s+/g, " ").trim()
-            color: Qt.rgba(1, 1, 1, 0.82)
+        Facts { id: facts; y: name.y + name.height + 14; width: parent.width; room: 32 * 3 + 24; items: Format.homeFacts(blade.entry, blade.running && !blade.shell.launchCover) }
+        Text {
+            y: facts.y + facts.height + 16
+            width: parent.width
+            height: parent.height - y
+            visible: height > 60
+            text: (about.g.description || "").replace(/\s+/g, " ").trim()
+            textFormat: Text.PlainText
+            color: Theme.text
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
+            lineHeight: 1.14
             wrapMode: Text.WordWrap
-            lineHeight: 1.12
+            maximumLineCount: Math.max(1, Math.floor(height / (Theme.textSmall * 1.36)))
             elide: Text.ElideRight
-            maximumLineCount: Math.max(1, Math.floor(height / (font.pixelSize * 1.12 * 1.3)))
         }
     }
-    Column {
+    Notice {   // a new console: what to do first
+        id: first
         visible: feed.count === 0
         anchors.centerIn: parent
-        spacing: 16
-        Text { anchors.horizontalCenter: parent.horizontalCenter; text: qsTr("No games installed yet"); color: "white"
-               font.family: Theme.displayFont; font.pixelSize: Theme.textTitle; font.weight: Font.Bold }
-        Text { anchors.horizontalCenter: parent.horizontalCenter; text: blade.shell ? blade.shell.firstStepLine : ""
-               color: Qt.rgba(1, 1, 1, 0.85); font.family: Theme.font; font.pixelSize: Theme.textBody }
+        maxWidth: 900
+        emphasis: true
+        text: qsTr("No games installed yet")
+        detail: blade.shell ? blade.shell.firstStepLine : ""
     }
+    Keys.onPressed: (event) => { if (!blade.current && Buttons.is(event, Buttons.a)) { blade.shell.takeFirstStep(); event.accepted = true } }
     HintBar {
-        pill: false
-        anchors { right: parent.right; rightMargin: 6; bottom: parent.bottom; bottomMargin: (96 - height) / 2 }
-        hints: !blade.current ? [{ button: "a", text: blade.shell ? blade.shell.firstStep : "" }]
-             : blade.currentRunning ? [{ button: "a", text: qsTr("Details") }, { button: "x", text: qsTr("Resume") }, { button: "y", text: qsTr("Quit game") }]
-             : !blade.current.installed ? [{ button: "a", text: qsTr("Details") }, { button: "x", text: qsTr("Install") }]
-             : [{ button: "a", text: qsTr("Details") }, { button: "x", text: qsTr("Play") }]
+        anchors { right: parent.right; bottom: parent.bottom }
+        inset: 56
+        hints: finder.activeFocus ? [{ button: "a", text: qsTr("Search") }]
+             : !blade.current ? (blade.shell && blade.shell.firstStep ? [{ button: "a", text: blade.shell.firstStep }] : [])
+             : [{ button: "a", text: qsTr("Details") }, { button: "x", text: blade.running ? qsTr("Resume") : qsTr("Play") },
+                blade.running ? { button: "y", text: qsTr("Quit game") } : { button: "y", text: qsTr("Search") }]
     }
 }

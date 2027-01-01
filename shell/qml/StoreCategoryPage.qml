@@ -2,17 +2,18 @@ import QtQuick
 import Mudos
 
 // One of the Store's categories in full, opened from its card on the Store's
-// front page: every game in it as a grid, laid out like the Library and
-// Available (the categories as chips; LT/RT move between them). Options
+// front page: every game in it as a grid, laid out like the Library's (the
+// chosen game's facts down the left, a line each; B for the others). Options
 // sort the grid (featured, price, discount, title) and narrow it to one
 // store. A game's page shows each store's price; buying is on the phone.
 SubPage {
+    zone: "store"
     id: page
     property var sections: []       // store.home's sections: [{ id, title, items }]
     property int section: 0
     property string sort: "featured"
     property string store: ""        // "" every store, else steam | epic | gog
-    title: qsTr("Store")
+    title: current.title || qsTr("Store")
     hints: jumperHints
 
     readonly property var current: sections[section] || ({ title: "", items: [] })
@@ -43,7 +44,18 @@ SubPage {
     onSectionChanged: { grid.currentIndex = 0; grid.positionViewAtBeginning() }
     onShownChanged: if (grid.currentIndex >= shown.length) grid.currentIndex = Math.max(0, shown.length - 1)
 
-    function move(step) { if (sections.length > 1) section = (section + step + sections.length) % sections.length }
+    // What it costs and where, a fact a line.
+    function factsOf(g) {
+        if (!g) return []
+        if (g.port) return [{ icon: "tools", text: g.port.project ? qsTr("By %1").arg(g.port.project) : "" }]
+            .concat((g.port.consoles || []).map(c => ({ icon: "gamepad", text: c })), [{ icon: "info", text: g.port.designation || "" }])
+        const o = best(g)
+        return [{ icon: "check", text: (g.owned || []).length ? qsTr("Owned") : "", tone: "good" },
+                { icon: "tag", text: g.discount > 0 ? qsTr("%1% off").arg(Format.number(g.discount)) : "" },
+                { icon: "cart", text: o.original ? qsTr("%1, was %2").arg(o.price || "").arg(o.original) : o.price || "" },
+                { icon: "calendar", text: o.until ? qsTr("Until %1").arg(Format.date(new Date(o.until))) : "" }]
+            .concat((g.offers || []).map(x => ({ icon: "bag", text: Format.providerName(x.store) })))
+    }
     function open(game) {
         if (!game) return
         page.shell.push(Qt.resolvedUrl(game.port ? "PortPage.qml" : "StoreGamePage.qml"), { shell: page.shell, game: game })
@@ -64,60 +76,57 @@ SubPage {
         anchors.rightMargin: -Theme.margin
         focus: true
         Keys.onPressed: (event) => {
-            if (event.key === Buttons.lt) { page.move(-1); event.accepted = true }
-            else if (event.key === Buttons.rt) { page.move(1); event.accepted = true }
-            else if (event.key === Buttons.start) { page.openOptions(); event.accepted = true }
+            if (event.key === Buttons.start) { page.openOptions(); event.accepted = true }
         }
 
-        // The chips and the cards on one panel, as the Library's and
-        // Available's (GameBrowser): Liquid only for now.
-        readonly property bool panelled: Theme.layout === "liquid" && Theme.bareWallpaper
-        readonly property real panelInset: Math.max(0, Theme.margin - 32)
-        readonly property real panelDrop: panelled ? 16 : 0
-        Backing {
-            target: band
-            lensOwners: [chips]
-            shade: 0.3
-            padding: 0
-            offset: Qt.point(parent.panelInset, parent.panelDrop - 24 - band.y)
-            targetWidth: band.width - 2 * parent.panelInset
-            targetHeight: grid.y + grid.height + band.y - (parent.panelDrop - 24) + 8
-            wanted: parent.panelled
-        }
-        ChipBar {
-            id: chips
-            anchors { left: parent.left; leftMargin: Theme.margin; right: countLabel.left; rightMargin: 32
-                      top: parent.top; topMargin: parent.panelDrop }
-            chips: page.sections.map(s => ({ name: s.title }))
-            current: page.section
-            onPicked: (i) => page.section = i
-        }
-        Halo { target: countLabel }
-        Text {
-            id: countLabel
-            anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 12 + parent.panelDrop }
-            text: (page.shown.length === 1 ? qsTr("1 game") : qsTr("%1 games").arg(Format.number(page.shown.length)))
-                  + (page.store ? ", " + page.label(page.stores, page.store) : "")
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall
-            width: Math.max(implicitWidth, 170)
-            horizontalAlignment: Text.AlignRight
+        Halo { target: pane }
+        Column {
+            id: pane
+            anchors { left: parent.left; leftMargin: Theme.margin; top: parent.top; topMargin: 8 + grid.fit.gapY / 2 }
+            width: 420
+            spacing: 40
+            Facts {
+                width: parent.width
+                ink: Theme.textDim
+                items: [{ icon: "library", text: Format.games(page.shown.length) },
+                        { icon: "bag", text: page.store ? page.label(page.stores, page.store) : "" },
+                        { icon: "sort", text: page.sort === "featured" ? "" : page.label(page.sorts, page.sort) }]
+            }
+            Column {
+                width: parent.width
+                spacing: 20
+                readonly property var g: page.shown[grid.currentIndex] || null
+                visible: !!g
+                Text {
+                    width: parent.width
+                    text: parent.g ? parent.g.title || "" : ""
+                    textFormat: Text.PlainText
+                    color: Theme.text
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textLarge
+                    font.weight: Font.Bold
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 4
+                    elide: Text.ElideRight
+                }
+                Facts {
+                    width: parent.width
+                    items: page.factsOf(parent.g)
+                }
+            }
         }
 
-        // The grid scrolls in a band under the chips: a card on its way out
-        // is cut at the band's edge, never drawn over the chips or the hints.
+        // The grid scrolls in a band beside it: a card on its way out
+        // is cut at the band's edge, never drawn over the title or the hints.
         Item {
             id: band
             clip: true
-            // On the panel: it ends clear of the hints below it.
-            anchors { left: parent.left; right: parent.right; top: chips.bottom; bottom: parent.bottom; topMargin: 8
-                      bottomMargin: parent.panelled ? 24 : 0 }
+            anchors { left: pane.right; leftMargin: 24; right: parent.right; top: parent.top; bottom: parent.bottom }
         GridView {
             id: grid
             focus: true
-            readonly property var fit: Ui.gridFit(band.width - 2 * Theme.margin, band.height - 8, Theme.cardGap)
-            x: Theme.margin - fit.gapX / 2
+            readonly property var fit: Ui.gridFit(band.width - 24 - Theme.margin, band.height - 8, Theme.cardGap)
+            x: 24 - fit.gapX / 2
             y: 8
             width: fit.width
             height: fit.height
@@ -155,6 +164,7 @@ SubPage {
                     asynchronous: true
                     sourceComponent: StoreCard {
                         lensed: catGridLens.wanted
+                        caption: false   // named beside the grid
                         game: cell.modelData
                         selected: grid.activeFocus && cell.index === grid.currentIndex
                         onActivated: { grid.currentIndex = cell.index; page.open(cell.modelData) }

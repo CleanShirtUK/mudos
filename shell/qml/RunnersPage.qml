@@ -7,7 +7,8 @@ import Mudos
 // GitHub, or remove user-installed builds.
 SubPage {
     id: page
-    title: qsTr("Windows games")
+    title: qsTr("Proton versions")
+    category: "proton"
     property var installed: []
     property string defaultProton: ""
     property var available: []
@@ -41,7 +42,7 @@ SubPage {
             if (!err && r) page.available = r
         })
     }
-    Component.onCompleted: { refresh(); loadAvailable("ge-proton") }
+    Component.onCompleted: { refresh(); if (Theme.panes) page.families.forEach(f => page.look(f.id)); else loadAvailable("ge-proton") }
 
     Connections {
         target: Backend
@@ -61,7 +62,7 @@ SubPage {
                   : f.id === "proton-cachyos" ? qsTr("Try it if a game stutters")
                   : qsTr("Best for most games")
         }))
-        sheet.title = qsTr("Get another version")
+        sheet.title = qsTr("Download a Proton version")
         sheet.choose({ label: qsTr("Kind"), current: "",
               choices: famChoices,
               pick: (fam) => {
@@ -88,40 +89,58 @@ SubPage {
               } })
     }
 
-    aside: ({
-        title: qsTr("Windows games"),
-        about: qsTr("Windows games run through a program called Proton. Mudos picks a version that works for each game. If one does not start or runs badly, try another version."),
-        note: qsTr("A game with a version of its own keeps it. To choose one, open the game's page, then More, Launch options.")
-    })
-
+    // Hard-edged: each version's choices, and the versions to download, open in
+    // the list itself.
+    property var offers: ({})
+    function look(fam) {
+        if (offers[fam]) return
+        Backend.call("runners.available", { family: fam }, (r, err) => page.offers = Object.assign({}, page.offers, { [fam]: err || !r ? [] : r }))
+    }
+    readonly property var flatRows: [{
+        key: "download", text: qsTr("Download a Proton version"), busy: Busy.text("runners"),
+        quiet: true, about: qsTr("GE for most games, CachyOS for stutter, XO for Xbox games."),
+        rows: page.families.map(f => ({
+            key: f.id, text: f.name, value: page.offers[f.id] && !page.offers[f.id].length ? qsTr("No versions found. Is the console online?") : "",
+            rows: !page.offers[f.id] ? [{ text: qsTr("Looking for new versions…"), enabled: false, value: "" }] : page.offers[f.id].slice(0, 6).map(rel => ({
+                key: rel.tag, text: rel.tag, value: rel.installed ? qsTr("Installed") : Format.bytes(rel.size || 0), enabled: !rel.installed, closes: true, hint: qsTr("Download"),
+                action: () => Busy.run("runners", qsTr("Starting the download…"), "runners.install", { tag: rel.tag, family: f.id },
+                                       () => page.shell.toast(qsTr("Downloading %1…").arg(rel.tag), "info")) })) })) }, { key: "default", text: qsTr("Default Proton version"), busy: page.installed.map(r => Busy.text("runner:" + r.id)).find(x => x) || "",
+        value: !page.installed.length ? qsTr("None installed") : (page.installed.find(r => r.default) || {}).name || qsTr("Not chosen"),
+        enabled: page.installed.length > 0,
+        panel: { options: page.installed.map(r => ({ text: r.name, value: r.id })), current: (page.installed.find(r => r.default) || {}).id || "",
+                 pick: id => page.makeDefault(page.installed.find(r => r.id === id)) } },
+    ].concat(!page.installed.some(r => r.removable) ? [] : [{ key: "remove", text: qsTr("Remove a Proton version"),
+        rows: page.installed.filter(r => r.removable).map(r => ({ key: r.id, text: r.name, hint: qsTr("Remove"), action: () => page.askRemove(r) })) }])
+    function makeDefault(r) {
+        Busy.run("runner:" + r.id, qsTr("Changing…"), "runners.setDefault", { runnerId: r.id },
+                 () => page.shell.toast(qsTr("%1 is now the default for Windows games").arg(r.name), "good"))
+    }
+    function askRemove(r) {
+        confirm.ask(qsTr("Remove %1?").arg(r.name), qsTr("Games set to use it go back to the default."), qsTr("Remove"),
+                    () => Busy.run("runner:" + r.id, qsTr("Removing %1…").arg(r.name), "runners.remove", { runnerId: r.id },
+                                   () => page.shell.toast(qsTr("Removed %1").arg(r.name), "good"), { limit: 120000 }))
+    }
     readonly property var menuItems: {
-        const items = [{
-            text: qsTr("Get another version"), busy: Busy.text("runners"),
-            action: () => page.openDownloader()
-        }]
+        if (Theme.panes) return page.flatRows
+        const items = []
         for (const r of page.installed) {
             items.push({
                 text: r.name,
-                subtitle: r.source === "custom" || r.source === "system" || r.source === "steam" ? page.sourceName(r.source) : "",
                 busy: Busy.text("runner:" + r.id),
-                detail: r.default ? qsTr("Default") : "",
+                inUse: !!r.default,
                 action: () => {
                     page.lookup++
                     const rows = []
                     if (!r.default) {
                         rows.push({
                             label: qsTr("Make this the default"),
-                            action: () => Busy.run("runner:" + r.id, qsTr("Changing…"), "runners.setDefault", { runnerId: r.id },
-                                                   () => page.shell.toast(qsTr("%1 is now the default for Windows games").arg(r.name), "good"))
+                            action: () => page.makeDefault(r)
                         })
                     }
                     if (r.removable) {
                         rows.push({
                             label: qsTr("Remove"),
-                            action: () => confirm.ask(qsTr("Remove %1?").arg(r.name),
-                                qsTr("Games set to use it go back to the default."), qsTr("Remove"),
-                                () => Busy.run("runner:" + r.id, qsTr("Removing %1…").arg(r.name), "runners.remove", { runnerId: r.id },
-                                               () => page.shell.toast(qsTr("Removed %1").arg(r.name), "good"), { limit: 120000 }))
+                            action: () => page.askRemove(r)
                         })
                     }
                     if (rows.length) {
@@ -132,6 +151,7 @@ SubPage {
                 }
             })
         }
+        items.push({ text: qsTr("Download a Proton version"), busy: Busy.text("runners"), action: () => page.openDownloader() })
         return items
     }
 
@@ -140,7 +160,6 @@ SubPage {
         anchors { top: parent.top; bottom: parent.bottom; left: parent.left }
         width: page.listWidth
         focus: true
-        rowHeight: 88
         items: page.menuItems
     }
 

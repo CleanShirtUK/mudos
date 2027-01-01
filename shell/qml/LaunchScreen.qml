@@ -56,7 +56,9 @@ Rectangle {
     Column {
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 132 }
         spacing: 20
+        HeroTitle { visible: Theme.panes; width: parent.width; text: root.game.title || "" }
         Text {
+            visible: !Theme.panes
             width: parent.width
             text: root.game.title || ""
             textFormat: Text.PlainText
@@ -84,23 +86,23 @@ Rectangle {
                 Text {
                     text: words.said
                     color: Qt.rgba(1, 1, 1, 0.92)
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textLarge
-                    font.weight: Font.Medium
+                    font.family: Theme.headingFont
+                    font.pixelSize: Theme.panes ? Theme.textBody : Theme.textLarge
+                    font.weight: Theme.panes ? Theme.labelWeight : Font.Medium
                 }
                 Text {
                     visible: root.detail !== ""
                     text: root.detail
                     color: Qt.rgba(1, 1, 1, 0.72)
                     font.family: Theme.font
-                    font.pixelSize: Theme.textBody
+                    font.pixelSize: Theme.panes ? Theme.textSmall : Theme.textBody
                 }
                 Text {   // a slow store: said from the start, so the wait is no surprise
                     visible: root.mode === "starting" && text !== ""
                     text: Format.slowStart(root.game)
                     color: Qt.rgba(1, 1, 1, 0.72)
                     font.family: Theme.font
-                    font.pixelSize: Theme.textBody
+                    font.pixelSize: Theme.panes ? Theme.textSmall : Theme.textBody
                 }
             }
         }

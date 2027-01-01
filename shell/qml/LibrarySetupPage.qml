@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Mudos
 
-// After onboarding, once: "Setting up your library". The daemon reads every
+// After onboarding, once: "Setting up your games". The daemon reads every
 // store, then looks up artwork and details, then compatibility (library.build),
 // with nothing else running and the game screens left alone until the end,
 // when they load the whole library once. Before this the shelves rebuilt for
@@ -40,7 +40,7 @@ FocusScope {
         if (stage === "artwork") return artwork.total ? 0.35 + 0.55 * artwork.done / artwork.total : -1
         return 0.92
     }
-    readonly property string headline: done ? qsTr("All set") : qsTr("Setting up your library")
+    readonly property string headline: done ? qsTr("All set") : qsTr("Setting up your games")
     readonly property string detail: {
         if (done) return ""
         if (failed) return qsTr("Mudos can't see how far it is: %1").arg(failed)
@@ -104,11 +104,13 @@ FocusScope {
     }
 
     Backdrop { anchors.fill: parent }
+    TopBar { visible: Theme.panes; width: parent.width; busyTitle: page.headline }
 
     Glass {
         anchors { fill: words; margins: -56 }
         radius: Theme.radiusLarge
         solid: true
+        visible: !page.done || !Theme.panes
     }
     Column {
         id: words
@@ -117,13 +119,16 @@ FocusScope {
         spacing: Theme.gap
 
         Text {
+            visible: !Theme.panes      // the bar says it
             width: parent.width
             text: page.headline
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Theme.textLarge
             color: Theme.text
             font.family: Theme.displayFont
             font.capitalization: Theme.displayCaps
             font.pixelSize: Theme.textHero
-            font.weight: Font.DemiBold
+            font.weight: Theme.displayWeight
         }
         Text {
             width: parent.width
@@ -131,7 +136,7 @@ FocusScope {
             text: qsTr("This can take a few minutes. Leave the console on.")
             color: Theme.textDim
             font.family: Theme.font
-            font.pixelSize: Theme.textBody
+            font.pixelSize: Theme.panes ? Theme.textSmall : Theme.textBody
             wrapMode: Text.WordWrap
         }
         Item { width: 1; height: Theme.gap }
@@ -147,7 +152,7 @@ FocusScope {
             visible: !page.done
             color: Theme.text
             font.family: Theme.font
-            font.pixelSize: Theme.textBody
+            font.pixelSize: Theme.panes ? Theme.textSmall : Theme.textBody
         }
         Item { width: 1; height: Theme.gap / 2 }
         Repeater {
@@ -160,7 +165,7 @@ FocusScope {
                     text: modelData.name
                     color: Theme.text
                     font.family: Theme.font
-                    font.pixelSize: Theme.textBody
+                    font.pixelSize: Theme.panes ? Theme.textSmall : Theme.textBody
                     fontSizeMode: Text.HorizontalFit
                     minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                     elide: Text.ElideRight
@@ -171,7 +176,7 @@ FocusScope {
                         : Format.games(modelData.games)
                     color: modelData.state === "error" ? Theme.textDim : Theme.text
                     font.family: Theme.font
-                    font.pixelSize: Theme.textBody
+                    font.pixelSize: Theme.panes ? Theme.textSmall : Theme.textBody
                 }
             }
         }
@@ -185,8 +190,11 @@ FocusScope {
             font.pixelSize: Theme.textSmall
             wrapMode: Text.WordWrap
         }
-    }    HintBar {
-        anchors { right: parent.right; bottom: parent.bottom; rightMargin: Theme.margin; bottomMargin: 48 }
+    }
+    HintBar {
+        seated: !Theme.panes
+        areas: false
+        anchors { right: parent.right; bottom: parent.bottom; rightMargin: Theme.panes ? rise : Theme.margin; bottomMargin: Theme.panes ? rise : 48 }
         visible: page.canContinue || page.canLeave
         hints: page.canContinue ? [{ button: "a", text: qsTr("Start playing") }]
              : (page.failed ? [{ button: "a", text: qsTr("Try again") }] : []).concat([{ button: "b", text: qsTr("Go to Home") }])

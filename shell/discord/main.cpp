@@ -5,7 +5,7 @@
 // The daemon signs the player in (Discord's device flow) and keeps the token in
 // <dir>/token.json; this reads it, connects, and answers requests:
 //   {"id": n, "op": "friends"}                      -> [{id, name, state, game, avatar}]
-//   {"id": n, "op": "history", "friend": "<id>"}    -> [{mine, text, time}]
+//   {"id": n, "op": "history", "friend": "<id>", "limit": n} -> [{mine, text, time}]
 //   {"id": n, "op": "send", "friend": "<id>", "text": "..."}
 //   {"id": n, "op": "presence", "game": "<title>"}  ("" clears it)
 //   {"id": n, "op": "reload"}                       (token.json changed)
@@ -132,7 +132,7 @@ void handle(const QJsonObject &req) {
         }
         answer(id, out);
     } else if (op == "history") {
-        client->GetUserMessagesWithLimit(friendId, 50, [id](discordpp::ClientResult r,
+        client->GetUserMessagesWithLimit(friendId, std::clamp(req.value("limit").toInt(50), 1, 200), [id](discordpp::ClientResult r,
                                                             std::vector<discordpp::MessageHandle> msgs) {
             if (!r.Successful()) {
                 // No conversation yet (never messaged through Discord's social

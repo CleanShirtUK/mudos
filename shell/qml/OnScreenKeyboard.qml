@@ -95,7 +95,7 @@ FocusScope {
 
     // Compact height so the active input field and page stay clearly visible.
     width: 1120
-    height: 356   // the hints clear the last row of keys
+    height: keyRows.y + keyRows.height + 2 * 18 + keyHints.height   // the hints as far from the keys as from the edge
     readonly property real visualHeight: height * scale
     z: 20
 
@@ -107,8 +107,18 @@ FocusScope {
     // Swallow pointer/touch clicks on the keyboard surface so they never reach a page underneath.
     MouseArea { anchors.fill: parent; z: -1 }
 
+    // The last row ends where the others do: what is spare goes to Space and
+    // the keys with words on them.
+    readonly property int gridWidth: 10 * keyUnit + 9 * keyGap
+    function widthOf(row, i) {
+        const key = row[i], wide = k => k.length > 1 && k !== "⇧" && k !== "⌫"
+        if (!wide(key)) return keyUnit
+        const word = Math.round(keyUnit * 1.5)
+        return key !== "space" ? word : gridWidth - (row.length - 1) * keyGap - row.reduce((n, k) => n + (k === "space" ? 0 : wide(k) ? word : keyUnit), 0)
+    }
     Column {
-        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 14 }
+        id: keyRows
+        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 18 }
         spacing: kb.keyGap
         Repeater {
             model: kb.rows
@@ -125,22 +135,23 @@ FocusScope {
                         required property int index
                         readonly property bool on: kb.row === keyRow.index && kb.col === index
                         readonly property bool wide: modelData.length > 1 && modelData !== "⇧" && modelData !== "⌫"
-                        width: modelData === "space" ? Math.round(kb.keyUnit * 3.2)
-                               : wide ? Math.round(kb.keyUnit * 1.5)
-                               : kb.keyUnit
+                        width: kb.widthOf(keyRow.modelData, index)
                         height: kb.keyHeight
-                        radius: 10
+                        radius: Theme.corner(10)
                         color: (modelData === "⇧" && kb.shift) ? Theme.surfaceHigh : Theme.fade(Theme.surfaceHigh, 0.75)
-                        border.width: 1
-                        border.color: Theme.glassRim
-                        Gel { anchors.fill: parent; radius: parent.radius; visible: parent.on }
+                        // (Hard-edged: whole pixels at every size of screen, never a hair
+                        // that is there on one side and not on another.)
+                        border.width: Theme.glassy ? 0 : Theme.hard ? Theme.edge : 1
+                        border.color: Theme.hard ? Theme.text : Theme.glassRim
+                        Gel { anchors.fill: parent; radius: parent.radius; visible: parent.on && !Theme.panes }
+                        ChosenBlock { anchors.fill: parent; radius: parent.radius; flat: true; lift: Math.min(3, Theme.chosenLift); visible: Theme.panes; chosen: parent.on; inUse: parent.modelData === "⇧" && kb.shift }
                         Text {
                             anchors.centerIn: parent
                             text: kb.label(parent.modelData)
                             color: parent.on ? Theme.selectedText : Theme.text
-                            font.family: Theme.font
+                            font.family: Theme.headingFont
                             font.pixelSize: parent.wide ? Theme.textSmall : Theme.textBody
-                            font.weight: Font.DemiBold
+                            font.weight: Theme.panes ? Theme.labelWeight : Font.DemiBold
                         }
                         TapHandler {
                             onTapped: {
@@ -156,7 +167,9 @@ FocusScope {
         }
     }
     HintBar {
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 10 }
+        id: keyHints
+        seated: true
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 18 }
         hints: [
             { button: "x", text: qsTr("Delete") },
             { button: "y", text: qsTr("Space") },

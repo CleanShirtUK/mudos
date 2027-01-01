@@ -43,7 +43,7 @@ SubPage {
         }
     }
 
-    Backing { target: portsEmpty; padding: 32 }
+    Backing { quiet: true; target: portsEmpty; padding: 32 }
     Column {
         id: portsEmpty
         visible: page.ports.length === 0
@@ -65,7 +65,7 @@ SubPage {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
-            text: page.loading ? qsTr("This can take a moment while your library finishes building.")
+            text: page.loading ? qsTr("This can take a moment while Mudos finds your games.")
                 : page.error !== "" ? qsTr("%1. Press X to retry.").arg(page.error)
                 : qsTr("Native versions appear here automatically once their games are in your library.")
             color: Theme.textDim

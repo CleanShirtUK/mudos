@@ -265,7 +265,7 @@ SubPage {
             width: parent.width
             height: parent.height - (preview.visible ? preview.height + parent.spacing : 0)
                                   - (counter.visible ? counter.height + parent.spacing : 0)
-            rowHeight: 72
+            rowHeight: Theme.row
             focus: true
             items: {
                 const rows = []

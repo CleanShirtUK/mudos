@@ -64,7 +64,7 @@ FocusScope {
         anchors.centerIn: parent
         opacity: pour.fade
         width: 860
-        height: col.implicitHeight + 80
+        height: 40 + col.implicitHeight + 24 + keys.height + 40
         color: "transparent"
         PanelSurface { anchors.fill: parent; solid: true }
         Column {
@@ -75,9 +75,9 @@ FocusScope {
                 width: parent.width
                 text: dialog.title
                 color: Theme.text
-                font.family: Theme.font
+                font.family: Theme.headingFont
                 font.pixelSize: Theme.textLarge
-                font.weight: Font.DemiBold
+                font.weight: Theme.headingWeight
                 wrapMode: Text.WordWrap
             }
             Text {
@@ -85,16 +85,24 @@ FocusScope {
                 text: dialog.body
                 color: Theme.textDim
                 font.family: Theme.font
-                font.pixelSize: Theme.textBody
-                lineHeight: 1.2
+                font.pixelSize: Theme.panes ? Theme.textSmall : Theme.textBody
+                lineHeight: Theme.panes ? 1 : 1.2
                 wrapMode: Text.WordWrap
             }
             Item { width: 1; height: 8 }
             MenuList {
                 id: menu
-                width: parent.width
-                items: [{ text: dialog.queue.length ? "Next" : "OK", action: () => dialog.close() }]
+                x: -24
+                width: parent.width + 48
+                backed: false
+                items: [{ text: dialog.queue.length ? qsTr("Next") : qsTr("OK"), action: () => dialog.close() }]
             }
+        }
+        HintBar {
+            id: keys
+            seated: true
+            anchors { right: parent.right; bottom: parent.bottom; margins: 40 }
+            hints: [{ button: "a", text: qsTr("Select") }]
         }
     }
 }

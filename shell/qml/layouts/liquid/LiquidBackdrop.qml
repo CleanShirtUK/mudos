@@ -1,52 +1,12 @@
 import QtQuick
 import Mudos
 
-// High-contrast warm glowing flowing lines (seamless shader, zero reset seam)
-// with a silky double-buffered hero crossfade for the focused game on Home.
+// Behind every screen without game art: flat, so what is on it has a front and
+// a back. The flavour's flowing lines are the boot's alone: they fade away as
+// the console opens. Also the scene glass over the page bends (Ui.liquidScene).
 Item {
     id: root
-    // The first art not known to fail (Ui.missingArt): a 404 is asked for once
-    // a session, then the next kind of art is used.
-    property int failures: 0
-    property string pendingHeroUrl: {
-        failures
-        const g = Ui.liquidHero
-        if (!g || !g.art) return ""
-        return [g.art.hero, g.art.landscape, g.art.cover].find(u => u && !Ui.artMissing(u)) || ""
-    }
-    property bool useSlotB: false
-    property string heroUrlA: ""
-    property string heroUrlB: ""
-
-    function commitHero() {
-        if (heroDebounce.running) return
-        const url = root.pendingHeroUrl
-        if (!url) return
-        if (root.useSlotB) {
-            if (url === root.heroUrlB) return
-            if (heroA.opacity > 0.01) return
-            // The hidden slot may hold this art already (A, B, back to A): the
-            // source does not change, no status comes, so show it now.
-            root.heroUrlA = url
-            if (heroA.status === Image.Ready) root.useSlotB = false
-        } else {
-            if (url === root.heroUrlA) return
-            if (heroB.opacity > 0.01) return
-            root.heroUrlB = url
-            if (heroB.status === Image.Ready) root.useSlotB = true
-        }
-    }
-
-    Timer {
-        id: heroDebounce
-        interval: 260
-        onTriggered: root.commitHero()
-    }
-    onPendingHeroUrlChanged: heroDebounce.restart()
-    Component.onCompleted: {
-        if (pendingHeroUrl) { heroUrlA = pendingHeroUrl; useSlotB = false }
-        claimScene()
-    }
+    Component.onCompleted: claimScene()
     Component.onDestruction: if (Ui.liquidScene === source) Ui.liquidScene = null
     // The scene every lens reads is the one on screen: a hidden backdrop
     // (the BC-250 test screen's, made at start) took it first, so all the
@@ -81,9 +41,13 @@ Item {
         id: scene
         anchors.fill: parent
 
+        Rectangle { anchors.fill: parent; color: Theme.background }
         ShaderEffect {
             id: lines
             anchors.fill: parent
+            opacity: Motion.booting ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: Motion.ms(500); easing.type: Motion.curve } }
             // Each space has its own shade of the flavour (Motion.hue).
             property real hue: Motion.hue
             Behavior on hue { NumberAnimation { duration: Motion.ms(300); easing.type: Motion.curve } }
@@ -125,66 +89,10 @@ Item {
             // One loop every 28 s; eases to a stop when idle, and back.
             AmbientClock { id: linesClock; rate: Math.PI * 2 / 28; period: Math.PI * 2; pace: Motion.linePace }
             property real light: Motion.lineLight
-        }
-
-        // Double-buffered hero art: never flashes placeholder or snaps abruptly;
-        // holds previous hero until the new image is Ready, then crossfades smoothly.
-        Item {
-            id: heroLayer
-            anchors.fill: parent
-            // Opaque: art never lets the lines show through it. A page with no
-            // art of its own shows the lines; one with art covers it.
-            // A page over it takes it away (its own art comes in after: below).
-            readonly property bool activeReady: root.useSlotB ? heroB.status === Image.Ready : heroA.status === Image.Ready
-            readonly property real targetOpacity: !Ui.liquidHero || Motion.booting || Ui.pagesOpen > 0 || !activeReady ? 0.0 : 1.0
-            opacity: targetOpacity
-            Behavior on opacity { NumberAnimation { duration: Motion.ms(180); easing.type: Motion.curve } }
-
-            Image {
-                id: heroA
-                anchors.fill: parent
-                source: root.heroUrlA
-                fillMode: Image.PreserveAspectCrop
-                asynchronous: true
-                cache: true
-                sourceSize: Qt.size(1920, 1080)
-                // The incoming art fades in on top; the outgoing stays whole
-                // under it until covered, so nothing shows through between.
-                z: root.useSlotB ? 0 : 1
-                opacity: status !== Image.Ready ? 0.0 : !root.useSlotB || heroB.opacity < 1 ? 1.0 : 0.0
-                onStatusChanged: {
-                    if (status === Image.Ready && root.heroUrlA === root.pendingHeroUrl && root.useSlotB
-                            && !heroDebounce.running)
-                        root.useSlotB = false
-                    if (status === Image.Error) { Ui.markArtMissing(root.heroUrlA); root.failures++ }
-                }
-                onOpacityChanged: if (opacity === 0) root.commitHero()
-                Behavior on opacity { NumberAnimation { duration: Motion.ms(180); easing.type: Motion.curve } }
-            }
-            Image {
-                id: heroB
-                anchors.fill: parent
-                source: root.heroUrlB
-                fillMode: Image.PreserveAspectCrop
-                asynchronous: true
-                cache: true
-                sourceSize: Qt.size(1920, 1080)
-                z: root.useSlotB ? 1 : 0
-                opacity: status !== Image.Ready ? 0.0 : root.useSlotB || heroA.opacity < 1 ? 1.0 : 0.0
-                onStatusChanged: {
-                    if (status === Image.Ready && root.heroUrlB === root.pendingHeroUrl && !root.useSlotB
-                            && !heroDebounce.running)
-                        root.useSlotB = true
-                    if (status === Image.Error) { Ui.markArtMissing(root.heroUrlB); root.failures++ }
-                }
-                onOpacityChanged: if (opacity === 0) root.commitHero()
-                Behavior on opacity { NumberAnimation { duration: Motion.ms(180); easing.type: Motion.curve } }
-            }
-            Rectangle {   // shaded as it was when the lines showed through it, but solid
-                anchors.fill: parent
-                z: 3
-                color: Qt.rgba(0, 0, 0, 0.28)
-            }
+            // Full only behind the boot screen: under a page they are a
+            // background, faint enough to read over.
+            property real quiet: Motion.booting ? 0 : 1
+            Behavior on quiet { NumberAnimation { duration: Motion.ms(900); easing.type: Motion.curve } }
         }
 
         // The page's own art (PageArt), drawn here instead of on the page so
@@ -202,24 +110,10 @@ Item {
             opacity: root.artIn * (page ? page.opacity : 1)
             z: 2
         }
-        Rectangle {   // Home's shade on Friends and System (LiquidHome)
+        Rectangle {   // over art, for the words on it
             anchors.fill: parent
-            opacity: Ui.liquidShade && !Ui.liquidPageArt ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Theme.normal } }
-            color: Theme.fade(Theme.scrim, 0.38)
-            z: 2
-        }
-        Rectangle {   // a sub-page's veil (LiquidFrame), moving as its page moves
-            anchors.fill: parent
-            visible: !!Ui.liquidVeil
-            opacity: Ui.liquidVeil ? Ui.liquidVeil.opacity : 0
-            color: Qt.rgba(0.03, 0.02, 0.04, 0.42)
-            z: 2
-        }
-
-        // Subtle readability gradient so foreground glass and text stay crisp
-        Rectangle {
-            anchors.fill: parent
+            visible: !!Ui.liquidPageArt
+            z: 3
             gradient: Gradient {
                 GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.24) }
                 GradientStop { position: 0.55; color: Qt.rgba(0, 0, 0, 0.14) }

@@ -15,15 +15,16 @@ SubPage {
     property int driveIndex: 0
     readonly property var currentDrive: drives.length > 0 ? drives[Math.min(driveIndex, drives.length - 1)] : null
     readonly property var readyDrives: drives.filter(d => d.ready)
+    category: "storage"
     hints: {
         const h = [{ button: "a", text: qsTr("Select") }]
-        if (drives.length > 1) h.push({ button: "lt", text: qsTr("Previous drive") }, { button: "rt", text: qsTr("Next drive") })
+        if (drives.length > 1 && !Theme.panes) h.push({ button: "lt", text: qsTr("Previous drive") }, { button: "rt", text: qsTr("Next drive") })
         h.push({ button: "b", text: qsTr("Back") })
         return h
     }
 
     loading: !loaded   // P8: placeholders until the daemon first answers
-    waitTop: 148       // its list sits under the drive's name and how full it is
+    waitTop: Theme.panes ? 0 : 148       // its list sits under the drive's name and how full it is
     onRetry: () => refresh()
     function refresh() {
         Backend.call("storage.list", {}, (r, e) => {
@@ -75,10 +76,10 @@ SubPage {
 
     function turn(by) { page.driveIndex = (page.driveIndex + by + page.drives.length) % page.drives.length }
     Keys.onPressed: (event) => {
-        if (event.key === Buttons.lt && page.drives.length > 1) {
+        if (!Theme.panes && event.key === Buttons.lt && page.drives.length > 1) {
             page.turn(-1)
             event.accepted = true
-        } else if (event.key === Buttons.rt && page.drives.length > 1) {
+        } else if (!Theme.panes && event.key === Buttons.rt && page.drives.length > 1) {
             page.turn(1)
             event.accepted = true
         }
@@ -87,13 +88,16 @@ SubPage {
     GameFilter { id: games; installedOnly: true }
     readonly property var driveGames: {
         games.revision; Backend.jobs
-        const drv = page.currentDrive
-        if (!drv || !drv.ready) return []
+        return page.gamesOn(Theme.panes ? null : page.currentDrive)
+    }
+    // (null: on any of them.)
+    function gamesOn(drv) {
+        if (drv && !drv.ready) return []
         const list = []
         for (let i = 0; i < games.count; i++) {
             const g = games.get(i)
             const sid = g.storageId || "internal"
-            if (sid === drv.id) list.push(g)
+            if (!drv || sid === drv.id) list.push(g)
         }
         return list.sort((a, b) => (b.installSize || 0) - (a.installSize || 0))
     }
@@ -110,65 +114,42 @@ SubPage {
              : k === "drive" ? qsTr("Second drive") : qsTr("Built-in drive")
     }
 
+    function driveFacts(d) {
+        return [{ label: qsTr("Type"), value: page.kindLabel(d.kind) }, { label: qsTr("Size"), value: Format.bytes(d.total || 0) }]
+            .concat(d.devName ? [{ label: qsTr("Device"), value: page.whichDrive(d) }] : [])
+    }
     aside: {
         const d = page.currentDrive
-        if (!d) return ({ about: qsTr("No drives found."), facts: [] })
+        if (!d) return ({ about: qsTr("No drives found.") })
         if (d.osDisk) {
             // P1-9: another operating system's disk is shown, never formatted.
-            return ({
-                title: qsTr("Not for games"),
-                about: qsTr("This drive holds %1. Mudos leaves it alone, so nothing on it can be erased from here.").arg(d.osDisk),
-                facts: [
-                    { label: qsTr("Type"), value: page.kindLabel(d.kind) },
-                    { label: qsTr("Size"), value: Format.bytes(d.total || 0) },
-                    { label: qsTr("Device"), value: page.whichDrive(d) },
-                ]
-            })
+            return ({ title: qsTr("Not for games"), facts: page.driveFacts(d),
+                      about: qsTr("This drive holds %1. Mudos leaves it alone, so nothing on it can be erased from here.").arg(d.osDisk) })
         }
         if (d.needsFormat) {
-            return ({
-                title: qsTr("Not ready for games yet"),
-                about: qsTr("Mudos has to erase this drive before it can keep games on it. Afterwards it is ready whenever you plug it in, but a Windows PC can't read it."),
-                facts: [
-                    { label: qsTr("Type"), value: page.kindLabel(d.kind) },
-                    { label: qsTr("Size"), value: Format.bytes(d.total || 0) },
-                    { label: qsTr("Device"), value: page.whichDrive(d) },
-                ]
-            })
+            return ({ title: qsTr("Not ready for games yet"), facts: page.driveFacts(d),
+                      about: qsTr("Mudos has to erase this drive before it can keep games on it. Afterwards it is ready whenever you plug it in, but a Windows PC can't read it.") })
         }
-        const facts = [
-            { label: qsTr("Type"), value: page.kindLabel(d.kind) },
-            { label: qsTr("New games go here"), value: !d.ready ? qsTr("Not in use") : d.default ? qsTr("Yes") : qsTr("No") },
-            { label: qsTr("Games"), value: !page.driveGames.length ? qsTr("None yet")
-                  : Format.games(page.driveGames.length)
-                    + (page.gamesTotal ? ", " + Format.bytes(page.gamesTotal) : "") },
-        ].concat(d.devName ? [{ label: qsTr("Device"), value: page.whichDrive(d) }] : [])
-        return ({
-            title: d.total ? qsTr("%1 free of %2").arg(Format.bytes(d.free)).arg(Format.bytes(d.total)) : d.name,
-            facts: facts,
-            note: page.readyDrives.length > 1
-                ? qsTr("Choose a game to move or uninstall it.")
-                : qsTr("Choose a game to uninstall it. For more room, plug in a memory card or USB drive.")
-        })
+        return menu.selected && menu.selected.panel || ({ title: d.name, facts: page.driveFacts(d) })
     }
 
     // ---- Which drive (LT / RT): its name in the list's own width, however
     // long; a chip for each ran under the panel and off the screen ------------
-    Backing { target: driveBar; padding: 0 }
+    Backing { wanted: !Theme.panes; target: driveBar; padding: 0 }
     Item {
         id: driveBar
-        readonly property int inset: Theme.bareWallpaper ? 24 : 0
+        readonly property int inset: Theme.panes ? 24 : Theme.boxed ? Theme.inset : 0
         readonly property var drive: page.currentDrive
         // Only a drive that says how full it is (not one still to be set up).
         readonly property bool measured: !!drive && drive.total > 0 && !!drive.ready
-        visible: !!drive
+        visible: !!drive && !Theme.panes
         width: page.listWidth
-        height: driveCol.height + 2 * (Theme.bareWallpaper ? 24 : 0)
+        height: Theme.panes ? 0 : driveCol.height + (Theme.panes ? 0 : 2 * inset)
         Column {
             id: driveCol
             x: driveBar.inset
             width: parent.width - 2 * driveBar.inset
-            anchors.verticalCenter: parent.verticalCenter
+            y: (driveBar.height - height) / 2
             spacing: 16
             Item {
                 width: parent.width
@@ -222,11 +203,19 @@ SubPage {
                     }
                 }
             }
+            Text {
+                visible: driveBar.measured
+                text: driveBar.measured ? qsTr("%1 free of %2").arg(Format.bytes(driveBar.drive.free)).arg(Format.bytes(driveBar.drive.total)) : ""
+                color: Theme.text
+                font.family: Theme.labelFont
+                font.pixelSize: Theme.textSmall
+                font.weight: Theme.labelWeight
+            }
             Rectangle {
                 visible: driveBar.measured
                 width: parent.width
                 height: 16
-                radius: 8
+                radius: Theme.corner(8)
                 color: Theme.fade(Theme.text, 0.18)
                 ProgressStrip {
                     anchors.fill: parent
@@ -272,7 +261,7 @@ SubPage {
                     value: g.id,
                     text: g.title,
                     enabled: fits,
-                    subtitle: fits ? Format.sourceName(g) : qsTr("Not enough space (%1 free)").arg(Format.bytes(dest.free || 0)),
+                    subtitle: fits ? Format.madeFor(g) : qsTr("Not enough space (%1 free)").arg(Format.bytes(dest.free || 0)),
                     detail: g.installSize ? Format.bytes(g.installSize) : ""
                 }
             }),
@@ -282,78 +271,29 @@ SubPage {
             }
         })
     }
-    function openMoveWizard() {
-        const d = page.currentDrive
-        if (!d) return
-        const others = page.readyDrives.filter(x => x.id !== d.id)
-        if (!others.length) return
-        if (others.length === 1) { page.openMoveGamesPicker(others[0]); return }
-        sheet.choose({
-            label: qsTr("Move games to…"),
-            current: "",
-            choices: others.map(x => ({
-                value: x.id,
-                text: x.name,
-                detail: qsTr("%1 free").arg(Format.bytes(x.free || 0))
-            })),
-            pick: (sid) => {
-                const dest = others.find(x => x.id === sid)
-                if (dest) Qt.callLater(() => page.openMoveGamesPicker(dest))
-            }
-        })
-    }
-    function openGameActions(g) {
-        const activeMove = page.moveJobFor(g.id)
-        if (activeMove) {
-            page.shell.cancelDownload(confirm, activeMove)
-            return
-        }
+    // What can be done with a game, beside it in the list.
+    function gamePanel(g, moving) {
+        if (moving) return { title: g.title, options: [{ text: qsTr("Stop moving it"), action: () => page.shell.cancelDownload(confirm, moving) }] }
         const others = page.readyDrives.filter(d => d.id !== (g.storageId || "internal"))
-        const canMove = others.length > 0 && g.canMove !== false && !g.driveDisconnected && !g.managedInstall
+        const canMove = g.canMove !== false && !g.driveDisconnected && !g.managedInstall
         const needBytes = (g.installSize || 0) + 128 * 1024 * 1024
-        const rows = []
-        if (canMove) {
-            rows.push({
-                label: qsTr("Move to another drive"),
-                value: others.length === 1 ? others[0].name : qsTr("%1 drives").arg(Format.number(others.length)),
-                current: "",
-                choices: others.map(d => {
-                    const fits = !d.free || d.free >= needBytes
-                    return {
-                        value: d.id,
-                        text: d.name,
-                        enabled: fits,
-                        subtitle: fits ? qsTr("%1 free").arg(Format.bytes(d.free || 0))
-                                       : qsTr("Not enough space (%1 free)").arg(Format.bytes(d.free || 0)),
-                    }
-                }),
-                pick: (sid) => {
-                    const dest = others.find(d => d.id === sid)
-                    if (dest) page.confirmMoveGame(g, dest)
-                }
-            })
-        } else if (others.length > 0 && g.moveReason) {
-            rows.push({ label: qsTr("Move to another drive"), enabled: false, subtitle: g.moveReason })
+        return {
+            title: g.title,
+            options: (canMove ? others : []).map(d => {
+                const fits = !d.free || d.free >= needBytes
+                return { text: qsTr("Move to %1").arg(d.name), enabled: fits, action: () => page.confirmMoveGame(g, d),
+                         detail: fits ? qsTr("%1 free").arg(Format.bytes(d.free || 0)) : qsTr("Not enough space (%1 free)").arg(Format.bytes(d.free || 0)) }
+            }).concat([g.managedInstall
+                ? { text: qsTr("Manage in Accounts"), action: () => page.shell.openSettings("accounts") }
+                : { text: qsTr("Uninstall"), action: () => confirm.ask(
+                        qsTr("Uninstall %1?").arg(g.title),
+                        (g.installSize ? qsTr("Frees %1.").arg(Format.bytes(g.installSize)) + " " : "")
+                        + qsTr("Your saves stay, and you can install it again."),
+                        qsTr("Uninstall"),
+                        () => Busy.run("uninstall:" + g.id, qsTr("Uninstalling…"), "library.uninstall", { gameId: g.id },
+                                       () => page.shell.toast(qsTr("%1 is being uninstalled").arg(g.title), "info"))) }]),
+            note: others.length && !canMove && g.moveReason ? g.moveReason : ""
         }
-        if (g.managedInstall) {
-            rows.push({ label: qsTr("Manage in Accounts"),
-                        action: () => page.shell.push(Qt.resolvedUrl("AccountsPage.qml"), { shell: page.shell }) })
-        } else rows.push({
-            label: qsTr("Uninstall"),
-            action: () => confirm.ask(
-                qsTr("Uninstall %1?").arg(g.title),
-                (g.installSize ? qsTr("Frees %1.").arg(Format.bytes(g.installSize)) + " " : "")
-                + qsTr("Your saves stay, and you can install it again."),
-                qsTr("Uninstall"),
-                () => Busy.run("uninstall:" + g.id, qsTr("Uninstalling…"), "library.uninstall", { gameId: g.id },
-                               () => page.shell.toast(qsTr("%1 is being uninstalled").arg(g.title), "info"))
-            )
-        })
-        // Only one thing to do: straight to it (uninstalling asks first).
-        if (rows.length === 1 && rows[0].action) { rows[0].action(); return }
-        sheet.title = g.title
-        sheet.rows = rows
-        sheet.show()
     }
 
     // What games no longer installed left behind, on every drive: looked for
@@ -393,13 +333,72 @@ SubPage {
         return parts.length ? "\n\n" + qsTr("On it now: %1").arg(parts.join("; ")) : ""
     }
 
-    readonly property var menuItems: {
-        const d = page.currentDrive
+    readonly property var menuItems: Theme.panes ? flatRows : rowsFor(page.currentDrive)
+    // Hard-edged: what goes for every drive, one still to be set up, then the
+    // drives with games on them side by side, over the games on the chosen one.
+    readonly property var shelves: page.drives.filter(d => d.ready && page.gamesOn(d).length > 0)
+    property string shelfId: ""
+    readonly property int shelf: Math.max(0, shelves.findIndex(d => d.id === shelfId))
+    function driveRow(d) {
+        return { key: "drive:" + (d.id || d.devName), text: d.name,
+            value: d.osDisk ? qsTr("Not for games") : d.needsFormat ? qsTr("Not ready for games yet")
+                 : d.ready && d.total ? qsTr("%1 free of %2").arg(Format.bytes(d.free)).arg(Format.bytes(d.total)) : qsTr("Not connected"),
+            busy: page.driveBusy(d), panel: { facts: (d.osDisk ? [{ label: qsTr("This drive holds %1. Mudos leaves it alone, so nothing on it can be erased from here.").arg(d.osDisk) }]
+                : d.needsFormat ? [{ label: qsTr("Mudos has to erase this drive before it can keep games on it. Afterwards it is ready whenever you plug it in, but a Windows PC can't read it.") }] : []).concat(page.driveFacts(d)) },
+            rows: page.driveActions(d) }
+    }
+    function driveActions(d) { return d.osDisk ? [] : page.rowsFor(d).filter(r => r.kind === "drive").map(r => Object.assign({ closes: true, quiet: true }, r)) }
+    function driveBusy(d) { return ["format:" + d.devName, "mount:" + d.partName, "eject:" + d.id].map(k => Busy.text(k)).find(x => x) || "" }
+    readonly property var flatRows: {
+        const shared = page.drives.length ? page.rowsFor(page.drives.find(d => d.id === "internal") || page.drives[0]) : []
+        const rows = [Object.assign({ key: "ask", quiet: true }, page.askRow)]
+        rows.push(...shared.filter(r => r.kind === "clean").map(r => Object.assign({ key: "clean", quiet: true }, r)))
+        rows.push(...page.drives.filter(d => !page.shelves.includes(d)).map(d => page.driveRow(d)))
+        if (!page.shelves.length) return rows
+        const here = page.shelves[page.shelf]
+        rows.push({ key: "drives", at: page.shelf, move: to => page.shelfId = page.shelves[to].id, hint: page.driveActions(here).length ? qsTr("Options") : null,
+            cells: page.shelves.map(d => ({ text: d.name, value: page.driveBusy(d) || qsTr("%1 free of %2").arg(Format.bytes(d.free || 0)).arg(Format.bytes(d.total || 0)) })),
+            rows: page.driveActions(here) })
+        rows.push(...page.gamesOn(here).map(g => page.shelfGame(g)))
+        return rows
+    }
+    function shelfGame(g) {
+        const row = page.gameRow(g), mv = page.moveJobFor(g.id)
+        if (mv) return Object.assign(row, { quiet: true, panel: null, rows: [{ text: qsTr("Stop moving it"), action: () => page.shell.cancelDownload(confirm, mv) }] })
+        const need = (g.installSize || 0) + 128 * 1024 * 1024
+        const others = page.readyDrives.filter(d => d.id !== (g.storageId || "internal"))
+        const rest = (page.gamePanel(g, null).options || [])
+        return Object.assign(row, { quiet: true, panel: null, rows: [
+            { key: "open", text: qsTr("Open"), action: () => page.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: page.shell, gameId: g.id }) },
+            !others.length ? null : !page.movable(g) ? { key: "move", text: qsTr("Move"), enabled: false, value: g.moveReason || qsTr("Can't be moved") }
+                : { key: "move", text: qsTr("Move"), rows: others.map(d => {
+                    const fits = !d.free || d.free >= need
+                    return { key: d.id, text: d.name, enabled: fits, hint: qsTr("Move here"), action: () => page.confirmMoveGame(g, d),
+                             value: fits ? qsTr("%1 free").arg(Format.bytes(d.free || 0)) : qsTr("Not enough space (%1 free)").arg(Format.bytes(d.free || 0)) }
+                }) },
+            rest[rest.length - 1],        // (uninstall, or where it is looked after)
+        ].filter(r => r) })
+    }
+    function movable(g) { return g.canMove !== false && !g.driveDisconnected && !g.managedInstall && !page.moveJobFor(g.id) }
+    function gameRow(g) {
+        const mv = page.moveJobFor(g.id)
+        return { key: "game:" + g.id, text: g.title,
+                 detail: mv ? qsTr("Moving…") + (mv.progress >= 0 ? " " + qsTr("%1%").arg(Format.number(mv.progress * 100)) : "")
+                            : g.installSize ? Format.bytes(g.installSize) : "",
+                 busy: Busy.text("move:" + g.id) || Busy.text("uninstall:" + g.id), panel: page.gamePanel(g, mv) }
+    }
+    readonly property var askRow: ({
+        kind: "ask", text: qsTr("Ask for a drive at every install"),
+        busy: Busy.text("ask-drive"),
+        panel: Object.assign({ title: qsTr("Ask for a drive at every install"), about: qsTr("When this is off, new games go to the drive you chose for them.") },
+                             Ui.onOff(page.alwaysAsk, on => Busy.run("ask-drive", qsTr("Changing…"), "storage.setAlwaysAsk", { alwaysAsk: on }, () => page.refresh())))
+    })
+    function rowsFor(d) {
         if (!d) return []
         const items = []
         if (d.needsFormat) {
             items.push({
-                text: qsTr("Erase and use for games"), danger: true, busy: Busy.text("format:" + d.devName),
+                kind: "drive", text: qsTr("Erase and use for games"), danger: true, busy: Busy.text("format:" + d.devName),
                 // Without the service's mark a swapped drive could not be told from this one.
                 enabled: !!page.formatId(d),
                 subtitle: page.formatId(d) ? "" : qsTr("Mudos can't tell which drive this is. Take it out and put it back in."),
@@ -434,7 +433,7 @@ SubPage {
         }
         if (d.needsMount && d.partName) {
             items.push({
-                text: qsTr("Use this drive"),
+                kind: "drive", text: qsTr("Use this drive"), panel: { title: qsTr("Use this drive"), facts: page.driveFacts(d) },
                 busy: Busy.text("mount:" + d.partName),
                 action: () => Busy.run("mount:" + d.partName, qsTr("Opening %1…").arg(d.name), "storage.mount", { device: d.partName, id: d.id }, () => {
                     page.shell.toast(qsTr("%1 is ready").arg(d.name), "good")
@@ -444,23 +443,19 @@ SubPage {
         }
         if (d.ready && !d.default) {
             items.push({
-                text: qsTr("Put new games here"),
+                kind: "drive", text: qsTr("Put new games here"), panel: { title: qsTr("Put new games here"), facts: page.driveFacts(d) },
                 busy: Busy.text("default-drive"),
                 action: () => Busy.run("default-drive", qsTr("Changing…"), "storage.setDefault", { storageId: d.id },
                                        () => page.shell.toast(qsTr("New games now go to %1").arg(d.name), "good"))
             })
         }
         if (page.readyDrives.length > 1) {
-            items.push({
-                text: qsTr("Ask for a drive at every install"),
-                detail: page.alwaysAsk ? qsTr("On") : qsTr("Off"),
-                busy: Busy.text("ask-drive"),
-                action: () => Busy.run("ask-drive", qsTr("Changing…"), "storage.setAlwaysAsk", { alwaysAsk: !page.alwaysAsk })
-            })
+            items.push(page.askRow)
         }
         if (d.removable && d.mounted) {
             items.push({
-                text: d.kind === "sdcard" ? qsTr("Take out this memory card") : qsTr("Unplug this drive"), busy: Busy.text("eject:" + d.id),
+                kind: "drive", text: d.kind === "sdcard" ? qsTr("Take out this memory card") : qsTr("Unplug this drive"), busy: Busy.text("eject:" + d.id),
+                panel: { title: d.name, facts: page.driveFacts(d) },
                 action: () => confirm.ask(
                     qsTr("Take out %1?").arg(d.name),
                     qsTr("Its games can't be played until you plug it in again. Wait for the message before you take it out."),
@@ -474,39 +469,29 @@ SubPage {
         if (d.ready && page.readyDrives.length > 1 && movableCount > 0) {
             items.push({
                 text: qsTr("Move games to another drive"),
-                detail: Format.games(movableCount),
-                action: () => page.openMoveWizard()
+                panel: { title: qsTr("Move games to another drive"),
+                         options: page.readyDrives.filter(x => x.id !== d.id).map(x => ({
+                             text: x.name, detail: qsTr("%1 free").arg(Format.bytes(x.free || 0)), action: () => page.openMoveGamesPicker(x) })) }
             })
         }
         if (d.id === "internal") {
             items.push({
-                text: qsTr("Clean up leftover files"),
-                subtitle: qsTr("From games you no longer have, on every drive"),
+                kind: "clean", text: qsTr("Clean up leftover files"),
                 busy: Busy.text("leftovers"),
+                panel: { title: qsTr("Clean up leftover files"), about: qsTr("Removes files from games you no longer have. Keeps any save with no other copy.") },
                 action: () => page.lookForLeftovers()
             })
         }
         if (page.driveGames.length) items.push({ heading: qsTr("Games on this drive") })
-        for (const g of page.driveGames) {
-            const mv = page.moveJobFor(g.id)
-            const mvText = mv ? (mv.stage || qsTr("Moving…")) + (mv.progress >= 0 ? "  " + qsTr("%1%").arg(Format.number(mv.progress * 100)) : "") : ""
-            items.push({
-                text: g.title,
-                subtitle: mv ? mvText : Format.sourceName(g),
-                detail: g.installSize ? Format.bytes(g.installSize) : "",
-                busy: Busy.text("move:" + g.id) || Busy.text("uninstall:" + g.id),
-                action: () => page.openGameActions(g)
-            })
-        }
+        for (const g of page.driveGames) items.push(page.gameRow(g))
         return items
     }
 
     MenuList {
         id: menu
-        anchors { left: parent.left; top: driveBar.bottom; topMargin: 24; bottom: parent.bottom }
+        anchors { left: parent.left; top: driveBar.bottom; topMargin: Theme.panes ? 0 : 24; bottom: parent.bottom }
         width: page.listWidth
         focus: true
-        rowHeight: 88
         items: page.menuItems
         backed: page.menuItems.length > 0
     }

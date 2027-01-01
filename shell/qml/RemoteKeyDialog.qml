@@ -85,7 +85,7 @@ FocusScope {
         anchors.centerIn: parent
         opacity: pour.fade
         width: 960
-        height: col.implicitHeight + 80
+        height: 40 + col.implicitHeight + 24 + keys.height + 40
         PanelSurface { anchors.fill: parent; solid: true }
         Column {
             id: col
@@ -97,9 +97,9 @@ FocusScope {
                     : dialog.isAdminKey ? qsTr("Grant administrator SSH access?")
                     : qsTr("Let this computer in?")
                 color: Theme.text
-                font.family: Theme.font
+                font.family: Theme.headingFont
                 font.pixelSize: Theme.textLarge
-                font.weight: Font.DemiBold
+                font.weight: Theme.headingWeight
                 wrapMode: Text.WordWrap
             }
             Text {
@@ -111,57 +111,59 @@ FocusScope {
                     : qsTr("It could then control this console over your home network. Approve only if you asked for this, and the fingerprint below matches the one on the computer.")
                 color: Theme.textDim
                 font.family: Theme.font
-                font.pixelSize: Theme.textBody
+                font.pixelSize: Theme.panes ? Theme.textSmall : Theme.textBody
                 wrapMode: Text.WordWrap
             }
-            Text {
-                width: parent.width
-                text: qsTr("Computer: %1").arg(dialog.request ? dialog.request.deviceName : "")
-                textFormat: Text.PlainText
-                color: Theme.text
-                font.family: Theme.font
-                font.pixelSize: Theme.textBody
-                wrapMode: Text.Wrap
+            Item { width: 1; height: 1 }
+            Repeater {   // a fact a line
+                model: [
+                    { label: qsTr("Computer"), value: dialog.request ? dialog.request.deviceName : "" }
+                ].concat(dialog.isAdminPassword ? [] : [
+                    { label: qsTr("Account"), value: dialog.request && dialog.request.account ? dialog.request.account : "mudos" },
+                    { label: qsTr("Key"), value: dialog.request ? qsTr("%1 (%2)").arg(dialog.request.name).arg(dialog.request.type) : "" },
+                    { label: qsTr("Fingerprint"), value: dialog.request ? dialog.request.fingerprint : "" }
+                ])
+                Row {
+                    id: fact
+                    required property var modelData
+                    spacing: 24
+                    Text {
+                        width: 256
+                        text: fact.modelData.label
+                        color: Theme.textDim
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textSmall
+                        elide: Text.ElideRight
+                    }
+                    Text {   // whole, however long: it is what is checked
+                        width: col.width - 280
+                        text: fact.modelData.value
+                        textFormat: Text.PlainText
+                        color: Theme.text
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textSmall
+                        wrapMode: Text.Wrap
+                    }
+                }
             }
-            Text {
-                width: parent.width
-                visible: !dialog.isAdminPassword
-                text: qsTr("Account: %1").arg(dialog.request && dialog.request.account ? dialog.request.account : "mudos")
-                textFormat: Text.PlainText
-                color: Theme.text
-                font.family: Theme.font
-                font.pixelSize: Theme.textBody
-                wrapMode: Text.Wrap
-            }
-            Text {
-                width: parent.width
-                visible: !dialog.isAdminPassword
-                text: qsTr("Key: %1 (%2)").arg(dialog.request ? dialog.request.name : "")
-                      .arg(dialog.request ? dialog.request.type : "")
-                textFormat: Text.PlainText
-                color: Theme.text
-                font.family: Theme.font
-                font.pixelSize: Theme.textBody
-                wrapMode: Text.Wrap
-            }
-            Text {
-                width: parent.width
-                visible: !dialog.isAdminPassword
-                text: qsTr("Fingerprint: %1").arg(dialog.request ? dialog.request.fingerprint : "")
-                textFormat: Text.PlainText
-                color: Theme.text
-                font.family: Theme.font
-                font.pixelSize: Theme.textBody
-                wrapMode: Text.Wrap
-            }
+            Item { width: 1; height: 1 }
             MenuList {
                 id: actions
-                width: parent.width
+                x: -24
+                width: parent.width + 48
+                backed: false
                 items: [
                     { text: qsTr("Reject"), busy: dialog.busy && !dialog.approving ? qsTr("Rejecting…") : "", enabled: !dialog.busy, action: () => dialog.review(false) },
                     { text: qsTr("Approve"), busy: dialog.busy && dialog.approving ? qsTr("Approving…") : "", enabled: !dialog.busy, action: () => dialog.review(true) }
                 ]
             }
+        }
+        HintBar {
+            id: keys
+            seated: true
+            anchors { right: parent.right; bottom: parent.bottom; margins: 40 }
+            // B is an answer here, and says so.
+            hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Reject") }]
         }
     }
 }

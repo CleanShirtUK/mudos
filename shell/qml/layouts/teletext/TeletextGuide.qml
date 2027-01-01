@@ -6,6 +6,7 @@ import Mudos
 FocusScope {
     id: root
     property var shell
+    property var askQuit: () => shell.quitGame()   // GuideMenu's question
     property var game: ({})
     property var frameGen: null
     property int sel: 0
@@ -21,8 +22,8 @@ FocusScope {
         { text: "Friends" + (root.shell && root.shell.social.unread ? " (" + root.shell.social.unread + " new)" : ""), action: () => root.shell.openSocial() },
         root.shell && root.shell.achievementsLine() ? { text: "Achievements: " + root.shell.achievementsLine(), action: () => root.shell.openAchievements() } : null,
         root.frameGen ? { text: root.shell.frameGenText(root.frameGen).replace("\u00d7", "x"), action: () => root.nextMultiplier() } : null,
-        { text: qsTr("Controller type") + ": " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"), action: () => root.shell.cycleGamepadMode() },
-        { text: "Quit game", action: () => root.shell.quitGame() },
+        { text: qsTr("Input type") + ": " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"), action: () => root.shell.cycleGamepadMode() },
+        { text: "Quit game", action: () => root.askQuit() },
     ].filter(x => x)
     Keys.onPressed: (event) => {
         if (Buttons.is(event, Buttons.b)) shell.resumeGame()

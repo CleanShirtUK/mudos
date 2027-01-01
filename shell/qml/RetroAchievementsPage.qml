@@ -6,9 +6,11 @@ import Mudos
 // pages show progress (the web API key). Typed here or from a phone.
 SubPage {
     id: page
-    title: "RetroAchievements"
+    title: page.formOnly ? qsTr("Sign in to %1").arg("RetroAchievements") : "RetroAchievements"
     property var status: ({})
     property bool editing: false
+    property bool formOnly: false     // hard-edged: the rest of this page is under its row in Accounts
+    category: "accounts"
     property string error: ""
     hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
 
@@ -22,29 +24,31 @@ SubPage {
     }
     onEditingChanged: Qt.callLater(() => { if (page.editing) form.forceActiveFocus(); else menu.forceActiveFocus() })
     onBack: function() {
-        if (page.editing) { page.editing = false; return true }
+        if (page.editing && !page.formOnly) { page.editing = false; return true }
         return false
     }
 
-    aside: page.editing ? null : {
-        title: qsTr("Achievements for older games"),
-        about: qsTr("With a free account from retroachievements.org, games from older consoles earn achievements here. Your password is used once and not kept."),
-        facts: !page.status.username ? [] : [
-            { label: qsTr("Account"), value: page.status.username },
-            { label: qsTr("Earning achievements"), value: page.status.emulators ? qsTr("On") : qsTr("Needs your password") },
-            { label: qsTr("Progress on game pages"), value: page.status.apiKey ? qsTr("On") : qsTr("Needs your web API key") },
-        ],
-        note: page.status.apiKey ? "" : qsTr("To see your progress on game pages, also copy the web API key from Settings, Authentication on that website.") }
+    aside: page.editing ? null : menu.selected && menu.selected.panel || ({})
 
     MenuList {
         id: menu
         visible: !page.editing
         width: page.listWidth
-        rowHeight: 96
         focus: !page.editing
-        items: [{ text: page.status.username ? qsTr("Change the sign-in") : qsTr("Sign in here"), action: () => page.editing = true },
-                { text: qsTr("Sign in from phone or computer"), action: () => page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }) }]
+        readonly property string free: qsTr("Games from older consoles earn achievements with a free retroachievements.org account.")
+        readonly property var account: page.status.username ? [{ label: qsTr("Account"), value: page.status.username }] : []
+        items: [{ text: page.status.username ? qsTr("Change the sign-in") : qsTr("Sign in here"), action: () => page.editing = true,
+                  panel: { title: page.status.username ? qsTr("Change the sign-in") : qsTr("Sign in here"), about: free, facts: account } },
+                { text: qsTr("Sign in from phone or computer"), action: () => page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }),
+                  panel: { title: qsTr("Sign in from phone or computer"), about: free, facts: account } },
+                { text: qsTr("Earning achievements"),
+                  panel: { title: qsTr("Earning achievements"), about: qsTr("Shows whether your account can earn achievements. Hardcore mode is not supported."),
+                           facts: [{ label: qsTr("Status"), value: page.status.emulators ? qsTr("On") : qsTr("Needs your password") }] } },
+                { text: qsTr("Progress on game pages"),
+                  panel: { title: qsTr("Progress on game pages"), about: qsTr("Shows whether game pages can show your progress."),
+                           facts: [{ label: qsTr("Status"), value: page.status.apiKey ? qsTr("On") : qsTr("Needs your web API key") }] } }]
                .concat(page.status.username ? [{ text: qsTr("Sign out"), busy: Busy.text("retro-out"),
+                   panel: { title: qsTr("Sign out"), facts: account },
                    action: () => confirm.ask(qsTr("Sign out of %1?").arg("RetroAchievements"),
                        qsTr("Games stop earning achievements until you sign in again. The ones you have stay."), qsTr("Sign out"),
                        () => Busy.run("retro-out", qsTr("Signing out…"), "achievements.retroSignOut", {}, r => {
@@ -71,8 +75,8 @@ SubPage {
             Busy.run("retro-in", qsTr("Signing in…"), "achievements.retroSignIn", { username: (values.username || "").trim(), password: values.password || "",
                                                          apiKey: (values.apiKey || "").trim() }, r => {
                 page.status = r
-                page.editing = false
-                menu.forceActiveFocus()
+                if (page.formOnly) page.shell.pop(page)
+                else { page.editing = false; menu.forceActiveFocus() }
                 page.shell.toast(qsTr("Signed in as %1").arg(r.username), "good")
             }, { limit: 60000, failed: err => page.error = err })
         }

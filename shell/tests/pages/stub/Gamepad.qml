@@ -14,5 +14,6 @@ QtObject {
     function registerKeyboard(item) {}
     function unregisterKeyboard(item) {}
     function syncKeyboard() {}
-    function rumble(ms) {}
+    signal rumbled(string id, bool ok)
+    function rumble(id, ms) {}
 }

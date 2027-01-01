@@ -16,12 +16,33 @@ FocusScope {
     property var shell
     property string title: ""
     property string subtitle: ""
+    property string paneTitle: ""      // in a pane, for what is not its category's name
     property var hints: [{ button: "b", text: qsTr("Back") }]
     default property alias content: body.data
     property var aside: null
+    // (Hard-edged, a row opens in the list itself: MenuList.tree.)
+    readonly property bool hasAside: !Theme.panes && !!aside
     property var onBack: null
+    // Hard-edged: the area of the main bar it belongs to (Panes.areas), and what
+    // is on the pane down its left: { title, rows, at } (Panes), by itself the
+    // categories of Settings with `category` open. A page of its own shape, with
+    // no such pane, says null. `detail`: a word or two at the end of its title.
+    property string zone: "settings"
+    property string category: ""
+    property var pane: zone === "settings" && !busyScreen ? ({ title: qsTr("Settings"), rows: Panes.settings, at: category }) : null
+    property string detail: ""
+    // The console is busy or not set up yet: no way off it.
+    property bool busyScreen: !!shell && shell.settingUp === true
+    function enterBar() { return !bare && !!frame.item && !!frame.item.bar && frame.item.bar.enter() }
+    function leaveBar() { body.forceActiveFocus() }
+    // The list's A or Right: into the chosen row's options, on the right.
+    function enterOptions(list) { return !!aside && sidePanel.visible && sidePanel.enter(list) }
+    readonly property bool choosing: sidePanel.choosing
+    readonly property var rowMenu: body.menu
     property bool bare: false
-    readonly property int listWidth: aside ? Theme.hubListWidth : (bare ? Math.round(width * 0.48) : Theme.listWidth)
+    readonly property bool wholeScreen: !bare
+    readonly property int listWidth: Theme.panes ? area.width : hasAside ? Theme.hubListWidth : (bare ? Math.round(width * 0.48) : Theme.listWidth)
+    readonly property real asideX: listWidth + 48
     // The panel's least height: pages match it to their list so the two line up.
     property real asideMinHeight: 0
     property bool loading: false
@@ -46,9 +67,14 @@ FocusScope {
         return true
     }
     // What the frame shows: while waiting only Back (and Retry after a failure).
-    readonly property var shownHints: !loading ? hints
+    readonly property var shownHints: Theme.panes && !loading ? body.menu && body.menu.setting ? [{ button: body.menu.lit.edits, text: qsTr("Confirm") }] : body.menu && body.menu.bodyHints.length ? body.menu.bodyHints : (body.menu && body.menu.activeFocus ? hints.filter(h => h.button !== "a" || body.menu.verb)
+            .map(h => h.button === "a" && generic.includes(h.text) ? { button: "a", text: body.menu.verb }
+                    : h.button === "b" && body.menu.openKey ? { button: "b", text: qsTr("Back") } : h) : hints)
+        : choosing ? [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
+        : !loading ? hints.map(h => h.button === "a" && aside && aside.options && aside.options.length && "current" in aside ? { button: "a", text: qsTr("Change") } : h)
         : (loadError && onRetry ? [{ button: "a", text: qsTr("Try again") }] : [])
           .concat(offline ? [{ button: "x", text: qsTr("Wi-Fi settings") }] : [], [{ button: "b", text: qsTr("Back") }])
+    readonly property var generic: [qsTr("Select"), qsTr("Change"), qsTr("Open"), qsTr("Use")]
     // The usual reason a page can't load, and one the player can mend here.
     readonly property bool offline: !!loadError && !Boot.online
     readonly property rect area: bare ? Qt.rect(0, 0, width, height) : (frame.item ? frame.item.area : Qt.rect(Theme.margin, 192, width - 2 * Theme.margin, 700))
@@ -57,8 +83,9 @@ FocusScope {
         if (event.accepted) return
         if (Buttons.is(event, Buttons.b)) {
             if (page.onBack && page.onBack()) { event.accepted = true; return }
+            if (bare) return      // in a pane: what B leaves is the pane's to say
             shell.pop(); event.accepted = true
-        }
+        } else if (event.key === Qt.Key_Up && !event.isAutoRepeat && page.enterBar()) event.accepted = true
     }
     // A theme drawn in big pixels (Theme.pixelate > 1): the page is rendered
     // that much smaller and blown up with hard edges.
@@ -86,6 +113,11 @@ FocusScope {
         FocusScope {
             id: body
             focus: !page.loading
+            // Lists in here open their rows in place, and the last of them
+            // scrolls up clear of the hints.
+            readonly property bool growsLists: Theme.panes
+            readonly property real footRoom: Theme.bladed ? 12 : 124
+            property var menu: null
             visible: !page.loading && !wait.shown
             x: page.area.x - clipper.x
             y: page.area.y - clipper.y
@@ -106,7 +138,7 @@ FocusScope {
                 page.loadError = ""   // the dots again while it tries
                 page.onRetry(); event.accepted = true
             } else if (event.key === Buttons.x && page.offline) {
-                page.shell.push(Qt.resolvedUrl("NetworkPage.qml"), { shell: page.shell }); event.accepted = true
+                page.shell.openSettings("network"); event.accepted = true
             } else if (!Buttons.is(event, Buttons.b)) {
                 event.accepted = true      // nothing behind the dots takes a press
             }
@@ -131,18 +163,19 @@ FocusScope {
             visible: wait.shown && !page.loadError && !page.waitCards
             y: page.waitTop
             width: page.listWidth
-            spacing: 8
+            spacing: Theme.panes ? 4 : 8
             Repeater {
                 model: page.waitRows
-                Placeholder { width: parent.width; height: 84; opacity: 1 - index * 0.12 }
+                Placeholder { width: parent.width; height: Theme.panes ? 71 : 84; opacity: 1 - index * 0.12 }
             }
         }
         Placeholder {   // the side panel to come
-            visible: wait.shown && !page.loadError && !page.waitCards && (!!page.aside || page.asideMinHeight > 0)
+            visible: wait.shown && !Theme.panes && !page.loadError && !page.waitCards && (!!page.aside || page.asideMinHeight > 0)
             shape: "panel"
-            x: page.listWidth + 48
+            x: page.asideX
+            y: 0
             width: parent.width - x
-            height: Math.min(parent.height, Math.max(page.asideMinHeight, 420))
+            height: Math.min(page.area.height, Math.max(page.asideMinHeight, 420))
         }
         Notice {
             anchors.centerIn: parent
@@ -152,12 +185,20 @@ FocusScope {
             detail: page.offline ? qsTr("Connect to a network, then try again.") : page.loadError
         }
     }
+    HintBar {   // over the page's own rows, which pass behind it
+        visible: Theme.panes && !page.bare && hints.length > 0
+        anchors { right: parent.right; bottom: parent.bottom; rightMargin: rise; bottomMargin: rise }
+        areas: Theme.panes && !page.busyScreen
+        hints: Theme.panes && !page.bare ? page.shownHints : []
+    }
     DetailPanel {
-        visible: !!page.aside && !page.loading
-        x: page.area.x + page.listWidth + 48
+        id: sidePanel
+        visible: page.hasAside && !page.loading
+        x: page.area.x + page.asideX
         y: page.area.y
-        width: page.area.width - page.listWidth - 48
+        width: page.area.width - page.asideX
         height: Math.min(page.area.height, Math.max(implicitHeight, page.asideMinHeight))
+        maxHeight: page.area.height   // a long one tightens its rows, never runs out of its panel
         detail: page.aside || {}
     }
 }

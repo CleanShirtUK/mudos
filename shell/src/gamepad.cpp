@@ -162,7 +162,9 @@ class SdlWorker : public QObject {
     Q_OBJECT
 public:
     std::atomic_bool stop{false};
-    std::atomic_int rumbleMs{0};
+    QMutex shakeLock;
+    QList<std::pair<int, int>> shakes;    // controller, for how long
+    void shake(int id, int ms) { QMutexLocker lock(&shakeLock); shakes.append({id, ms}); }
     // Keyboard-and-mouse mode over a game (B2): the pads are grabbed so the
     // game no longer receives them, and read here instead (SDL's own handle
     // goes quiet while another holds the grab).
@@ -190,6 +192,7 @@ signals:
     void volumeKey(const QString &key, bool down);
     void engineMenu(const QVariantMap &menu);
     void controllers(const QVariantList &list);
+    void rumbled(int id, bool ok);
     void ready();
 
 public slots:
@@ -216,10 +219,16 @@ public slots:
                 lastEngineTry = now;
                 if (connectEngine()) enterEngine();
             }
-            if (int ms = rumbleMs.exchange(0); ms > 0) {
-                for (auto [id, pad] : pads.asKeyValueRange())
-                    SDL_RumbleGamepad(pad, 0x5000, 0x9000, ms);
-                if (engineFd >= 0) queue(QJsonObject{{"t", "rumble"}, {"ms", ms}});
+            QList<std::pair<int, int>> asked;
+            {
+                QMutexLocker lock(&shakeLock);
+                asked.swap(shakes);
+            }
+            for (auto [id, ms] : std::as_const(asked)) {
+                if (engineFd >= 0 && enginePads.contains(id))    // (it answers)
+                    queue(QJsonObject{{"t", "rumble"}, {"ms", ms}, {"id", id & ~kEngineId}});
+                else
+                    emit rumbled(id, pads.contains(id) && SDL_RumbleGamepad(pads.value(id), 0x5000, 0x9000, ms));
             }
             if (engineFd >= 0) {
                 // The engine's pads come from the engine. A pad it does not
@@ -728,6 +737,8 @@ private:
         } else if (t == QLatin1String("menu")) {
             // A touch or radial menu the game's layout opened, moved or closed.
             emit engineMenu(m.toVariantMap());
+        } else if (t == QLatin1String("rumbled")) {
+            emit rumbled(id, m.value("ok").toBool());
         } else if (t == QLatin1String("pads")) {
             QHash<int, EnginePad> now;
             QVariantList list;
@@ -826,6 +837,8 @@ private:
             list.append(QVariantMap{{"id", int(id)},
                                     {"name", QString::fromUtf8(SDL_GetGamepadName(pad))},
                                     {"style", styleFor(pad)},
+                                    // (A Bluetooth controller's is its address.)
+                                    {"address", QString::fromUtf8(SDL_GetGamepadSerial(pad)).toUpper()},
                                     {"battery", percent},
                                     {"wired", power == SDL_POWERSTATE_NO_BATTERY || power == SDL_POWERSTATE_CHARGING
                                                   || power == SDL_POWERSTATE_CHARGED},
@@ -853,12 +866,18 @@ Gamepad::Gamepad(QObject *parent) : QObject(parent) {
     connect(worker, &SdlWorker::volumeKey, this, &Gamepad::volumeKey, Qt::QueuedConnection);
     connect(worker, &SdlWorker::engineMenu, this, &Gamepad::engineMenu, Qt::QueuedConnection);
     connect(worker, &SdlWorker::controllers, this, &Gamepad::onControllers, Qt::QueuedConnection);
+    connect(worker, &SdlWorker::rumbled, this, &Gamepad::rumbled, Qt::QueuedConnection);
     connect(worker, &SdlWorker::ready, this, &Gamepad::onWorkerReady, Qt::QueuedConnection);
     m_thread.setObjectName("sdl-gamepad");
     // A second shell previewing the UI beside the console's own must not
     // answer the console's controllers.
     if (!qEnvironmentVariableIsSet("MUDOS_NO_GAMEPAD")) m_thread.start();
     else m_ready = true;
+
+    // gamescope moves the X focus a moment after the base layer changes, which
+    // took the highlight out of a menu just opened, and its first press with it.
+    if (qEnvironmentVariableIsSet("GAMESCOPE_WAYLAND_DISPLAY"))
+        connect(qGuiApp, &QGuiApplication::focusWindowChanged, this, &Gamepad::focusTarget, Qt::QueuedConnection);
 
     m_repeat.setTimerType(Qt::PreciseTimer);
     connect(&m_repeat, &QTimer::timeout, this, &Gamepad::onRepeat);
@@ -1251,7 +1270,7 @@ void Gamepad::syncKeyboard() {
     updatePointerTimer();
 }
 
-void Gamepad::rumble(int durationMs) { static_cast<SdlWorker *>(m_worker)->rumbleMs = durationMs; }
+void Gamepad::rumble(int id, int durationMs) { static_cast<SdlWorker *>(m_worker)->shake(id, durationMs); }
 
 void Gamepad::onControllers(const QVariantList &list) {
     qCDebug(lcPad) << "controllers" << list.size();

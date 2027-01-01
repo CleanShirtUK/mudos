@@ -90,6 +90,7 @@ void Themes::rescan()
                                { "rimWidth", o.value("surface").toObject().value("rimWidth").toInt(1) },
                                { "radius", o.value("shape").toObject().value("radius").toInt(10) },
                                { "offset", o.value("focus").toObject().value("offset").toInt(0) },
+                               { "offsetColor", o.value("focus").toObject().value("offsetColor").toString() },
                                { "accent", accent },
                                { "colours", colours },
                                { "preview", preview },

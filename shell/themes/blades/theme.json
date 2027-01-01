@@ -1,53 +1,68 @@
 {
     "name": "Blades",
     "author": "Mudos",
-    "description": "Curved metal blades that flip with the bumpers, each opening a glossy coloured page.",
+    "description": "Curved metal blades, each turning to a page of its own colour, with your choices on it in a wash of white light.",
     "schema": 1,
     "layout": "blades",
     "blades": {
-        "colors": ["#5cb31b", "#1c8fd6", "#f08c12", "#d6383a", "#17a398", "#8b4fcf", "#4f86b3"],
-        "page": "#4f86b3",
-        "ink": "#2a3138"
+        "colors": [
+            "#4db83a",
+            "#2f8fe6",
+            "#1fae9c",
+            "#e8703a",
+            "#f0a22c",
+            "#8f62dc"
+        ]
     },
     "flavours": [
-        { "id": "lime", "name": "Lime", "color": "#7cc62d" }
+        {
+            "id": "chrome",
+            "name": "Chrome",
+            "color": "#f4f8fa"
+        }
     ],
-    "defaultFlavour": "lime",
+    "defaultFlavour": "chrome",
     "colors": {
-        "background": "#1c2227",
-        "backgroundRaised": "#252c33",
-        "surface": "#2c343c",
-        "surfaceHigh": "#36404a",
-        "line": "#40ffffff",
-        "text": "#ffffff",
-        "textDim": "#dcffffff",
-        "textFaint": "#a0ffffff",
-        "selectedText": "#1d2328",
-        "selectedTextDim": "#b01d2328",
+        "background": "#4db83a",
+        "backgroundRaised": "#70c661",
+        "surface": "#57ffffff",
+        "surfaceHigh": "#7affffff",
+        "line": "#40000000",
+        "text": "#0a1013",
+        "textDim": "#f00a1013",
+        "textFaint": "#b00a1013",
+        "selectedText": "#0c1114",
+        "selectedTextDim": "#d80c1114",
         "emboss": "#00000000",
-        "scrim": "#a0101418",
+        "scrim": "#b80c0e10",
         "dim": "#60000000",
-        "neutralButton": "#50000000",
+        "neutralButton": "#2a000000",
         "glyph": "#ffffff",
-        "good": "#c2f8cf",
-        "warn": "#ffe39a",
-        "bad": "#ffd2cc",
-        "accentText": "#ffffff"
+        "good": "#03290a",
+        "warn": "#331d00",
+        "bad": "#4d0306",
+        "accentText": "#0a1013"
     },
     "tint": 0.0,
     "surface": {
-        "fill": "#38000000",
-        "fillLight": "#38000000",
-        "rim": "#50ffffff",
-        "rimWidth": 1,
-        "shine": "#20ffffff",
-        "shineDepth": 0.25,
+        "fill": "#57ffffff",
+        "fillLight": "#3dffffff",
+        "rim": "#60000000",
+        "rimWidth": 2,
+        "shine": "#28ffffff",
+        "shineDepth": 0.3,
         "brackets": 0,
-        "accentLine": 0
+        "accentLine": 0,
+        "halo": false
     },
     "gel": {
         "material": "chrome",
-        "chrome": ["#ffffff", "#f3f6f8", "#e4eaee", "#d4dce1"],
+        "chrome": [
+            "#ffffff",
+            "#f3f6f8",
+            "#e4eaee",
+            "#d4dce1"
+        ],
         "accentEdge": 0
     },
     "focus": {
@@ -60,16 +75,38 @@
         "shine": 0,
         "shape": "ring"
     },
-    "placeholder": { "lift": 1.15, "shade": 1.6, "shine": 0.3 },
-    "shape": { "radius": 4, "radiusLarge": 8, "corner": "round", "pill": false },
-    "type": {
-        "font": "Noto Sans",
-        "display": "Noto Sans",
-        "small": 22,
-        "body": 27,
-        "large": 34,
-        "title": 46,
-        "hero": 68
+    "placeholder": {
+        "lift": 1.1,
+        "shade": 1.3,
+        "shine": 0.3
     },
-    "motion": { "fast": 120, "normal": 160 }
+    "shape": {
+        "radius": 8,
+        "radiusLarge": 12,
+        "corner": "round",
+        "pill": false
+    },
+    "type": {
+        "font": "Play",
+        "fonts": [
+            "fonts/Play-Regular.ttf",
+            "fonts/Play-Bold.ttf"
+        ],
+        "display": "Play",
+        "heading": "Play",
+        "label": "Play",
+        "labelWeight": 400,
+        "headingWeight": 400,
+        "displayWeight": 400,
+        "heroWeight": 400,
+        "small": 25,
+        "body": 31,
+        "large": 40,
+        "title": 40,
+        "hero": 56
+    },
+    "motion": {
+        "fast": 120,
+        "normal": 160
+    }
 }

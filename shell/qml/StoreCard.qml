@@ -8,6 +8,10 @@ Item {
     id: card
     property var game: ({})
     property bool selected: false
+    // The artwork alone, where the page says the rest beside it.
+    property bool plain: false
+    // The chosen card names its game: off where the page does.
+    property bool caption: true
     readonly property var offers: game.offers || []
     readonly property var best: offers.find(o => o.store === game.best) || offers[0] || {}
     readonly property bool owned: (game.owned || []).length > 0
@@ -26,11 +30,6 @@ Item {
     opacity: moves.fade
     z: selected ? 2 : 1
 
-    CardGlass {
-        anchors { fill: parent; margins: -8 }
-        selected: card.selected
-        lensed: card.lensed
-    }
 
     Rounded {
         id: frame
@@ -43,12 +42,14 @@ Item {
                 landscape: (card.game.art || {}).wide || "",
                 hero: (card.game.art || {}).hero || "",
             })
-            title: card.game.title || ""
+            title: card.selected && card.caption && !card.plain ? "" : card.game.title || ""   // the band says it then
+            footReserve: card.plain ? 0 : 44
             provider: card.port ? "ports" : (card.best.store || "other")
         }
         Rectangle {   // bottom title/price band
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-            height: card.selected ? Math.max(92, infoCol.implicitHeight + 66) : 56
+            visible: !card.plain
+            height: card.selected && card.caption ? Math.max(92, infoCol.implicitHeight + 66) : 56
             Behavior on height { NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
             gradient: Gradient {
                 GradientStop { position: 0; color: "transparent" }
@@ -57,7 +58,7 @@ Item {
             }
             Column {
                 id: infoCol
-                visible: card.selected
+                visible: card.selected && card.caption
                 anchors { left: parent.left; right: parent.right; bottom: footerRow.top; margins: 12; bottomMargin: 4 }
                 spacing: 2
                 Text {
@@ -96,12 +97,16 @@ Item {
                         : card.offers.length ? (card.offers[0].store === "epic" ? "Epic" : Format.providerName(card.offers[0].store)) : ""
                     color: Qt.rgba(1, 1, 1, 0.8)
                     font.family: Theme.font
-                    font.pixelSize: Theme.textSmall - 5
+                    font.pixelSize: Theme.textBadge
                     elide: Text.ElideRight
                 }
                 Text {
                     id: price
                     anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                    width: Math.min(implicitWidth, parent.width)
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: Theme.textBadge - 2
+                    elide: Text.ElideRight
                     text: card.port ? (card.port.installed ? qsTr("Installed")
                                        : card.port.rom === "missing" ? qsTr("Add game copy")
                                        : card.port.rom === "unowned" ? qsTr("Needs PC game")
@@ -120,12 +125,12 @@ Item {
 
     // Port designation pill ("Recomp", "Native Port", "Engine Port")
     Rectangle {
-        visible: !!card.port
+        visible: !!card.port && !card.plain
         anchors { left: frame.left; top: frame.top; margins: 12 }
         width: system.implicitWidth + 22
-        height: 32
+        height: Math.max(32, system.implicitHeight + 4)
         radius: Theme.pill(32)
-        color: Theme.accent
+        color: Theme.badge
         Text {
             id: system
             anchors.centerIn: parent
@@ -142,7 +147,7 @@ Item {
         visible: !card.owned && !card.port && (card.game.discount > 0 || !!card.game.freeFrom)
         anchors { left: frame.left; top: frame.top; margins: 12 }
         width: tag.implicitWidth + 22
-        height: 32
+        height: Math.max(32, tag.implicitHeight + 4)
         radius: Theme.pill(32)
         color: card.game.freeFrom ? Theme.accent : Theme.good
         Text {

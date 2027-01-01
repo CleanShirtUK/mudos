@@ -9,9 +9,12 @@ SubPage {
     property string gameId: ""
     property string gameTitle: ""
     property var onSaved: null
+    property bool rowsOnly: false         // another list draws its choices (ControlRows)
+    zone: "installed"
+    pane: null
     property var onClose: () => shell.pop()
 
-    title: qsTr("Shared controls")
+    title: qsTr("Steam Input layouts")
     hints: [{ button: "a", text: qsTr("Use") }, { button: "b", text: qsTr("Back") }]
     onBack: function() { onClose(); return true }
 
@@ -30,7 +33,7 @@ SubPage {
             page.own = r.own || []
             page.community = r.community || []
             page.communityError = r.communityError || ""
-            Qt.callLater(() => menu.forceActiveFocus())
+            if (!page.rowsOnly) Qt.callLater(() => menu.forceActiveFocus())
         })
     }
     Component.onCompleted: load()
@@ -51,7 +54,7 @@ SubPage {
     property var previews: ({})
     property string previewId: ""
     readonly property var preview: previews[previewId] || null
-    readonly property var highlighted: menu.selected && menu.selected.layout ? menu.selected.layout : null
+    property var highlighted: menu.selected && menu.selected.layout ? menu.selected.layout : null
     onHighlightedChanged: previewTimer.restart()
     Timer {
         id: previewTimer
@@ -69,19 +72,62 @@ SubPage {
         }
     }
 
+    // For a list of its own (hard-edged): each layout, and a picture of the one
+    // the player is on, beside them.
+    readonly property var choices: !loaded ? [{ text: loadError || qsTr("Looking…"), enabled: false }]
+        : own.concat(community).map(l => ({ text: l.name, value: l.name, key: l.id, layout: l, action: () => page.apply(l) })).concat(
+          own.length + community.length ? [] : [{ text: communityError || qsTr("Nobody has shared any for this game yet"), enabled: false }])
+    readonly property Component picture: Component {
+        Item {
+            height: map.height + 24 + told.height
+            ControllerMap {
+                id: map
+                width: parent.width
+                height: 521
+                visible: !!page.preview && !!page.preview.profile
+                profile: page.preview ? page.preview.profile || null : null
+            }
+            Text {
+                visible: !!page.highlighted && !page.preview
+                anchors.centerIn: map
+                text: qsTr("Loading…")
+                color: Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.textBody
+            }
+            Text {
+                id: told
+                y: map.height + 24
+                width: parent.width
+                readonly property var on: page.highlighted
+                text: !on ? "" : [page.preview && page.preview.error || "",
+                                  page.preview && (page.preview.unsupported || []).length ? qsTr("Not played here: %1").arg(page.preview.unsupported.join(", ")) : "",
+                                  on.author && on.likes ? qsTr("By %1, %2 likes").arg(on.author).arg(Format.number(on.likes))
+                                  : on.author ? qsTr("By %1").arg(on.author) : on.likes ? qsTr("%1 likes").arg(Format.number(on.likes)) : page.own.includes(on) ? qsTr("Yours") : ""].filter(x => x).join("\n")
+                textFormat: Text.PlainText
+                color: Theme.text
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+                wrapMode: Text.WordWrap
+            }
+        }
+    }
+
     MenuList {
         id: menu
+        visible: !page.rowsOnly
         anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
         width: Theme.hubListWidth   // the preview takes the rest
         focus: true
         items: {
             const rows = []
+            if (page.rowsOnly) return rows
             for (const o of page.own)
-                rows.push({ text: o.name, subtitle: qsTr("Yours"), detail: o.mode === "kbm" ? qsTr("Keyboard and mouse") : "",
+                rows.push({ text: o.name, detail: qsTr("Yours"),
                             layout: o, busy: page.applyingId === o.id ? Busy.text("layout:" + page.gameId) : "", action: () => page.apply(o) })
             for (const c of page.community) {
                 const likes = c.likes ? qsTr("%1 likes").arg(Format.number(c.likes)) : ""
-                rows.push({ text: c.name, subtitle: [c.author, likes].filter(s => !!s).join(", "),
+                rows.push({ text: c.name, detail: likes,
                             layout: c, busy: page.applyingId === c.id ? Busy.text("layout:" + page.gameId) : "", action: () => page.apply(c) })
             }
             if (!rows.length)
@@ -90,20 +136,39 @@ SubPage {
         }
     }
 
-    Item {
+    Glass {
         id: previewArea
-        anchors { left: menu.right; leftMargin: 40; right: parent.right; top: parent.top; bottom: parent.bottom }
+        light: true
+        quiet: true
+        x: Theme.panes ? menu.width + 48 : page.asideX
+        width: parent.width - x
+        height: parent.height
+        visible: !page.rowsOnly
         Column {
             id: about
-            width: parent.width
-            spacing: 6
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: previewArea.open ? 0 : Theme.inset; leftMargin: previewArea.open ? 24 : Theme.inset; rightMargin: previewArea.open ? 24 : Theme.inset }
+            spacing: 16
+            Text {
+                width: parent.width
+                visible: text !== ""
+                text: page.highlighted ? page.highlighted.name : ""
+                textFormat: Text.PlainText
+                color: Theme.text
+                font.family: Theme.headingFont
+                font.pixelSize: Theme.textLarge
+                font.weight: Theme.headingWeight
+                wrapMode: Text.WordWrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+            }
             Text {
                 width: parent.width
                 wrapMode: Text.WordWrap
                 maximumLineCount: 2
                 elide: Text.ElideRight
                 visible: text !== ""
-                text: page.highlighted ? page.highlighted.description || "" : page.communityError
+                text: !page.highlighted ? page.communityError : page.highlighted.author ? qsTr("By %1").arg(page.highlighted.author)
+                      : qsTr("Use a layout made by you or other Steam players.")
                 color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
@@ -123,7 +188,7 @@ SubPage {
             }
         }
         ControllerMap {
-            anchors { left: parent.left; right: parent.right; top: about.bottom; topMargin: 16; bottom: parent.bottom }
+            anchors { left: parent.left; right: parent.right; top: about.bottom; bottom: parent.bottom; margins: previewArea.open ? 0 : Theme.inset; topMargin: Theme.inset }
             visible: !!page.preview && !!page.preview.profile
             profile: page.preview ? page.preview.profile || null : null
         }

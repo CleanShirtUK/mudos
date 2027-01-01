@@ -102,6 +102,36 @@ QtObject {
             .forEach(pl => list.push({ id: "", platform: pl.id, name: pl.name }))
         return list
     }
+    // ---- by kind (the Library's and Available's chips) --------------------------
+    // Two steps: the kind of machine a game is for (a handful of chips, LT and
+    // RT), then, if wanted, one store or one system of that kind (the picker,
+    // X). Dozens of sources in one row could not be read, and with a few
+    // games installed most held a single one.
+    readonly property var handhelds: ["gb", "gbc", "gba", "nds", "3ds", "psp", "psvita", "gamegear"]
+    function kindOf(platform) {
+        return platform === "windows" || platform === "linux" ? "pc"
+             : platform === "arcade" ? "arcade" : handhelds.includes(platform) ? "handheld" : "console"
+    }
+    // [{key, name, id: "", platform: "", platforms: [...], count,
+    //   sources: [{id, platform, name, count, provider?}]}]: a kind with
+    // nothing in it is left out, and so is a single kind (All is the same).
+    function kinds(available) {
+        Backend.games.revision
+        const counts = available ? Backend.games.availableCounts() : Backend.games.installedCounts()
+        const sources = (available ? availableChips() : library()).slice(1)
+            .map(s => Object.assign({ count: counts[s.platform ? "platform:" + s.platform : "provider:" + s.id] || 0 }, s))
+        const names = { pc: qsTr("PC"), console: qsTr("Consoles"), handheld: qsTr("Handhelds"), arcade: qsTr("Arcade") }
+        const systems = Object.keys(counts).filter(k => k.startsWith("platform:")).map(k => k.slice(9)).sort()
+        const total = Object.keys(counts).filter(k => k.startsWith("provider:")).reduce((n, k) => n + counts[k], 0)
+        const list = Object.keys(names).map(kind => {
+            const platforms = systems.filter(p => kindOf(p) === kind)
+            return { key: kind, id: "", platform: "", name: names[kind], platforms: platforms,
+                     count: platforms.reduce((n, p) => n + counts["platform:" + p], 0),
+                     sources: sources.filter(s => s.platform ? kindOf(s.platform) === kind : kind === "pc" && (!s.provider || isStore(s.provider))) }
+        }).filter(k => k.count > 0)
+        return [{ key: "all", id: "", platform: "", name: qsTr("All"), platforms: [], count: total, sources: sources }]
+            .concat(list.length > 1 ? list : [])
+    }
     // A shelf's name, as Available titles it.
     function shelfName(shelf) {
         return shelf.platform ? shelf.platform.name : shelf.provider.name

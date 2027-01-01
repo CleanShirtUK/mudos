@@ -5,6 +5,8 @@ import Mudos
 SubPage {
     id: page
     title: qsTr("Downloads")
+    zone: "owned"
+    detail: Backend.jobs.length ? Format.games(Backend.jobs.length) : ""
     // Only what applies: Pause and Cancel for a job still going, its order
     // (Menu), Clear for finished ones.
     hints: {
@@ -53,14 +55,14 @@ SubPage {
                && !Backend.jobs.some(j => j.gameId === job.gameId && page.live(j))
     }
 
-    readonly property int inset: Theme.bareWallpaper ? 16 : 0   // the lens clear of the panel's edge
-    Backing { target: list; padding: page.inset; targetHeight: Math.min(list.height, list.contentHeight) }
+    readonly property int inset: Theme.boxed ? 16 : 0   // the lens clear of the panel's edge
+    Backing { wanted: !Theme.panes; target: list; padding: page.inset; targetHeight: Math.min(list.height, list.contentHeight) }
     ListView {
         id: list
         anchors { fill: parent; margins: page.inset }
         focus: true
         clip: true
-        layer.enabled: (list.contentY - list.originY > 2) || (list.contentHeight + list.originY - list.contentY > list.height + 2)
+        layer.enabled: (!Theme.panes || Theme.bladed) && ((list.contentY - list.originY > 2) || (list.contentHeight + list.originY - list.contentY > list.height + 2))
         layer.effect: MultiEffect {
             maskEnabled: true
             maskSource: listFade
@@ -100,6 +102,7 @@ SubPage {
         }
         Component.onCompleted: { model = rows.length; currentIndex = 0 }
         spacing: flowing ? 8 : 16
+        bottomMargin: Theme.bladed ? 12 : Theme.panes ? 124 : Theme.focus.offset
         MoreBelow { view: list; drop: 18 }
         keyNavigationEnabled: true
         Keys.onPressed: (event) => {
@@ -128,64 +131,78 @@ SubPage {
             readonly property var modelData: list.rows[index] || ({})
             readonly property bool current: ListView.isCurrentItem && list.activeFocus
             readonly property string busy: Busy.text("job:" + modelData.id) || (!page.live(modelData) ? Busy.text("clear-finished") : "") || (page.retryable(modelData) ? Busy.text("install:" + modelData.gameId) : "")
-            width: list.width
-            height: 164
+            readonly property bool blocked: current && Theme.panes   // a block of the accent
+            readonly property color ink: blocked ? Theme.selectedText : Theme.text
+            readonly property color inkDim: blocked ? Theme.selectedTextDim : Theme.textDim
+            width: list.width - (Theme.panes ? 0 : Theme.focus.offset)
+            z: current ? 1 : 0
+            height: jobWords.implicitHeight + 48
             radius: Theme.radius
-            color: list.flowing ? "transparent" : current ? Theme.surfaceHigh : Theme.surface
-            border.width: current && !list.flowing ? 3 : 0
+            color: list.flowing || Theme.panes ? "transparent" : current ? Theme.surfaceHigh : Theme.surface
+            border.width: current && !list.flowing && !Theme.panes ? 3 : 0
             border.color: Theme.accent
+            ChosenBlock { anchors { fill: parent; rightMargin: Theme.chosenLift } visible: parent.blocked && !list.flowing }
+            Text {   // how far it is, large
+                id: percent
+                anchors { right: parent.right; rightMargin: Theme.panes ? 24 : 32; verticalCenter: parent.verticalCenter }
+                visible: (modelData.state === "running" || modelData.state === "paused") && modelData.progress > 0 && modelData.resumable !== false
+                text: visible ? qsTr("%1%").arg(Format.number(modelData.progress * 100)) : ""
+                color: modelData.state === "paused" ? inkDim : ink
+                font.family: Theme.panes ? Theme.headingFont : Theme.displayFont
+                font.pixelSize: Theme.panes ? Theme.textLarge : Theme.textTitle
+                font.weight: Theme.panes ? Theme.headingWeight : Font.Bold
+            }
             Column {
-                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 32 }
-                spacing: 8
+                id: jobWords
+                anchors { left: parent.left; right: percent.visible ? percent.left : parent.right; verticalCenter: parent.verticalCenter; leftMargin: Theme.panes ? 24 : 32; rightMargin: 32 }
+                spacing: 10
                 Text {
                     width: parent.width
                     text: modelData.title || ""
                     textFormat: Text.PlainText
-                    color: Theme.text
-                    font.family: Theme.font
+                    color: ink
+                    font.family: Theme.headingFont
                     font.pixelSize: Theme.textBody
+                    font.weight: Theme.panes ? Theme.labelWeight : Font.DemiBold
                     elide: Text.ElideRight
                 }
                 Text {
                     width: parent.width
                     text: busy ? busy : modelData.state === "failed" ? qsTr("Failed: %1").arg(modelData.error)
                         : modelData.state === "queued" ? qsTr("Waiting")
-                        : modelData.state === "paused" ? qsTr("Paused") + (modelData.progress > 0 && modelData.resumable !== false ? "  " + qsTr("%1%").arg(Format.number(modelData.progress * 100)) : "")
-                        : modelData.state === "running" ? (modelData.stage || qsTr("Working")) + (modelData.progress >= 0 ? "\u00a0\u00a0\u00a0 " + qsTr("%1%").arg(Format.number(modelData.progress * 100)) : "")
-                                                          + (modelData.rate > 0 ? "\u00a0\u00a0\u00a0 " + Format.bytes(modelData.rate) + qsTr("/s") : "")
-                                                          + (Format.timeLeft(modelData) ? "\u00a0\u00a0\u00a0 " + Format.timeLeft(modelData) : "")
+                        : modelData.state === "paused" ? qsTr("Paused")
+                        : modelData.state === "running" ? modelData.stage || qsTr("Working")
                         : modelData.state === "done" ? (modelData.kind === "uninstall" ? qsTr("Removed")
                                                        : modelData.kind === "move" ? qsTr("Moved") : qsTr("Installed"))
                         : qsTr("Cancelled")
-                    color: busy ? Theme.textDim : modelData.state === "failed" ? Theme.bad : modelData.state === "done" ? Theme.good : Theme.textDim
+                    color: busy || blocked ? inkDim : modelData.state === "failed" ? Theme.bad : modelData.state === "done" ? Theme.good : inkDim
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall
                     elide: Text.ElideRight
                 }
-                Text {   // where it comes from, how big, and its place in line
+                Facts {   // where it comes from, how much, how fast, how long, and its place in line
                     width: parent.width
-                    text: {
+                    ink: inkDim
+                    glyph: blocked ? Theme.selectedTextDim : Theme.panes ? Theme.textDim : Theme.accentText
+                    items: {
                         const j = modelData
                         const pid = (j.gameId || "").split(":")[0]
-                        const source = pid === "ports" ? qsTr("Port") : (Format.providerName(pid) || "")
-                        const size = j.state === "running" && j.downloaded > 0 && j.total > 0
-                            ? qsTr("%1 of %2").arg(Format.bytes(j.downloaded)).arg(Format.bytes(j.total))
-                            : j.total > 0 ? Format.bytes(j.total) : ""
                         const queued = Backend.jobs.filter(x => x.state === "queued")
                         const place = j.state === "queued" ? queued.findIndex(x => x.id === j.id) + 1 : 0
-                        const kept = (j.state === "paused" || j.state === "queued") && j.downloaded > 0 && j.resumable !== false ? qsTr("%1 kept").arg(Format.bytes(j.downloaded)) : ""
-                        return Format.spaced([source, [size, kept].filter(x => x).join(", "), place === 1 ? qsTr("Next") : place > 1 ? qsTr("%1 in line").arg(Format.number(place)) : ""])
+                        const waiting = j.state === "paused" || j.state === "queued"
+                        return [{ icon: "source", text: j.state === "running" ? "" : pid === "ports" ? qsTr("Port") : Format.providerName(pid) || "" },
+                                { icon: "disk", text: j.state === "running" && j.downloaded > 0 && j.total > 0
+                                    ? qsTr("%1 of %2").arg(Format.bytes(j.downloaded)).arg(Format.bytes(j.total)) : j.total > 0 ? Format.bytes(j.total) : "" },
+                                { icon: "check", text: waiting && j.downloaded > 0 && j.resumable !== false ? qsTr("%1 kept").arg(Format.bytes(j.downloaded)) : "" },
+                                { icon: "speed", text: j.state === "running" && j.rate > 0 ? Format.bytes(j.rate) + qsTr("/s") : "" },
+                                { icon: "clock", text: Format.timeLeft(j) },
+                                { icon: "sort", text: place === 1 ? qsTr("Next") : place > 1 ? qsTr("%1 in line").arg(Format.number(place)) : "" }]
                     }
-                    color: Theme.textDim
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSmall
-                    fontSizeMode: Text.HorizontalFit
-                    minimumPixelSize: Math.round(Theme.textSmall * 0.8)
-                    elide: Text.ElideRight
                 }
                 ProgressStrip {
                     width: parent.width
                     height: 8
+                    color: blocked ? Theme.selectedText : Theme.panes ? Theme.text : Theme.accent
                     visible: modelData.state === "running"
                     value: modelData.progress
                 }

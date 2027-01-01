@@ -7,6 +7,8 @@ import Mudos
 SubPage {
     id: page
     title: qsTr("Saves")
+    paneTitle: editing ? qsTr("Change computer") : ""
+    category: "saves"
     property var status: ({})
     property bool editing: false
     property bool working: false
@@ -79,41 +81,38 @@ SubPage {
         })
     }
 
-    aside: page.editing ? null : {
-        title: qsTr("Copies of your saves"),
-        about: qsTr("Steam and most stores keep your saves online by themselves. For games that don't, Mudos can copy the saves somewhere else after you play, and bring them back before you play on another console."),
-        facts: [
-            { label: qsTr("Status"), value: page.status.on ? qsTr("On") : page.status.host && !page.status.hostKey ? qsTr("Needs your password once")
-                                    : (page.status.cloud || page.status.host) ? qsTr("Off") : qsTr("Not set up"),
-              tone: !page.status.on && page.status.host && !page.status.hostKey ? "warn" : "" },
-        ].concat(page.status.cloud || page.status.host ? [
-            { label: qsTr("Copied to"), value: page.status.cloud || page.status.host },
-            { label: qsTr("Folder"), value: page.status.folder || "—" },
-        ] : []),
-        note: qsTr("One copy always stays on this console.") }
+    aside: page.editing ? null : menu.selected && menu.selected.panel || ({})
+    function choose(where) {
+        const s = page.status
+        if (where === "off") Busy.run("home-saves", qsTr("Turning off…"), "saves.homeTurnOff", {}, r => {
+            page.status = r; page.shell.toast(qsTr("Saves are no longer copied"), "good")
+        })
+        // Set up before (the console's key is on the server): back on with the
+        // key. Never finished (filled in from the seed, so no key there yet):
+        // its password once, in the form.
+        else if (where !== "home") page.shell.push(Qt.resolvedUrl("CloudSavesPage.qml"), { shell: page.shell, service: s.services.find(x => x.id === where) })
+        else if (s.host && s.hostKey) page.setUp({ host: s.host + ":" + s.port, user: s.user, folder: s.folder })
+        else { page.error = ""; page.editing = true }
+    }
 
     MenuList {
         id: menu
         visible: !page.editing
         width: page.listWidth
-        rowHeight: 96
+        height: parent.height
         focus: !page.editing
-        items: [{ text: page.status.host ? qsTr("Change the home computer") : qsTr("Use a computer at home"), action: () => page.editing = true }]
-               .concat((page.status.services || []).map(service => ({
-                   text: qsTr("Use %1").arg(service.name),
-                   action: () => page.shell.push(Qt.resolvedUrl("CloudSavesPage.qml"), {shell: page.shell, service: service})
-               })))
-               // Set up before (the console's key is on the server): turn back on
-               // with the key. Never finished (filled in from the seed, so no
-               // key there yet): ask for the password once, in the form.
-               .concat(page.status.host && !page.status.on ? [page.status.hostKey
-                   ? { text: qsTr("Turn back on"), busy: page.working ? qsTr("Connecting…") : "", action: () =>
-                       page.setUp({ host: page.status.host + ":" + page.status.port, user: page.status.user, folder: page.status.folder }) }
-                   : { text: qsTr("Finish setting up"), action: () => { page.error = ""; page.editing = true } }] : [])
-               .concat(page.status.on ? [{ text: qsTr("Turn off"), busy: Busy.text("home-saves"),
-                   action: () => Busy.run("home-saves", qsTr("Turning off…"), "saves.homeTurnOff", {}, r => {
-                       page.status = r; page.shell.toast(qsTr("Saves are no longer copied"), "good")
-                   }) }] : [])
+        items: [
+            { text: qsTr("Sync saves with"), busy: page.working ? qsTr("Connecting…") : Busy.text("home-saves"),
+              panel: { title: qsTr("Sync saves with"),
+                       about: qsTr("For games whose store keeps no saves online. Sent after you play, and brought back before you play."),
+                       options: [{ text: qsTr("Home computer (SSH)"), value: "home" }]
+                           .concat((page.status.services || []).map(s => ({ text: s.name, value: s.id })), [{ text: qsTr("Off"), value: "off" }]),
+                       current: !page.status.on ? "off" : page.status.cloud ? ((page.status.services || []).find(s => s.name === page.status.cloud) || {}).id : "home",
+                       pick: where => page.choose(where) } },
+            { text: qsTr("Change computer"), action: () => page.editing = true,
+              panel: { title: qsTr("Change computer"),
+                       facts: page.status.host ? [{ label: qsTr("Computer"), value: page.status.host }, { label: qsTr("Folder"), value: page.status.folder || "—" }] : [] } },
+        ]
     }
 
     FormSignIn {
@@ -129,9 +128,9 @@ SubPage {
                  : qsTr("The computer must be on and allow remote sign-in (SSH). Your password is used once and not kept."))
         error: !!page.error
         fields: [{ id: "host", label: qsTr("Computer's name or address"), value: page.status.host ? page.status.host + (page.status.port && page.status.port !== 22 ? ":" + page.status.port : "") : "" },
-                 { id: "user", label: qsTr("User name there"), value: page.status.user || "" },
-                 { id: "password", label: qsTr("Password there"), kind: "secret", saved: !!page.status.on, savedText: qsTr("Not needed again") },
-                 { id: "folder", label: qsTr("Folder for the saves"), value: page.status.folder || "mudos-saves" }]
+                 { id: "user", label: qsTr("Computer username"), value: page.status.user || "" },
+                 { id: "password", label: qsTr("Computer password"), kind: "secret", saved: !!page.status.on, savedText: qsTr("Not needed again") },
+                 { id: "folder", label: qsTr("Save directory"), value: page.status.folder || "mudos-saves" }]
         onSubmitted: (values) => {
             if (page.working) return
             if (!(values.host || "").trim() || !(values.user || "").trim()) { page.error = qsTr("Fill in the computer and your user name there."); return }

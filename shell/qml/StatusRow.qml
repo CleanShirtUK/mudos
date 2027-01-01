@@ -5,6 +5,8 @@ import Mudos
 // Uses pure QML vectors + bundled monochrome SVGs (never emoji fonts) so glyphs stay sharp everywhere.
 Item {
     id: status
+    property color ink: Theme.text
+    property bool downloads: true    // off where the bar needs the room
     implicitWidth: row.implicitWidth
     implicitHeight: row.implicitHeight
     // On the wallpaper: a soft glow behind it (Halo), never a panel.
@@ -20,19 +22,25 @@ Row {
     RollText {   // the time rolls over as the minute turns (Liquid)
         anchors.verticalCenter: parent.verticalCenter
         text: Format.time(clock.now)
-        color: Theme.text
-        font.family: Theme.font
+        color: status.ink
+        font.family: Theme.panes ? Theme.headingFont : Theme.font
         font.pixelSize: Theme.textBody
-        font.weight: Font.DemiBold
+        font.weight: Theme.labelWeight
     }
 
-    NetworkIcon { anchors.verticalCenter: parent.verticalCenter }
+    NetworkIcon { ink: status.ink; anchors.verticalCenter: parent.verticalCenter }
 
-    BatteryGauge { anchors.verticalCenter: parent.verticalCenter }
+    BatteryGauge {
+        anchors.verticalCenter: parent.verticalCenter
+        ink: status.ink
+        dim: Theme.bladed ? status.ink : Theme.textDim
+        charge: Theme.bladed ? status.ink : Theme.good
+        low: Theme.bladed ? status.ink : Theme.bad
+    }
 
     // Connected controllers (bundled monochrome SVG icon, no emoji tofu)
     Repeater {
-        model: Gamepad.controllers
+        model: Theme.panes ? [] : Gamepad.controllers
         Row {
             required property var modelData
             anchors.verticalCenter: parent.verticalCenter
@@ -59,7 +67,7 @@ Row {
     // Active downloads indicator
     Row {
         readonly property var active: Backend.jobs.filter(j => j.state === "running" || j.state === "queued")
-        visible: active.length > 0
+        visible: status.downloads && active.length > 0
         anchors.verticalCenter: parent.verticalCenter
         spacing: 8
         Image {
@@ -73,7 +81,7 @@ Row {
             readonly property var job: parent.active.find(j => j.state === "running") || parent.active[0]
             text: job ? (job.progress >= 0 ? Math.round(job.progress * 100) + "%" : "…")
                         + (parent.active.length > 1 ? "  +" + (parent.active.length - 1) : "") : ""
-            color: Theme.textDim
+            color: Theme.bladed ? status.ink : Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
             anchors.verticalCenter: parent.verticalCenter

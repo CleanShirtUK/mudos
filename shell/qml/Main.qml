@@ -19,6 +19,14 @@ Window {
     property bool canSuspend: true
     property var perfOverlay: ({ installed: false, level: 0, liveLevel: 0, levels: [] })
     readonly property int perfLiveLevel: perfOverlay && perfOverlay.liveLevel !== undefined ? perfOverlay.liveLevel : 0
+    // A game's own level, or the console's: the same choice in the Guide and on
+    // the game's page. `game`: perfoverlay.game's answer. pick("default" or a level).
+    function perfChoice(game, pick) {
+        return { current: game ? String(game.level) : "default",
+                 options: [{ value: "default", text: qsTr("Same as Settings"), detail: game && game.level === "default" ? perfLevelName(game.effective) : "" }]
+                     .concat([0, 1, 2, 3, 4].map(l => ({ value: String(l), text: perfLevelName(l) }))),
+                 pick: v => pick(v === "default" ? v : parseInt(v)) }
+    }
     function perfLevelName(lvl) {
         if (lvl === undefined && Busy.on("overlay")) return Busy.text("overlay")
         const id = lvl !== undefined ? lvl : perfLiveLevel
@@ -54,10 +62,17 @@ Window {
     Timer { id: powerSoon; property var go: null; onTriggered: go() }
     // Frame generation's multiplier, from a Guide: done(its new status).
     function nextMultiplier(fg, done) {
-        if (!frameGenActive(fg)) { restartWithFrameGen(fg); return }
+        if (!frameGenActive(fg)) {
+            if (fg && fg.reason) toast(fg.reason, "bad")
+            else guideMenu.askRestart(() => restartWithFrameGen(fg))
+            return
+        }
         const l = fg.multipliers
         Busy.run("framegen", qsTr("Changing…"), "framegen.set",
-                 { multiplier: l[(l.indexOf(fg.running.settings.multiplier) + 1) % l.length] }, done)
+                 { multiplier: l[(l.indexOf(fg.running.settings.multiplier) + 1) % l.length] }, r => {
+                     if (r && r.running) home.toast(qsTr("Frame generation: %1 times").arg(Format.number(r.running.settings.multiplier)), "info")
+                     if (done) done(r)
+                 })
     }
     function cyclePerfOverlay() {
         Busy.run("overlay", qsTr("Changing…"), "perfoverlay.cycle", {}, r => {
@@ -86,34 +101,35 @@ Window {
     readonly property bool managedLauncherRunning: runningId.startsWith("system:")
         && (runningId.endsWith("-launcher") || runningId.endsWith("-client"))
     readonly property bool clientSignInRunning: runningId.startsWith("system:") && runningId.endsWith("-client")
-    property var gameControlsOverride: null
+    property var gameControls: null     // the running game's own, as saved (gamepad.game)
+    function loadGameControls() {
+        const id = runningId
+        if (id && !managedLauncherRunning) Backend.call("gamepad.game", { gameId: id }, (r, err) => { if (!err && id === home.runningId) home.gameControls = r })
+    }
     function rememberGameControls(result) {
         if (managedLauncherRunning || result.gameId !== runningId || !result.profile) return
         // Store the current game's newly saved choice alongside the runtime state.
-        gameControlsOverride = result.profile
-        if (announcedPointer) profileBeforePointer = result.profile
-        applyGamepadProfile(result.profile)
+        // (`edited`: what was just mapped, which may not be what it starts with.)
+        gameControls = result
+        const now = result.edited || result.profile
+        if (announcedPointer) profileBeforePointer = now
+        applyGamepadProfile(now)
     }
     function openGameControls() { guideMenu.openSubPanel("controls") }
-    function gamepadCycleList() {
-        const list = home.gamepadProfiles.slice()
-        const gp = home.gameControlsOverride || (home.running && home.running.gamepadProfile)
-        if (gp && gp.id && !list.some(p => p.id === gp.id)) list.push(gp)
-        return list
-    }
-    function gamepadModeName() {
-        if (home.activeGamepadProfile && home.activeGamepadProfile.name) return home.activeGamepadProfile.name
-        return Gamepad.mouseMode ? qsTr("Keyboard and mouse") : qsTr("Gamepad")
-    }
-    function cycleGamepadMode() {
+    // The two things a game can see. The change is for now; the Guide can keep it.
+    function inputTypeName(type) { return type === "kbm" ? qsTr("Keyboard and mouse") : qsTr("Gamepad") }
+    function gamepadModeName() { return inputTypeName(activeGamepadProfile && activeGamepadProfile.mode) }
+    function cycleGamepadMode() { useInputType(activeGamepadProfile && activeGamepadProfile.mode === "gamepad" ? "kbm" : "gamepad") }
+    function useInputType(type) {
         if (managedLauncherRunning) return
-        const list = gamepadCycleList()
-        if (!list.length) return
-        const idx = list.findIndex(p => p.id === home.activeGamepadProfileId)
-        const next = list[(idx + 1) % list.length]
+        // With what was mapped for it in this game, if anything.
+        const own = gameControls && gameControls.byType && gameControls.byType[type]
+        takeGamepadProfile(own || gamepadProfiles.find(p => p.id === type))
+    }
+    function takeGamepadProfile(next) {
         if (announcedPointer) profileBeforePointer = next
         home.applyGamepadProfile(next)
-        home.toast(qsTr("Controller type: %1").arg(next.name), "info")
+        home.toast(qsTr("Input type: %1").arg(inputTypeName(next.mode)), "info")
     }
     property bool guideOpen: false
     onGuideOpenChanged: Sounds.play(guideOpen ? "guide-open" : "guide-close")
@@ -230,9 +246,9 @@ Window {
     // Nobody signed in to any store: there is nothing to install yet, so an
     // empty screen points at the sign-in instead of at Ready to install.
     readonly property bool signedOut: Ui.nobodySignedIn(Backend.providers)
-    readonly property string firstStep: signedOut ? qsTr("Sign in") : qsTr("Ready to install")
+    readonly property string firstStep: signedOut ? qsTr("Sign in") : qsTr("Owned")
     readonly property string firstStepLine: signedOut ? qsTr("Sign in to a store to see your games.")
-                                                      : qsTr("Games you own are in Ready to install.")
+                                                      : qsTr("Games you own are in Owned.")
     function takeFirstStep() {
         if (signedOut) push(Qt.resolvedUrl("AccountsPage.qml"), { shell: home })
         else showTab(2)
@@ -251,6 +267,7 @@ Window {
             guideMenu.openSubPanel("friends")
             return
         }
+        if (Theme.panes) { openArea("friends"); return }
         stack.pop(null)
         if (homePage) homePage.showTab(4)     // the Friends space
         else push(Qt.resolvedUrl("SocialPage.qml"), { shell: home })
@@ -385,6 +402,49 @@ Window {
     function gameTitle(gameId) { const g = gameId ? Backend.games.get(gameId) : null; return g && g.title ? g.title : "The game" }
     // One of the top-level spaces (0 Home, 1 Library, 2 Available, 3 Store, 4 Friends, 5 System; see HomePage).
     function showTab(i) { stack.pop(null); if (homePage) homePage.showTab(i) }
+    // The areas of the main bar (Panes.areas), which a hard-edged screen has on
+    // top whatever is open. From the in-game menu they are reached with the
+    // game still there, stopped: Guide goes back to it.
+    // `passing`: on the way along the bar (the bumpers), where Search waits
+    // for A: its keyboard would stop them there.
+    function openArea(where, passing) {
+        if (runningId !== "" && guideOpen) {
+            closeGuide(true)
+            Gamescope.gameInFront = false
+            Qt.callLater(focusContent)
+        }
+        stack.pop(null)
+        if (!homePage) return
+        if (where === "search") homePage.search(passing)
+        else showTab(({ home: 0, installed: 1, owned: 2, store: 3, friends: 4, settings: 5 })[where])
+    }
+    function stepArea(from, by) {
+        const to = Nav.areas[Nav.areas.indexOf(from) + by]
+        if (to) openArea(to, true)
+        else Sounds.play("edge")
+    }
+    // The bumpers, from anywhere on a hard-edged screen.
+    function bumper(by) {
+        const at = stack.depth > 1 ? stack.currentItem : homePage
+        if (!at || !at.zone || at.busyScreen || topModal(home) || Ui.modals.length || quickOpen || homeKeyboardOpen || startCover) return
+        stepArea(at.zone, by)
+    }
+    Connections { target: Nav; function onTurned(by) { if (stack.depth === 1) home.bumper(by) } }   // (a page over them is left first)
+    // One category of Settings, at one of its rows; elsewhere, its page.
+    function openSettings(key, row) {
+        if (Theme.panes && homePage && !stack.find(p => p && p.busyScreen)) {
+            stack.pop(null)
+            homePage.openSettings(key, row)
+            return
+        }
+        const entry = Panes.settings.find(p => p.key === key)
+        if (entry) push(Qt.resolvedUrl(entry.page), { shell: home })
+    }
+    function openCompanion() {
+        // (Not while the console is being set up: one page for the one thing.)
+        if (Theme.panes && !stack.find(p => p && p.busyScreen)) openSettings("remote")
+        else push(Qt.resolvedUrl("CompanionPage.qml"), { shell: home })
+    }
 
     // Asked to start and not answered yet (saves coming down, a prefix made):
     // a second press must not ask again. The start screen is up from the press
@@ -398,7 +458,7 @@ Window {
         const game = Backend.games.get(gameId)
         gameId = game.partnerGameId || gameId
         if (runningId === gameId) { resumeGame(); return }
-        if (runningId) { toast("Quit " + runningGame.title + " first", "warn"); return }
+        if (runningId) { askSwitch(gameId); return }
         if (startingId) return
         savesChoiceId = ""
         coverStart(gameId)
@@ -408,6 +468,25 @@ Window {
             home.endStart()
             if (error && home.savesChoiceId !== gameId) notice(gameTitle(gameId) + " did not start", error)
         })
+    }
+    // Another game is open: closed first, if the player says so, and this one
+    // starts as soon as that one is gone.
+    property string launchNext: ""
+    function askSwitch(gameId) {
+        if (quitting || isStopping) return
+        const next = gameTitle(gameId)
+        quitConfirm.returnFocus = home.activeFocusItem
+        quitConfirm.ask(qsTr("%1 is already open. Close it and launch %2?").arg(gameTitle(runningId)).arg(next),
+                        qsTr("Anything you have not saved in the game is lost."),
+                        qsTr("Close and launch %1").arg(next), () => { launchNext = gameId; switchPatience.restart(); quitGame() })
+    }
+    Timer {     // it would not close: what was waiting for it is off
+        id: switchPatience
+        interval: 60000
+        onTriggered: if (home.launchNext) {
+            home.toast(qsTr("%1 did not close, so %2 was not started.").arg(home.gameTitle(home.runningId)).arg(home.gameTitle(home.launchNext)), "bad")
+            home.launchNext = ""
+        }
     }
     function coverStart(gameId, syncing) {
         ++startAttempt
@@ -890,7 +969,7 @@ Window {
     }
     function frameGenHint(fg) {
         if (frameGenActive(fg)) return qsTr("A changes it")
-        return fg && fg.reason ? fg.reason : qsTr("Restarts the game to turn it on")
+        return fg && fg.reason ? fg.reason : qsTr("Requires game restart")
     }
     function restartWithFrameGen(fg) {
         if (fg && fg.reason) { toast(fg.reason, "bad"); return }
@@ -920,6 +999,12 @@ Window {
             }
         })
     }
+    // From Home: asked first, as the Guide does (GuideMenu).
+    function askQuitGame() {
+        quitConfirm.returnFocus = home.activeFocusItem
+        quitConfirm.ask(qsTr("Quit %1?").arg(runningGame.title || qsTr("the game")), qsTr("Anything you have not saved in the game is lost."),
+                        qsTr("Quit game"), () => home.quitGame())
+    }
     function quitGame() {
         const id = runningId
         quitting = true
@@ -933,7 +1018,7 @@ Window {
         Gamepad.passthrough = false
         Backend.call("library.quit", {}, (r, err) => {
             // Refused: the game goes on, and has the controller back.
-            if (err) { quitting = false; toast(err, "bad"); if (runningId === id) resumeGame() }
+            if (err) { launchNext = ""; quitting = false; toast(err, "bad"); if (runningId === id) resumeGame() }
         })
     }
     // Guide at Home (no game running): Quick Settings over Home, nothing about
@@ -945,6 +1030,7 @@ Window {
     property var quickReturn: []
     function openHomeQuick() {
         if (quickOpen || updateScreen.visible) return
+        if (Theme.panes) { if (!stack.find(p => p && p.busyScreen)) openArea("settings"); return }   // all of it is there
         // A keyboard left open would keep every button (P2-29).
         homeKeyboardOpen = false
         Gamepad.closeKeyboards()
@@ -977,6 +1063,7 @@ Window {
         if (startCover || updateScreen.visible) return      // starting or updating: nothing opens behind its screen
         if (runningId !== "") {
             refreshEmulatorSettings()
+            loadGameControls()
             closeHomeQuick()
             overlayPowerOpen = false
             overlayKeyboardOpen = false
@@ -1002,8 +1089,12 @@ Window {
         // would reach the launcher behind it as clicks (Battle.net sign-in).
         Gamepad.passthrough = !stayHome && Gamescope.gameInFront && !overlayKeyboardOpen
     }
+    // Closed again, it goes back to what it was opened over: the game, the
+    // Guide, or the console's own screens with the game stopped behind them.
+    property bool powerOverGuide: false
     function openOverlayPowerMenu() {
-        if (!runningId) { powerMenu.open(); return }
+        if (!runningId || !guideOpen && !Gamescope.gameInFront) { closeHomeQuick(); powerMenu.open(); return }
+        powerOverGuide = guideOpen
         guideOpen = false
         overlayKeyboardOpen = false
         Backend.call("library.setFrozen", { frozen: true })
@@ -1022,6 +1113,7 @@ Window {
             Gamepad.passthrough = false
             return
         }
+        if (powerOverGuide && runningId) { guideOpen = true; guideMenu.forceActiveFocus(); return }
         resumeGame()
     }
 
@@ -1055,7 +1147,8 @@ Window {
     }
 
     onRunningIdChanged: {
-        gameControlsOverride = null
+        gameControls = null
+        loadGameControls()
         profileBeforePointer = null
         announcedPointer = !!(running && running.pointer)
         emulatorRows = []
@@ -1080,11 +1173,17 @@ Window {
             if (running.pointer)
                 toast(qsTr("Left stick moves the pointer, A clicks, Guide + X opens keyboard."))
             else if (prof.mode === "kbm")
-                toast(qsTr("Controller type: %1").arg(prof.name), "info")
+                toast(qsTr("Input type: %1").arg(inputTypeName(prof.mode)), "info")
         } else {
             startCover = false
             closeGuide(true)
             quitting = false
+            if (launchNext) {
+                const next = launchNext
+                launchNext = ""
+                switchPatience.stop()
+                Qt.callLater(() => home.launch(next))
+            }
             Gamepad.target = home   // back from the closing cover (B18)
             announcedProfileId = ""
             applyGamepadProfile(gamepadProfiles[0])
@@ -1095,6 +1194,7 @@ Window {
 
     // First start: the onboarding page, once the console service answers.
     property bool onboardingChecked: false
+    property bool settingUp: false      // OnboardingPage is on, or a page over it
     Timer { id: onboardingAgain; interval: 2000; onTriggered: home.checkOnboarding() }
     function checkOnboarding() {
         if (onboardingChecked || !Backend.connected || !bootSplash.done) return
@@ -1199,6 +1299,19 @@ Window {
     function applyDisplay(d) {
         if (Gamescope.available && d && d.refreshHz !== undefined)
             Gamescope.setRefreshRate(d.refreshHz)
+    }
+    // System › Display and sleep, and the Quick settings tile.
+    function setRefreshRate(hz, done) {
+        Busy.run("display", qsTr("Changing…"), "system.setDisplaySettings", { refreshHz: hz }, r => {
+            if (!r) return
+            home.display = r
+            home.applyDisplay(r)
+            if (done) done(r)
+        }, { about: "refreshHz" })
+    }
+    function refreshLabel(hz) {
+        if (hz > 0) return qsTr("%1 Hz").arg(Format.number(hz))
+        return Gamescope.refreshRate > 0 ? qsTr("Auto (%1 Hz)").arg(Format.number(Gamescope.refreshRate)) : qsTr("Auto")
     }
     function loadDisplay() {
         Backend.call("system.displaySettings", {}, (r, e) => {
@@ -1381,16 +1494,24 @@ Window {
             guidePreview.active = false
             if (powerMenu.visible) powerMenu.close()
             if (step.tab !== undefined && step.tab !== "") home.showTab(parseInt(step.tab))
+            if (step.settings !== undefined) home.openSettings(step.settings, step.row || "")
+            if (step.area) home.openArea(step.area)
             if (step.open) stack.push(Qt.resolvedUrl(step.open),
                                       Object.assign(step.shell === false ? {} : { shell: home }, step.props || {}),
                                       StackView.Immediate)
             if (step.guide) {
                 guidePreview.active = true
+                if (guidePreview.item) guidePreview.item.reset()
                 if (typeof step.guide === "string" && guidePreview.item)
                     guidePreview.item.openSubPanel(step.guide)
             }
             if (step.power) powerMenu.open()
             if (step.toast) home.toast(step.toast, "good")
+            // One of the questions over every page: { dialog: "pairing", args: [...] }
+            if (step.dialog) {
+                const d = { pairing: pairing, notice: notices, remoteKey: remoteKeys, quit: quitConfirm }[step.dialog]
+                Qt.callLater(() => (d.ask || d.show || d.open)(...(step.args || [])))
+            }
             // A function of the page or something in it (its search keyboard, its options)
             if (step.call) Qt.callLater(() => {
                 const find = (item) => {
@@ -1567,7 +1688,7 @@ Window {
             if (method === "game.openUrl" && params.gameId === home.runningId) home.showGameLink(params)
             if (method === "job.changed" && params.state === "done" && params.kind === "install") {
                 notices.withdraw(params.title + " was not installed")
-                home.toast(params.title + " is ready to play", "good", gameImage(params.gameId), "install-done")
+                home.toast(qsTr("%1 is ready to play").arg(params.title), "good", gameImage(params.gameId), "install-done")
             }
             else if (method === "job.changed" && params.state === "done" && params.kind === "move") {
                 notices.withdraw(qsTr("%1 was not moved").arg(params.title))
@@ -1592,6 +1713,12 @@ Window {
         height: Math.max(1080, Math.round(home.height / home.uiScale))
         anchors.centerIn: parent
         scale: home.uiScale
+        Keys.onPressed: (event) => {
+            if (Nav.sideways(event)) return
+            if (!Theme.panes || event.key !== Buttons.lb && event.key !== Buttons.rb) return
+            if (!event.isAutoRepeat) home.bumper(event.key === Buttons.lb ? -1 : 1)
+            event.accepted = true
+        }
 
         Backdrop { anchors.fill: parent; z: -1 }
         StackView {
@@ -1605,10 +1732,24 @@ Window {
             // Pages change over with a quick fade, never scaled: the glass on
             // them (Liquid) bends what is behind it in place.
             component Fade: NumberAnimation { property: "opacity"; duration: Motion.settleTime; easing.type: Motion.curve }
-            pushEnter: Transition { Fade { from: 0; to: 1 } }
-            pushExit: Transition { Fade { from: 1; to: 0 } }
-            popEnter: Transition { Fade { from: 0; to: 1 } }
-            popExit: Transition { Fade { from: 1; to: 0 } }
+            // Blades: a page opened from one comes once the blades have slid
+            // off it (`wait`), and is gone at once as they come back.
+            property int wait: 0
+            pushEnter: Transition {
+                SequentialAnimation {
+                    PropertyAction { property: "opacity"; value: 0 }
+                    PauseAnimation { duration: stack.wait }
+                    Fade { from: 0; to: 1 }
+                }
+            }
+            pushExit: Transition {
+                SequentialAnimation {
+                    PauseAnimation { duration: stack.wait }
+                    Fade { from: 1; to: 0 }
+                }
+            }
+            popEnter: Transition { Fade { from: Theme.bladed ? 1 : 0; to: 1 } }
+            popExit: Transition { Fade { from: Theme.bladed ? 0 : 1; to: 0 } }
         }
 
         // Development (no gamescope): F12 shows the Guide here, to see the theme's.
@@ -1669,6 +1810,7 @@ Window {
             enabled: visible
             onClosed: home.closeHomeQuick()
         }
+        ConfirmDialog { id: quitConfirm; anchors.fill: parent }
         PowerMenu { id: powerMenu; anchors.fill: parent; shell: home }
         PairingDialog { id: pairing; anchors.fill: parent; shell: home }
         NoticeDialog { id: notices; anchors.fill: parent; shell: home }
@@ -1775,6 +1917,7 @@ Window {
         // A game's page fades in (its art comes in on the backdrop,
         // LiquidBackdrop); nothing grows out of its card.
         Motion.cue("enter")
+        stack.wait = Theme.bladed && stack.depth === 1 && homePage && !Motion.reduced ? Motion.ms(290) : 0
         return stack.push(component, props || {})
     }
     function pop(expected) {
@@ -1912,7 +2055,7 @@ Window {
             anchors.centerIn: parent
             scale: Math.min(notifier.width / width, notifier.height / height)
             LayoutMenu { id: gameLayoutMenu; anchors.fill: parent }
-            Toasts { id: gameToasts; anchors.fill: parent }
+            Toasts { id: gameToasts; anchors.fill: parent; bar: home.guideOpen ? Theme.barHeight : 0 }
             VolumeOsd { id: gameVolumeOsd; anchors.fill: parent }
         }
         // Idle: drawn over everything, the console's own screens and games.

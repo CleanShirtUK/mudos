@@ -30,7 +30,7 @@ QtObject {
                   flatpak: "Flathub", ports: "PC Ports", emulation: "This console", romm: "RomM",
                   kyty_ps5: "PS5 (Native)", battlenet: qsTr("Battle.net"), ea: qsTr("EA app"),
                   ubisoft: qsTr("Ubisoft Connect"), discord: "Discord", fluxer: "Fluxer",
-                  local: qsTr("Your games") })[id] || id
+                  local: qsTr("Manually Installed") })[id] || id
     }
     // What the console's battery is doing (handheld.status's battery): the
     // time to full only while it charges, the time left only while it runs
@@ -43,8 +43,8 @@ QtObject {
         if (String(b.status || "").toLowerCase() === "discharging") return time ? qsTr("%1 left").arg(time) : ""
         return b.plugged ? qsTr("Plugged in") : ""
     }
-    // A few short facts on one line of text, told apart by space alone (Facts
-    // is the same as an item, each fact kept whole). Three at most.
+    // A value and its unit's note on one line, in a menu row's narrow detail.
+    // Facts about a thing are not joined: each has its own line (Facts).
     function spaced(list) {
         return list.filter(x => !!x).slice(0, 3).join("\u00a0\u00a0\u00a0 ")
     }
@@ -55,6 +55,12 @@ QtObject {
         if (game && game.gamePass && game.provider !== "xodus")
             return qsTr("%1, Xbox / Game Pass").arg(providerName(game.provider))
         return (game && game.source) || providerName((game && game.provider) || "")
+    }
+    // The one that tells most, where a row has room for one: a console game's
+    // system, else its first store.
+    function madeFor(game) {
+        const parts = sourceName(game).split(", ")
+        return game && (game.provider === "romm" || game.provider === "emulation") && parts.length > 1 ? parts.slice(1).join(", ") : parts[0]
     }
     // Stores whose games need the publisher's own client or licence check
     // first: half a minute or more from Play to the game (measured for EA
@@ -69,6 +75,23 @@ QtObject {
     // Text cut to whole sentences (F22): as many as fit in `max` characters,
     // ending at a full stop, never mid-word. With no sentence end in reach,
     // the first sentence whole.
+    // A store's text with the web's own spellings of characters ("&amp;") put
+    // right, once: the text is then shown as it is, never as HTML.
+    readonly property var entities: ({ amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " ", ndash: "\u2013", mdash: "\u2014", hellip: "\u2026",
+                                       lsquo: "\u2018", rsquo: "\u2019", ldquo: "\u201c", rdquo: "\u201d", trade: "\u2122", reg: "\u00ae", copy: "\u00a9", bull: "\u2022" })
+    function unescaped(text) {
+        return (text || "").replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z]{2,8}));/gi, (whole, dec, hex, name) => {
+            if (name) return entities[name.toLowerCase()] || whole
+            const code = dec ? parseInt(dec) : parseInt(hex, 16)
+            return code > 31 && code < 0x110000 ? String.fromCodePoint(code) : whole
+        })
+    }
+    // What a store tells of a game it sells, a fact a line.
+    function storeFacts(g) {
+        if (!g) return []
+        return (g.genres || []).slice(0, 3).map(x => ({ icon: "tag", text: x }))
+            .concat([{ icon: "tools", text: g.developer || "" }, { icon: "calendar", text: g.released || "" }]).filter(f => f.text)
+    }
     function sentences(text, max) {
         const t = (text || "").replace(/\s+/g, " ").trim()
         if (t.length <= max) return t
@@ -81,19 +104,79 @@ QtObject {
         }
         return end > 0 ? t.slice(0, end) : t
     }
-    // What there is to know about a game at a glance, as [label, value]
-    // pairs: both layouts' Home show these (Blades beside its list, Liquid
-    // between the title and the cards), so they never disagree.
-    function gameFacts(g) {
-        const out = []
-        if (!g) return out
-        if (g.lastPlayed) out.push([qsTr("Last played"), ago(g.lastPlayed)])
-        if (g.playtime >= 60) out.push([qsTr("Play time"), duration(g.playtime)])
-        if ((g.genres || []).length) out.push([qsTr("Genre"), g.genres.slice(0, 3).join(", ")])
-        if ((g.modes || []).length) out.push([qsTr("Players"), g.modes.slice(0, 3).join(", ")])
-        if (g.developer || g.year)
-            out.push([qsTr("Developer"), [g.developer, g.year ? String(g.year) : ""].filter(x => x).join(", ")])
+    // What there is to know about a game, one fact an entry, most telling
+    // first: [{ key, icon, text, tone? }], shown by Facts, each on its own
+    // line behind its glyph. Every page and layout takes them from here, so
+    // they never disagree. `leave`: keys not wanted, where the page says
+    // them another way.
+    readonly property var modeIcons: ({ "Single player": "user", "Split screen": "split", "Online (MMO)": "globe" })
+    function facts(g, leave) {
+        if (!g || !g.id) return []
+        const out = [], add = (key, icon, text, tone) => { if (text && !(leave || []).includes(key)) out.push({ key: key, icon: icon, text: text, tone: tone || "" }) }
+        const emulated = g.provider === "romm" || g.provider === "emulation"
+        // "RomM, PlayStation 2" and "Xbox / Game Pass, EA app" are two facts each.
+        const from = sourceName(g).split(", "), system = emulated && from.length > 1 ? from.slice(1).join(", ") : ""
+        if (system) add("source", "gamepad", system)
+        else for (const s of from) add("source", emulated ? "gamepad" : "bag", s)
+        if (g.lastPlayed) add("played", "clock", qsTr("Played %1").arg(ago(g.lastPlayed)))
+        if (g.playtime >= 60) add("time", "hourglass", qsTr("%1 in all").arg(duration(g.playtime)))
+        if (g.installed) add("size", "disk", bytes(g.installSize))
+        else add("size", "download", g.downloadSize || g.installSize ? qsTr("%1 to download").arg(bytes(g.downloadSize || g.installSize)) : "")
+        const c = g.compat && g.compat.label ? g.compat : null, tone = c ? c.plainTone || c.tone || "" : ""
+        if (g.unsupported) add("runs", "warning", qsTr("Cannot run on this console"), "bad")
+        else if (c) add("runs", tone === "bad" || tone === "warn" ? "warning" : "check", c.plain || c.label, tone === "good" ? "" : tone)
+        if (g.rating) add("rating", "star", qsTr("Rated %1").arg(number(g.rating)))
+        if (system) add("store", "cloud", from[0])
+        for (const m of (g.modes || []).slice(0, 4)) add("mode", modeIcons[m] || "people", m)
+        for (const x of (g.genres || []).slice(0, 2)) add("genre", "tag", x)
+        if (g.year) add("year", "calendar", String(g.year))
+        add("developer", "tools", g.developer || "")
         return out
+    }
+    // What a game's page and Home say of it, five lines at most: where it is
+    // from, when it was played, how it runs, how many can play, its genres.
+    // `whole`: a game's own page, where never played is said too.
+    function gameFacts(g, whole) {
+        if (!g || !g.id) return []
+        const emulated = g.provider === "romm" || g.provider === "emulation"
+        const c = g.compat && g.compat.label ? g.compat : null, tone = c ? c.plainTone || c.tone || "" : ""
+        const inAll = g.playtime >= 60 ? qsTr("%1 in all").arg(duration(g.playtime)) : ""
+        const together = list => { const t = (list || []).join(", "); return t ? t[0] + t.slice(1).toLowerCase() : "" }
+        const from = sourceName(g).split(", ")
+        return [
+            { key: "source", icon: emulated ? "gamepad" : "source", text: emulated && from.length > 1 ? from.slice(1).join(", ") : from.join(", ") },
+            { key: "played", icon: "clock", text: !g.lastPlayed ? inAll || (whole && g.installed ? qsTr("Not played yet") : "") : inAll ? qsTr("Played %1, %2").arg(ago(g.lastPlayed)).arg(inAll) : qsTr("Played %1").arg(ago(g.lastPlayed)) },
+            g.unsupported ? { key: "runs", icon: "warning", text: qsTr("Cannot run on this console"), tone: "bad" }
+                          : { key: "runs", icon: tone === "bad" || tone === "warn" ? "warning" : "check", text: c ? c.plain || c.label : "", tone: tone === "good" ? "" : tone },
+            { key: "mode", icon: (g.modes || []).length > 1 ? "people" : modeIcons[(g.modes || [])[0]] || "user", text: together(g.modes) },
+            { key: "genre", icon: "tag", text: together((g.genres || []).slice(0, 3)) },
+        ].filter(f => f.text).map(f => Object.assign({ tone: "" }, f))
+    }
+    // What each store asks for it, a fact a line.
+    function offerFacts(g) {
+        if (!g) return []
+        if (g.port) return [{ icon: "sparkle", text: g.port.designation || qsTr("Native version") }]
+        return (g.offers || []).slice(0, 6).map(o => ({ icon: o.free ? "sparkle" : "bag", text: [providerName(o.store), o.price].filter(x => x).join(": ") }))
+            .concat((g.owned || []).length ? [{ icon: "check", text: qsTr("Already yours") }] : [])
+    }
+    // The strip on a Store card: what is different about it, and its price.
+    function offerTag(g) {
+        if (!g) return { tag: "", price: "", deal: false }
+        if (g.port) return { tag: g.port.installed ? qsTr("Installed") : g.port.designation || "", price: "", deal: false }
+        const o = g.offers || [], best = o.find(x => x.store === g.best) || o[0] || {}
+        if (g.installed) return { tag: qsTr("Installed"), price: "", deal: false }
+        if ((g.owned || []).length) return { tag: qsTr("Owned"), price: "", deal: false }
+        return { tag: g.discount > 0 && !best.free ? "\u2212" + number(g.discount) + "%" : "", price: best.price || "", deal: true }
+    }
+    // Home's: how the game stands (paused, new here), then its facts. `entry`
+    // is HomeFeed's.
+    function homeFacts(entry, paused) {
+        const g = entry ? entry.game : null
+        if (!g) return []
+        const now = paused ? { icon: "pause", text: qsTr("Paused") }
+                  : !g.installed ? { icon: "download", text: qsTr("Owned") }
+                  : entry.badge === "Installed" ? { icon: "sparkle", text: qsTr("Recently installed") } : null
+        return (now ? [Object.assign({ key: "now", tone: "" }, now)] : []).concat(gameFacts(g)).slice(0, 5)
     }
     // The Mudos release the console runs (system.info's version, updates.status's
     // installed): its name, or a build's commit; "" where there is none.
