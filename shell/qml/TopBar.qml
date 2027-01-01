@@ -112,8 +112,8 @@ FocusScope {
             StatusRow { id: status; x: 24; anchors { verticalCenter: parent.verticalCenter; verticalCenterOffset: -1 } }
         }
     }
-    // Blades: a page has the screen to itself; its band says how the console is.
-    StatusRow { visible: Theme.bladed; ink: Theme.barText; anchors { right: parent.right; rightMargin: 120; bottom: parent.bottom; bottomMargin: 20 } }
+    // Blades: a page with the screen to itself; on a blade, the blade says it.
+    StatusRow { visible: Theme.bladed && !Ui.laid(bar.width); ink: Theme.barText; anchors { right: parent.right; rightMargin: 120; bottom: parent.bottom; bottomMargin: 20 } }
     Text {
         visible: Theme.bladed && bar.closed
         x: 144; anchors { bottom: parent.bottom; bottomMargin: 18 }

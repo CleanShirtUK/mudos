@@ -12,6 +12,7 @@ FocusScope {
     property bool plain: false     // the page says the title already (hard-edged)
     property var returnFocus: null
     property int open: -1          // row whose choices are shown, or -1
+    anchors { leftMargin: Ui.overLeft(parent); rightMargin: Ui.overRight(parent) }
     visible: false
     z: 100                         // over the page's own hints, wherever it is declared
     // The top bar (drawn above every tab) steps back while a sheet is open.

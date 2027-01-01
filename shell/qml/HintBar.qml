@@ -25,7 +25,7 @@ Item {
     readonly property int rise: banded ? 0 : Theme.panes && boxed ? 32 : 56
     // Blades: the whole band across the foot of the screen (BladeHints).
     readonly property bool banded: Theme.bladed && boxed
-    property real inset: 120
+    property real inset: Ui.laid(width) ? 56 : 120
     property bool areas: Theme.panes && boxed
     readonly property var all: areas && hints.length ? [{ button: "bumpers", text: qsTr("Switch area") }].concat(hints.filter(h => h.button !== "lb" && h.button !== "rb")) : hints
     readonly property real padX: boxed ? 24 : 0

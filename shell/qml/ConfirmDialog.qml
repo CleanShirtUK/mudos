@@ -13,6 +13,7 @@ FocusScope {
     property string otherText: ""    // a second answer, between Cancel and the first
     property var onOther: null
     property bool danger: true       // red, with Cancel selected first
+    anchors { leftMargin: Ui.overLeft(parent); rightMargin: Ui.overRight(parent) }
     visible: false
     z: 100
     onVisibleChanged: Ui.modalShown(dialog, visible)

@@ -33,7 +33,7 @@ FocusScope {
     property bool tabs: false
     property var info: null
     property bool halved: false
-    property real side: still ? 120 : 36      // a page's margin, or a blade's
+    property real side: still && !Ui.laid(width) ? 120 : 36      // a page's margin, or a blade's
     readonly property bool wide: Theme.bladed && (still || deep || tabs || !rows.length)
     readonly property bool tabbed: Theme.bladed && tabs && rows.length > 1
     readonly property real paneTop: Theme.barHeight + (tabbed ? 96 : 24)

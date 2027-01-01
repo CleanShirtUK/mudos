@@ -1,7 +1,7 @@
 import QtQuick
 import Mudos
 
-// Blades: a game's page. What can be done with it down the left, as on any
+// Blades: a game's page, on the blade it was opened from. What can be done with it down the left, as on any
 // blade, and beside it the game: its picture in a frame, its facts, what it is,
 // and the first of its achievements. `owner` is the GameDetailPage, which
 // knows the game and its actions.
@@ -9,13 +9,13 @@ FocusScope {
     id: page
     property var owner
     readonly property var game: owner.game || ({})
-    readonly property real col: 560
+    readonly property real col: 500
     onActiveFocusChanged: if (activeFocus && !trophies.activeFocus) actions.forceActiveFocus()
 
     Backdrop { anchors.fill: parent }
     Text {
-        x: 144; y: Theme.barHeight - 18 - height
-        width: parent.width - x - 560
+        x: 60; y: Theme.barHeight - 18 - height
+        width: parent.width - x - 380
         text: page.game.title || ""
         textFormat: Text.PlainText
         color: Theme.barText
@@ -30,7 +30,7 @@ FocusScope {
         readonly property real footRoom: 0
         property var menu: null
         focus: true
-        x: 120; y: Theme.barHeight + 24
+        x: 36; y: Theme.barHeight + 24
         width: page.col
         height: parent.height - y - Theme.footHeight - 12
         MenuList {
@@ -40,7 +40,7 @@ FocusScope {
             settle: 600   // Install turns into Pause under the finger
             items: (page.owner.settled ? page.owner.actionItems : page.owner.actionItems.slice(0, 1)).map(i => Object.assign({ drawn: true, opens: false, icon: "more" }, i))
             Keys.priority: Keys.BeforeItem
-            Keys.onRightPressed: { if (trophies.count) { Sounds.play("move"); trophies.forceActiveFocus() } else Sounds.play("edge") }
+            Keys.onRightPressed: event => { if (trophies.count) { Sounds.play("move"); trophies.forceActiveFocus() } else if (page.owner.achievementsIn) event.accepted = false; else Sounds.play("edge") }
         }
     }
     BladeGroove {
@@ -55,17 +55,17 @@ FocusScope {
     Item {
         id: about
         x: pane.x + pane.width + 48; y: pane.y
-        width: parent.width - x - 120
+        width: parent.width - x - 36
         height: pane.height
         Rectangle {
             id: frame
-            width: 560; height: 292
+            width: 440; height: 232
             radius: Theme.radius
             color: Qt.rgba(1, 1, 1, 0.5)
             border.width: 2; border.color: Qt.rgba(0, 0, 0, 0.45)
             GameArt { anchors { fill: parent; margins: 9 } kind: "hero"; art: page.game.art || ({}); title: ""; provider: page.game.provider || "" }
         }
-        Facts { x: frame.width + 36; y: 6; width: parent.width - x; room: frame.height - 6; items: Format.gameFacts(page.game, true) }
+        Facts { x: frame.width + 28; y: 2; width: parent.width - x; room: frame.height; items: Format.gameFacts(page.game, true) }
         component Words: Text {
             width: about.width
             textFormat: Text.PlainText
@@ -82,7 +82,7 @@ FocusScope {
             width: parent.width
             spacing: 8
             Words { id: notice; visible: text !== ""; text: page.owner.notice; color: page.game.unsupported ? Theme.bad : Theme.warn; font.weight: Font.Bold; maximumLineCount: 2 }
-            Words { visible: text !== ""; text: page.owner.fullText; maximumLineCount: trophies.count ? 4 - (notice.visible ? 1 : 0) : 9 }
+            Words { visible: text !== ""; text: page.owner.fullText; maximumLineCount: trophies.count ? 6 - (notice.visible ? 2 : 0) : 11 }
         }
         Rectangle {   // across the top of its achievements
             id: caption
@@ -125,8 +125,8 @@ FocusScope {
                 anchors.fill: parent
                 orientation: ListView.Horizontal
                 interactive: false
-                spacing: Math.floor((width - 8 * 112) / 7)
-                model: Math.min(8, page.owner.achievementCards.length)
+                spacing: Math.floor((width - 7 * 112) / 6)
+                model: Math.min(7, page.owner.achievementCards.length)
                 delegate: BladeTile {
                     required property int index
                     width: 112; height: 112

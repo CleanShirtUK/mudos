@@ -427,9 +427,9 @@ Window {
     function bumper(by) {
         const at = stack.depth > 1 ? stack.currentItem : homePage
         if (!at || !at.zone || at.busyScreen || topModal(home) || Ui.modals.length || quickOpen || homeKeyboardOpen || startCover) return
-        stepArea(at.zone, by)
+        stepArea(Ui.onBlade ? homePage.zone : at.zone, by)      // (on a blade, from that one)
     }
-    Connections { target: Nav; function onTurned(by) { if (stack.depth === 1) home.bumper(by) } }   // (a page over them is left first)
+    Connections { target: Nav; function onTurned(by) { if (stack.depth === 1 || Ui.onBlade) home.bumper(by) } }   // (a page over the blades is left first)
     // One category of Settings, at one of its rows; elsewhere, its page.
     function openSettings(key, row) {
         if (Theme.panes && homePage && !stack.find(p => p && p.busyScreen)) {
@@ -1264,7 +1264,7 @@ Window {
     }
 
     property var homePage: null
-    Component { id: homeComponent; HomePage { shell: home } }
+    Component { id: homeComponent; HomePage { shell: home; place: Qt.rect(-stack.x, 0, stage.width, stage.height) } }
     function buildHome() {
         homePage = stack.replace(null, homeComponent, {}, StackView.Immediate)
         bootSplash.homeReady = true
@@ -1496,7 +1496,7 @@ Window {
             if (step.tab !== undefined && step.tab !== "") home.showTab(parseInt(step.tab))
             if (step.settings !== undefined) home.openSettings(step.settings, step.row || "")
             if (step.area) home.openArea(step.area)
-            if (step.open) stack.push(Qt.resolvedUrl(step.open),
+            if (step.open) home.lay(Qt.resolvedUrl(step.open),
                                       Object.assign(step.shell === false ? {} : { shell: home }, step.props || {}),
                                       StackView.Immediate)
             if (step.guide) {
@@ -1723,18 +1723,31 @@ Window {
         Backdrop { anchors.fill: parent; z: -1 }
         StackView {
             id: stack
-            anchors.fill: parent
+            // Blades: the open blade's place, which its pages fill; Home
+            // itself reaches past it (HomePage.place).
+            property bool whole: false          // the page being opened takes the screen
+            property var wholes: []             // and the depths of those that did
+            readonly property bool narrow: Theme.bladed && !!home.homePage && Ui.openBlade.width > 0 && !whole && !Ui.covered
+            x: narrow ? Ui.openBlade.x : 0
+            width: narrow ? Ui.openBlade.width : parent.width
+            height: parent.height
             focus: true
             onDepthChanged: Ui.pagesOpen = Math.max(0, depth - 1)
+            Component.onCompleted: {
+                Ui.covered = Qt.binding(() => stack.depth > 1 && stack.wholes.includes(stack.depth))
+            }
             // Home is built after the first frame, which is the boot splash:
             // the splash is on screen at once, home is ready behind it.
             initialItem: Item {}
             // Pages change over with a quick fade, never scaled: the glass on
             // them (Liquid) bends what is behind it in place.
             component Fade: NumberAnimation { property: "opacity"; duration: Motion.settleTime; easing.type: Motion.curve }
-            // Blades: a page opened from one comes once the blades have slid
-            // off it (`wait`), and is gone at once as they come back.
+            // Blades: a page that takes the screen comes once the blades have
+            // slid off it (`wait`). One laid on a blade needs no wait, and the
+            // blades stay (`staying`). Any page is gone at once.
             property int wait: 0
+            property bool staying: false
+            property bool replacing: false      // what it opens over is a page on the blade
             pushEnter: Transition {
                 SequentialAnimation {
                     PropertyAction { property: "opacity"; value: 0 }
@@ -1745,7 +1758,7 @@ Window {
             pushExit: Transition {
                 SequentialAnimation {
                     PauseAnimation { duration: stack.wait }
-                    Fade { from: 1; to: 0 }
+                    Fade { from: stack.replacing ? 0 : 1; to: stack.staying ? 1 : 0 }
                 }
             }
             popEnter: Transition { Fade { from: Theme.bladed ? 1 : 0; to: 1 } }
@@ -1917,8 +1930,20 @@ Window {
         // A game's page fades in (its art comes in on the backdrop,
         // LiquidBackdrop); nothing grows out of its card.
         Motion.cue("enter")
-        stack.wait = Theme.bladed && stack.depth === 1 && homePage && !Motion.reduced ? Motion.ms(290) : 0
-        return stack.push(component, props || {})
+        return lay(component, props || {})
+    }
+    // Blades: on the open blade, but for what needs the whole screen.
+    function lay(component, props, how) {
+        const whole = settingUp || !homePage || /(OnboardingPage|LibrarySetupPage|GameLinkPage)\.qml$/.test(String(component))
+        const onBlade = Theme.bladed && !whole, fromBlade = Theme.bladed && !!homePage && !Ui.covered
+        stack.wait = fromBlade && whole && !Motion.reduced ? Motion.ms(290) : 0
+        stack.staying = onBlade && stack.depth === 1
+        stack.replacing = fromBlade && stack.depth > 1
+        stack.whole = whole
+        stack.wholes = stack.wholes.filter(d => d <= stack.depth).concat(whole ? [stack.depth + 1] : [])
+        const page = stack.push(component, props, how === undefined ? StackView.PushTransition : how)
+        stack.whole = false
+        return page
     }
     function pop(expected) {
         if (stack.depth > 1 && (!expected || stack.currentItem === expected)) {

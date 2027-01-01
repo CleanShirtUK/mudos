@@ -4,8 +4,9 @@ import Mudos
 // The top level as blades, turned with left and right or the bumpers: Home,
 // Installed, Owned, Store, Friends and Settings, each in a colour. On a blade
 // is its list of categories with what is in the open one beside them; A goes
-// into it, on the same blade, and B comes back (Nav.tiers). Only a page over
-// them (a game's) slides the blades off both sides. Search, from Y on Home or
+// into it, on the same blade, and B comes back (Nav.tiers). A game's page and
+// the like are laid on the open blade too (Ui.openBlade); only setup and web
+// pages slide the blades off both sides. Search, from Y on Home or
 // the line at its foot, is on Home's blade.
 FocusScope {
     id: home
@@ -16,7 +17,7 @@ FocusScope {
     readonly property var zones: ["home", "installed", "owned", "store", "friends", "settings", "home"]
     readonly property string zone: zones[tab]
     readonly property var here: hosts.itemAt(tab) ? hosts.itemAt(tab).item : null
-    readonly property bool away: Ui.pagesOpen > 0
+    readonly property bool away: Ui.pagesOpen > 0 && Ui.covered
     readonly property var colors: Theme.t.blades.colors
     readonly property var currentBlade: blades.blades[blades.current]
 
@@ -46,7 +47,7 @@ FocusScope {
         here.forceActiveFocus()
         here.open(key || "", row || "")
     }
-    Component.onCompleted: { hosts.itemAt(0).focus = true; Theme.blade = Qt.binding(() => blades.colour) }
+    Component.onCompleted: { hosts.itemAt(0).focus = true; Theme.blade = Qt.binding(() => blades.colour); Ui.openBlade = Qt.binding(() => blades.page) }
 
     Keys.onPressed: (event) => {
         if (event.key === Buttons.start) { showTab(5); event.accepted = true }
@@ -89,7 +90,7 @@ FocusScope {
             width: blades.page.width
             height: home.height
             opacity: index === home.tab ? home.reveal : 0
-            visible: index === home.tab
+            visible: index === home.tab && !(Ui.pagesOpen > 0 && home.reveal === 0)
             focus: index === home.tab
             onLoaded: item.focus = true
             sourceComponent: modelData
@@ -112,7 +113,7 @@ FocusScope {
     Component { id: finder; SearchView { shell: home.shell; onEmptied: home.showTab(home.from) } }
     StatusRow {   // the time, on the open blade
         ink: Theme.barText
-        opacity: home.reveal
+        opacity: blades.still && !home.away ? 1 : 0
         x: blades.page.x + blades.page.width - 60 - width
         y: Theme.barHeight - 20 - height
     }

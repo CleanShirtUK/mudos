@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import Mudos
 
 // The top level of the console. How it is arranged is the theme's layout
@@ -9,6 +10,9 @@ import Mudos
 FocusScope {
     id: page
     property var shell
+    property rect place: Qt.rect(0, 0, width, height)
+    // Blades: still there around a page laid on the open one.
+    StackView.visible: Theme.bladed && !Ui.covered ? true : undefined
     readonly property int systemSpace: 5
     // 6 was System before Tools joined it: still System, for old callers.
     function showTab(i) { if (loader.item) loader.item.showTab(Math.min(i, systemSpace)) }
@@ -19,7 +23,10 @@ FocusScope {
 
     Loader {
         id: loader
-        anchors.fill: parent
+        // The whole screen, wherever what holds the pages is (Main).
+        x: page.place.x
+        width: page.place.width
+        height: page.height
         focus: true
         source: Theme.part("Home")
         onStatusChanged: if (status === Loader.Error) console.warn("layout", Theme.layout, "home did not load:", source)

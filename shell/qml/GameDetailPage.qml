@@ -8,6 +8,7 @@ FocusScope {
     id: page
     property var shell
     readonly property string zone: "installed"
+    readonly property bool wholeScreen: true
     property string gameId: ""
     property var game: Backend.games.get(gameId)
     // Its own download, or a native version's being installed for it (that

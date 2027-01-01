@@ -29,7 +29,6 @@ FocusScope {
         focus: true
         shell: page.shell
         title: page.game.title || ""
-        side: Theme.bladed ? 120 : 36
         backLeaves: Nav.tiers && page.at !== "manage"
         readonly property string name: page.game.title || ""
         readonly property var mine: ({ owner: page.owner, gameTitle: name })

@@ -8,6 +8,7 @@ Item {
     property bool dims: false        // what is behind it, all but the bar
     property Item from: null         // gone while the page it is for is out of sight
     visible: !from || from.visible
+    anchors { leftMargin: Ui.overLeft(parent); rightMargin: Ui.overRight(parent) }
     anchors.fill: parent
     z: 90
     Component.onCompleted: { const to = Ui.whole(parent); if (to !== parent) { from = parent; parent = to } }
