@@ -404,6 +404,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 | Steam installs the native Linux build when a game has one (Aurelia alone picked Windows for every game); a per-game platform set in Aurelia wins; Windows when there are no Linux depots | fa544ef |
 | UX review of 1 January, all 54 findings for the default and glass themes (2027-01-01): one bar and one kind of menu on every screen, controller names and single-pad shake, per-type button mappings, live per-game overlay, artwork sources, older messages. Blades and Crossbar get their own review. | 34f757b4, 938c94ef, cb9ea517, 1e9a0378, 4e5e8910 |
 | Blades: a game's page, More and the store's pages open on the blade they came from (2027-01-01), which can be turned from there; only setup and web pages take the whole screen. | a9a55ba4 |
+| Blades: the UX review's changes carried over (2027-01-01): facts a line each on store and port pages, no routine hints, full-width rows, volume and brightness set after A, fuller descriptions, Power in Settings; no pairing hint in any hard-edged theme. | 98f0aa34 |
 
 ### State of the BC-250 UAT console (2026-12-15)
 
