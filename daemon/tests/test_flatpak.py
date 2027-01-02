@@ -8,7 +8,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -119,6 +119,9 @@ class FlatpakUtilityAppsTest(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.dict(os.environ, PATH=str(self.root)))
         self.ctx = Mock()
         self.ctx.launcher = Mock(session_env={"DISPLAY": ":0"})
+        self.ctx.launcher.launch = AsyncMock(return_value={"gameId": "flatpak:test", "state": "running"})
+        self.ctx.jobs = None
+        self.ctx.rpc = Mock()
         self.provider = FlatpakProvider(self.ctx)
 
     def commands(self):
@@ -147,12 +150,48 @@ class FlatpakUtilityAppsTest(unittest.IsolatedAsyncioTestCase):
         inst = await self.provider.install_app("com.moonlight_stream.Moonlight")
         self.assertEqual(inst, {"installed": True, "appId": "com.moonlight_stream.Moonlight"})
         launched = await self.provider.launch_app("com.moonlight_stream.Moonlight")
-        self.assertEqual(launched, {"launched": True, "appId": "com.moonlight_stream.Moonlight"})
+        self.assertEqual(launched, {
+            "launched": True,
+            "appId": "com.moonlight_stream.Moonlight",
+            "gameId": "flatpak:com.moonlight_stream.Moonlight",
+        })
+        self.ctx.launcher.launch.assert_awaited_once()
+        game_arg, spec_arg = self.ctx.launcher.launch.call_args.args
+        self.assertEqual(game_arg["id"], "flatpak:com.moonlight_stream.Moonlight")
+        self.assertEqual(game_arg["provider"], "flatpak")
+        self.assertEqual(game_arg["key"], "com.moonlight_stream.Moonlight")
+        self.assertEqual(game_arg["title"], "Moonlight")
+        self.assertEqual(spec_arg.argv, ["flatpak", "run", "com.moonlight_stream.Moonlight"])
         uninstalled = await self.provider.uninstall_app("com.moonlight_stream.Moonlight")
         self.assertEqual(uninstalled, {"uninstalled": True, "appId": "com.moonlight_stream.Moonlight"})
         cmds = self.commands()
         self.assertIn(["install", "--user", "--noninteractive", "-y", "flathub", "com.moonlight_stream.Moonlight"], cmds)
         self.assertIn(["uninstall", "--user", "--noninteractive", "-y", "com.moonlight_stream.Moonlight"], cmds)
+        self.ctx.rpc.notify.assert_any_call(
+            "apps.changed", {"provider": "flatpak", "appId": "com.moonlight_stream.Moonlight"}
+        )
+
+    async def test_launch_without_recipe_uses_flatpak_id(self):
+        spec = await self.provider.launch({"key": "com.discordapp.Discord", "title": "Discord"})
+        self.assertEqual(spec.argv, ["flatpak", "run", "com.discordapp.Discord"])
+        with self.assertRaises(ProviderError):
+            await self.provider.launch({"key": "not-a-flatpak", "title": "Bad"})
+
+    async def test_launch_app_requires_launcher(self):
+        self.ctx.launcher = None
+        with self.assertRaises(ProviderError):
+            await self.provider.launch_app("com.discordapp.Discord")
+
+    async def test_rpc_install_app_queues_job_when_available(self):
+        self.ctx.jobs = Mock()
+        self.ctx.jobs.submit.return_value = Mock(id=42)
+        res = await self.provider.rpc_install_app("com.moonlight_stream.Moonlight")
+        self.assertEqual(res, {
+            "queued": True,
+            "jobId": 42,
+            "appId": "com.moonlight_stream.Moonlight",
+        })
+        self.ctx.jobs.submit.assert_called_once()
 
     async def test_rejects_invalid_ids_and_system_uninstall(self):
         for bad in ("", "invalid", "-h", "com.bad;id", "com.bad/name"):

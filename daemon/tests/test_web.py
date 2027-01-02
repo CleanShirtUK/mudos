@@ -69,9 +69,10 @@ class WebAppsRpcTest(unittest.IsolatedAsyncioTestCase):
         self.fp.install_app = AsyncMock(return_value={"installed": True, "appId": "com.discordapp.Discord"})
         self.fp.uninstall_app = AsyncMock(return_value={"uninstalled": True, "appId": "com.discordapp.Discord"})
         self.fp.launch_app = AsyncMock(return_value={"launched": True, "appId": "com.discordapp.Discord"})
+        self.notified = []
         ctx = SimpleNamespace(
             db=db,
-            rpc=SimpleNamespace(notify=lambda m, p: None),
+            rpc=SimpleNamespace(notify=lambda m, p: self.notified.append((m, p))),
             library=SimpleNamespace(providers={"flatpak": self.fp}),
         )
         self.web = Web(ctx)
@@ -88,9 +89,14 @@ class WebAppsRpcTest(unittest.IsolatedAsyncioTestCase):
 
         launched = await self.web.rpc_launch_flatpak("com.discordapp.Discord")
         self.assertTrue(launched["launched"])
+        self.fp.launch_app.assert_awaited_once_with("com.discordapp.Discord")
 
         removed = await self.web.rpc_uninstall_flatpak("com.discordapp.Discord")
         self.assertTrue(removed["uninstalled"])
+        self.assertEqual(
+            self.notified,
+            [("apps.changed", {"provider": "flatpak"}), ("apps.changed", {"provider": "flatpak"})],
+        )
 
     async def test_flatpak_provider_error_maps_to_rpc_error(self):
         self.fp.install_app = AsyncMock(side_effect=ProviderError("Flatpak is not installed"))

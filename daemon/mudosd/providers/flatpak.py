@@ -7,9 +7,7 @@ Apps tab alongside any other installed non-game Flatpaks."""
 
 from __future__ import annotations
 
-import asyncio
 import logging
-import os
 import re
 import shutil
 from typing import Any
@@ -197,8 +195,32 @@ class FlatpakProvider(Provider):
 
     # ---- launch ------------------------------------------------------------
     async def launch(self, game: dict) -> LaunchSpec:
-        recipe = self._recipe(game)
-        return LaunchSpec(["flatpak", "run", recipe.flatpak, *recipe.args], {})
+        if not self.recipes:
+            self.recipes = recipes.load_flatpaks()
+        key = str(game.get("key") or "")
+        recipe = self.recipes.get(key)
+        if recipe is not None:
+            return LaunchSpec(["flatpak", "run", recipe.flatpak, *recipe.args], {})
+        if FLATPAK_ID.fullmatch(key.strip()):
+            return LaunchSpec(["flatpak", "run", _validate_app_id(key)], {})
+        raise ProviderError(f"no recipe for {game.get('title') or key}")
+
+    def _notify_apps_changed(self, app_id: str = "") -> None:
+        rpc = getattr(self.ctx, "rpc", None)
+        notify = getattr(rpc, "notify", None)
+        if callable(notify):
+            payload = {"provider": self.id}
+            if app_id:
+                payload["appId"] = app_id
+            notify("apps.changed", payload)
+
+    def _app_title(self, app_id: str, installed: dict[str, dict[str, str]] | None = None) -> str:
+        for item in UTILITY_APPS:
+            if item["appId"] == app_id:
+                return item["title"]
+        if installed and app_id in installed:
+            return installed[app_id].get("title") or app_id.rsplit(".", 1)[-1]
+        return app_id.rsplit(".", 1)[-1]
 
     # ---- utility & media apps (Apps tab) -----------------------------------
     async def list_apps(self) -> dict[str, Any]:
@@ -258,18 +280,26 @@ class FlatpakProvider(Provider):
             "apps": [*installed_list, *extras, *available_list],
         }
 
-    async def install_app(self, app_id: str) -> dict[str, Any]:
+    async def install_app(self, app_id: str, job=None) -> dict[str, Any]:
         aid = _validate_app_id(app_id)
         ok, reason = await self.available()
         if not ok:
             raise ProviderError(reason)
+        argv = ["flatpak", "install", "--user", "--noninteractive", "-y", "flathub", aid]
         try:
-            await procutil.run(
-                ["flatpak", "install", "--user", "--noninteractive", "-y", "flathub", aid],
-                timeout=600,
-            )
+            if job is not None:
+                job.update(stage="Downloading", progress=-1, force=True)
+
+                def on_line(line: str) -> None:
+                    if (value := procutil.percent(line)) is not None:
+                        job.update(progress=value)
+
+                await procutil.stream(argv, on_line)
+            else:
+                await procutil.run(argv, timeout=600)
         except (OSError, procutil.CommandError) as err:
             raise ProviderError(f"Could not install {aid}: {err}") from None
+        self._notify_apps_changed(aid)
         return {"installed": True, "appId": aid}
 
     async def uninstall_app(self, app_id: str) -> dict[str, Any]:
@@ -287,6 +317,7 @@ class FlatpakProvider(Provider):
             )
         except (OSError, procutil.CommandError) as err:
             raise ProviderError(f"Could not uninstall {aid}: {err}") from None
+        self._notify_apps_changed(aid)
         return {"uninstalled": True, "appId": aid}
 
     async def launch_app(self, app_id: str) -> dict[str, Any]:
@@ -298,22 +329,22 @@ class FlatpakProvider(Provider):
         if aid not in installed:
             raise ProviderError("Install this app before opening it.")
         launcher = getattr(self.ctx, "launcher", None)
-        raw_env = getattr(launcher, "session_env", None)
-        session_env = raw_env if isinstance(raw_env, dict) else {}
-        env = {**os.environ, **session_env}
-        for key in ("INVOCATION_ID", "JOURNAL_STREAM", "NOTIFY_SOCKET", "LISTEN_FDS", "LISTEN_PID"):
-            env.pop(key, None)
-        try:
-            await asyncio.create_subprocess_exec(
-                "flatpak", "run", aid,
-                env=env,
-                start_new_session=True,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-        except OSError as err:
-            raise ProviderError(f"Could not launch {aid}: {err}") from None
-        return {"launched": True, "appId": aid}
+        launch_fn = getattr(launcher, "launch", None)
+        if not callable(launch_fn):
+            raise ProviderError("The console launcher is not ready.")
+        title = self._app_title(aid, installed)
+        app_game = {
+            "id": f"flatpak:{aid}",
+            "provider": "flatpak",
+            "key": aid,
+            "title": title,
+            "platform": "linux",
+            "installed": True,
+            "art": {"icon": FLATHUB_ICON.format(aid)},
+        }
+        spec = LaunchSpec(["flatpak", "run", aid], {})
+        await launch_fn(app_game, spec)
+        return {"launched": True, "appId": aid, "gameId": app_game["id"]}
 
     # ---- optional direct RPC surface ---------------------------------------
     async def rpc_apps(self) -> dict[str, Any]:
@@ -321,7 +352,23 @@ class FlatpakProvider(Provider):
 
     async def rpc_install_app(self, app_id: str) -> dict[str, Any]:
         try:
-            return await self.install_app(app_id)
+            aid = _validate_app_id(app_id)
+            ok, reason = await self.available()
+            if not ok:
+                raise ProviderError(reason)
+        except ProviderError as err:
+            raise RpcError(str(err)) from None
+        jobs = getattr(self.ctx, "jobs", None)
+        if jobs is not None and hasattr(jobs, "submit"):
+            title = self._app_title(aid)
+
+            async def work(job) -> None:
+                await self.install_app(aid, job=job)
+
+            job = jobs.submit(f"flatpak:{aid}", title, "install", work)
+            return {"queued": True, "jobId": job.id, "appId": aid}
+        try:
+            return await self.install_app(aid)
         except ProviderError as err:
             raise RpcError(str(err)) from None
 
