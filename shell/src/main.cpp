@@ -86,6 +86,9 @@ int main(int argc, char *argv[]) {
     // --recovery: only the recovery menu, straight on the screen (no gamescope,
     // no console service), for when the console itself cannot start.
     const bool recovery = app.arguments().contains(QStringLiteral("--recovery"));
+    const bool desktopMode = app.arguments().contains(QStringLiteral("--desktop"))
+                             || qEnvironmentVariableIsSet("MUDOS_DESKTOP_MODE");
+    if (desktopMode) qputenv("MUDOS_DESKTOP_MODE", "1");
     Boot boot(recovery);
     WebCookies::finishClearing();
 
@@ -112,7 +115,7 @@ int main(int argc, char *argv[]) {
     const int rc = app.exec();
     // Quit on purpose (SIGTERM, a restart): mudos-session does not count this
     // exit as a crash (P2-27).
-    if (rc == 0 && !recovery && !qEnvironmentVariableIsSet("MUDOS_READONLY")) {
+    if (rc == 0 && !recovery && !desktopMode && !qEnvironmentVariableIsSet("MUDOS_READONLY")) {
         const QString state = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation) + "/mudos";
         QDir().mkpath(state);
         QFile marker(state + "/clean-exit");

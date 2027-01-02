@@ -8,10 +8,30 @@ it has not done yet (it was not running) waits here for it.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 from .rpc import RpcError
+
+WIDEVINE_PATHS = (
+    Path("/usr/lib/qt6/plugins/ppapi/libwidevinecdm.so"),
+    Path("/usr/lib/chromium/WidevineCdm"),
+    Path("/opt/google/chrome/WidevineCdm"),
+)
+
+MEDIA_APPS: list[dict[str, Any]] = [
+    {"id": "youtube", "title": "YouTube", "url": "https://www.youtube.com/tv", "icon": "video", "drm": False, "needsUrl": False},
+    {"id": "twitch", "title": "Twitch", "url": "https://www.twitch.tv/", "icon": "video", "drm": False, "needsUrl": False},
+    {"id": "plex", "title": "Plex", "url": "https://app.plex.tv/desktop/", "icon": "video", "drm": False, "needsUrl": False},
+    {"id": "jellyfin", "title": "Jellyfin", "url": "", "icon": "video", "drm": False, "needsUrl": True},
+    {"id": "spotify", "title": "Spotify", "url": "https://open.spotify.com/", "icon": "music", "drm": True, "needsUrl": False},
+    {"id": "archive", "title": "Internet Archive", "url": "https://archive.org/", "icon": "video", "drm": False, "needsUrl": False},
+]
+
+
+def widevine_available() -> bool:
+    return any(p.exists() for p in WIDEVINE_PATHS)
 
 BOOKMARKS = [
     {"url": "https://www.youtube.com/", "title": "YouTube"},
@@ -73,3 +93,61 @@ class Web:
     def rpc_forgotten(self, sites: list[str]) -> None:
         """The shell has done it."""
         self.ctx.db.set_setting("webForget", [s for s in self._waiting() if s not in sites])
+
+    def _saved_media(self) -> dict[str, dict[str, Any]]:
+        saved = self.ctx.db.setting("webMedia", None)
+        return dict(saved) if isinstance(saved, dict) else {}
+
+    def rpc_media(self) -> dict[str, Any]:
+        saved = self._saved_media()
+        apps: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for base in MEDIA_APPS:
+            aid = base["id"]
+            seen.add(aid)
+            over = saved.get(aid) or {}
+            if over.get("enabled") is False:
+                continue
+            apps.append({
+                **base,
+                "url": str(over.get("url") if over.get("url") is not None else base["url"]),
+                "title": str(over.get("title") or base["title"]),
+            })
+        for aid, over in saved.items():
+            if aid in seen or not isinstance(over, dict) or over.get("enabled") is False:
+                continue
+            url = str(over.get("url") or "")
+            if not url:
+                continue
+            apps.append({
+                "id": aid,
+                "title": str(over.get("title") or urlsplit(url).hostname or aid),
+                "url": url,
+                "icon": str(over.get("icon") or "globe"),
+                "drm": bool(over.get("drm", False)),
+                "needsUrl": False,
+            })
+        return {"apps": apps, "widevine": widevine_available()}
+
+    def rpc_set_media(self, app_id: str, url: str = "", title: str = "", enabled: bool = True) -> dict[str, Any]:
+        aid = str(app_id or "").strip()
+        if not aid:
+            raise RpcError("Media app ID is required.")
+        clean_url = str(url or "").strip()
+        if enabled and clean_url:
+            parts = urlsplit(clean_url)
+            if parts.scheme not in ("http", "https") or not parts.hostname:
+                raise RpcError("Enter a valid http:// or https:// address.")
+        saved = self._saved_media()
+        base = next((b for b in MEDIA_APPS if b["id"] == aid), None)
+        entry: dict[str, Any] = dict(saved.get(aid) or {})
+        entry["enabled"] = bool(enabled)
+        if clean_url or not (base and base["url"]):
+            entry["url"] = clean_url[:2000]
+        if title:
+            entry["title"] = " ".join(str(title).split())[:120]
+        elif base and not entry.get("title"):
+            entry["title"] = base["title"]
+        saved[aid] = entry
+        self.ctx.db.set_setting("webMedia", saved)
+        return self.rpc_media()

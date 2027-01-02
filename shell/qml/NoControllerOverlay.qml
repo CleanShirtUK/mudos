@@ -17,7 +17,7 @@ FocusScope {
     property string qrUrl: ""
     property bool btAvailable: true     // false: nothing is searching, so no steps for it
 
-    visible: active && !dismissed
+    visible: active && !dismissed && !Ui.desktopMode
     z: 800
 
     function notSearching(text) {

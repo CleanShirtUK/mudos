@@ -37,6 +37,21 @@ class WebTest(unittest.TestCase):
         self.web.rpc_forgotten(["gog.com"])
         self.assertEqual(self.web.rpc_status()["forget"], [])
 
+    def test_media_apps_and_custom_urls(self):
+        out = self.web.rpc_media()
+        ids = [a["id"] for a in out["apps"]]
+        self.assertEqual(ids, ["youtube", "twitch", "plex", "jellyfin", "spotify", "archive"])
+        self.assertIsInstance(out["widevine"], bool)
+        self.assertTrue(next(a for a in out["apps"] if a["id"] == "spotify")["drm"])
+        updated = self.web.rpc_set_media("jellyfin", url="http://192.168.0.10:8096")
+        jf = next(a for a in updated["apps"] if a["id"] == "jellyfin")
+        self.assertEqual(jf["url"], "http://192.168.0.10:8096")
+        added = self.web.rpc_set_media("custom-emby", url="https://emby.example.org", title="Emby")
+        self.assertEqual(added["apps"][-1]["title"], "Emby")
+        for bad in ("file:///etc/passwd", "javascript:alert(1)", "ftp://example.org"):
+            with self.assertRaises(RpcError):
+                self.web.rpc_set_media("jellyfin", url=bad)
+
 
 if __name__ == "__main__":
     unittest.main()

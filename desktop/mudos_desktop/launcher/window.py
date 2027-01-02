@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+import shutil
+import subprocess
 import time
 import webbrowser
 from typing import Any, Callable
@@ -11,6 +15,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 from ..daemon import DaemonClient
 from ..feedback import press
 from ..usb_creator.view import UsbCreatorView
+from .add_game import AddGameDialog
 from .cards import GameCardWidget, PROVIDER_NAMES, format_bytes
 from .detail import GameDetailDialog
 from .guide_overlay import GuideOverlayWindow
@@ -120,12 +125,22 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.guide_btn.connect("clicked", lambda *_: self._open_guide_overlay())
         self.header.pack_end(self.guide_btn)
 
+        self.big_picture_btn = Gtk.Button(icon_name="view-fullscreen-symbolic", tooltip_text="Open Big Picture Mode")
+        self.big_picture_btn.connect("clicked", lambda *_: self._open_big_picture())
+        self.header.pack_end(self.big_picture_btn)
+
+        self.add_game_btn = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Add a non-Steam game… (Ctrl+N)")
+        self.add_game_btn.connect("clicked", lambda *_: self._open_add_game())
+        self.header.pack_end(self.add_game_btn)
+
         key_ctrl = Gtk.EventControllerKey()
         key_ctrl.connect("key-pressed", self._on_window_key)
         self.add_controller(key_ctrl)
 
         # App menu (Refresh, Setup Wizard, Switch to USB Creator Only)
         menu = Gio.Menu()
+        menu.append("Add a Non-Steam Game…", "win.add_game")
+        menu.append("Big Picture Mode", "win.big_picture")
         menu.append("Refresh All Stores", "win.refresh")
         if self._on_run_onboarding:
             menu.append("Run Setup Wizard…", "win.onboarding")
@@ -133,6 +148,13 @@ class LauncherWindow(Adw.ApplicationWindow):
         menu_btn = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu)
         self.header.pack_end(menu_btn)
 
+        act_add = Gio.SimpleAction.new("add_game", None)
+        act_add.connect("activate", lambda *_: self._open_add_game())
+        self.add_action(act_add)
+        self.get_application().set_accels_for_action("win.add_game", ["<Primary>n"])
+        act_bp = Gio.SimpleAction.new("big_picture", None)
+        act_bp.connect("activate", lambda *_: self._open_big_picture())
+        self.add_action(act_bp)
         act_refresh = Gio.SimpleAction.new("refresh", None)
         act_refresh.connect("activate", lambda *_: self._refresh_all())
         self.add_action(act_refresh)
@@ -904,3 +926,49 @@ class LauncherWindow(Adw.ApplicationWindow):
     def _render_downloads_if_shown(self) -> None:
         if self.active_page == "downloads":
             self._render_downloads()
+
+    def _open_add_game(self) -> None:
+        dlg = AddGameDialog(
+            self,
+            self.daemon,
+            on_added=lambda _count: self._refresh_all(),
+            on_toast=self.toast,
+        )
+        dlg.present()
+
+    @staticmethod
+    def _find_mudos_shell() -> str | None:
+        if found := shutil.which("mudos-shell"):
+            return found
+        for cand in (
+            Path("/usr/bin/mudos-shell"),
+            Path(__file__).resolve().parents[3] / "shell" / "build" / "mudos-shell",
+        ):
+            if cand.is_file():
+                return str(cand)
+        return None
+
+    def _open_big_picture(self) -> None:
+        shell_bin = self._find_mudos_shell()
+        if not shell_bin:
+            self.toast("Big Picture Mode requires mudos-shell to be installed.")
+            return
+        env = dict(os.environ)
+        env["MUDOS_SOCKET"] = str(self.daemon.sock_path)
+        env["MUDOS_DESKTOP_MODE"] = "1"
+        try:
+            proc = subprocess.Popen([shell_bin, "--desktop"], env=env)
+        except OSError as err:
+            self.toast(f"Could not start Big Picture Mode: {err}")
+            return
+        self.set_visible(False)
+
+        def _poll() -> bool:
+            if proc.poll() is None:
+                return True
+            self.set_visible(True)
+            self.present()
+            self._refresh_all()
+            return False
+
+        GLib.timeout_add(300, _poll)

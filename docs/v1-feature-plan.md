@@ -24,8 +24,8 @@ shell, **L** a project of its own with real hardware or account tests.
 | 10 | Amazon Games store | M | **Built**, not tried on a console |
 | 11 | BC-250 sleep and hibernate | L | Board tests |
 | 12 | Android apps | L | – |
-| 13 | Media section on Home | M | 12, or 6 |
-| 14 | Mudos Desktop Big Picture (FR-7) | L | – |
+| 13 | Apps section on Home (Web browser + media apps) | M | **Built**, not tried on a console |
+| 14 | Mudos Desktop Big Picture (FR-7) | L | **Built**, not tried on a console |
 | 15 | OpenBNet | L | A real upstream |
 
 Everything in the table is for v1 (decided 2 January 2027). 1–8 make a sensible RC4; the rest

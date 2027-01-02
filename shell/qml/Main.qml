@@ -49,6 +49,7 @@ Window {
     // Sleep, restart, turn off: said at once, as the console takes a moment.
     // No time limit: a sleep is only answered once it wakes.
     function power(method) {
+        if (method === "desktop.exit") { Qt.quit(); return }
         const said = method === "system.sleep" ? qsTr("Going to sleep…") : method === "system.restart" ? qsTr("Restarting…") : qsTr("Turning off…")
         const id = Busy.begin("power", said, { limit: Infinity })
         if (!id) return
@@ -1252,6 +1253,7 @@ Window {
     function checkOnboarding() {
         if (onboardingChecked || !Backend.connected || !bootSplash.done) return
         onboardingChecked = true
+        if (Ui.desktopMode || Backend.previewValue("MUDOS_DESKTOP_MODE")) { Ui.desktopMode = true; return }
         Backend.call("system.onboarding", {}, (r, err) => {
             // No answer: ask again, or a new console is never set up.
             if (err || !r) { home.onboardingChecked = false; onboardingAgain.restart(); return }
@@ -1274,6 +1276,9 @@ Window {
                 home.loadGamepadProfiles()
                 Backend.call("network.status", {}, (r, e) => { if (!e && r) Ui.network = r })
                 Backend.call("remote.status", {}, (r, e) => { if (!e) remoteKeys.pending = r.pending || [] })
+                Backend.call("session.info", {}, (r, err) => {
+                    if (!err && r && r.mode === "desktop") Ui.desktopMode = true
+                })
                 Backend.call("system.info", {}, (r, err) => {
                     if (!err && r) {
                         if (r.canSuspend !== undefined) home.canSuspend = !!r.canSuspend
@@ -1897,6 +1902,7 @@ Window {
             anchors.fill: parent
             shell: home
             active: noControllerGraceDone && Gamepad.ready && Gamepad.controllers.length === 0
+                    && !Ui.desktopMode
                     && !home.runningId && Backend.connected && !updateScreen.visible && !Backend.previewValue("SEQ")
                     && !Backend.previewValue("TAB") && !Backend.previewValue("OPEN")
         }

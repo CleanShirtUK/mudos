@@ -43,6 +43,8 @@ QtObject {
     property bool ambient: true
     // Pages over the home screen.
     property int pagesOpen: 0
+    // Desktop Big Picture mode (`mudos-shell --desktop`): hides console-only OS settings.
+    property bool desktopMode: false
     // Blades: a page opened from a blade is laid on it (`openBlade`, its place
     // on the screen, from the layout), between the blades left standing. Only
     // setup and web pages are `covered`: those have the screen to themselves.

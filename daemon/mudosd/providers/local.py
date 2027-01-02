@@ -21,6 +21,7 @@ searched for the program it installed.
 from __future__ import annotations
 
 import asyncio
+import configparser
 import contextlib
 import json
 import logging
@@ -49,6 +50,8 @@ ENV_DENY = lutris_recipe.ENV_DENY
 PROTON_OPT = re.compile(r"^(PROTON|DXVK|VKD3D|WINE|MESA|RADV|__GL|SDL|UMU)_[A-Z0-9_]{1,60}$")
 DLL_OVERRIDES = re.compile(r"^[A-Za-z0-9_.*,=;-]{0,400}$")
 STAGING_TTL = 24 * 3600
+_SYSTEM_APPS_DIR = Path("/usr/share/applications")
+_FIELD_CODES = frozenset({"%f", "%F", "%u", "%U", "%i", "%c", "%k", "%d", "%D", "%n", "%N", "%v", "%m"})
 
 
 class LocalGameProvider(Provider):
@@ -149,6 +152,9 @@ class LocalGameProvider(Provider):
     def _mod_path(self, key: str, folder: Path, m: dict) -> str:
         if m.get("pendingInstaller") or not m.get("exe"):
             return ""
+        if m.get("exeRoot") == "external":
+            exe = Path(str(m["exe"]))
+            return str(exe.parent) if exe.is_absolute() and exe.is_file() else ""
         if m.get("exeRoot") == "prefix":
             base = self.wine_root(self.prefix(key))
             exe = (base / str(m["exe"])).resolve()
@@ -161,9 +167,12 @@ class LocalGameProvider(Provider):
         await asyncio.to_thread(self._sweep_staging)
         entries = []
         for key, folder, m in self._games():
+            inst_path = str(folder)
+            if m.get("exeRoot") == "external" and m.get("exe"):
+                inst_path = str(Path(str(m["exe"])).parent)
             entries.append({
                 "key": key, "title": str(m.get("title") or key), "platform": m.get("platform") or "linux",
-                "installed": True, "install_path": str(folder),
+                "installed": True, "install_path": inst_path,
                 "art": {}, "extra": {
                     "localSource": m.get("source") or "",
                     "localExe": m.get("exe") or "",
@@ -194,6 +203,17 @@ class LocalGameProvider(Provider):
     # ---- start ----------------------------------------------------------------------
     def _exe_path(self, key: str, m: dict) -> tuple[Path, Path]:
         """(the program, the folder it must stay inside)."""
+        if m.get("exeRoot") == "external":
+            raw = str(m.get("exe") or "")
+            if not raw:
+                raise ProviderError("The program that starts this game is not set.")
+            exe = Path(raw)
+            if not exe.is_absolute():
+                raise ProviderError("External shortcut path must be absolute.")
+            exe = exe.resolve()
+            if not exe.is_file():
+                raise ProviderError(f"{exe} could not be found.")
+            return exe, exe.parent
         base = self.wine_root(self.prefix(key)) if m.get("exeRoot") == "prefix" else self.game_dir(key)
         rel = str(m.get("exe") or "")
         exe = (base / rel).resolve()
@@ -674,6 +694,130 @@ class LocalGameProvider(Provider):
         if downloads.is_dir():
             out["downloads"] = ("Downloads", downloads)
         return out
+
+    def rpc_desktop_apps(self) -> list[dict]:
+        """Discover installed desktop applications (.desktop entries), games first."""
+        dirs = (_SYSTEM_APPS_DIR, self.ctx.paths.home / ".local/share/applications")
+        found: list[dict] = []
+        seen: set[tuple[str, str]] = set()
+        for app_dir in dirs:
+            if not app_dir.is_dir():
+                continue
+            for desktop in sorted(app_dir.glob("*.desktop")):
+                if "mudos" in desktop.name.lower():
+                    continue
+                cfg = configparser.ConfigParser(interpolation=None, strict=False)
+                try:
+                    cfg.read(desktop, encoding="utf-8")
+                except (OSError, configparser.Error):
+                    continue
+                if "Desktop Entry" not in cfg:
+                    continue
+                sec = cfg["Desktop Entry"]
+                if sec.get("Type", "").strip() != "Application":
+                    continue
+                if sec.get("NoDisplay", "").strip().lower() == "true":
+                    continue
+                if sec.get("Hidden", "").strip().lower() == "true":
+                    continue
+                if sec.get("Terminal", "").strip().lower() == "true":
+                    continue
+                name = sec.get("Name", "").strip()
+                raw_exec = sec.get("Exec", "").strip()
+                if not name or not raw_exec or "mudos" in raw_exec.lower():
+                    continue
+                try:
+                    tokens = shlex.split(raw_exec)
+                except ValueError:
+                    continue
+                tokens = [t for t in tokens if t not in _FIELD_CODES]
+                if not tokens:
+                    continue
+                cmd = tokens[0]
+                resolved = cmd if os.path.isabs(cmd) else (shutil.which(cmd) or "")
+                if not resolved or not Path(resolved).is_file():
+                    continue
+                dedupe = (name.casefold(), resolved)
+                if dedupe in seen:
+                    continue
+                seen.add(dedupe)
+                cats = {c.strip() for c in sec.get("Categories", "").split(";") if c.strip()}
+                found.append({
+                    "name": name,
+                    "exe": str(Path(resolved).resolve()),
+                    "args": tokens[1:],
+                    "workingDir": sec.get("Path", "").strip(),
+                    "icon": sec.get("Icon", "").strip(),
+                    "isGame": "Game" in cats,
+                })
+        found.sort(key=lambda item: (not item["isGame"], item["name"].casefold()))
+        return found
+
+    async def rpc_add_shortcut(
+        self,
+        title: str,
+        exe: str,
+        platform: str = "",
+        args: list[str] | None = None,
+        working_dir: str = "",
+        icon: str = "",
+    ) -> dict:
+        """Add an existing executable as an in-place shortcut (no files copied)."""
+        raw_exe = str(exe or "").strip()
+        if not raw_exe:
+            raise RpcError("Choose an executable file.", code=400)
+        exe_path = Path(raw_exe).expanduser().resolve()
+        if not exe_path.is_file():
+            raise RpcError(f"{exe_path} could not be found.", code=400)
+        plat = str(platform or "").strip().lower()
+        if not plat:
+            if exe_path.suffix.lower() in {".exe", ".msi", ".bat", ".cmd"}:
+                plat = "windows"
+            else:
+                try:
+                    with exe_path.open("rb") as fh:
+                        plat = "windows" if fh.read(2) == b"MZ" else "linux"
+                except OSError:
+                    plat = "linux"
+        if plat not in ("linux", "windows"):
+            raise RpcError("Platform must be linux or windows.", code=400)
+        clean_title = " ".join(str(title or exe_path.stem).split())[:120] or exe_path.stem
+        key = self._new_key(clean_title)
+        folder = self.root / key
+        folder.mkdir(parents=True, exist_ok=True)
+        wd = str(working_dir or "").strip()
+        if wd:
+            wd_path = Path(wd).expanduser()
+            wd = str(wd_path.resolve()) if wd_path.is_dir() else str(exe_path.parent)
+        else:
+            wd = str(exe_path.parent)
+        manifest: dict[str, Any] = {
+            "id": key,
+            "title": clean_title,
+            "platform": plat,
+            "exe": str(exe_path),
+            "exeRoot": "external",
+            "args": [str(a) for a in (args or [])],
+            "working_dir": wd,
+            "source": "shortcut",
+            "created": int(time.time()),
+        }
+        if icon:
+            manifest["icon"] = str(icon)
+        self.write_manifest(folder, manifest)
+        lib = getattr(self.ctx, "library", None)
+        if lib is not None:
+            if hasattr(lib, "refresh_provider"):
+                await lib.refresh_provider(self.id)
+            elif hasattr(lib, "refresh"):
+                await lib.refresh(self.id)
+        return {
+            "id": f"{self.id}:{key}",
+            "key": key,
+            "title": clean_title,
+            "platform": plat,
+            "exe": str(exe_path),
+        }
 
     def rpc_sources(self) -> list[dict]:
         return [{"id": k, "name": name} for k, (name, _p) in self.sources().items()]

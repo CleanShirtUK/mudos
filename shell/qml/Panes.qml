@@ -6,6 +6,7 @@ import Mudos
 // of Settings and of a game's own screens, each with the page that is its
 // right pane. Put a new setting where people would look for it.
 QtObject {
+    readonly property var consoleOnlySettings: ["network", "controllers", "display", "storage", "remote", "sunshine", "updates", "bc250", "about"]
     readonly property var settings: [
         { key: "network", text: qsTr("Network"), page: "NetworkPage.qml" },
         { key: "controllers", text: qsTr("Controllers"), page: "ControllersPage.qml" },
@@ -26,6 +27,7 @@ QtObject {
     ].concat(Ui.hardwareProfile === "bc250" ? [{ key: "bc250", text: qsTr("BC-250 hardware"), page: "Bc250TuningPage.qml" }] : [],
              [{ key: "about", text: qsTr("About and reset"), page: "AboutPage.qml" }],
              Theme.bladed ? [{ key: "power", text: qsTr("Power"), page: "PowerPage.qml" }] : [])
+     .filter(item => !Ui.desktopMode || !consoleOnlySettings.includes(item.key))
 
     // A game's own screens, from More... on its page.
     function game(offers) {

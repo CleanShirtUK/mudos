@@ -51,6 +51,21 @@ FocusScope {
         font.pixelSize: Theme.textBody
         font.weight: Theme.labelWeight
     }
+    Text {
+        visible: true
+        anchors { right: parent.right; rightMargin: Theme.margin }
+        y: tab.line + 39
+        text: qsTr("Apps ›")
+        color: Theme.textDim
+        font.family: Theme.headingFont
+        font.pixelSize: Theme.textBody
+        font.weight: Theme.labelWeight
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: tab.shell.push(Qt.resolvedUrl("AppsPage.qml"), { shell: tab.shell })
+        }
+    }
     ListView {
         id: row
         focus: true
@@ -98,6 +113,7 @@ FocusScope {
             if (a) { tab.open(); event.accepted = true }
             else if (event.key === Buttons.x) { tab.shell.launch(tab.current.id); event.accepted = true }
             else if (event.key === Buttons.y && tab.running) { tab.shell.askQuitGame(); event.accepted = true }
+            else if (Buttons.is(event, Buttons.select)) { tab.shell.push(Qt.resolvedUrl("AppsPage.qml"), { shell: tab.shell }); event.accepted = true }
             else Sounds.step(row, event, "across")
         }
     }
@@ -111,8 +127,8 @@ FocusScope {
     }
     HintBar {
         anchors { right: parent.right; bottom: parent.bottom; rightMargin: rise; bottomMargin: rise }
-        hints: !tab.current ? (tab.shell && tab.shell.firstStep ? [{ button: "a", text: tab.shell.firstStep }] : [])
+        hints: !tab.current ? (tab.shell && tab.shell.firstStep ? [{ button: "a", text: tab.shell.firstStep }] : [{ button: "select", text: qsTr("Apps") }])
             : [{ button: "a", text: qsTr("Details") }, { button: "x", text: tab.running ? qsTr("Resume") : qsTr("Play") }]
-              .concat(tab.running ? [{ button: "y", text: qsTr("Quit game") }] : [])
+              .concat(tab.running ? [{ button: "y", text: qsTr("Quit game") }] : [], [{ button: "select", text: qsTr("Apps") }])
     }
 }
