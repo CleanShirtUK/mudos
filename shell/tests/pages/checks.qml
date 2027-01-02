@@ -990,7 +990,7 @@ Item {
             if (!Theme.crossed) return
             const o = createTemporaryObject(guideRows, root, { shell: guideShell })
             const texts = o.items.map(i => i.text)
-            for (const t of ["Resume", "Friends", "Achievements", "Controls", "Game settings", "Performance overlay", "Frame generation", "Quick settings", "Quit game"]) verify(texts.includes(t), t)
+            for (const t of ["Resume", "Friends", "Achievements", "Controls", "Game settings", "Performance overlay", "Post-processing", "Quick settings", "Quit game"]) verify(texts.includes(t), t)
         }
         Component { id: guideRows; GuideRows {} }
         QtObject {

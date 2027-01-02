@@ -31,10 +31,10 @@ Item {
                 ? { text: qsTr("Game settings"), icon: "tools", action: () => s.openEmulatorSettings() }
                 : { text: qsTr("Game settings"), icon: "tools", detail: qsTr("None"), enabled: false },
             { text: qsTr("Performance overlay"), icon: "speed", detail: s.perfLevelName(), action: () => s.cyclePerfOverlay() },
-            fg ? { text: qsTr("Frame generation"), icon: "split",
+            fg ? { text: qsTr("Post-processing"), icon: "split",
                    detail: Busy.on("framegen") ? Busy.text("framegen") : s.frameGenActive(fg) ? Format.number(fg.running.settings.multiplier) + "\u00d7" : qsTr("Off"),
                    action: () => s.nextMultiplier(fg, r => rows.frameGen = r) }
-               : { text: qsTr("Frame generation"), icon: "split", detail: qsTr("Not used"), enabled: false },
+               : { text: qsTr("Post-processing"), icon: "split", detail: qsTr("Not used"), enabled: false },
             { text: qsTr("Web browser"), icon: "globe", action: () => s.openBrowser() },
             { text: qsTr("Quick settings"), icon: "gear", action: () => s.openQuickSettings() },
             { text: qsTr("Power"), icon: "power", action: () => s.openPowerMenu() },

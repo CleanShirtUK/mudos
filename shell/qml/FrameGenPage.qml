@@ -1,15 +1,14 @@
 import QtQuick
 import Mudos
 
-// Frame generation (lsfg-vk with Lossless Scaling): extra frames generated
-// between the ones a game renders. How it runs is set here; it is turned on
-// for each game from its page (never for every game: a game already at the
-// screen's refresh rate only loses real frames, and an emulator slows down).
+// Post-processing (MAKO Renderer by default, or lsfg-vk fallback):
+// frame generation (Fixed or Adaptive), spatial scaling, Anti-Lag,
+// GPU Headroom, HDR quality, and MAKO Shaders (vkBasalt).
 SubPage {
     id: page
-    title: qsTr("Frame generation")
+    title: qsTr("Post-processing")
     // Hard-edged, two categories of Settings: "performance", the overlay and the
-    // power limit, and "framegen". Elsewhere a page of frame generation ("").
+    // power limit, and "framegen". Elsewhere a page of post-processing ("").
     property string part: ""
     readonly property bool all: part !== ""
     category: part || "framegen"
@@ -29,13 +28,11 @@ SubPage {
         : page.job ? (page.job.progress >= 0 ? qsTr("Installing Lossless Scaling: %1%").arg(Format.number(Math.round(page.job.progress * 100)))
                                                   : qsTr("Installing Lossless Scaling…"))
         : !page.status.layer || page.status.losslessInstalled ? (page.status.reason || "")
-        : page.status.losslessOwned ? qsTr("You have Lossless Scaling in your Steam library. Install it once to use frame generation.")
-        : qsTr("Frame generation needs Lossless Scaling, which is not in your Steam library. Buy it on Steam and sign in to Steam here.")
+        : page.status.losslessOwned ? qsTr("You have Lossless Scaling in your Steam library. Install it once to use this model.")
+        : qsTr("This model needs Lossless Scaling, which is not in your Steam library. Buy it on Steam and sign in to Steam here.")
     property var status: ({})
     readonly property var s: status.settings || {}
     readonly property var job: shell.jobFor(status.losslessId || "")
-    // Valve's client fetching the "lsfg-vk" build out of sight: no job, so
-    // the page checks until lsfg-vk.dll is there (a minute or so).
     property bool fetching: false
     Timer {
         interval: 3000
@@ -45,18 +42,24 @@ SubPage {
     }
     onStatusChanged: if (fetching && status.losslessInstalled) {
         fetching = false
-        shell.toast(qsTr("Frame generation is ready"), "good")
+        shell.toast(qsTr("Post-processing is ready"), "good")
     }
     hints: [{ button: "a", text: qsTr("Change") }, { button: "b", text: qsTr("Back") }]
 
-    loading: !loaded && page.part !== "performance"   // P8: dots until the daemon first answers
+    loading: !loaded && page.part !== "performance"
     onRetry: () => load()
     function load() { Backend.call("framegen.status", {}, (r, err) => { if (page.answered(err)) page.status = r }) }
     function set(params) {
         Busy.run("framegen", qsTr("Changing…"), "framegen.set", params, r => page.status = r, { about: Object.keys(params)[0] })
     }
+    function toggleShader(id) {
+        const cur = Array.isArray(page.s.shaderEffects) ? page.s.shaderEffects.slice() : []
+        const idx = cur.indexOf(id)
+        if (idx >= 0) cur.splice(idx, 1)
+        else cur.push(id)
+        page.set({ shaderEffects: cur })
+    }
     Component.onCompleted: { load(); if (all) Backend.call("perfoverlay.status", {}, (r, err) => { if (!err && r) page.overlay = r }) }
-    // Lossless Scaling finishing its download makes the page ready.
     Connections {
         target: Backend
         function onJobsChanged() { if (!page.job) page.load() }
@@ -64,14 +67,15 @@ SubPage {
 
     readonly property var flows: [{ value: 1.0, text: qsTr("Best") }, { value: 0.8, text: qsTr("Balanced") },
                                   { value: 0.6, text: qsTr("Fast") }, { value: 0.4, text: qsTr("Fastest") }]
-    readonly property string everyGame: qsTr("Changes every game that uses it. To turn it on, open a game, then More..., Frame generation.")
-    aside: menu.selected && menu.selected.panel ? menu.selected.panel : ({ title: qsTr("Frame generation"), note: everyGame })
+    readonly property var sharpSteps: [0.0, 0.25, 0.5, 0.8, 1.0]
+    readonly property string everyGame: qsTr("Changes every game that uses post-processing. To turn it on, open a game, then More..., Post-processing.")
+    aside: menu.selected && menu.selected.panel ? menu.selected.panel : ({ title: qsTr("Post-processing"), note: everyGame })
 
     Column {
         anchors { left: parent.left; right: parent.right; top: parent.top }
         spacing: 32
 
-        Rectangle {   // what is still needed, if anything
+        Rectangle {
             visible: !!page.status.reason && !page.all
             width: page.listWidth
             height: needText.implicitHeight + 40
@@ -99,26 +103,144 @@ SubPage {
                 const st = page.status, s = page.s
                 if (!st.settings) return []
                 const rows = []
-                if (st.reason && st.layer && st.losslessOwned && !st.losslessInstalled && !page.job && !page.fetching)
+                const be = st.backend || s.backend || "mako"
+                const isMako = be === "mako"
+                const fgOn = s.frameGenEnabled !== false
+                if (st.reason && st.losslessOwned && !st.losslessInstalled && !page.job && !page.fetching
+                    && (!isMako || (fgOn && s.model === "lossless-scaling") || (s.scaling && s.scalingMethod === "ls1")))
                     rows.push({ text: qsTr("Install Lossless Scaling"), about: page.need, busy: Busy.text("lossless"),
                                 action: () => Busy.run("lossless", qsTr("Starting the download…"), "framegen.installLossless", {}, () => page.fetching = true) })
                 const ready = !st.reason
-                const row = (key, text, about, choices, current) => rows.push({
-                    key: key, text: text, enabled: ready, busy: Busy.about("framegen") === key ? Busy.text("framegen") : "",
+                const row = (key, text, about, choices, current, enabled = ready) => rows.push({
+                    key: key, text: text, enabled: enabled, busy: Busy.about("framegen") === key ? Busy.text("framegen") : "",
                     panel: { title: text, about: about, options: choices, current: current, note: page.everyGame,
                              pick: v => page.set({ [key]: v }) } })
-                row("multiplier", qsTr("Frame rate multiplier"),
-                    qsTr("2 times makes 30 FPS look like 60. More looks smoother, but the game reacts to your buttons a little later."),
-                    (st.multipliers || [2, 3, 4]).map(m => ({ value: m, text: qsTr("%1 times").arg(Format.number(m)) })), s.multiplier)
-                const near = page.flows.find(f => Math.abs(f.value - s.flowScale) < 0.01)
-                row("flowScale", qsTr("Flow quality"), qsTr("How carefully the extra frames are made. Lower uses less power."),
-                    page.flows, near ? near.value : s.flowScale)
-                const light = Ui.onOff(s.performance)
-                row("performance", qsTr("Performance mode"), qsTr("Makes the extra frames with less graphics power."), light.options, light.current)
-                rows[rows.length - 1].panel.toggle = true
+                const toggleRow = (key, text, about, value, enabled = true) => {
+                    const t = Ui.onOff(!!value)
+                    row(key, text, about, t.options, t.current, enabled)
+                    rows[rows.length - 1].panel.toggle = true
+                }
+
+                if (st.makoInstalled || st.lsfgInstalled) {
+                    const engines = []
+                    if (st.makoInstalled) engines.push({ value: "mako", text: qsTr("MAKO") })
+                    if (st.lsfgInstalled) engines.push({ value: "lsfg", text: qsTr("lsfg-vk") })
+                    row("backend", qsTr("Engine"),
+                        qsTr("MAKO includes frame generation, scaling, Anti-Lag and ReShade shaders. lsfg-vk is kept as a second choice and needs Lossless Scaling."),
+                        engines, be, true)
+                }
+
+                if (isMako) {
+                    toggleRow("frameGenEnabled", qsTr("Frame generation"),
+                              qsTr("Turn off to use scaling or shaders without generated frames."), fgOn, true)
+                }
+
+                if (!isMako || fgOn) {
+                    if (isMako) {
+                        row("fgMode", qsTr("Mode"),
+                            qsTr("Fixed multiplies every frame. Adaptive fills in frames up to your target rate."),
+                            [{ value: "fixed", text: qsTr("Fixed") }, { value: "adaptive", text: qsTr("Adaptive") }],
+                            s.fgMode || "fixed", true)
+                        const models = [{ value: "mako-fg", text: qsTr("MAKO (built-in)") }]
+                        if (st.losslessInstalled || s.model === "lossless-scaling")
+                            models.push({ value: "lossless-scaling", text: qsTr("Lossless Scaling") })
+                        row("model", qsTr("Model"),
+                            qsTr("MAKO works on its own. Lossless Scaling uses your Steam copy of Lossless Scaling."),
+                            models, s.model || "mako-fg", true)
+                        if (s.model === "lossless-scaling") {
+                            row("lsfgModel", qsTr("Lossless model"),
+                                qsTr("LSFG 4.0 needs Lossless Scaling 3.3 or newer."),
+                                [{ value: "lsfg-3.1", text: qsTr("LSFG 3.1") }, { value: "lsfg-4.0", text: qsTr("LSFG 4.0") }],
+                                s.lsfgModel || "lsfg-3.1", true)
+                        }
+                        if (s.fgMode === "adaptive") {
+                            const fpsOpts = (st.targetFpsChoices || [0, 60, 90, 120]).map(f => ({
+                                value: f, text: f === 0 ? qsTr("Match display") : qsTr("%1 FPS").arg(Format.number(f))
+                            }))
+                            row("targetFps", qsTr("Target frame rate"),
+                                qsTr("Adaptive mode generates frames to reach this rate."),
+                                fpsOpts, s.targetFps || 0)
+                        }
+                    }
+                    row("multiplier", s.fgMode === "adaptive" ? qsTr("Maximum multiplier") : qsTr("Frame rate multiplier"),
+                        qsTr("2 times makes 30 FPS look like 60. More looks smoother, but the game reacts to your buttons a little later."),
+                        (st.multipliers || [2, 3, 4]).map(m => ({ value: m, text: qsTr("%1 times").arg(Format.number(m)) })), s.multiplier)
+                    const near = page.flows.find(f => Math.abs(f.value - s.flowScale) < 0.01)
+                    row("flowScale", qsTr("Flow quality"), qsTr("How carefully the extra frames are made. Lower uses less power."),
+                        page.flows, near ? near.value : s.flowScale)
+                    toggleRow("performance", qsTr("Performance mode"),
+                              qsTr("Makes the extra frames with less graphics power."), s.performance, ready)
+                    if (isMako) {
+                        toggleRow("ultraPerformance", qsTr("Ultra performance"),
+                                  qsTr("Lighter preset for frame generation and scaling. Applies on restart."), s.ultraPerformance, true)
+                        const headrooms = (st.gpuHeadrooms || [0, 5, 10, 15, 20]).map(h => ({
+                            value: h, text: h === 0 ? qsTr("Off") : qsTr("%1%").arg(Format.number(h))
+                        }))
+                        row("gpuHeadroom", qsTr("GPU headroom"),
+                            qsTr("Keeps spare graphics capacity for smoother frame pacing."),
+                            headrooms, s.gpuHeadroom || 0, true)
+                    }
+                }
+
+                if (isMako) {
+                    toggleRow("antiLag", qsTr("Anti-Lag"),
+                              qsTr("Experimental frame queue reduction for DXVK and VKD3D games. Applies on restart."), s.antiLag, true)
+                    row("hdrQuality", qsTr("HDR quality"),
+                        qsTr("Precision of HDR buffers used by scaling and shaders."),
+                        [{ value: "performance", text: qsTr("Performance") },
+                         { value: "balanced", text: qsTr("Balanced") },
+                         { value: "quality", text: qsTr("Quality") }],
+                        s.hdrQuality || "performance", true)
+                    toggleRow("scaling", qsTr("Scaling"),
+                              qsTr("Scales a lower in-game resolution up to fit your screen."), s.scaling, true)
+                    if (s.scaling) {
+                        const methods = [{ value: "mako", text: qsTr("MAKO Scaler") }, { value: "native", text: qsTr("Native") }]
+                        if (st.losslessInstalled || s.scalingMethod === "ls1")
+                            methods.splice(1, 0, { value: "ls1", text: qsTr("LS1") })
+                        row("scalingMethod", qsTr("Scaling method"),
+                            qsTr("MAKO Scaler needs no extra download. LS1 uses Lossless Scaling."),
+                            methods, s.scalingMethod || "mako")
+                        const factors = (st.scalingFactors || [1.25, 1.5, 1.75, 2.0]).map(f => ({ value: f, text: qsTr("%1×").arg(Format.number(f)) }))
+                        row("scalingFactor", qsTr("Scaling factor"),
+                            qsTr("How much larger the output image is compared with the game's render resolution."),
+                            factors, s.scalingFactor || 1.5)
+                        const sharpOpts = page.sharpSteps.map(v => ({ value: v, text: qsTr("%1%").arg(Format.number(Math.round(v * 100))) }))
+                        const nearSharp = page.sharpSteps.find(v => Math.abs(v - (s.scalingSharpness ?? 0.8)) < 0.01)
+                        row("scalingSharpness", qsTr("Sharpness"),
+                            qsTr("How strongly edges are sharpened after scaling."),
+                            sharpOpts, nearSharp !== undefined ? nearSharp : (s.scalingSharpness ?? 0.8))
+                        toggleRow("scalingAntiAliasing", qsTr("Scaling anti-aliasing"),
+                                  qsTr("Smooths edges with SMAA before MAKO Scaler upscales the image."), s.scalingAntiAliasing, true)
+                    }
+                    toggleRow("shaders", qsTr("Shaders"),
+                              qsTr("Enables MAKO's built-in vkBasalt and ReShade filters. Performance overlay is paused while shaders are on."), s.shaders, true)
+                    if (s.shaders) {
+                        row("shaderSharpening", qsTr("Shader sharpening"),
+                            qsTr("Contrast-adaptive or deep learning sharpening after filters."),
+                            [{ value: "none", text: qsTr("Off") }, { value: "cas", text: qsTr("CAS") }, { value: "dls", text: qsTr("DLS") }],
+                            s.shaderSharpening || "none", true)
+                        row("shaderAntiAliasing", qsTr("Shader anti-aliasing"),
+                            qsTr("Post-process edge smoothing inside vkBasalt."),
+                            [{ value: "none", text: qsTr("Off") }, { value: "fxaa", text: qsTr("FXAA") }, { value: "smaa", text: qsTr("SMAA") }],
+                            s.shaderAntiAliasing || "none", true)
+                        const selected = Array.isArray(s.shaderEffects) ? s.shaderEffects : []
+                        const catalog = st.shaderCatalog || []
+                        for (let i = 0; i < catalog.length; i++) {
+                            const fx = catalog[i]
+                            const on = selected.indexOf(fx.id) >= 0
+                            rows.push({
+                                key: "fx:" + fx.id,
+                                text: qsTr("Filter: %1").arg(fx.label),
+                                value: on ? qsTr("On") : qsTr("Off"),
+                                enabled: true,
+                                busy: Busy.about("framegen") === "shaderEffects" ? Busy.text("framegen") : "",
+                                action: () => page.toggleShader(fx.id),
+                            })
+                        }
+                    }
+                }
                 return rows
             }
         }
     }
-
 }

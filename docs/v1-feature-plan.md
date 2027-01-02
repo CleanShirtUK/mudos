@@ -18,8 +18,8 @@ shell, **L** a project of its own with real hardware or account tests.
 | 4 | BC-250 graphics cores: finish the page (FR-5) | S | **Built**, not tried on a console |
 | 5 | Hide adult games (FR-8) | S | **Built**, not tried on a console |
 | 6 | Built-in web browser, shared sign-ins (FR-6) | M | **Built**, not tried on a console |
-| 7 | MAKO for frame generation (FR-4) | M | – |
-| 8 | PS4 `.pkg` unpacking in port setup | M | 3 |
+| 7 | MAKO post-processing & ReShade filters (FR-4) | M | **Built**, not tried on a console |
+| 8 | PS4 `.pkg` unpacking in port setup & RomM | M | **Built**, not tried on a console |
 | 9 | itch.io store | M | – |
 | 10 | Amazon Games store | M | 9 |
 | 11 | BC-250 sleep and hibernate | L | Board tests |

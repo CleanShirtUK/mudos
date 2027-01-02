@@ -36,6 +36,8 @@ We've built HDR support but couldn't test it, because we don't have an HDR displ
 - A game's files are downloaded once: a port uses the copy you play in an emulator, and the emulator uses the port's.
 - BC-250: one button puts the factory graphics cores back or turns them all on.
 - Crossbar shows a game's background once you rest on it, and its in-game menu has Controls and Game settings.
+- PlayStation 4 packages (`.pkg`) from RomM and ports are unpacked automatically using pinned Orbis 0.6.0, merging updates and sharing one unpacked copy between shadPS4 and ports. Encrypted retail packages are explained plainly and originals are kept.
+- Post-processing (formerly Frame generation) uses MAKO Renderer v5.9.0 by default with `lsfg-vk` kept as a fallback (never both in one game). Exposes Fixed and Adaptive frame generation, scaling, Anti-Lag, GPU Headroom, HDR quality, built-in MAKO Shaders (vkBasalt), and a per-game ReShade filter browser searching GameBanana and GitHub.
 
 ## Fixed
 

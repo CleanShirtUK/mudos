@@ -22,11 +22,11 @@ FocusScope {
     readonly property var finished: Backend.jobs.filter(j => j.state === "done" || j.state === "failed")
 
     readonly property var items: [
-        { id: "framegen", text: qsTr("Frame generation"), icon: "split",
+        { id: "framegen", text: qsTr("Post-processing"), icon: "split",
           detail: !frameGen.settings ? "" : frameGen.reason ? qsTr("Needs setting up") : "",
           action: () => tab.shell.push(Qt.resolvedUrl("FrameGenPage.qml"), { shell: tab.shell }),
-          panel: { title: qsTr("Frame generation"),
-                   about: qsTr("Makes slow games look smoother by drawing extra frames between the real ones. Turn it on for a game from that game's page."),
+          panel: { title: qsTr("Post-processing"),
+                   about: qsTr("Frame generation, scaling, Anti-Lag, HDR quality, and ReShade shaders via MAKO. Turn it on for a game from that game's page."),
                    note: frameGen.reason || "" } },
         { text: qsTr("Files from phone or computer"), icon: "phone",
           detail: (companion.devices || []).length ? (companion.devices.length === 1 ? qsTr("1 device") : qsTr("%1 devices").arg(Format.number(companion.devices.length))) : "",

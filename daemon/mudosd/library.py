@@ -1271,9 +1271,13 @@ class Library:
                     # Not started over saves the player may not want: the
                     # shell asks which to keep, then starts it.
                     raise RpcError("Its saves changed in two places: choose which to keep.", code=409)
-            spec.env.update(self.ctx.framegen.env_for(game))
             if hasattr(self.ctx, "perfoverlay"):
                 spec.env.update(self.ctx.perfoverlay.env_for(game))
+            fg_env = self.ctx.framegen.env_for(game)
+            spec.env.update(fg_env)
+            if fg_env.get("DISABLE_MANGOHUD") == "1":
+                spec.env.pop("MANGOHUD", None)
+                spec.env.pop("MANGOHUD_CONFIG", None)
             if hasattr(self.ctx, "runners"):
                 tuning_env = self.ctx.tuning.env_for(target) if hasattr(self.ctx, "tuning") else None
                 self.ctx.runners.apply_to_spec(target, spec, extra_env=tuning_env)

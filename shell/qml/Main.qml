@@ -70,7 +70,7 @@ Window {
         const l = fg.multipliers
         Busy.run("framegen", qsTr("Changing…"), "framegen.set",
                  { multiplier: l[(l.indexOf(fg.running.settings.multiplier) + 1) % l.length] }, r => {
-                     if (r && r.running) home.toast(qsTr("Frame generation: %1 times").arg(Format.number(r.running.settings.multiplier)), "info")
+                     if (r && r.running) home.toast(qsTr("Post-processing: %1 times").arg(Format.number(r.running.settings.multiplier)), "info")
                      if (done) done(r)
                  })
     }
@@ -1018,7 +1018,7 @@ Window {
     // starts the game again (it is set up at launch, never mid-game).
     function frameGenActive(fg) { return !!(fg && fg.running && fg.running.active) }
     function frameGenText(fg) {
-        return qsTr("Frame generation") + ": " + (Busy.on("framegen") ? Busy.text("framegen") : frameGenActive(fg) ? fg.running.settings.multiplier + "\u00d7" : "Off")
+        return qsTr("Post-processing") + ": " + (Busy.on("framegen") ? Busy.text("framegen") : frameGenActive(fg) ? fg.running.settings.multiplier + "\u00d7" : qsTr("Off"))
     }
     function frameGenHint(fg) {
         if (frameGenActive(fg)) return qsTr("A changes it")
@@ -1032,7 +1032,7 @@ Window {
         closeGuide(false)
         Gamepad.target = overlay
         Gamepad.passthrough = false
-        toast("Restarting " + (runningGame && runningGame.title ? runningGame.title : "the game") + " with frame generation")
+        toast(qsTr("Restarting %1 with post-processing").arg(runningGame && runningGame.title ? runningGame.title : qsTr("the game")))
         Backend.call("framegen.turnOnAndRestart", {}, (r, err) => {
             if (err) { quitting = false; toast(err, "bad"); if (runningId === id) resumeGame() }
         })

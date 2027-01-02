@@ -16,7 +16,7 @@ QtObject {
         { key: "accounts", text: qsTr("Accounts"), page: "AccountsPage.qml" },
         { key: "saves", text: qsTr("Saves"), page: "HomeSavesPage.qml" },
         { key: "performance", text: qsTr("Performance"), page: "FrameGenPage.qml", props: { part: "performance" } },
-        { key: "framegen", text: qsTr("Frame generation"), page: "FrameGenPage.qml", props: { part: "framegen" } },
+        { key: "framegen", text: qsTr("Post-processing"), page: "FrameGenPage.qml", props: { part: "framegen" } },
         { key: "proton", text: qsTr("Proton"), page: "RunnersPage.qml" },
         { key: "artwork", text: qsTr("Artwork"), page: "MetadataPage.qml" },
         { key: "remote", text: qsTr("Remote access and companion"), page: "RemoteAccessPage.qml" },

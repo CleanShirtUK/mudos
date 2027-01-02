@@ -49,11 +49,14 @@ SubPage {
     readonly property var performanceRows: {
         const o = owner, fg = o && o.frameGen, pg = o && o.perfGame
         return [
-            Object.assign({ key: "framegen", text: qsTr("Frame generation"), pending: !fg }, fg && fg.reason
+            Object.assign({ key: "framegen", text: qsTr("Post-processing"), pending: !fg }, fg && fg.reason
                 ? { value: qsTr("Not set up"), opens: true,
                     action: () => shell.openSettings("framegen") }
-                : { panel: Object.assign({ about: fg && fg.emulated ? qsTr("Emulated games run slower with it") : "" },
+                : { panel: Object.assign({ about: fg && fg.emulated ? qsTr("Emulated games run slower with frame generation") : "" },
                                          Ui.onOff(!!fg && fg.enabled, v => page.change("framegen", qsTr("Changing…"), "framegen.setGame", { mode: v ? "on" : "off" }, r => o.frameGen = r))) }),
+            { key: "reshade", text: qsTr("ReShade filters"), pending: !fg, opens: true,
+              value: fg && fg.preset ? fg.preset.name : (fg && fg.presetsCount > 0 ? qsTr("%1 saved").arg(Format.number(fg.presetsCount)) : qsTr("Browse")),
+              action: () => shell.push(Qt.resolvedUrl("ReShadePresetsPage.qml"), { shell: shell, gameId: o.gameId, gameTitle: o.game && o.game.title || "" }) },
             { key: "overlay", text: qsTr("Performance overlay"), pending: !pg,
               panel: shell.perfChoice(pg, l => page.change("overlay", qsTr("Changing…"), "perfoverlay.setGame", { level: l }, r => o.perfGame = r)) },
         ]

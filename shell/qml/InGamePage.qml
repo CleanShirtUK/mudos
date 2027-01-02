@@ -47,7 +47,7 @@ SubPage {
     readonly property var performanceRows: [
         { key: "overlay", text: qsTr("Performance overlay"), busy: Busy.text("overlay"), enabled: !!shell.perfOverlay.installed,
           panel: shell.perfChoice(shell.perfOverlay.game, l => Busy.run("overlay", qsTr("Changing…"), "perfoverlay.setGame", { gameId: shell.runningId, level: l })) },
-        Object.assign({ key: "framegen", text: qsTr("Frame generation"), busy: Busy.text("framegen") }, !frameGen || frameGen.reason
+        Object.assign({ key: "framegen", text: qsTr("Post-processing"), busy: Busy.text("framegen") }, !frameGen || frameGen.reason
             ? { enabled: false, about: frameGen && frameGen.reason ? frameGen.reason : "" }
             : shell.frameGenActive(frameGen)
             ? { panel: { current: frameGen.running.settings.multiplier, options: (frameGen.multipliers || [2, 3, 4]).map(m => ({ value: m, text: qsTr("%1 times").arg(Format.number(m)) })),

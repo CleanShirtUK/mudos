@@ -200,7 +200,7 @@ FocusScope {
           value: root.shell ? root.shell.gamepadModeName() : "Gamepad",
           hint: "Change", action: () => { if (root.shell) root.shell.cycleGamepadMode() } },
         root.frameGen
-            ? { label: "Frame generation", kind: "tile", span: 1, icon: "split", on: true,
+            ? { label: qsTr("Post-processing"), kind: "tile", span: 1, icon: "split", on: true,
                 value: root.frameGen.running.settings.multiplier + "×", hint: "Change", busy: Busy.text("framegen"),
                 action: () => {
                     const l = root.frameGen.multipliers, now = root.frameGen.running.settings.multiplier

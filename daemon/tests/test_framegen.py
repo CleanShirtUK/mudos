@@ -8,7 +8,8 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from mudosd import framegen  # noqa: E402
+from mudosd import framegen
+from mudosd.rpc import RpcError
 
 
 class FakeDb:
@@ -121,6 +122,165 @@ class FrameGenTest(unittest.TestCase):
             fg.rpc_set(multiplier=7)
         with self.assertRaises(Exception):
             fg.rpc_set(flow_scale=2.0)
+
+
+def make_mako(tmp: Path, with_lsfg: bool = False, with_public_dll: bool = False, with_lsfg_dll: bool = False):
+    paths = SimpleNamespace(home=tmp, data=tmp / "data", install_root=lambda p: tmp / "Games" / p)
+    if with_public_dll:
+        dll = tmp / "Games/steam/steamapps/common/Lossless Scaling/Lossless.dll"
+        dll.parent.mkdir(parents=True, exist_ok=True)
+        dll.write_bytes(b"MZ")
+    if with_lsfg_dll:
+        dll = tmp / "Games/steam/steamapps/common/Lossless Scaling lsfg-vk/lsfg-vk.dll"
+        dll.parent.mkdir(parents=True, exist_ok=True)
+        dll.write_bytes(b"MZ")
+    ctx = SimpleNamespace(paths=paths, db=FakeDb(), launcher=SimpleNamespace(current=None))
+    fg = framegen.FrameGen(ctx)
+    fg.mako_installed = lambda: True
+    fg.lsfg_installed = lambda: with_lsfg
+    return fg
+
+
+class MakoFrameGenTest(unittest.TestCase):
+    def test_mako_ready_without_lossless_and_writes_config(self):
+        tmp = Path(tempfile.mkdtemp())
+        fg = make_mako(tmp, with_lsfg=True)
+        self.assertEqual(fg.ready(), "")
+        self.assertEqual(fg.status()["backend"], "mako")
+        fg.rpc_set(multiplier=3, flow_scale=0.6, performance=False,
+                   scaling=True, scaling_method="mako", scaling_factor=1.5, scaling_sharpness=0.7)
+        fg.rpc_set_game("steam:42", "on")
+        env = fg.env_for({"id": "steam:42"})
+        self.assertEqual(env["ENABLE_MAKO"], "1")
+        self.assertEqual(env["MAKO_PROFILE"], "mudos")
+        self.assertEqual(env["DISABLE_LSFGVK"], "1")
+        self.assertEqual(env["DISABLE_LSFG"], "1")
+        self.assertEqual(env["ENABLE_MAKO_SPATIAL_SCALING"], "1")
+        self.assertNotIn("LSFGVK_PROFILE", env)
+        text = (tmp / ".config/mako-render/conf.toml").read_text()
+        self.assertIn("version = 2", text)
+        self.assertIn('frame_generation_model = "mako-fg"', text)
+        self.assertIn('mako_fg_mode = "balanced"', text)
+        self.assertIn("multiplier = 3", text)
+        self.assertIn("flow_scale = 0.60", text)
+        self.assertIn("scaling_enabled = true", text)
+        self.assertIn('scaling_method = "mako"', text)
+        self.assertIn("scaling_factor = 1.50", text)
+        self.assertIn("scaling_sharpness = 0.70", text)
+
+    def test_mako_scaling_off_sets_disable_env(self):
+        tmp = Path(tempfile.mkdtemp())
+        fg = make_mako(tmp)
+        fg.rpc_set_game("steam:42", "on")
+        env = fg.env_for({"id": "steam:42"})
+        self.assertEqual(env["DISABLE_MAKO_SPATIAL_SCALING"], "1")
+        self.assertNotIn("ENABLE_MAKO_SPATIAL_SCALING", env)
+
+    def test_mutual_exclusion_when_lsfg_selected(self):
+        tmp = Path(tempfile.mkdtemp())
+        fg = make_mako(tmp, with_lsfg=True, with_lsfg_dll=True)
+        fg.rpc_set(backend="lsfg")
+        fg.rpc_set_game("steam:42", "on")
+        env = fg.env_for({"id": "steam:42"})
+        self.assertEqual(env["LSFGVK_PROFILE"], "mudos")
+        self.assertEqual(env["PROTON_USE_WOW64"], "1")
+        self.assertEqual(env["DISABLE_MAKO"], "1")
+        self.assertEqual(env["DISABLE_MAKO_SPATIAL_SCALING"], "1")
+        self.assertNotIn("ENABLE_MAKO", env)
+
+    def test_mako_live_rewrite(self):
+        tmp = Path(tempfile.mkdtemp())
+        fg = make_mako(tmp)
+        fg.rpc_set_game("steam:42", "on")
+        fg.env_for({"id": "steam:42"})
+        fg.rpc_set(multiplier=4, scaling=True, scaling_factor=2.0)
+        text = (tmp / ".config/mako-render/conf.toml").read_text()
+        self.assertIn("multiplier = 4", text)
+        self.assertIn("scaling_enabled = true", text)
+        self.assertIn("scaling_factor = 2.00", text)
+
+    def test_mako_lossless_model_and_ls1_require_dll(self):
+        tmp = Path(tempfile.mkdtemp())
+        fg = make_mako(tmp, with_public_dll=False)
+        fg.rpc_set(model="lossless-scaling")
+        self.assertIn("Lossless Scaling", fg.ready())
+        fg.rpc_set(model="mako-fg", scaling=True, scaling_method="ls1")
+        self.assertIn("Lossless Scaling", fg.ready())
+
+        fg2 = make_mako(Path(tempfile.mkdtemp()), with_public_dll=True)
+        fg2.rpc_set(model="lossless-scaling", scaling=True, scaling_method="ls1")
+        self.assertEqual(fg2.ready(), "")
+        fg2.rpc_set_game("steam:9", "on")
+        fg2.env_for({"id": "steam:9"})
+        text = fg2.mako_config_file.read_text()
+        self.assertIn("Lossless.dll", text)
+        self.assertIn('frame_generation_model = "lossless-scaling"', text)
+        self.assertIn('scaling_method = "ls1"', text)
+
+    def test_mako_rejects_bad_values(self):
+        fg = make_mako(Path(tempfile.mkdtemp()))
+        for kwargs in (
+            {"backend": "other"},
+            {"model": "unknown"},
+            {"scaling_method": "bicubic"},
+            {"scaling_factor": 3.0},
+            {"scaling_sharpness": 1.5},
+        ):
+            with self.assertRaises(RpcError):
+                fg.rpc_set(**kwargs)
+
+    def test_mako_adaptive_antilag_headroom_hdr_and_shaders_only(self):
+        tmp = Path(tempfile.mkdtemp())
+        fg = make_mako(tmp)
+        fg.rpc_set(
+            frame_gen_enabled=False,
+            fg_mode="adaptive",
+            target_fps=0,
+            ultra_performance=True,
+            anti_lag=True,
+            gpu_headroom=10,
+            hdr_quality="quality",
+            scaling=True,
+            scaling_anti_aliasing=True,
+            shaders=True,
+            shader_sharpening="cas",
+            shader_anti_aliasing="smaa",
+            shader_effects=["hdr_look", "vibrance"],
+        )
+        fg.rpc_set_game("steam:99", "on")
+        env = fg.env_for({"id": "steam:99"})
+        self.assertEqual(env["ENABLE_MAKO"], "1")
+        self.assertEqual(env["MAKO_ANTI_LAG"], "1")
+        self.assertEqual(env["ENABLE_MAKO_SPATIAL_SCALING"], "1")
+        self.assertEqual(env["ENABLE_VKBASALT"], "1")
+        self.assertEqual(env["DISABLE_MANGOHUD"], "1")
+        self.assertEqual(env["VKBASALT_CONFIG_FILE"], str(fg.vkbasalt_config_file))
+
+        conf = fg.mako_config_file.read_text()
+        self.assertIn("frame_generation_provisioned = false", conf)
+        self.assertIn("frame_generation_enabled = false", conf)
+        self.assertIn("adaptive = true", conf)
+        self.assertIn("adaptive_target_refresh_rate = true", conf)
+        self.assertIn("ultra_performance = true", conf)
+        self.assertIn("anti_lag = true", conf)
+        self.assertIn("gpu_headroom_percent = 10", conf)
+        self.assertIn('hdr_quality = "quality"', conf)
+        self.assertIn("scaling_anti_aliasing = true", conf)
+
+        vk_conf = fg.vkbasalt_config_file.read_text()
+        self.assertIn("smaa", vk_conf)
+        self.assertIn("makoHDRLook", vk_conf)
+        self.assertIn("makoVibrance", vk_conf)
+        self.assertIn("cas", vk_conf)
+
+    def test_mako_shaders_validation_rejects_unknown_effect(self):
+        fg = make_mako(Path(tempfile.mkdtemp()))
+        with self.assertRaises(RpcError):
+            fg.rpc_set(shader_effects=["does_not_exist"])
+        with self.assertRaises(RpcError):
+            fg.rpc_set(gpu_headroom=7)
+        with self.assertRaises(RpcError):
+            fg.rpc_set(hdr_quality="ultra")
 
 
 class WantBranchTest(unittest.TestCase):

@@ -441,20 +441,23 @@ FocusScope {
             { label: qsTr("Refresh artwork and details"),
               action: () => change(qsTr("Asking for its info…"), "metadata.refresh", {}, () => shell.toast("Looking up " + g.title + "…", "info")) },
             page.frameGen && page.frameGen.reason
-            ? { label: "Frame generation", value: "Not set up",   // the Tools page says what is missing
+            ? { label: qsTr("Post-processing"), value: qsTr("Not set up"),   // the Tools page says what is missing
                 action: () => shell.push(Qt.resolvedUrl("FrameGenPage.qml"), { shell: shell }) }
-            : { label: "Frame generation",
-              value: !page.frameGen ? "" : page.frameGen.enabled ? "On" : "Off",
+            : { label: qsTr("Post-processing"),
+              value: !page.frameGen ? "" : page.frameGen.enabled ? qsTr("On") : qsTr("Off"),
               current: page.frameGen && page.frameGen.enabled ? "on" : "off",
               // Per game only (B34). An emulator runs one frame per frame
               // shown: generated frames slow it down, so it says so.
-              choices: [{ value: "off", text: "Off" },
-                        { value: "on", text: "On",
+              choices: [{ value: "off", text: qsTr("Off") },
+                        { value: "on", text: qsTr("On"),
                           detail: page.frameGen && page.frameGen.emulated
-                                  ? qsTr("Emulated games run slower with it") : qsTr("For games below the screen's refresh rate") }],
+                                  ? qsTr("Emulated games run slower with frame generation") : qsTr("Frame generation, scaling and shaders") }],
               pick: (v) => change(qsTr("Changing…"), "framegen.setGame", { mode: v }, r => {
-                  page.frameGen = r; shell.toast("Frame generation " + (r.enabled ? "on" : "off") + " for " + g.title, "good")
+                  page.frameGen = r; shell.toast(qsTr("Post-processing %1 for %2").arg(r.enabled ? qsTr("on") : qsTr("off")).arg(g.title), "good")
               }) },
+            { label: qsTr("ReShade filters"),
+              value: page.frameGen && page.frameGen.preset ? page.frameGen.preset.name : qsTr("Browse"),
+              action: () => shell.push(Qt.resolvedUrl("ReShadePresetsPage.qml"), { shell: shell, gameId: g.id, gameTitle: g.title }) },
             { label: "Performance overlay",
               value: !page.perfGame ? ""
                      : page.perfGame.level === "default"

@@ -193,7 +193,7 @@ pacman -Si libatomic >/dev/null 2>&1 && DEPS+=(libatomic)
 DEPS+=(steam xdotool xorg-xprop)   # Console keyboard actions and game focus checks
 DEPS+=(xorg-server-xvfb gcc)   # PC ports: first-run setup off-screen; the file-dialog stand-in
 DEPS+=(rclone)   # Ludusavi's cloud: save backups to the home server over SFTP
-DEPS+=(lsfg-vk)   # frame generation (Lossless Scaling) as a Vulkan layer; CachyOS repository
+DEPS+=(lsfg-vk)   # frame generation fallback (Lossless Scaling) as a Vulkan layer; CachyOS repository
 DEPS+=(mangohud lib32-mangohud)  # performance overlay (Guide › Performance overlay)
 DEPS+=(gamemode lib32-gamemode)  # Feral GameMode: PC games before background tasks (32-bit games too)
 DEPS+=(bluez bluez-utils)        # Bluetooth controller pairing and quick settings
@@ -213,6 +213,25 @@ if ((${#missing[@]})) && [[ $DEPS_OK == 0 ]]; then
 elif ((${#missing[@]})); then
     log "installing ${missing[*]} (with a full system upgrade)"
     finish during packages "${missing[@]}" -- pacman -Syu --needed --noconfirm "${missing[@]}"
+fi
+
+# MAKO Renderer (frame generation + scaling, pinned v5.9.0); lsfg-vk stays as fallback.
+MAKO_VERSION="5.9.0"
+MAKO_PKG_URL="https://github.com/eugeniosegala/MAKO/releases/download/render-v${MAKO_VERSION}/mako-renderer-bin-${MAKO_VERSION}-1-x86_64.pkg.tar.zst"
+MAKO_PKG_SHA256="69ca7532cfc08ffe181a0310ae324d7cbf292c92529749cc525f8284aa7f3d59"
+if [[ $DEPS_OK == 1 && "$(pacman -Q mako-renderer-bin 2>/dev/null | awk '{print $2}')" != "${MAKO_VERSION}-1" ]]; then
+    log "installing mako-renderer-bin ${MAKO_VERSION}"
+    mako_tmp=$(mktemp -d)
+    if curl --fail --silent --show-error --location --proto "=https" --proto-redir "=https" \
+            --connect-timeout 30 --speed-limit 1000 --speed-time 60 \
+            --output "$mako_tmp/mako-renderer-bin-${MAKO_VERSION}-1-x86_64.pkg.tar.zst" "$MAKO_PKG_URL" &&
+       printf '%s  %s\n' "$MAKO_PKG_SHA256" "$mako_tmp/mako-renderer-bin-${MAKO_VERSION}-1-x86_64.pkg.tar.zst" | sha256sum -c --quiet -; then
+        finish during packages mako-renderer-bin -- pacman -U --noconfirm "$mako_tmp/mako-renderer-bin-${MAKO_VERSION}-1-x86_64.pkg.tar.zst" || \
+            echo "warning: could not install mako-renderer-bin ${MAKO_VERSION}; lsfg-vk remains available" >&2
+    else
+        echo "warning: could not download or verify mako-renderer-bin ${MAKO_VERSION}; lsfg-vk remains available" >&2
+    fi
+    rm -rf "$mako_tmp"
 fi
 
 # --- shell ------------------------------------------------------------------
