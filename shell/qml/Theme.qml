@@ -167,7 +167,7 @@ QtObject {
     // The two heights a list's rows come in, on every page: one line, or a
     // line with another under it.
     readonly property int row: 84
-    readonly property int footHeight: bladed ? 176 : 0    // the band across the foot, with the buttons
+    readonly property int footHeight: bladed ? 176 : panes ? 76 : 0    // the band across the foot, with the buttons (HintBar)
     readonly property int barHeight: bladed ? 128 : 92     // the bar across the top of every screen (TopBar)
     readonly property int rowTall: 96
     // Between two covers, side by side and one above the other.

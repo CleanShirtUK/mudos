@@ -7,6 +7,7 @@ Item {
     id: status
     property color ink: Theme.text
     property bool downloads: true    // off where the bar needs the room
+    property alias spacing: row.spacing
     implicitWidth: row.implicitWidth
     implicitHeight: row.implicitHeight
     // On the wallpaper: a soft glow behind it (Halo), never a panel.
@@ -33,7 +34,6 @@ Row {
     BatteryGauge {
         anchors.verticalCenter: parent.verticalCenter
         ink: status.ink
-        dim: Theme.bladed ? status.ink : Theme.textDim
         charge: Theme.bladed ? status.ink : Theme.good
         low: Theme.bladed ? status.ink : Theme.bad
     }
@@ -70,18 +70,12 @@ Row {
         visible: status.downloads && active.length > 0
         anchors.verticalCenter: parent.verticalCenter
         spacing: 8
-        Image {
-            source: "qrc:/qt/qml/Mudos/icons/download.svg"
-            sourceSize.width: 20
-            sourceSize.height: 20
-            width: 20; height: 20
-            anchors.verticalCenter: parent.verticalCenter
-        }
+        Icon { name: "download"; size: 34; color: status.ink; anchors.verticalCenter: parent.verticalCenter }
         Text {
             readonly property var job: parent.active.find(j => j.state === "running") || parent.active[0]
             text: job ? (job.progress >= 0 ? Math.round(job.progress * 100) + "%" : "…")
                         + (parent.active.length > 1 ? "  +" + (parent.active.length - 1) : "") : ""
-            color: Theme.bladed ? status.ink : Theme.textDim
+            color: status.ink
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
             anchors.verticalCenter: parent.verticalCenter

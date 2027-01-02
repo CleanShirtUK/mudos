@@ -12,6 +12,7 @@ Item {
     property bool open: false           // its choices are showing under it
     property bool choice: false         // one of another row's choices
     property int tall: 71
+    property bool ruled: true           // off where a groove draws the line under it
     signal tapped()
     readonly property bool heading: !!item.heading
     readonly property bool setting: lit && !!owner && !!owner.setting     // its level, being set
@@ -28,7 +29,7 @@ Item {
     // Glass: the list's own slab slides under it (MenuList).
     ChosenBlock { anchors { fill: parent; rightMargin: Theme.chosenLift } visible: !line.heading && !(Theme.bladed && line.lit); chosen: line.lit && !Theme.glassy; inUse: line.used && !line.lit }
     BladeLight { visible: Theme.bladed && line.lit; anchors.fill: parent }
-    BladeRule { visible: Theme.bladed; width: parent.width; anchors { bottom: parent.bottom; bottomMargin: -3 } }
+    BladeRule { visible: Theme.bladed && line.ruled; width: parent.width; anchors { bottom: parent.bottom; bottomMargin: -3 } }
     Text {
         visible: line.heading
         x: 24; y: 20
@@ -80,30 +81,25 @@ Item {
         }
         Text {
             id: value
-            anchors { right: parent.right; rightMargin: line.setting ? 52 : 0; verticalCenter: parent.verticalCenter }
+            anchors { right: parent.right; rightMargin: line.setting ? 48 : 0; verticalCenter: parent.verticalCenter }
             visible: !line.item.busy && !line.item.pending
             width: line.item.busy || line.item.pending ? 72 : Math.min(measure.advanceWidth(text) + 2, top.width * 0.55)
+            horizontalAlignment: line.setting ? Text.AlignHCenter : Text.AlignRight
             text: line.said
             textFormat: Text.PlainText
-            color: line.faint
+            color: line.setting ? line.ink : line.faint
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
             elide: Text.ElideRight
         }
         Repeater {   // (to press, too)
             model: line.setting ? [-1, 1] : []
-            Text {
+            Item {     // drawn, not a letter: level with the value, and as light
                 required property int modelData
-                x: modelData < 0 ? value.x - width - 12 : parent.width - width
+                x: modelData < 0 ? value.x - width - 8 : parent.width - width
                 anchors.verticalCenter: parent.verticalCenter
                 width: 40; height: 64
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-                text: modelData < 0 ? "‹" : "›"
-                color: line.ink
-                font.family: Theme.headingFont
-                font.pixelSize: Theme.textLarge
-                font.weight: Font.Bold
+                Icon { anchors.centerIn: parent; name: "back"; size: 30; color: line.ink; rotation: parent.modelData < 0 ? 0 : 180 }
                 TapHandler { onTapped: { Ui.touchMode = true; line.item.adjust(modelData) } }
             }
         }

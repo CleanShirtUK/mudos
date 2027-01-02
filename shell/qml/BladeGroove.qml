@@ -1,8 +1,10 @@
 import QtQuick
 import Mudos
 
-// Blades: the line cut down the side of a list. It runs into the chosen
-// row from above and out of it below, so the row opens onto what is beside it.
+// Blades: the line cut down the side of a list, over the whole of it. It runs
+// along over the chosen row and under it, round the corners, in the one stroke,
+// so the row opens onto what is beside it. The lines between the other rows
+// are their own (BladeRule): those two rows draw none.
 //   from, to: the chosen row's top and foot, in this item
 Item {
     id: groove

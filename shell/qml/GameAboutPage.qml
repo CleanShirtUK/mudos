@@ -119,7 +119,8 @@ SubPage {
         HintBar {
             id: cinemaHints
             z: 2
-            anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin }
+            areas: false
+            anchors { right: parent.right; bottom: parent.bottom; margins: full ? 0 : Theme.margin }
             hints: page.hints
         }
     }

@@ -184,6 +184,7 @@ FocusScope {
         if (Buttons.is(event, Buttons.b)) { shell.pop(); event.accepted = true }
         // More from anywhere on the page: launch options, artwork, moving it.
         else if (Buttons.is(event, Buttons.y) && game && game.id) { page.openMore(); event.accepted = true }
+        else if (event.key === Qt.Key_Down && blocky) { if (!event.isAutoRepeat) Sounds.play("edge"); event.accepted = true }
         else if (event.key === Qt.Key_Down && !lower) { page.goLower(); event.accepted = true }
     }
 
@@ -219,10 +220,8 @@ FocusScope {
                          action: () => page.openVersions() })
         } else if (g.installed) {
             items.push({ key: "main", icon: "play", text: qsTr("Play"), subtitle: page.activeClient ? qsTr("With %1").arg(page.activeClient.name)
-                                                 : page.clients.some(c => c.installed) ? qsTr("Original game")
-                                                 : page.ports.some(p => p.installed)
-                                                 ? (page.playingWith ? qsTr("With %1").arg(page.playingWith) : qsTr("Original game"))
-                                                 : "", action: () => shell.launch(g.id) })
+                                                 : page.playingWith ? qsTr("With %1").arg(page.playingWith)
+                                                 : page.clients.concat(page.ports).some(c => c.installed) ? Format.originalName(g) : "", action: () => shell.launch(g.id) })
         } else if (g.partnerLauncher && (g.partnerAccountFlow || g.partnerNativeInstall || g.partnerGuidedInstall)
                    && g.partnerAccountSignedIn && !g.partnerXboxLinked && partnerProv && partnerProv.xboxLink) {
             // Installing needs the Xbox account linked: that first.
@@ -272,6 +271,9 @@ FocusScope {
                          subtitle: page.savesLine(sv),
                          action: () => page.openSaves() })
 
+        // Its other screens, one by one where there is room for them all.
+        if (page.unnested) items.push(...page.screenRows())
+
         // 5. Uninstall (Quit game while it runs, Cancel while it downloads).
         if (running)
             items.push({ key: "remove", text: qsTr("Quit game"), danger: true,
@@ -288,85 +290,52 @@ FocusScope {
         }
         else if (page.canUninstall)
             items.push({ key: "remove", icon: "trash", text: qsTr("Uninstall"), danger: true, busy: Busy.text("uninstall:" + g.id),
-                         action: () => page.askUninstall(confirm) })
+                         action: () => page.askUninstall(uninstalls) })
 
         // 6. Everything else.
-        items.push({ key: "more", button: Theme.panes ? "" : "y", text: qsTr("More..."), busy: Busy.text("more:" + g.id), action: () => page.openMore() })
+        if (!page.unnested) items.push({ key: "more", button: Theme.panes ? "" : "y", text: qsTr("More..."), busy: Busy.text("more:" + g.id), action: () => page.openMore() })
         return items
     }
 
-    // ---- Other versions: native ports and community clients -------------------
-    readonly property var portsOffered: page.ports.filter(p => !p.installed && (page.filesReady || p.how === "pc"))
+    // ---- its versions: the game itself, native versions, community clients ----
+    readonly property string usedVersion: !game ? "" : game.playVia || (activeClient ? "client:" + activeClient.id : hasOwnInstall ? "game" : "")
     function versionsLine() {
-        const n = portsOffered.length + page.ports.filter(p => p.installed).length + page.clients.length
-        if (page.activeClient) return qsTr("Playing with %1").arg(page.activeClient.name)
-        if (page.playingWith) return qsTr("Playing with %1").arg(page.playingWith)
-        return n === 1 ? qsTr("1 available") : qsTr("%1 available").arg(n)
+        const g = game, at = usedVersion
+        return at === "game" || !at ? Format.originalName(g) : at.startsWith("client:") ? page.activeClient.name : page.playingWith
     }
+    // One flat list, those not installed too: A plays with it from now on,
+    // installing it first if need be. What can't run here says why.
     function versionRows() {
         const g = game
-        if (!g || !g.id || g.unsupported || g.partnerLauncher) return []
-        const rows = []
-        const change = (method, params, done) => Busy.run("version:" + g.id, qsTr("Changing the version…"), method, Object.assign({ gameId: g.id }, params), done)
-        const installedPorts = page.ports.filter(p => p.installed)
-        if (installedPorts.length) rows.push({
-              label: qsTr("Game version"), value: page.playingWith || qsTr("Original game"),
-              current: g.playVia || "game",
-              choices: [{ value: "game", text: qsTr("Original game"),
-                          detail: page.hasOwnInstall ? "" : qsTr("Installs it") }]
-                       .concat(installedPorts.map(p => ({ value: p.gameId, text: p.project }))),
-              pick: (v) => {
-                  if (v === "game" && !page.hasOwnInstall)
-                      change( "library.setPlayWith", { via: "game" }, () => shell.installGame(g.id))
-                  else change( "library.setPlayWith", { via: v })
-              } })
-        // A native version of it (a fan-made port or recompilation): one
-        // press, one download. Built on the game's own files: a PC game not
-        // installed yet is fetched from its store as part of the same job.
-        for (const p of portsOffered)
-            rows.push({ label: (page.filesReady ? qsTr("Play with %1") : qsTr("Install with %1")).arg(p.project),
-                        subtitle: p.noBuild ? qsTr("Cannot run on this console yet")
-                                  : page.filesReady ? qsTr("Native version: uses your copy of the game")
-                                  : qsTr("Native version: gets the game too, one download"),
-                        enabled: !p.noBuild,
-                        action: () => shell.installPort(g.id, p.slug) })
-        for (const p of page.ports.filter(p => p.installed))
-            rows.push({ label: qsTr("Uninstall %1").arg(p.project), danger: true,
-                        action: () => confirm.ask(qsTr("Uninstall %1?").arg(p.project), qsTr("The game itself stays."), qsTr("Uninstall"),
-                                                  () => Busy.run("version:" + g.id, qsTr("Removing %1…").arg(p.project), "library.uninstall", { gameId: p.gameId })) })
-        // Community clients: install one, choose whether Play uses it, remove it.
-        for (const c of page.clients) {
-            if (!c.installed) {
-                const needsGame = c.layout === "overlay" && !g.installed
-                rows.push({ label: qsTr("Install %1").arg(c.name),
-                            subtitle: needsGame ? qsTr("Install %1 first: %2 goes into its folder").arg(g.title).arg(c.name)
-                                      : c.summary,
-                            enabled: !needsGame,
-                            action: () => page.clientCall("clients.install", c,
-                                                          () => shell.toast(qsTr("Added to downloads"), "info", shell.gameImage(g.id))) })
-                continue
-            }
-            if (!page.rescued || c.enabled === false)
-                rows.push({ label: c.enabled ? qsTr("Play the original game") : qsTr("Play with %1").arg(c.name),
-                            subtitle: c.enabled ? qsTr("%1 stays installed").arg(c.name)
-                                      : qsTr("%1 %2").arg(c.name).arg(c.version),
-                            action: () => Busy.run("version:" + g.id, qsTr("Changing…"), "clients.setEnabled",
-                                                   { gameId: g.id, client: c.id, enabled: !c.enabled }, null,
-                                                   { failed: error => shell.notice(c.name, error) }) })
-            rows.push({ label: qsTr("Remove %1").arg(c.name), danger: true,
-                        subtitle: c.layout === "overlay" ? qsTr("The game's own files come back")
-                                  : qsTr("The game itself stays installed"),
-                        action: () => confirm.ask(qsTr("Remove %1?").arg(c.name),
-                                                  c.layout === "overlay"
-                                                  ? qsTr("Its files leave %1's folder; mods you added stay.").arg(g.title)
-                                                  : qsTr("Its folder is deleted. %1 stays installed.").arg(g.title),
-                                                  qsTr("Remove"), () => page.clientCall("clients.remove", c)) })
+        if (!g || !g.id || g.unsupported || g.partnerLauncher || !page.ports.length && !page.clients.length) return []
+        const run = (method, params, done) => Busy.run("version:" + g.id, qsTr("Changing the version…"), method, Object.assign({ gameId: g.id }, params), done || null,
+                                                       { failed: error => shell.notice(g.title, error) })
+        const size = n => n > 0 ? qsTr("Not installed, %1").arg(Format.bytes(n)) : qsTr("Not installed")
+        const row = (key, name, installed, bytes, why, use) => ({
+            key: key, label: name, inUse: usedVersion === key, enabled: !why, subtitle: why || "",
+            detail: usedVersion === key ? qsTr("In use") : installed ? "" : size(bytes),
+            action: () => { if (usedVersion !== key) use() } })
+        const plain = then => {       // the game itself, with no client in it
+            const on = page.activeClient
+            const own = () => page.ports.some(p => p.installed) ? run("library.setPlayWith", { via: "game" }, then) : then ? then() : 0
+            if (on && !page.rescued) run("clients.setEnabled", { client: on.id, enabled: false }, own); else own()
         }
-        return rows
+        return [row("game", Format.originalName(g), page.hasOwnInstall, g.downloadSize, page.rescued ? g.vanillaUnsupported : "",
+                    () => plain(page.hasOwnInstall ? null : () => shell.installGame(g.id)))]
+            // Built on the game's own files, which come with it in the one download.
+            .concat(page.ports.map(p => row(p.gameId, p.project, p.installed, 0, p.installed ? "" : p.noBuild,
+                                            () => p.installed ? run("library.setPlayWith", { via: p.gameId }) : shell.installPort(g.id, p.slug))))
+            .concat(page.clients.map(c => {
+                const needs = !c.installed && c.layout === "overlay" && !page.hasOwnInstall
+                return row("client:" + c.id, c.name, c.installed, 0, needs ? qsTr("Install %1 first: %2 goes into its folder").arg(g.title).arg(c.name) : "", () => {
+                    if (!c.installed) { page.clientCall("clients.install", c, () => shell.toast(qsTr("Added to downloads"), "info", shell.gameImage(g.id))); return }
+                    run("clients.setEnabled", { client: c.id, enabled: true }, () => { if (page.ports.some(p => p.installed)) run("library.setPlayWith", { via: "game" }) })
+                })
+            }))
+            .concat(!page.canUninstall ? [] : [{ key: "uninstall", label: qsTr("Uninstall"), danger: true, action: () => page.askUninstall(uninstalls) }])
     }
     function openVersions() {
         versionsSheet.title = qsTr("Change version")
-        versionsSheet.note = qsTr("Play this game without an emulator, or with a community client.")
         versionsSheet.rows = versionRows()
         versionsSheet.show()
     }
@@ -395,13 +364,21 @@ FocusScope {
     }
     readonly property bool canUninstall: !!game && !!game.installed && !running && !job && !pausedJob
         && (hasOwnInstall || !!(game.ports && game.ports.length > 0)) && !game.managedInstall && !game.driveDisconnected
-    function askUninstall(ask) {
-        const g = game
-        ask.ask(qsTr("Uninstall %1?").arg(g.title),
-                page.hasOwnInstall ? qsTr("Your saves stay on the console.")
-                                   : qsTr("Removes the installed native version. Your saves stay on the console."),
-                qsTr("Uninstall"),
-                () => Busy.run("uninstall:" + g.id, qsTr("Uninstalling…"), "library.uninstall", { gameId: g.id }))
+    function askUninstall(sheet) { sheet.ask(game) }
+    // Blades and the cross list all there is to do with a game: no More.
+    readonly property bool unnested: Theme.bladed || Theme.crossed
+    function screenRows() {
+        const g = game, row = (key, icon, text, action, about) => ({ key: key, icon: icon, text: text, subtitle: about || "", action: action })
+        const part = at => Theme.panes ? page.openScreens(at) : shell.push(Qt.resolvedUrl("GameManagePage.qml"), { shell: shell, owner: page, part: at, gameId: g.id, gameTitle: g.title || "" })
+        const won = page.achievements
+        return [won && won.supported ? row("achievements", "trophy", qsTr("Achievements"), () => page.openAchievements(),
+                                           won.total > 0 ? qsTr("%1 of %2").arg(Format.number(won.unlocked)).arg(Format.number(won.total)) : "") : null,
+                row("launch", "tools", qsTr("Launch options"), () => Theme.panes ? page.openScreens("launch") : shell.push(Qt.resolvedUrl("GameLaunchOptionsPage.qml"),
+                    { shell: shell, gameId: g.id, gameTitle: g.title || "", provider: g.provider || "", platform: g.platform || "" })),
+                row("performance", "speed", qsTr("Performance"), () => part("performance")),
+                row("controls", "gamepad", qsTr("Controls"), () => part("controls")),
+                row("artwork", "picture", qsTr("Artwork"), () => Theme.panes ? page.openScreens("artwork") : shell.push(Qt.resolvedUrl("ArtworkPage.qml"), { shell: shell, gameId: g.id })),
+                row("manage", "gear", qsTr("Manage game"), () => part("manage"))].filter(r => r)
     }
     // Hard-edged, its own screens: open on one of them.
     function openScreens(at) { shell.push(Qt.resolvedUrl("GameScreens.qml"), { shell: shell, owner: page, at: at || "manage" }) }
@@ -552,6 +529,7 @@ FocusScope {
              : g.entitlement === "gamepass" && !g.installed ? qsTr("Included with Game Pass. %1 installs and starts it.").arg(launcher)
              : Format.slowStart(g) || ""
     }
+    readonly property string noticeTone: { const g = game || {}; return g.unsupported ? "bad" : rescued || g.warning || g.driveDisconnected ? "warn" : "" }
     readonly property var achievementCards: {
         const a = achievements
         return !a || !a.supported ? [] : a.signIn ? [{ name: qsTr("Sign in to see them"), description: a.signIn }]
@@ -559,7 +537,8 @@ FocusScope {
     }
     function openAchievements() { if (Theme.panes) openScreens("achievements"); else shell.push(Qt.resolvedUrl("AchievementsPage.qml"), { shell: shell, gameId: gameId }) }
     // Pictures, a trailer or a longer text than the page has room for.
-    readonly property bool hasMore: shots.length > 0 || trailer !== "" || fullText.length > 320
+    // (The cross has it nowhere else.)
+    readonly property bool hasMore: shots.length > 0 || trailer !== "" || fullText.length > (Theme.crossed ? 0 : 320)
     // Drawn by its layout (BlockGame, BladeGame, XmbGame), not here.
     readonly property bool flowing: Theme.crossed
     readonly property bool blocky: Theme.panes || Theme.crossed
@@ -1043,6 +1022,7 @@ FocusScope {
     OptionsSheet { id: more; plain: true; anchors.fill: parent; title: page.game.title || ""; returnFocus: page.front }
     OptionsSheet { id: savesSheet; anchors.fill: parent; returnFocus: page.front }
     OptionsSheet { id: versionsSheet; anchors.fill: parent; returnFocus: page.front }
+    UninstallSheet { id: uninstalls; anchors.fill: parent; returnFocus: page.front; question: confirm; shell: page.shell }
 
     HintBar {   // the buttons say theirs; under the art there are none
         visible: !page.blocky

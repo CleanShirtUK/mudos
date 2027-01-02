@@ -271,7 +271,7 @@ During Guided Tuning on a real BC-250 (`mircoho`), the **stock 24 CUs** baseline
 
 ### FR-2: Use SteamGridDB square icons for game toasts and small thumbnails
 
-- **Status:** Planned
+- **Status:** Built (RC3): square icons are fetched, used in Blades' lists and game notices, and can be changed on the Artwork page
 - **Area:** `daemon/mudosd/metadata.py`, `shell/qml/Toasts.qml`, `shell/qml/Main.qml`
 - **Discord:** https://discord.com/channels/1585910682686070857/1587986677895536903
 - **Summary:** Game-related toasts (e.g. `"is ready to play"` in `Main.qml:1555` / `Toasts.qml`) and other small thumbnail slots currently display portrait `cover` art, which crops poorly at square sizes. `daemon/mudosd/metadata.py:66-68` already defines `SGDB_PATHS["icon"] = "icons"` and `SGDB_QUERY["icon"] = "types=static"` — add `"icon"` to `ART_KINDS`, persist/expose it with fallback to `cover`, and prefer square icons in `Toasts.qml` and other compact game-image slots.
@@ -311,3 +311,10 @@ During Guided Tuning on a real BC-250 (`mircoho`), the **stock 24 CUs** baseline
 - **Area:** `desktop/mudos_desktop/`, `daemon/mudosd/__main__.py`, `shell/qml/Main.qml`, `shell/qml/SystemTab.qml`
 - **Discord:** https://discord.com/channels/1585910682686070857/1588616359087050843
 - **Summary:** Expand Mudos Desktop into a full desktop gaming hub with a Steam-style **Big Picture Mode**, reusing `mudosd --mode desktop` (`mudos-desktop.sock`) and `mudos-shell` fullscreen (or optionally inside `gamescope`) to carry over the core controller-first experience (unified multi-store library, themes, mods, cloud saves, achievements/RetroAchievements, friends, controller profiles) while abstracting/gating out OS/appliance-only controls behind `mode === "desktop"` (OS updates, factory reset, remote SSH/admin, Wi-Fi/Bluetooth system management, BC-250/handheld hardware tuning, and power-off/reboot replaced with **Exit Big Picture** / **Quit Mudos**).
+
+### FR-8: Hide adult games from the store by default
+
+- **Status:** Under review (low priority)
+- **Area:** `daemon/mudosd/store.py`, Settings
+- **Discord:** https://discord.com/channels/1585910682686070857/1588715307768479764
+- **Summary:** The store's shelves show Steam's lists unfiltered (`_steam_featured` in `store.py`), so adult-only games appear in **New releases**. Hide them from shelves and search by default, with a setting to show them; games already owned stay in the library. Not checked yet: which field marks them. Steam's content descriptors are the likely one, and GOG and Epic need their own answer.

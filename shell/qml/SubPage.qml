@@ -117,13 +117,12 @@ FocusScope {
         FocusScope {
             id: body
             focus: !page.loading
-            // Lists in here open their rows in place, and the last of them
-            // scrolls up clear of the hints.
+            // Lists in here open their rows in place.
             readonly property bool growsLists: Theme.panes
             // The one list of a page of the cross goes the height of the screen.
             property bool flowing: false
             readonly property bool crossesLists: Theme.crossed && !page.bare && Ui.laid(page.width)
-            readonly property real footRoom: Theme.bladed ? 12 : 124
+            readonly property real footRoom: 12
             property var menu: null
             visible: !page.loading && !wait.shown
             x: page.area.x - clipper.x
@@ -192,10 +191,9 @@ FocusScope {
             detail: page.offline ? qsTr("Connect to a network, then try again.") : page.loadError
         }
     }
-    HintBar {   // over the page's own rows, which pass behind it
+    HintBar {
         visible: Theme.panes && !page.bare && hints.length > 0
         anchors { right: parent.right; bottom: parent.bottom; rightMargin: rise; bottomMargin: rise }
-        areas: Theme.panes && !page.busyScreen
         hints: Theme.panes && !page.bare ? page.shownHints : []
     }
     DetailPanel {

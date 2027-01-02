@@ -56,7 +56,7 @@ Rectangle {
     Column {
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 132 }
         spacing: 20
-        HeroTitle { visible: Theme.panes; width: parent.width; text: root.game.title || "" }
+        HeroTitle { visible: Theme.panes; width: parent.width; ink: "white"; text: root.game.title || "" }
         Text {
             visible: !Theme.panes
             width: parent.width

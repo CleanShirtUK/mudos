@@ -35,13 +35,14 @@ FocusScope {
     readonly property bool flat: Theme.panes
     // Or, if the player chose so (Options), what each store sells. (The stores'
     // lists say nothing of genres or how many can play.)
-    property string groupBy: "categories"
+    property string groupBy: "categories"       // as saved: one no longer offered is the categories
+    readonly property string grouping: groupings.some(g => g.value === groupBy) ? groupBy : "categories"
     readonly property var groupings: [{ value: "categories", text: qsTr("Categories") }, { value: "source", text: qsTr("Provider") }]
     Settings { category: "browser-store"; property alias groupBy: view.groupBy }
     function openOptions() {
         options.title = qsTr("Options")
         options.rows = [
-            { label: qsTr("Group sidebar by"), value: groupings.find(g => g.value === groupBy).text, current: groupBy, choices: groupings,
+            { label: qsTr("Group sidebar by"), value: groupings.find(g => g.value === grouping).text, current: grouping, choices: groupings,
               pick: v => { view.groupBy = v; if (!view.categoryRows.some(r => r.id === view.shelfId)) view.arrive() } },
             { label: qsTr("Search"), action: () => view.openKeyboard() },
             { label: qsTr("Refresh"), action: () => { if (!view.homeLoading) view.load(true) } },
@@ -62,7 +63,7 @@ FocusScope {
     }
     readonly property var categoryRows: {
         if (!flat) return []
-        if (groupBy === "source") return byStore.map(s => Object.assign({ key: s.id, text: s.title }, s))
+        if (grouping === "source") return byStore.map(s => Object.assign({ key: s.id, text: s.title }, s))
         const order = ["deals", "free", "soon", "top", "new", "f2p"], at = s => s.id === "ports" ? 100 : order.includes(s.id) ? order.indexOf(s.id) : 50
         return sections.filter(s => (s.items || []).length).slice().sort((a, b) => at(a) - at(b)).map(s => Object.assign({ key: s.id, text: s.title }, s))
     }
@@ -435,7 +436,7 @@ FocusScope {
             focus: view.tiled
             x: 24
             width: 1332                  // the chosen one's shadow shows past its edge
-            height: 752
+            height: parent.height - 24
             clip: true
             bottomMargin: 12
             spacing: 36
@@ -448,7 +449,7 @@ FocusScope {
                 required property var modelData
                 required property int index
                 width: tiles.width - 12
-                height: (740 - (tiles.many - 1) * 36) / tiles.many
+                height: (tiles.height - 12 - (tiles.many - 1) * 36) / tiles.many
                 game: modelData
                 selected: ListView.isCurrentItem && tiles.activeFocus
                 onActivated: { tiles.currentIndex = index; view.open(modelData) }
@@ -497,6 +498,9 @@ FocusScope {
             BlockCard {
                 id: block
                 anchors.centerIn: parent
+                readonly property var fit: blockCell.GridView.view ? blockCell.GridView.view.fit : null
+                width: fit ? fit.cardWidth : 0
+                height: fit ? fit.cardHeight : 0
                 foot: Theme.bladed ? 0 : 48
                 art: ({ cover: (blockCell.modelData.art || {}).cover || (blockCell.modelData.art || {}).wide || "" })
                 title: blockCell.modelData.title || ""
@@ -516,12 +520,12 @@ FocusScope {
         id: resultsBand
         parent: view.flat ? pane.slot : view
         clip: true
-        anchors { fill: parent; topMargin: view.flat && !Theme.bladed ? -20 : 0; bottomMargin: view.flat ? 0 : view.footRoom - 8 }
+        anchors { fill: parent; topMargin: view.flat ? -grid.fit.gapY / 2 : 0; bottomMargin: view.flat ? 0 : view.footRoom - 8 }
         visible: view.searching
     GridView {
         id: grid
         // Under its heading, as many whole rows as the Library's.
-        readonly property var fit: view.flat ? Ui.paneFit(resultsBand.width, 48)
+        readonly property var fit: view.flat ? Ui.paneFit(pane.slot.width, 48, pane.slot.height)
                                  : Ui.gridFit(resultsBand.width - 2 * view.sideMargin, resultsBand.height - 56, Theme.cardGap)
         x: Theme.bladed ? 0 : (view.flat ? 24 : view.sideMargin) - fit.gapX / 2
         width: fit.width
@@ -533,7 +537,7 @@ FocusScope {
         cellWidth: fit.cellWidth
         cellHeight: fit.cellHeight
         keyNavigationEnabled: true
-        bottomMargin: Theme.bladed ? 44 : view.flat ? 108 : 0
+        bottomMargin: Theme.bladed ? 44 : view.flat ? Ui.rest(height, cellHeight) : 0
         highlightRangeMode: GridView.ApplyRange
         preferredHighlightBegin: headRoom
         preferredHighlightEnd: Math.max(headRoom + cellHeight, height - bottomMargin)

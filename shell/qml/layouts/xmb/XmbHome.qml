@@ -101,13 +101,19 @@ FocusScope {
         shell.power(method)
     }
 
-    Item {   // the game whose page is open, behind it all
+    Item {   // the game whose page is open, or rested on a while, behind it all
         id: scene
-        readonly property var game: Ui.onBlade && home.pageOn && home.pageOn.game && home.pageOn.game.art ? home.pageOn.game : null
+        readonly property var open: Ui.onBlade && home.pageOn && home.pageOn.game && home.pageOn.game.art ? home.pageOn.game : null
+        readonly property var at: !Ui.onBlade && !home.away && bar.current && bar.current.game && bar.current.game.art ? bar.current.game : null
+        readonly property string atId: at ? at.id : ""
         property var last: null
-        onGameChanged: if (game) last = game
+        property string rested: ""       // the one it was rested on for a second
+        onOpenChanged: if (open) { last = open; rested = open.id }
+        onAtIdChanged: { if (atId !== rested || !atId) rested = ""; load.restart(); rest.restart() }
+        Timer { id: load; interval: 520; onTriggered: if (scene.at && !scene.open) scene.last = scene.at }     // once the one before has gone: ready in time
+        Timer { id: rest; interval: 1000; onTriggered: if (scene.at) { scene.last = scene.at; scene.rested = scene.atId } }
         anchors.fill: parent
-        opacity: game ? 1 : 0
+        opacity: open || rested !== "" && rested === atId ? 1 : 0
         visible: opacity > 0.01
         Behavior on opacity { NumberAnimation { duration: Motion.reduced ? 0 : Motion.ms(500) } }
         Rectangle { anchors.fill: parent; color: "#0f0f0f" }
@@ -120,7 +126,6 @@ FocusScope {
         focus: true
         runningId: home.shell ? home.shell.runningId : ""
         opened: Ui.onBlade
-        clear: !!home.pageOn && !home.pageOn.flowing
         openedName: !home.pageOn ? "" : home.pageOn.title || (home.pageOn.game ? home.pageOn.game.title : "") || ""
         opacity: home.away ? 0 : 1
         Behavior on opacity { XmbSlide { } }

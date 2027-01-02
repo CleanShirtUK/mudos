@@ -34,8 +34,10 @@ FocusScope {
     }
     Rectangle { y: block.line; width: parent.width; height: Theme.edge; color: Theme.rule }
 
-    HeroTitle { x: 92; y: 128; width: parent.width - x - Theme.margin; text: block.game.title || "" }
-    Facts { id: facts; x: 92; y: 240; width: 900; items: Format.gameFacts(block.game, true) }
+    HeroTitle { id: name; x: 92; y: 128; lines: 2; width: parent.width - x - Theme.margin; text: block.game.title || "" }
+    // A name that takes two lines has the room of two facts.
+    readonly property bool longName: name.lineCount > 1
+    Facts { id: facts; x: 92; y: Math.max(240, name.y + name.height + 16); width: 900; items: Format.gameFacts(block.game, true).filter(f => !block.longName || f.key !== "genre" && f.key !== "played") }
     Column {   // what to know first, if anything; then what it is
         id: about
         x: Theme.margin; y: 470

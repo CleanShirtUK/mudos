@@ -47,6 +47,7 @@ Item {
         owner: row.list
         item: row.item
         open: row.open
+        ruled: !row.list || !row.list.grooved || !row.list.activeFocus || row.index !== row.list.currentIndex && row.index !== row.list.currentIndex - 1
         lit: row.mine && row.list.sub < 0 && !elsewhere
         onTapped: { row.list.currentIndex = row.index; row.list.sub = -1; row.list.forceActiveFocus(); row.list.press() }
     }

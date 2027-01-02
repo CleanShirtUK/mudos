@@ -101,6 +101,18 @@ Item {
         pale: Math.pow(1 - stack.sweepP, 0.7)
     }
 
+    BladeEdge {   // past the last blade, as at the left: plain metal, with no name
+        rightSide: true
+        plain: true
+        inner: stack.width - stack.bezel + stack.offRight
+        visible: stack.gone < 1
+        height: stack.height
+        z: 100 + stack.count
+        strip: stack.strip
+        bulge: stack.bulge
+        tint: "#b0b3bc"
+        glow: stack.face
+    }
     Repeater {
         model: stack.blades
         BladeEdge {

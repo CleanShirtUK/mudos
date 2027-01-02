@@ -51,9 +51,12 @@ FocusScope {
         if (open < 0)
             return rows.map((r, i) => ({
                 // What it is; what it is set to is a step in. Why, where it can't be used.
-                text: r.label, subtitle: r.enabled === false ? r.subtitle || "" : "",
+                // (`detail`, `inUse` and `says`: of a row that is itself a choice.)
+                text: r.label, subtitle: r.enabled === false ? r.subtitle || "" : r.says || "", icon: r.icon || "",
+                detail: r.detail || "", inUse: !!r.inUse,
                 enabled: r.enabled !== false, danger: !!r.danger,
                 action: () => {
+                    if (r.stays) { r.action(); return }     // ticked where it stands
                     if (r.action) { sheet.hide(); r.action(); return }
                     sheet.open = i
                     const at = r.choices.findIndex(c => c.value === r.current)

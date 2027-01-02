@@ -89,7 +89,7 @@ SubPage {
         y: 20
         width: parent.width
         height: implicitHeight
-        detail: ({ title: qsTr("Can't read the graphics cores"), about: qsTr("Turn the console fully off and on, then try again.") })
+        detail: ({ title: qsTr("Can't read the graphics cores"), about: cu.factoryError || qsTr("Turn the console fully off and on, then try again.") })
     }
     FocusScope {
         id: grid

@@ -3,8 +3,8 @@ import Mudos
 
 // A PC port or recompilation from the Store. It installs by itself once the
 // copy of the original game it is built on is at hand: from RomM, or sent
-// from the player's phone with the QR code shown here (a one-time link; the
-// console checks the copy is one the port takes). A port on a PC game the
+// from the player's phone or computer with the link shown here (the console
+// checks the copy is one the port takes). A port on a PC game the
 // player owns (R.E.L.I.V.E. on Steam's Oddworld games) installs the game
 // from its store too, and has a Play for each game. Installed, it is in the
 // Library under PC Ports.
@@ -12,7 +12,7 @@ SubPage {
     id: page
     property var game: ({})          // the Store card: title, art, port
     property var info: null          // ports.detail
-    property var request: null       // {url, expires}: the phone link, when the game is still needed
+    property var request: null       // {url, kind, facts}: the link to send the next file still needed
     readonly property var full: info || game
     readonly property var port: full.port || {}
     readonly property var needs: (info || {}).needs || []
@@ -49,9 +49,19 @@ SubPage {
         })
     }
     function askPhone() { Busy.run("port-link:" + page.port.slug, qsTr("Making a link…"), "ports.requestRom", { slug: page.port.slug }, r => page.request = r) }
-    // The RomM server being asked again: the refresh goes on after its reply.
-    readonly property bool asking: Busy.on("refresh:romm") || Backend.providers.some(p => p.id === "romm" && p.refreshing)
-    onAskingChanged: if (!asking) load()
+    // One look everywhere the file could be: the console's ROM folders, the
+    // inbox and RomM. What came of it is said under the row.
+    property string looked: ""
+    function checkFiles() {
+        looked = ""
+        Busy.run("port-check:" + page.port.slug, qsTr("Looking for the files…"), "ports.checkFiles", { slug: page.port.slug }, r => {
+            const found = (r.found || []).map(f => f.where === "romm" ? qsTr("Found %1 on your RomM server.").arg(f.label) : qsTr("Found %1 on the console.").arg(f.label))
+            const left = (r.missing || []).length ? r.why || qsTr("%1 was not found.").arg(r.missing[0]) : ""
+            page.looked = found.concat(left ? [left] : []).join(" ")
+            if (!left && found.length) page.shell.toast(page.looked, "good")
+            if (found.length) { page.request = null; page.load() }
+        }, { limit: 300000 })
+    }
     function install() {
         Busy.run("port:" + page.port.slug, qsTr("Starting the download…"), "ports.install", { slug: page.port.slug },
                  () => page.shell.toast(qsTr("Added to downloads"), "info"),
@@ -62,6 +72,7 @@ SubPage {
 
     Connections {
         target: Backend
+        function onConnectedChanged() { if (Backend.connected) { page.request = null; page.load() } }    // its links ended with the service
         function onNotification(method, params) {
             if (method === "companion.fulfilled" && params.key === "port:" + page.port.slug) {
                 page.shell.toast(qsTr("Received %1").arg(params.name), "good")
@@ -78,40 +89,34 @@ SubPage {
             return n.ready ? qsTr("Installed from %1").arg(n.source) : qsTr("You own it on %1: installed with the port").arg(n.source)
         return ({ console: qsTr("On the console"), romm: qsTr("On your RomM server: fetched when you install"),
                   supplied: qsTr("Already on the console: the one its emulator uses"),
-                  missing: qsTr("Not found yet: send it from your phone"),
+                  missing: qsTr("Not found yet"),
                   unowned: qsTr("Not owned on Steam, GOG or Epic") })[n.state] || ""
     }
 
-    readonly property bool sendsFolder: (info || {}).how === "send"
-    aside: page.info === null ? null : page.info.noBuild ? {
-        title: qsTr("Not for this console yet"),
-        about: page.info.noBuild,
-        facts: [{ icon: "gamepad", label: qsTr("Original"), value: (page.port.consoles || []).join(", ") }]
-    } : page.missing.length ? {
-        title: page.sendsFolder ? qsTr("Send the game's files") : qsTr("Send your copy"),
-        about: page.sendsFolder
-               ? qsTr("Scan with your phone, or open the link on a computer on the same network: the files are big. Choose the game's folder, its image, or a zip. The console checks it before it is used.")
-               : qsTr("Scan with your phone's camera and choose the file. Zipped is fine. The console checks it is a copy this game can use before it is used."),
-        facts: page.missing.map(n => ({ icon: "info", label: qsTr("Needs"), value: n.label }))
-               .concat(page.missing[0].versions.length ? [{ icon: "versions", label: qsTr("Versions"), value: page.missing[0].versions.join(", ") }] : [])
-               .concat(page.info.rommSignedIn ? [{ icon: "cloud", label: qsTr("Or"), value: qsTr("Add it to your RomM server") }] : []),
-        qr: page.request ? page.request.url : "",
-        qrCaption: !page.request ? ""
-                   : page.sendsFolder ? qsTr("On a computer, open %1. It works for 30 minutes, for this game only.").arg(page.request.url)
-                   : qsTr("The link works for 30 minutes, for this file only.")
-    } : {
-        title: page.port.designation ? (page.port.designation + (page.port.project ? ", " + page.port.project : "")) : (page.port.project || page.title),
-        about: (page.port.subheading ? page.port.subheading + "\n\n" : "") + (page.info.description || ""),
-        facts: [{ icon: "gamepad", label: qsTr("Original"), value: (page.port.consoles || []).join(", ") }]
-               .concat(page.info.version ? [{ icon: "tag", label: qsTr("Version"), value: page.info.version }] : [])
-               .concat(page.info.developer ? [{ icon: "tools", label: qsTr("Made by"), value: page.info.developer }] : [])
-               .concat(page.info.reports ? [{ icon: "people", label: qsTr("Players"), value: qsTr("%1 of %2 say it runs well").arg(Format.number(page.info.liked)).arg(Format.number(page.info.reports)) }] : []),
-        note: page.installed || page.job ? ""
-              : page.pc ? (page.needs.some(n => n.state === "owned") ? qsTr("One download: your game from its store if it is not installed yet, then the native version.")
-                                                                      : qsTr("It plays %1 from Steam, GOG or Epic.").arg(page.needs.map(n => n.label).join(qsTr(" or "))))
-              : page.info.how === "pick" ? qsTr("It asks for your game when it starts.") : qsTr("Your copy of the game is added to it.")
+    readonly property string kind: (request || {}).kind || "rom"
+    readonly property bool asks: info !== null && !info.noBuild && missing.length > 0 && !installed && !job
+    readonly property string sendWords: kind === "folder"
+        ? qsTr("Scan the QR code or visit the URL above to provide the game's folder. Make sure it's the correct version, platform and format.")
+        : kind === "file" ? qsTr("Scan the QR code or visit the URL above to provide the file required. Make sure it's the correct version, platform and format.")
+        : qsTr("Scan the QR code or visit the URL above to provide the ROM file required. Make sure it's the correct version, platform and format.")
+    readonly property var wanted: {
+        const f = (request || {}).facts || {}
+        return [{ icon: kind === "rom" ? "gamepad" : "folder", text: f.name || "" }, { icon: "display", text: f.platform || "" },
+                { icon: "globe", text: f.version || "" }, { icon: "disk", text: f.formats || "" }]
     }
-    asideMinHeight: 640
+    readonly property var known: info === null ? [] : [
+        { icon: "tag", text: port.designation || "" },
+        { icon: "gamepad", text: (port.consoles || []).join(", ") },
+        { icon: "versions", text: info.version || "" },
+        { icon: "tools", text: info.developer || port.project || "" },
+        { icon: "people", text: info.reports ? qsTr("%1 of %2 say it runs well").arg(Format.number(info.liked)).arg(Format.number(info.reports)) : "" },
+    ]
+    // Before the list: what Install does, or why there is none.
+    readonly property string note: info === null || asks || installed || job ? ""
+        : info.noBuild ? info.noBuild
+        : pc ? (needs.some(n => n.state === "owned") ? qsTr("One download: your game from its store if it is not installed yet, then the native version.")
+                                                     : qsTr("It plays %1 from Steam, GOG or Epic.").arg(needs.map(n => n.label).join(qsTr(" or "))))
+        : info.how === "pick" ? qsTr("It asks for your game when it starts.") : qsTr("Your copy of the game is added to it.")
 
     // The hero art, faint behind everything. Under Liquid it is whole and
     // shaded instead of see-through, and the page's glass refracts it (PageArt).
@@ -136,124 +141,141 @@ SubPage {
         }
     }
 
-    MenuList {
-        id: menu
-        focus: true
-        y: Theme.panes ? 380 : 0
-        width: page.listWidth
-        height: Theme.panes ? parent.height - y : implicitHeight
-        // Hard-edged, what it is built on goes in the same list.
-        items: !Theme.panes ? choices : choices.map((c, i) => i === 0 && page.aside ? Object.assign({ about: page.aside.note || "" }, c) : c)
-            .concat(page.needs.length ? [{ heading: builtOnText.text }] : [],
-                    page.needs.map(n => ({ key: "need:" + n.label, text: n.label, value: n.state === "missing" || n.state === "unowned" ? qsTr("Missing") : qsTr("Ready"), about: page.stateText(n), tells: true })))
-        readonly property var choices: {
-            const list = []
-            if (page.info === null) return list
-            if (page.job)
-                list.push({ text: page.job.kind === "uninstall" ? qsTr("Removing…") : qsTr("Installing…"),
-                            detail: page.job.progress >= 0 ? qsTr("%1%").arg(Format.number(Math.round(page.job.progress * 100))) : "",
-                            action: () => {} })
-            else if (page.installed) {
-                for (const g of page.playable)
-                    list.push({ text: page.playable.length > 1 || page.pc ? qsTr("Play %1").arg(g.title) : qsTr("Play"),
-                                action: () => page.shell.launch(g.id) })
-                if (!page.allInstalled)
-                    list.push({ text: qsTr("Install the rest"),
-                                busy: Busy.text("port:" + page.port.slug), action: () => page.install() })
-                list.push({ text: qsTr("Open in Installed"),
-                            action: () => page.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: page.shell, gameId: page.playable[0].id }) })
-            } else if (page.pc && !page.needs.some(n => n.state === "owned")) {
-                list.push({ text: qsTr("Not owned yet"), enabled: false,
-                            action: () => {} })
-            } else if (page.info.noBuild) {
-                list.push({ text: qsTr("Not ready for this console yet"), enabled: false, action: () => {} })
-            } else if (page.missing.length) {
-                list.push({ text: page.sendsFolder ? qsTr("Send it from a phone or computer") : qsTr("Send it from your phone"),
-                            busy: Busy.text("port-link:" + page.port.slug), action: () => page.askPhone() })
-                if (!page.sendsFolder && page.info.rommSignedIn)
-                    list.push({ text: qsTr("Check RomM again"), busy: page.asking ? qsTr("Looking on your RomM server…") : "",
-                                action: () => Busy.run("refresh:romm", "", "library.refresh", { provider: "romm" }) })
-            } else
-                list.push({ text: qsTr("Install"), busy: Busy.text("port:" + page.port.slug), action: () => page.install() })
-            return list
+    component Words: Text {
+        visible: text !== ""
+        textFormat: Text.PlainText
+        color: Theme.text
+        font.family: Theme.font
+        font.pixelSize: Theme.textSmall
+        lineHeight: 32
+        lineHeightMode: Text.FixedHeight
+        wrapMode: Text.WordWrap
+        elide: Text.ElideRight
+    }
+    // ---- the left half: the game ------------------------------------------------
+    Item {
+        id: left
+        x: Theme.panes ? 24 : Theme.crossed ? 0 : Theme.inset
+        width: Math.round((parent.width - x - 72) / 2)
+        height: parent.height
+        visible: page.info !== null
+        Rectangle {   // Blades: its cover, in a frame of light
+            id: cover
+            width: 264; height: 388
+            radius: Theme.radius
+            color: Theme.bladed ? Qt.rgba(1, 1, 1, 0.5) : "transparent"
+            border.width: Theme.bladed ? 2 : 0; border.color: Qt.rgba(0, 0, 0, 0.45)
+            GameArt { anchors { fill: parent; margins: Theme.bladed ? 9 : 0 } art: page.full.art || ({}); title: page.game.title || "" }
+        }
+        Column {
+            x: cover.width + 36
+            width: parent.width - x
+            spacing: 24
+            Text {
+                width: parent.width
+                visible: Theme.panes && !Theme.bladed      // (elsewhere the page is headed with it)
+                text: page.game.title || ""
+                textFormat: Text.PlainText
+                color: Theme.text
+                font.family: Theme.headingFont
+                font.pixelSize: Theme.textLarge
+                font.weight: Font.Bold
+                wrapMode: Text.WordWrap
+                maximumLineCount: 3
+                elide: Text.ElideRight
+            }
+            Facts { width: parent.width; items: page.known }
+        }
+        Words {
+            y: cover.height + 32
+            width: parent.width
+            text: page.info ? (page.info.description || page.port.subheading || "").replace(/\s+/g, " ").trim() : ""
+            maximumLineCount: Math.max(2, Math.floor((left.height - y) / 32))
         }
     }
 
-    Column {   // hard-edged: what the side panel says elsewhere, its facts a line each
-        id: told
-        visible: Theme.panes && !!page.aside
-        x: Theme.bladed ? 268 : 24
-        width: Theme.bladed ? 700 : 900
-        spacing: 24
-        readonly property real room: 340
-        component Words: Text {
-            width: told.width
-            visible: text !== ""
-            textFormat: Text.PlainText
-            color: Theme.text
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall
-            lineHeight: 32
-            lineHeightMode: Text.FixedHeight
-            wrapMode: Text.WordWrap
-            elide: Text.ElideRight
+    // ---- the right half: what to do ----------------------------------------------
+    Item {
+        id: right
+        x: left.x + left.width + 72
+        width: left.width
+        height: parent.height
+        visible: page.info !== null
+        // The code takes what the rest leaves.
+        QrBox {
+            id: code
+            visible: page.asks
+            width: Math.max(220, Math.min(340, right.height - sent.height - 24 - 24 - (Theme.panes ? 112 : 100)))
+            height: width
+            link: page.request ? page.request.url : ""
+            reach: Ui.liquidStage ? Ui.liquidStage.width - page.area.x - right.x + 20 : 0
+        }
+        Column {
+            id: sent
+            visible: page.asks
+            y: code.height + 24
+            width: parent.width
+            spacing: 20
+            Text {   // to be typed: as easy to read as it can be
+                width: parent.width
+                text: page.request ? page.request.url.replace(/^https?:\/\//, "") : " "
+                textFormat: Text.PlainText
+                color: Theme.text
+                font.family: Theme.headingFont
+                font.pixelSize: Theme.textLarge
+                font.weight: Font.Bold
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: Theme.textSmall
+            }
+            Facts { width: parent.width; items: page.wanted }
+            Words { width: parent.width; text: page.request ? page.sendWords : "" }
         }
         Words {
-            text: page.aside && page.aside.about || ""
-            maximumLineCount: Math.max(2, Math.floor((told.room - (known.visible ? known.height + told.spacing : 0) - (caption.visible ? caption.height + told.spacing : 0)) / 32))
+            id: noted
+            width: parent.width
+            text: page.note
         }
-        Facts { id: known; width: parent.width; items: (page.aside && page.aside.facts || []).map(f => ({ icon: f.icon, text: f.value ? qsTr("%1: %2").arg(f.label).arg(f.value) : "" })) }
-        Words { id: caption; text: page.aside && page.aside.qrCaption || ""; maximumLineCount: 2 }
-    }
-    Rectangle {   // Blades: its cover, in a frame of light
-        visible: Theme.bladed
-        width: 236; height: 340
-        radius: Theme.radius
-        color: Qt.rgba(1, 1, 1, 0.5)
-        border.width: 2; border.color: Qt.rgba(0, 0, 0, 0.45)
-        GameArt { anchors { fill: parent; margins: 9 } art: page.full.art || ({}); title: page.game.title || "" }
-    }
-    QrBox { visible: Theme.panes && link !== ""; x: 1012; link: page.aside && page.aside.qr || ""; reach: Theme.bladed || !Ui.liquidStage ? 0 : Ui.liquidStage.width - 480 - x + 20 }
-    Backing { quiet: true; target: builtOn; padding: Theme.inset }
-    Column {   // what the port is built on, and where each file comes from
-        id: builtOn
-        anchors { top: menu.bottom; topMargin: 24 + (Theme.boxed ? Theme.inset : 0); left: menu.left; leftMargin: Theme.boxed ? Theme.inset : Theme.panes ? 24 : 0 }
-        width: page.listWidth - 2 * Theme.inset
-        spacing: 14
-        visible: page.needs.length > 0 && !Theme.panes
-        Text {
-            id: builtOnText
-            text: page.pc ? qsTr("Plays your PC games, on their own files") : qsTr("Built on your copy of the original game")
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall
-        }
-        Repeater {
-            model: page.needs
-            Row {
-                required property var modelData
-                spacing: 16
-                width: parent.width
-                Text {
-                    id: mark
-                    readonly property bool lacking: modelData.state === "missing" || modelData.state === "unowned"
-                    text: lacking ? "✕" : "✓"
-                    color: lacking ? Theme.warn : Theme.good
-                    font.family: Theme.font
-                    font.pixelSize: Theme.panes ? Theme.textSmall : Theme.textBody
-                    font.weight: Font.Bold
-                }
-                Text {
-                    width: parent.width - mark.width - 16
-                    text: modelData.label + "\n" + page.stateText(modelData)
-                    color: Theme.text
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSmall
-                    wrapMode: Text.WordWrap
-                    lineHeight: 1.15
-                }
+        MenuList {
+            id: menu
+            focus: true
+            x: Theme.panes ? -24 : 0
+            y: page.asks ? sent.y + sent.height + 24 : noted.visible ? noted.height + 24 : 0
+            width: parent.width - x
+            height: Theme.panes ? parent.height - y : implicitHeight
+            // Several PC games it plays: how each stands.
+            items: !page.pc || page.needs.length < 2 ? choices : choices.concat([{ heading: qsTr("Plays your PC games, on their own files") }],
+                        page.needs.map(n => ({ key: "need:" + n.label, text: n.label, detail: n.state === "missing" || n.state === "unowned" ? qsTr("Missing") : qsTr("Ready"), about: page.stateText(n), subtitle: page.stateText(n), tells: true, action: () => {} })))
+            readonly property var choices: {
+                const list = []
+                if (page.info === null) return list
+                if (page.job)
+                    list.push({ text: page.job.kind === "uninstall" ? qsTr("Removing…") : qsTr("Installing…"),
+                                detail: page.job.progress >= 0 ? qsTr("%1%").arg(Format.number(Math.round(page.job.progress * 100))) : "",
+                                action: () => {} })
+                else if (page.installed) {
+                    for (const g of page.playable)
+                        list.push({ text: page.playable.length > 1 || page.pc ? qsTr("Play %1").arg(g.title) : qsTr("Play"),
+                                    action: () => page.shell.launch(g.id) })
+                    if (!page.allInstalled)
+                        list.push({ text: qsTr("Install the rest"),
+                                    busy: Busy.text("port:" + page.port.slug), action: () => page.install() })
+                    list.push({ text: qsTr("Open in Installed"),
+                                action: () => page.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: page.shell, gameId: page.playable[0].id }) })
+                } else if (page.pc && !page.needs.some(n => n.state === "owned")) {
+                    list.push({ text: qsTr("Not owned yet"), enabled: false,
+                                action: () => {} })
+                } else if (page.info.noBuild) {
+                    list.push({ text: qsTr("Not ready for this console yet"), enabled: false, action: () => {} })
+                } else if (page.asks) {
+                    if (!page.request && Busy.text("port-link:" + page.port.slug) === "")
+                        list.push({ text: qsTr("Make a new link"), action: () => page.askPhone() })
+                    list.push({ key: "check", text: qsTr("Check for files"), busy: Busy.text("port-check:" + page.port.slug), about: page.looked, subtitle: page.looked, action: () => page.checkFiles() })
+                } else
+                    list.push({ text: qsTr("Install"), busy: Busy.text("port:" + page.port.slug), action: () => page.install() })
+                return list
             }
         }
+
     }
     // Until ports.detail answers: SubPage's empty rows and panel (no pop-in).
     loading: page.info === null

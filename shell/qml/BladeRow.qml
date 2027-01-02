@@ -30,7 +30,8 @@ Item {
             readonly property string from: { of.failures; return [icon.pictures.icon, icon.pictures.cover, icon.pictures.wide].find(u => u && !Ui.artMissing(u)) || "" }
             anchors.fill: parent
             source: !from ? "qrc:/qt/qml/Mudos/assets/game-cover-placeholder.svg" : /^https?:/.test(from) ? "image://art/" + encodeURIComponent(from) : from
-            sourceSize: Qt.size(192, 288)
+            readonly property bool square: from !== "" && from === icon.pictures.icon
+            sourceSize: square ? Qt.size(192, 192) : Qt.size(192, 288)
             fillMode: Image.PreserveAspectCrop
             verticalAlignment: Image.AlignTop
             asynchronous: true
@@ -75,5 +76,5 @@ Item {
         elide: Text.ElideRight
     }
     ProgressStrip { visible: of.progress > -2; x: icon.x + icon.width + 20; width: parent.width - x - 24; height: 6; anchors { bottom: parent.bottom; bottomMargin: 6 } value: of.progress }
-    BladeRule { width: parent.width; anchors.bottom: parent.bottom }
+    BladeRule { visible: !(row.view && row.view.grooved && row.view.activeFocus && (row.selected || row.cell.index === row.view.currentIndex - 1)); width: parent.width; anchors.bottom: parent.bottom }
 }

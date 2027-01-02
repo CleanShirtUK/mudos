@@ -39,6 +39,7 @@ FocusScope {
     // of machine with a few lists of their own, the stores and systems, how many
     // can play, or the genres. A game is in every one that fits it.
     property string groupBy: "categories"
+    readonly property string grouping: groupings.some(g => g.value === groupBy) ? groupBy : "categories"    // one no longer offered is the categories
     readonly property var groupings: [
         { value: "categories", text: qsTr("Categories") }, { value: "source", text: qsTr("Provider and platform") },
         { value: "mode", text: qsTr("Player mode") }, { value: "genre", text: qsTr("Genre") }]
@@ -51,13 +52,13 @@ FocusScope {
         const all = Object.assign({}, kinds.find(k => k.key === "all") || {}, { name: qsTr("All games") })
         if (!all.key) return []
         const ports = kinds.filter(k => k.ports && k.count)
-        if (groupBy === "source")
+        if (grouping === "source")
             return [all].concat((all.sources || []).filter(s => s.count).map(s => Object.assign({}, s, { key: s.platform ? "platform:" + s.platform : "provider:" + s.id })), ports)
-        if (groupBy === "mode")
+        if (grouping === "mode")
             return [all].concat(groupsIn("mode:", ["Single player", "Multiplayer", "Co-op", "Split screen"]).map(m => ({ key: "mode:" + m, name: m, mode: m, count: overview["mode:" + m].count })))
         return [all].concat(groupsIn("genre:", []).map(g => ({ key: "genre:" + g, name: g, genre: g, count: overview["genre:" + g].count })))
     }
-    readonly property var places: !flat ? [] : groupBy !== "categories" ? grouped.concat(grouped.length ? pages : []) : kinds.filter(k => k.key === "all" || k.count)
+    readonly property var places: !flat ? [] : grouping !== "categories" ? grouped.concat(grouped.length ? pages : []) : kinds.filter(k => k.key === "all" || k.count)
         .map(k => k.key === "all" ? Object.assign({}, k, { name: qsTr("All games") }) : k)
         .concat((availableMode ? [] : [["favourites", qsTr("Favourites"), { show: "favourites" }]])
             .concat([["recent", qsTr("Recently added"), { sort: availableMode ? "added" : "installed" }]],
@@ -294,7 +295,7 @@ FocusScope {
             { label: "Show", value: label(shows, show), current: show, choices: shows,
               pick: (v) => browser.show = v })
         if (flat)
-            rows.splice(1, 0, { label: qsTr("Group sidebar by"), value: label(groupings, groupBy), current: groupBy, choices: groupings,
+            rows.splice(1, 0, { label: qsTr("Group sidebar by"), value: label(groupings, grouping), current: grouping, choices: groupings,
                                 pick: (v) => browser.groupBy = v })
         if ((genres.length || genre) && !place.genre)
             rows.push({ label: "Genre", value: genre || "Any", current: genre,
@@ -665,7 +666,7 @@ FocusScope {
         clip: Theme.bladed
         x: Theme.bladed ? 0 : bandLeft - fit.gapX / 2
         y: browser.flat ? 0 : 8
-        bottomMargin: Theme.bladed ? 44 : browser.flat ? 108 : 0    // the last clear of the hints
+        bottomMargin: Theme.bladed ? 44 : browser.flat ? Ui.rest(height, cellHeight) : 0    // on whole rows
         width: fit.width
         height: fit.height
         cellWidth: fit.cellWidth

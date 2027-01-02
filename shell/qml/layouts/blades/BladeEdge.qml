@@ -15,6 +15,7 @@ Item {
     property color tint: "#b4b7bf"
     property color glow: Theme.blade
     property bool coloured: false
+    property bool plain: false        // no tab let into it
     property bool alone: false        // only the strip: a sheet's own edge
     property string label: ""
     property real labelSize: 32
@@ -34,8 +35,8 @@ Item {
         readonly property real strip: edge.strip
         readonly property real bulge: edge.bulge
         readonly property real shadowW: edge.shadowW
-        readonly property real tabTop: edge.tabTop
-        readonly property real tabEnd: edge.tabEnd
+        readonly property real tabTop: edge.plain ? height * 2 : edge.tabTop
+        readonly property real tabEnd: edge.plain ? height * 2 : edge.tabEnd
         readonly property real coloured: edge.coloured ? 1 : 0
         readonly property real alone: edge.alone ? 1 : 0
         fragmentShader: "qrc:/shaders/bladeedge.frag.qsb"

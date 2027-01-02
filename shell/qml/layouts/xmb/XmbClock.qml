@@ -16,6 +16,7 @@ Row {
             font.pixelSize: Theme.textSmall
         }
     }
+    BatteryGauge { anchors.verticalCenter: parent.verticalCenter }
     NetworkIcon { anchors.verticalCenter: parent.verticalCenter }
     Text {
         text: Qt.formatDate(clock.now, "d/M") + "   " + Qt.formatTime(clock.now, Qt.locale().timeFormat(Locale.ShortFormat))

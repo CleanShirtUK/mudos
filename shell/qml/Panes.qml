@@ -58,4 +58,11 @@ QtObject {
     }
     // The areas of the main bar, in the order the bumpers go through them.
     readonly property var areas: ["home", "installed", "owned", "store", "search", "friends", "settings"]
+    readonly property var areaNames: ({ home: qsTr("Home"), installed: qsTr("Installed"), owned: qsTr("Owned"), store: qsTr("Store"),
+                                        search: qsTr("Search"), friends: qsTr("Friends"), settings: qsTr("Settings") })
+    // Where the bumpers go from one, for the hints.
+    function beside(area) {
+        const at = areas.indexOf(area)
+        return at < 0 ? [] : [["lb", areas[at - 1]], ["rb", areas[at + 1]]].filter(s => s[1]).map(s => ({ button: s[0], text: areaNames[s[1]] }))
+    }
 }

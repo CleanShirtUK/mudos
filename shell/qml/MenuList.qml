@@ -20,6 +20,7 @@ ListView {
     property bool primary: false
     // Hard-edged, a form: each value beside its name, not at the row's end.
     property bool valuesBeside: false
+    property bool grooved: false       // Blades: a groove beside it draws the lines round the chosen row
     readonly property var selected: items[currentIndex] || null
     // No menu on the bare wallpaper (docs/themes/README.md): one that is not on a
     // panel gets one of its own, which its selection bends. `backed: false`
@@ -314,7 +315,8 @@ ListView {
     function valueXFor(i) {
         // Hard-edged: at the end of the row.
         if (Theme.panes && valuesBeside) return Math.min(textLeft + rowFont.advanceWidth(i.text || "") + 56, rowWidth * 0.6)
-        if (Theme.panes) return rowWidth - 24 - (i.detail ? Math.min(Math.ceil(smallFont.advanceWidth(i.detail)) + 2, rowWidth * 0.5) + (i.swatch ? 30 : 0) : 72)
+        const end = i.detail || (i.inUse ? qsTr("In use") : "")
+        if (Theme.panes) return rowWidth - 24 - (end ? Math.min(Math.ceil(smallFont.advanceWidth(end)) + 2, rowWidth * 0.5) + (i.swatch ? 30 : 0) : 72)
         const words = rowFont.advanceWidth(i.text || "")
         if (textLeft + words * 0.94 + 24 <= valueX) return valueX   // set a touch smaller instead
         const value = i.detail ? smallFont.advanceWidth(i.detail) + (i.swatch ? 30 : 0) : 72
@@ -336,7 +338,7 @@ ListView {
         return false
     }
     topMargin: flow ? flowTop : inner
-    bottomMargin: flow ? 2000 : tree ? pane.footRoom || 0 : Math.max(inner, drop, Theme.chosenLift)     // (its last row's shadow)
+    bottomMargin: flow ? 2000 : tree ? height >= contentHeight + inner - 1 ? 0 : pane.footRoom || 0 : Math.max(inner, drop, Theme.chosenLift)     // (its last row's shadow)
     leftMargin: inner
     rightMargin: inner
     onInnerChanged: contentX = -inner
@@ -418,7 +420,8 @@ ListView {
         const room = height - bottomMargin, span = cur.spanOf(sub), back = !isNaN(backAtY)
         let y = back ? cur.y + span.y - backAtY : contentY
         backAtY = NaN
-        const into = (from, to) => { if (from < y) y = from; else if (to > y + room) y = to - room }
+        // (Taller than there is room for: its top, and left at that.)
+        const into = (from, to) => { to = Math.min(to, from + room); if (from < y) y = from; else if (to > y + room) y = to - room }
         if (!back && cur.height <= room) into(cur.y, cur.y + cur.height)
         into(cur.y + span.y, cur.y + span.y + span.h)
         if (sub < 0 && step(1) < 0 && originY + contentHeight - cur.y <= room) y = Math.max(y, originY + contentHeight - room)   // the last: with what is told after it
@@ -606,7 +609,7 @@ ListView {
         readonly property bool current: ListView.isCurrentItem && list.activeFocus
         readonly property bool heading: !!modelData.heading
         // Other themes say what is in use with a tick.
-        readonly property string said: [modelData.detail || "", used && !Theme.hard ? "\u2713" : ""].filter(x => x).join(" ")
+        readonly property string said: [modelData.detail || "", used && !Theme.hard && !(Theme.panes && modelData.detail) ? "\u2713" : ""].filter(x => x).join(" ")
         readonly property bool valued: !modelData.busy && !!(said || modelData.pending)
         readonly property bool filled: current
         readonly property bool dull: modelData.enabled === false

@@ -39,7 +39,7 @@ FocusScope {
     readonly property real paneTop: Theme.barHeight + (tabbed ? 96 : 24)
     readonly property real paneWidth: width - 2 * side
     readonly property real catsWidth: Math.round(paneWidth * 0.38)
-    readonly property rect area: !Theme.bladed ? Qt.rect(480, 204, width - 552, height - 204)
+    readonly property rect area: !Theme.bladed ? Qt.rect(480, 204, width - 552, height - 204 - Theme.footHeight)
         : wide ? Qt.rect(side, paneTop, halved ? Math.round(paneWidth * 0.5) - 24 : paneWidth, height - Theme.footHeight - paneTop - 12)
         : Qt.rect(side + catsWidth + 36, paneTop, paneWidth - catsWidth - 36, height - Theme.footHeight - paneTop - 12)
     property bool awaited: false       // asked for its categories before it had any (the Store's)
@@ -81,10 +81,9 @@ FocusScope {
     FocusScope {
         id: body
         focus: true
-        // Lists in here open their rows in place (MenuList.tree), and the last
-        // of them scrolls up clear of the hints.
+        // Lists in here open their rows in place (MenuList.tree).
         readonly property bool growsLists: true
-        readonly property real footRoom: Theme.bladed ? 12 : 124
+        readonly property real footRoom: 12
         property var menu: null
         x: view.area.x
         y: view.area.y
@@ -118,7 +117,7 @@ FocusScope {
         visible: !Theme.bladed
         y: Theme.barHeight
         width: 456
-        height: parent.height - y
+        height: parent.height - y - (view.hintsOn || view.still ? Theme.footHeight : 0)
         color: Theme.surface
         Rectangle { visible: Theme.hard; x: 456; width: Theme.edge; height: parent.height; color: Theme.rule }
     }
@@ -172,8 +171,9 @@ FocusScope {
     }
     BladeGroove {   // beside the categories, running into the open one
         visible: Theme.bladed && !view.wide && view.rows.length > 0
-        x: cats.x + cats.width - 6; y: cats.y
-        width: 20; height: cats.height
+        x: cats.x; y: cats.y
+        z: 1
+        width: cats.width + 14; height: cats.height
         readonly property real rowTop: view.current * (cats.rowHeight + cats.spacing) - cats.contentY
         from: rowTop - 2; to: rowTop + cats.rowHeight + 1
     }
@@ -185,7 +185,7 @@ FocusScope {
         x: Theme.bladed ? view.side : 24
         y: Theme.bladed ? view.paneTop : 204 + Math.round(areaTitle.more)
         width: Theme.bladed ? view.catsWidth : 408 + Theme.chosenLift
-        height: parent.height - y - (Theme.bladed ? Theme.footHeight + 12 : 0)
+        height: parent.height - y - Theme.footHeight - (Theme.bladed ? 12 : 0)
         clip: true
         spacing: 4
         bottomMargin: Theme.bladed ? 0 : 24
@@ -226,7 +226,7 @@ FocusScope {
             height: cats.heightOf(index)
             ChosenBlock { visible: !Theme.bladed; anchors.fill: parent; chosen: cat.lit && !Theme.glassy; inUse: cat.on && !cat.lit }
             BladeLight { visible: Theme.bladed && cat.on; opacity: cat.lit ? 1 : 0.35; anchors.fill: parent }
-            BladeRule { visible: Theme.bladed; width: parent.width - 16; anchors { bottom: parent.bottom; bottomMargin: -4 } }
+            BladeRule { visible: Theme.bladed && cat.index !== view.current && cat.index !== view.current - 1; width: parent.width - 16; anchors { bottom: parent.bottom; bottomMargin: -4 } }
             Icon { id: mark; visible: Theme.bladed && !!cat.entry.icon; x: 20; anchors.verticalCenter: parent.verticalCenter; name: cat.entry.icon || ""; size: 36; color: "#ffffff"; opacity: 0.95 }
             Text {
                 x: mark.visible ? 76 : 24

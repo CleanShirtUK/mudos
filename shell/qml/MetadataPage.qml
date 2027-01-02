@@ -2,7 +2,7 @@ import QtQuick
 import Mudos
 
 // Descriptions, genres and missing artwork from IGDB and SteamGridDB, with
-// the player's own keys (entered here or from a phone, once).
+// the player's own keys (entered here, once).
 SubPage {
     id: page
     title: qsTr("Artwork and game details")
@@ -47,8 +47,7 @@ SubPage {
                 { key: id + "-on", text: qsTr("Use %1").arg(name), enabled: has, value: has ? undefined : qsTr("Needs a key"),
                   panel: Ui.onOff(on, v => Busy.run("metadata-source", qsTr("Changing…"), "metadata.setSource", { source: id, on: v }, r => page.status = r, { about: id })) },
                 { key: id + "-keys", text: id === "sgdb" ? qsTr("API key") : qsTr("Client ID and secret"), value: has ? qsTr("Saved") : qsTr("Not set"), hint: has ? qsTr("Change") : qsTr("Add"), opens: true,
-                  action: () => page.edit(id) },
-                { key: id + "-phone", text: qsTr("Copy from a phone or computer"), opens: true, action: () => page.shell.openCompanion() }] }
+                  action: () => page.edit(id) }] }
     }
     function switchRow(id, name) { const r = sourceRow(id, name); return { key: id, text: name, enabled: !!page.status[id], busy: r.busy, panel: Object.assign({ title: name }, r.rows[0].panel) } }
     readonly property var refreshRow: ({ key: "refresh", text: qsTr("Refresh all artwork and details"), value: page.progressText, enabled: !page.status.running, busy: Busy.text("metadata"),
@@ -69,12 +68,8 @@ SubPage {
         focus: page.editing === ""
         items: Theme.panes ? [page.sourceRow("sgdb", "SteamGridDB"), page.sourceRow("igdb", "IGDB"), page.refreshRow] : [
             page.switchRow("sgdb", "SteamGridDB"), page.switchRow("igdb", "IGDB"),
-            { text: qsTr("Copy the API keys from a phone or computer"),
-              panel: { title: qsTr("Copy the API keys from a phone or computer"), facts: page.sources,
-                       about: qsTr("Two free websites fill in pictures and descriptions your stores don't have. You can skip this.") },
-              action: () => page.shell.openCompanion() },
             { text: qsTr("Type the API keys here"),
-              panel: { title: qsTr("Type the API keys here"), about: qsTr("Free from SteamGridDB and IGDB. Fills in missing artwork."), facts: page.sources },
+              panel: { title: qsTr("Type the API keys here"), about: qsTr("Two free websites fill in pictures and descriptions your stores don't have. You can skip this."), facts: page.sources },
               action: () => page.edit("all") },
             page.refreshRow,
         ]

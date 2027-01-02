@@ -56,6 +56,13 @@ QtObject {
             return qsTr("%1, Xbox / Game Pass").arg(providerName(game.provider))
         return (game && game.source) || providerName((game && game.provider) || "")
     }
+    // The game itself, among the versions of it: "PC (via Steam)", "PS2 (via PCSX2)".
+    function originalName(g) {
+        if (!g || !g.id) return ""
+        const emulated = g.provider === "romm" || g.provider === "emulation"
+        const on = emulated ? g.system || madeFor(g) : qsTr("PC"), via = emulated ? g.emulator || "" : g.provider === "local" ? "" : providerName(g.partnerLauncher || g.provider)
+        return via ? qsTr("%1 (via %2)").arg(on).arg(via) : on
+    }
     // The one that tells most, where a row has room for one: a console game's
     // system, else its first store.
     function madeFor(game) {

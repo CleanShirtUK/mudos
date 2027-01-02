@@ -19,7 +19,7 @@ FocusScope {
     height: Theme.barHeight
     readonly property int inset: Theme.hard ? 0 : 20      // its pills clear of the screen's edge, over the categories' own
 
-    readonly property var words: [{ area: "installed", text: qsTr("Installed") }, { area: "owned", text: qsTr("Owned") }, { area: "store", text: qsTr("Store") }]
+    readonly property var words: ["installed", "owned", "store"].map(a => ({ area: a, text: Panes.areaNames[a] }))
     readonly property var icons: [{ area: "search", icon: "search" }, { area: "friends", icon: "people" }, { area: "settings", icon: "gear" }, { area: "power", icon: "power" }]
     readonly property var places: Panes.areas.concat(["power"])
     property string at: ""
@@ -58,7 +58,7 @@ FocusScope {
         height: bar.height - Theme.edge
         width: icon ? 84 : label.implicitWidth + 48
         ChosenBlock { anchors { fill: parent; margins: Theme.hard ? 0 : 12; leftMargin: Theme.hard ? 0 : 4; rightMargin: Theme.hard ? 0 : 4 } radius: Theme.pill(height); lift: 0; chosen: spot.lit; inUse: spot.on }
-        Icon { anchors.centerIn: parent; name: spot.icon; size: 36; color: spot.ink }
+        Icon { anchors.centerIn: parent; name: spot.icon; size: 40; color: spot.ink }
         Text {
             id: label
             visible: !spot.icon
@@ -107,9 +107,10 @@ FocusScope {
         }
         Divide { height: bar.height }
         Item {
-            width: status.width + 46
+            width: status.width + 22 + 32
             height: bar.height
-            StatusRow { id: status; x: 24; anchors { verticalCenter: parent.verticalCenter; verticalCenterOffset: -1 } }
+            // As far apart, as large and as heavy as the icons before it.
+            StatusRow { id: status; x: 22; spacing: 44; anchors { verticalCenter: parent.verticalCenter; verticalCenterOffset: -1 } }
         }
     }
     // Blades: a page with the screen to itself; on a blade, the blade says it.

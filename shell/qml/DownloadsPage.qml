@@ -102,7 +102,7 @@ SubPage {
         }
         Component.onCompleted: { model = rows.length; currentIndex = 0 }
         spacing: flowing ? 8 : 16
-        bottomMargin: Theme.bladed ? 12 : Theme.panes ? 124 : Theme.focus.offset
+        bottomMargin: Theme.panes ? 12 : Theme.focus.offset
         MoreBelow { view: list; drop: 18 }
         keyNavigationEnabled: true
         Keys.onPressed: (event) => {

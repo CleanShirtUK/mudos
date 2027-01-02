@@ -64,7 +64,7 @@ FocusScope {
             spacing: Theme.panes ? 13 : 16
             Text {
                 width: parent.width
-                height: Theme.bladed ? 104 : implicitHeight
+                height: Theme.bladed ? 120 : implicitHeight
                 verticalAlignment: Theme.bladed ? Text.AlignVCenter : Text.AlignTop
                 fontSizeMode: Theme.bladed ? Text.Fit : Text.FixedSize
                 minimumPixelSize: Theme.textSmall

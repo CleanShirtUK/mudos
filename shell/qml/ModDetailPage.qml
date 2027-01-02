@@ -328,7 +328,8 @@ SubPage {
         }
         HintBar {
             id: cinemaHints
-            anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin }
+            areas: false
+            anchors { right: parent.right; bottom: parent.bottom; margins: full ? 0 : Theme.margin }
             hints: (page.shots.length > 1 ? [{ button: "lb", text: qsTr("Previous image") }, { button: "rb", text: qsTr("Next image") }] : [])
                    .concat([{ button: "b", text: qsTr("Back") }])
         }

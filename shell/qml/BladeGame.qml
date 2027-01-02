@@ -16,12 +16,16 @@ FocusScope {
     Text {
         x: 60; y: Theme.barHeight - 18 - height
         width: parent.width - x - 380
+        TextMetrics { id: oneLine; font.family: Theme.headingFont; font.pixelSize: Theme.textLarge; text: page.game.title || "" }
+        readonly property bool long_: oneLine.width > width       // two lines, a size down
         text: page.game.title || ""
         textFormat: Text.PlainText
         color: Theme.barText
         style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.4)
         font.family: Theme.headingFont
-        font.pixelSize: Theme.textLarge
+        font.pixelSize: long_ ? Theme.textBody : Theme.textLarge
+        wrapMode: long_ ? Text.WordWrap : Text.NoWrap
+        maximumLineCount: 2
         elide: Text.ElideRight
     }
     FocusScope {
@@ -38,6 +42,7 @@ FocusScope {
             anchors.fill: parent
             focus: true
             settle: 600   // Install turns into Pause under the finger
+            grooved: true
             items: (page.owner.settled ? page.owner.actionItems : page.owner.actionItems.slice(0, 1)).map(i => Object.assign({ drawn: true, opens: false, icon: "more" }, i))
             Keys.priority: Keys.BeforeItem
             Keys.onRightPressed: event => { if (trophies.count) { Sounds.play("move"); trophies.forceActiveFocus() } else if (page.owner.achievementsIn) event.accepted = false; else Sounds.play("edge") }
@@ -45,8 +50,9 @@ FocusScope {
     }
     BladeGroove {
         readonly property var row: actions.currentItem
-        x: pane.x + pane.width - 2; y: pane.y
-        width: 20; height: pane.height
+        x: pane.x; y: pane.y
+        z: 1
+        width: pane.width + 18; height: pane.height
         open: actions.activeFocus && !!row
         from: row ? row.y - actions.contentY - 2 : 0
         to: row ? from + row.height + 4 : 0
@@ -59,11 +65,11 @@ FocusScope {
         height: pane.height
         Rectangle {
             id: frame
-            width: 440; height: 232
+            width: 440; height: 256
             radius: Theme.radius
             color: Qt.rgba(1, 1, 1, 0.5)
             border.width: 2; border.color: Qt.rgba(0, 0, 0, 0.45)
-            GameArt { anchors { fill: parent; margins: 9 } kind: "hero"; art: page.game.art || ({}); title: ""; provider: page.game.provider || "" }
+            GamePicture { anchors { fill: parent; margins: 9 } game: page.game }
         }
         Facts { x: frame.width + 28; y: 2; width: parent.width - x; room: frame.height; items: Format.gameFacts(page.game, true) }
         component Words: Text {

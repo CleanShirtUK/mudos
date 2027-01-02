@@ -26,6 +26,12 @@ void main() {
     else if (px.y > (from + to) * 0.5) { d = corner(vec2(x, to - px.y), R); fade = smoothstep(h - to > 260.0 ? 300.0 : h - to, 0.0, px.y - to); }
     else { d = corner(vec2(x, px.y - from), R); fade = smoothstep(from > 260.0 ? 300.0 : from, 0.0, from - px.y); }
     if (open > 0.5 && px.y > from + 2.0 && px.y < to - 2.0) { fragColor = vec4(0.0); return; }
+    // Away from the side it is a line between two rows, and fades at the start
+    // of them as the light does.
+    float along = smoothstep(0.0, 70.0, px.x);
+    fade *= along;
     float ink = line(d, 1.4) * 0.48 * fade, lit = line(d - 2.6, 0.9) * 0.34 * fade;
-    fragColor = vec4(vec3(lit), ink + lit) * qt_Opacity;
+    float under = px.y - to;      // a soft shadow on the row below
+    float shade = open > 0.5 && under > 0.0 ? smoothstep(16.0, 0.0, under) * 0.13 * along * smoothstep(2.0, -14.0, x) : 0.0;
+    fragColor = vec4(vec3(lit), clamp(ink + lit + shade, 0.0, 1.0)) * qt_Opacity;
 }

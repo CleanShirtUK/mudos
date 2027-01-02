@@ -90,10 +90,21 @@ QtObject {
     // list with a game to a row.
     // (As many whole rows as there is room for, and the chosen one's growth.)
     function wholeRows(h, chosen) { return chosen ? Math.floor((h - 44) / 74) * 74 + 44 : Math.floor(h / 74) * 74 }
-    function paneFit(w, foot) {
+    // `foot`: room under each picture for what it says; the cards are then a
+    // little smaller where two rows would not fit in `h` (from half a gap over it).
+    function paneFit(w, foot, h) {
         return Theme.bladed ? { columns: 1, rows: 9, cardWidth: w, cardHeight: 74, gapX: 0, gapY: 0, cellWidth: w, cellHeight: 74, width: w }
-            : { columns: 5, rows: 3, cardWidth: 232, cardHeight: 348 + (foot || 0), gapX: 40, gapY: 40, cellWidth: 272, cellHeight: 388 + (foot || 0), width: 1360.5 }
+            : paneCards(foot || 0, h || 0)
     }
+    function paneCards(foot, h) {
+        const whole = 388 + foot, tight = foot > 0 && h > 0 && 2 * whole > h + 20, gapY = tight ? 26 : 40
+        const cellHeight = tight ? Math.floor((h + gapY / 2) / 2) : whole, cardHeight = cellHeight - gapY
+        return { columns: 5, rows: 3, cardWidth: Math.round((cardHeight - foot) * 2 / 3), cardHeight: cardHeight, gapX: 40, gapY: gapY,
+                 cellWidth: 272, cellHeight: cellHeight, width: 1360.5 }
+    }
+    // How much of a grid's height its whole rows leave at the foot: with this
+    // as its bottomMargin the chosen row is always on a whole one.
+    function rest(h, cell) { return h - Math.max(1, Math.floor(h / cell)) * cell }
     function gridFit(w, h, gap, wanted) {
         const rows = wanted || Math.max(1, Math.round(h / 400)), rowH = Math.max(gap + 1, h / rows)
         const tall = Math.min(360, rowH - gap)

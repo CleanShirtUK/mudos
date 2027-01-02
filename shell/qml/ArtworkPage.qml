@@ -1,7 +1,7 @@
 import QtQuick
 import Mudos
 
-// Choose a game's cover, background or logo from SteamGridDB / IGDB.
+// Choose a game's cover, background, logo or icon from SteamGridDB / IGDB.
 // LT/RT: kind; A: use it; Y: back to the default.
 SubPage {
     id: page
@@ -9,7 +9,7 @@ SubPage {
     readonly property var game: { Backend.games.revision; return Backend.games.get(gameId) }
     property int kindIndex: 0
     readonly property var kinds: [{ id: "cover", name: qsTr("Cover") }, { id: "hero", name: qsTr("Background") },
-                                  { id: "logo", name: qsTr("Logo") }]
+                                  { id: "logo", name: qsTr("Logo") }, { id: "icon", name: qsTr("Icon") }]
     readonly property string kind: kinds[kindIndex].id
     property var options: []
     property bool fetching: false   // its own wait (not SubPage.loading: the tabs stay)
@@ -37,8 +37,8 @@ SubPage {
     Component.onCompleted: load()
 
     Keys.onPressed: (event) => {
-        if (!Theme.panes && event.key === Buttons.lt) { kindIndex = (kindIndex + 2) % 3; Sounds.play("chip"); event.accepted = true }
-        else if (!Theme.panes && event.key === Buttons.rt) { kindIndex = (kindIndex + 1) % 3; Sounds.play("chip"); event.accepted = true }
+        if (!Theme.panes && event.key === Buttons.lt) { kindIndex = (kindIndex + kinds.length - 1) % kinds.length; Sounds.play("chip"); event.accepted = true }
+        else if (!Theme.panes && event.key === Buttons.rt) { kindIndex = (kindIndex + 1) % kinds.length; Sounds.play("chip"); event.accepted = true }
         else if (event.key === Buttons.y && (!Theme.panes || flat.openRow >= 0)) {
             if (Busy.run("art:" + gameId, "", "library.setArt", { gameId: gameId, kind: kind, url: "" },
                          () => page.shell.toast(qsTr("The original picture is back"), "good"), { limit: 60000 }))
@@ -70,7 +70,7 @@ SubPage {
         FocusScope {
             id: holder
             readonly property var hints: [{ button: "a", text: qsTr("Use") }, { button: "y", text: qsTr("Original picture") }, { button: "b", text: qsTr("Back") }]
-            readonly property size card: page.kind === "cover" ? Qt.size(232, 348) : page.kind === "hero" ? Qt.size(504, 284) : Qt.size(368, 160)
+            readonly property size card: page.kind === "cover" ? Qt.size(232, 348) : page.kind === "hero" ? Qt.size(504, 284) : page.kind === "icon" ? Qt.size(200, 200) : Qt.size(368, 160)
             height: 20 + card.height + 24
             Notice {
                 x: 24; y: 20

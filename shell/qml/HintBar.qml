@@ -19,19 +19,32 @@ Item {
     // Drawn by a bar its page shares between spaces (its layout), not here:
     // hidden, keeping its size for what is laid out against it.
     property bool docked: false
-    // Hard-edged it is a box of its own, this far from the corner of the screen
-    // (`rise`), and the bumpers, which go along the bar at the top of every
-    // screen, come first. `areas`: off where that bar hides the areas.
-    readonly property int rise: banded ? 0 : Theme.panes && boxed ? 32 : 56
+    // Hard-edged it is the foot of the screen, from edge to edge, as the bar of
+    // areas is its head; `rise`: how far from the corner its owner puts it.
+    readonly property bool full: Theme.panes && boxed && !banded
+    readonly property int rise: Theme.panes && boxed ? 0 : 56
     // Blades: the whole band across the foot of the screen (BladeHints).
     readonly property bool banded: Theme.bladed && boxed
     property real inset: Ui.laid(width) ? 56 : 120
+    // Under the bar of areas the bumpers go along it, and say where to: the
+    // screen it is on has a `zone` (Panes.areas). Anything over the screen (a
+    // question, a test) has none, nor has one that can't be left.
     property bool areas: Theme.panes && boxed
-    readonly property var all: areas && hints.length ? [{ button: "bumpers", text: qsTr("Switch area") }].concat(hints.filter(h => h.button !== "lb" && h.button !== "rb")) : hints
+    readonly property string zone: {
+        if (!areas) return ""
+        for (let p = parent; p; p = p.parent) {
+            if (p.busyScreen === true || Ui.modals.includes(p)) return ""
+            if (typeof p.zone === "string") return p.zone
+        }
+        return ""
+    }
+    readonly property var sides: zone !== "" && hints.length ? Panes.beside(zone) : []
+    readonly property var own: sides.length ? hints.filter(h => h.button !== "lb" && h.button !== "rb") : hints
+    readonly property var all: full ? own : sides.concat(own)
     readonly property real padX: boxed ? 24 : 0
     readonly property real padY: boxed ? Theme.panes ? 16 : 8 : 0
-    implicitWidth: banded && parent ? parent.width : row.width + 2 * padX
-    implicitHeight: banded ? Theme.footHeight : row.height + 2 * padY
+    implicitWidth: (banded || full) && parent ? parent.width : row.width + 2 * padX
+    implicitHeight: banded || full ? Theme.footHeight : row.height + 2 * padY
     width: implicitWidth
     height: implicitHeight
     visible: hints.length > 0 && !docked
@@ -47,7 +60,7 @@ Item {
     onAllChanged: show()
     Component.onCompleted: show()
     Rectangle {
-        visible: bar.boxed && !bar.banded && !bar.behind && !Theme.hard
+        visible: bar.boxed && !bar.banded && !bar.full && !bar.behind
         anchors.fill: parent
         radius: Theme.pill(height)
         // It informs, it is not a thing to choose: solid, with no outline.
@@ -57,17 +70,27 @@ Item {
         border.width: Theme.glassy ? 0 : 1
         border.color: darkText ? Qt.rgba(0, 0, 0, 0.14) : Qt.rgba(1, 1, 1, 0.16)
     }
-    Rectangle {   // hard-edged: a box of its own, which grids and lists pass behind
-        visible: bar.boxed && !bar.behind && Theme.hard
+    Rectangle {
+        visible: bar.full
         anchors.fill: parent
         color: Theme.background
-        border.width: Theme.edge
-        border.color: Theme.text
+        Rectangle { width: parent.width; height: Theme.edge; color: Theme.rule }
+    }
+    Row {   // along the areas, at the start of it
+        visible: bar.full && !bar.behind
+        x: 32
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 24
+        Repeater {
+            model: bar.full ? bar.sides : []
+            ButtonHint { required property var modelData; button: modelData.button; text: modelData.text; ink: bar.ink }
+        }
     }
     BladeHints { visible: bar.banded && !bar.behind; anchors.fill: parent; inset: bar.inset; hints: bar.banded ? bar.all : [] }
     Row {
         id: row
-        anchors.centerIn: parent
+        x: bar.full ? bar.width - width - 32 : bar.padX
+        anchors.verticalCenter: parent.verticalCenter
         visible: !bar.behind && !bar.banded
         spacing: 24
         Repeater {

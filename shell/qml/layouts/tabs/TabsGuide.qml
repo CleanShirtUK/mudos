@@ -8,6 +8,7 @@ FocusScope {
     id: root
     readonly property bool hasHints: true   // its own HintBar (GuideMenu adds none)
     readonly property bool wholeScreen: true
+    readonly property string zone: "installed"    // where the bumpers count from
     property var shell
     property var game: ({})
     property var askQuit: null              // GuideMenu's questions
@@ -33,7 +34,7 @@ FocusScope {
         if (Buttons.is(event, Buttons.b)) { shell.resumeGame(); event.accepted = true }
         else if (event.key === Qt.Key_Up && !event.isAutoRepeat) { bar.enter(); event.accepted = true }
         else if (event.key === Buttons.lb || event.key === Buttons.rb) {
-            if (!event.isAutoRepeat) shell.stepArea("installed", event.key === Buttons.lb ? -1 : 1)
+            if (!event.isAutoRepeat) shell.stepArea(root.zone, event.key === Buttons.lb ? -1 : 1)
             event.accepted = true
         }
     }

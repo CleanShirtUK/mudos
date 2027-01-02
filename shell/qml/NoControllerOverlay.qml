@@ -112,7 +112,7 @@ FocusScope {
     PanelSurface {
         anchors.centerIn: parent
         width: 1220
-        height: Math.max(620, words.height + 2 * 56)   // the text decides, in any language
+        height: Math.max(words.height, code.visible ? code.height : 0) + 2 * 56   // the text decides, in any language
         radius: Theme.radiusLarge
         solid: true
 
@@ -139,7 +139,7 @@ FocusScope {
                 Row {
                     width: parent.width
                     spacing: 16
-                    BusyDots { id: dots; visible: root.btAvailable; anchors.verticalCenter: parent.verticalCenter; pauseWhenIdle: true }
+                    BusyDots { id: dots; visible: root.btAvailable && root.statusText === root.searching; anchors.verticalCenter: parent.verticalCenter; pauseWhenIdle: true }
                     Text {
                         width: parent.width - (dots.visible ? dots.width + parent.spacing : 0)
                         text: root.statusText
@@ -149,35 +149,10 @@ FocusScope {
                         wrapMode: Text.WordWrap
                     }
                 }
-
-                Column {
-                    width: parent.width
-                    visible: root.btAvailable
-                    spacing: 12
-                    Text {
-                        width: parent.width
-                        text: qsTr("Turn on pairing on your controller. Mudos does the rest.")
-                        color: Theme.text
-                        font.family: Theme.font
-                        font.pixelSize: Theme.textBody
-                        wrapMode: Text.WordWrap
-                    }
-                    Text {
-                        width: parent.width
-                        text: [qsTr("Xbox: hold the small button on the top edge until the Xbox logo flashes fast."),
-                               qsTr("PlayStation: hold Create (or Share) and the PS button until the light blinks fast."),
-                               qsTr("Switch Pro or 8BitDo: hold the small button on the top edge until the lights run back and forth."),
-                               qsTr("Or plug one in with a cable.")].join("\n")
-                        color: Theme.textDim
-                        font.family: Theme.font
-                        font.pixelSize: Theme.textSmall
-                        wrapMode: Text.WordWrap
-                        lineHeight: 1.35
-                    }
-                }
             }
 
             Column {
+                id: code
                 visible: root.qrUrl !== ""
                 width: 380
                 anchors.verticalCenter: parent.verticalCenter
@@ -199,7 +174,7 @@ FocusScope {
                 }
                 Text {
                     width: parent.width
-                    text: qsTr("Not found? Scan this with your phone to choose your controller there.")
+                    text: qsTr("Scan with your phone to pick your controller from a list.")
                     color: Theme.textDim
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall

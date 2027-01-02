@@ -21,58 +21,12 @@ Item {
     transform: moves.transforms
     opacity: moves.fade
     z: selected ? 2 : 1
-    readonly property var pictures: (game && game.art) || ({})
     readonly property string saying: game && game.id && Busy.text("install:" + game.id) || badge
 
-    // In here a thing is hidden by its opacity: Rounded draws from a hidden
-    // item, where one whose `visible` comes later is never drawn.
     Rounded {
         id: frame
         anchors.fill: parent
-        Rectangle { anchors.fill: parent; color: Theme.surface }
-        GameArt {
-            id: art
-            anchors.fill: parent
-            kind: "hero"
-            art: card.pictures
-            provider: (card.game && card.game.provider) || ""
-            decodeSize: Qt.size(640, 360)
-        }
-        // A picture chosen for the hero has no name on it; the others do.
-        readonly property bool bare: !art.ready || art.source === card.pictures.hero
-        Rectangle {
-            anchors.fill: parent
-            opacity: frame.bare ? 1 : 0
-            color: Qt.rgba(0, 0, 0, logo.usable ? 0.3 : 0.42)
-        }
-        Image {
-            id: logo
-            readonly property string address: card.pictures.logo && !Ui.artMissing(card.pictures.logo) ? card.pictures.logo : ""
-            readonly property bool usable: status === Image.Ready
-            opacity: frame.bare && usable ? 1 : 0
-            anchors.centerIn: parent
-            width: parent.width * 0.68
-            height: parent.height * 0.6
-            source: art.artUrl(address)
-            sourceSize: Qt.size(440, 220)
-            fillMode: Image.PreserveAspectFit
-            asynchronous: true
-            mipmap: true
-            onStatusChanged: if (status === Image.Error) Ui.markArtMissing(address)
-        }
-        Text {
-            opacity: frame.bare && (logo.address === "" || logo.status === Image.Error) ? 1 : 0
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 16 }
-            text: (card.game && card.game.title) || ""
-            textFormat: Text.PlainText
-            color: "white"
-            font.family: Theme.headingFont
-            font.pixelSize: Theme.textBody
-            font.weight: Font.Bold
-            wrapMode: Text.WordWrap
-            maximumLineCount: 3
-            elide: Text.ElideRight
-        }
+        GamePicture { anchors.fill: parent; game: card.game }
     }
     Rectangle {
         visible: card.saying !== ""

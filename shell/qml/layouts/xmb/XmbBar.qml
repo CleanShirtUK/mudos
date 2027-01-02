@@ -13,11 +13,11 @@ FocusScope {
     property var levels: []                 // open folders: [{ name, model, made }]
     property bool opened: false             // a page is open from the chosen entry, in a folder's place
     property string openedName: ""
-    property real rest: clear ? 0 : 1       // the other categories, behind what is open
-    property bool clear: false              // (it has the whole height to itself)
+    property real rest: opened || levels.length ? 0 : 1      // the other categories: gone while something is open
     Behavior on rest { XmbSlide { } }
     readonly property var level: levels.length ? levels[levels.length - 1] : null
-    readonly property var column: level ? folders.itemAt(levels.length - 1) : columns.itemAt(cat)
+    property int made: 0                    // (itemAt does not say when a column comes)
+    readonly property var column: made < 1 ? null : level ? folders.itemAt(levels.length - 1) : columns.itemAt(cat)
     readonly property var current: column ? column.current : null
     property string runningId: ""
     signal activated(var entry)
@@ -61,6 +61,7 @@ FocusScope {
     }
     function press() {
         if (!current) return
+        if (said(current.enabled) === false) { Sounds.play("denied"); return }
         Sounds.play("confirm")
         if (current.folder) openFolder(current.folder); else activated(current)
     }
@@ -99,7 +100,7 @@ FocusScope {
             x: 566 + off * (200 - 12 * into) + near * (10 - 19 * into) - lit * into * bar.inward - Math.max(0, bar.depth - 1) * bar.inward * lit
             y: 291 + 6 * into * (1 - lit)
             z: lit
-            opacity: lit * Math.max(0, Math.min(1, 2 - bar.depth)) + (1 - lit) * (1 - 0.72 * into) * bar.rest * (off < 0 && off > -1.5 ? 1 - into : 1)
+            opacity: lit * Math.max(0, Math.min(1, 2 - bar.depth)) + (1 - lit) * bar.rest * (off < 0 && off > -1.5 ? 1 - into : 1)
             visible: opacity > 0.01 && x > -80 && x < bar.width + 80
             XmbGlyph {
                 size: 80 + 32 * spot.lit
@@ -125,6 +126,7 @@ FocusScope {
     // ---- down ----------------------------------------------------------------
     Repeater {
         id: columns
+        onItemAdded: bar.made++
         model: bar.categories.length
         XmbColumn {
             required property int index
@@ -139,6 +141,7 @@ FocusScope {
             shown: Math.abs(off) < 1
             opacity: Math.max(0, 1 - Math.abs(off) * 1.15) * Math.max(0, Math.min(1, 2 - bar.depth))
             wordsLit: Math.max(0, 1 - bar.depth * 1.5)
+            behind: Math.min(1, bar.depth)
             centre: 566 + off * 210 - bar.depth * bar.inward
             Text {
                 visible: parent.count === 0
@@ -170,6 +173,7 @@ FocusScope {
             width: bar.width
             height: bar.height
             inner: true
+            behind: Math.max(0, Math.min(1, off))
             model: of.model || []
             tall: !!of.tall
             property real held: index < bar.levels.length ? 1 : 0     // (a page may be open where it was)
@@ -198,7 +202,7 @@ FocusScope {
         opacity: Math.max(0, Math.min(1, bar.depth * 2 - 1))
         width: 250
         x: 304 - width / 2
-        y: (bar.outer ? bar.outer.chosenY : 505) + 70
+        y: (bar.outer ? bar.outer.chosenY + (bar.outer.tall ? 94 : 70) : 575)
         horizontalAlignment: Text.AlignHCenter
         text: bar.opened ? bar.openedName : bar.level ? bar.level.name : ""
         textFormat: Text.PlainText
@@ -216,7 +220,7 @@ FocusScope {
         name: "back"
         size: 34
         tone: 0.85
-        x: 444 - width / 2
+        x: (bar.level && bar.level.tall && !bar.opened ? 410 : 444) - width / 2      // clear of the pictures beside it
         y: (bar.outer ? bar.outer.chosenY : 505) - height / 2
     }
 }

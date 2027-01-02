@@ -28,7 +28,8 @@ Item {
         size: (row.item.icon ? 40 : 24) + (row.item.icon ? 24 : 20) * row.lit
         tone: 0.52 + 0.16 * row.lit
         x: 36 - width / 2
-        y: 40 - height / 2
+        // Level with all of its words, the name and what is said under it.
+        y: 40 - height / 2 + (row.tells && told.height > 0 ? (told.height + 2) / 2 * row.lit : 0)
     }
     XmbWords {
         id: name
@@ -82,8 +83,10 @@ Item {
     BusyDots { visible: !!row.item.busy; x: row.valueX; y: 40 - height / 2; transformOrigin: Item.Left; scale: 0.6 }
 
     // ---- what there is to say of the chosen one: a fact a line ----
+    // What the row itself says already is not said again under it.
+    function repeats(words) { const w = String(words || "").trim().toLowerCase(); return w !== "" && (w === value.trim().toLowerCase() || w === String(item.text || "").trim().toLowerCase()) }
     readonly property bool tells: !!list && list.currentIndex === index && !heading
-    readonly property var facts: !tells || !item.panel || !item.panel.facts ? [] : item.panel.facts.filter(f => f.label !== item.text || f.value !== value)
+    readonly property var facts: !tells || !item.panel || !item.panel.facts ? [] : item.panel.facts.filter(f => !repeats(f.value) && !repeats(f.label))
     Column {
         id: told
         x: 96
@@ -93,10 +96,30 @@ Item {
         visible: row.tells && opacity > 0
         spacing: 4
         onHeightChanged: if (row.tells) row.list.flowTold = height
+        Row {   // something to know first ({text, tone}), before what A does
+            id: first
+            readonly property var note: row.tells && row.item.notice || null
+            visible: !!note && !!note.text
+            spacing: 12
+            Icon { id: mark; visible: !!(first.note && first.note.tone); name: visible ? "warning" : ""; size: 28; y: 2; color: words.color }
+            Text {
+                id: words
+                width: Math.min(told.width, 900) - (mark.visible ? 40 : 0)
+                text: first.note ? first.note.text || "" : ""
+                textFormat: Text.PlainText
+                color: !first.note || !first.note.tone ? Theme.text : first.note.tone === "bad" ? Theme.bad : Theme.warn
+                opacity: mark.visible ? 1 : 0.85
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+                wrapMode: Text.WordWrap
+                maximumLineCount: 3
+                elide: Text.ElideRight
+            }
+        }
         Text {
             width: Math.min(parent.width, 900)
             visible: text !== ""
-            text: row.tells ? row.list.aboutOf(row.item) : ""
+            text: row.tells && !row.repeats(row.list.aboutOf(row.item)) ? row.list.aboutOf(row.item) : ""
             textFormat: Text.PlainText
             color: Theme.text
             opacity: 0.85

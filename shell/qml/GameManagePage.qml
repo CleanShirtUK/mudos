@@ -43,7 +43,7 @@ SubPage {
               action: () => page.change("hide", g.hidden ? qsTr("Showing it again…") : qsTr("Hiding it…"), "library.setHidden", { hidden: !g.hidden }) },
         ], o.hasMore ? [{ key: "about", text: qsTr("About this game"), opens: true, action: () => o.openAbout() }] : [],
         !o.canUninstall ? [] : [
-            { key: "uninstall", text: qsTr("Uninstall"), value: Format.bytes(g.installSize), busy: Busy.text("uninstall:" + g.id), action: () => o.askUninstall(confirm) }])
+            { key: "uninstall", text: qsTr("Uninstall"), value: Format.bytes(g.installSize), busy: Busy.text("uninstall:" + g.id), action: () => o.askUninstall(uninstalls) }])
     }
 
     readonly property var performanceRows: {
@@ -69,9 +69,19 @@ SubPage {
                                       ((gg && gg.profiles) || []).map(p => ({ value: p.id, text: p.name }))),
                           pick: v => page.change("type", qsTr("Changing…"), "gamepad.setGame", { mode: v }, r => owner.gamepadGame = r) } }
     }
+    // Where rows don't open in place, each editor is a page of its own.
+    readonly property var editorRows: {
+        if (!pads) return []
+        const own = pads.customProfile || null, mode = own ? own.mode : ""
+        const open = (file, props) => shell.push(Qt.resolvedUrl(file), Object.assign({ shell: shell, gameId: gameId, gameTitle: gameTitle, onSaved: r => { owner.gamepadGame = r } }, props))
+        return (!gameId.startsWith("steam:") ? [] : [{ key: "steam", text: qsTr("Steam Input layouts"), action: () => open("GameLayoutsPage.qml", {}) }]).concat([
+            { key: "keys", text: qsTr("Remap keyboard and mouse"), action: () => open("GamepadProfileEditor.qml", { initialProfile: mode === "kbm" ? own : null }) },
+            { key: "remap", text: qsTr("Remap gamepad"), action: () => open("GameLayoutEditor.qml", { section: "all", initialProfile: mode === "gamepad" ? own : null }) }])
+    }
+    aside: Theme.panes ? null : (menu.selected || {}).panel || null
     Loader {
         id: controls
-        active: page.part === "controls" && !!page.pads
+        active: Theme.panes && page.part === "controls" && !!page.pads
         sourceComponent: ControlRows {
             shell: page.shell
             gameId: page.gameId
@@ -88,7 +98,8 @@ SubPage {
         width: page.listWidth
         height: parent.height
         items: page.marked(page.part === "manage" ? page.manageRows : page.part === "performance" ? page.performanceRows
-             : [page.typeRow].concat(controls.item ? [controls.item.steamRow, controls.item.extrasRow, controls.item.keysRow, controls.item.remapRow] : []))
+             : [page.typeRow].concat(!Theme.panes ? page.editorRows : controls.item ? [controls.item.steamRow, controls.item.extrasRow, controls.item.keysRow, controls.item.remapRow] : []))
     }
     ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: menu }
+    UninstallSheet { id: uninstalls; parent: page; anchors.fill: parent; returnFocus: menu; question: confirm; shell: page.shell }
 }

@@ -255,7 +255,7 @@ Window {
     }
     function gameImage(id) {
         const g = id && Backend.games.get(id)
-        return g && g.art && (g.art.cover || g.art.landscape || g.art.hero)
+        return g && g.art && (g.art.icon || g.art.cover || g.art.landscape || g.art.hero)
     }
     // Friends on every network (social.overview), kept current for Tools and the Guide.
     property var social: ({ networks: [], friends: [], unread: 0, ready: false })

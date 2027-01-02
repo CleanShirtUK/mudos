@@ -22,21 +22,34 @@ We've built HDR support but couldn't test it, because we don't have an HDR displ
 - Each game can be played as a gamepad or as a keyboard and mouse, and each keeps its own mapping.
 - Conversations with friends show older messages as you scroll up, as far back as each service allows.
 - SteamGridDB and IGDB can be turned on and off separately.
+- Uninstall lets you choose what goes: the game, its ports, or everything.
+- Change version lists every version in one place, including those not installed.
+- Ports and recomps: Check for files looks on the console, in the inbox and on RomM for the file a port needs. You can also send it from a phone or computer with a short address that no longer runs out after 30 minutes.
+- Games have square icons, used in lists and notices. Change one in Artwork.
+- Crossbar shows a game's background once you rest on it, and its in-game menu has Controls and Game settings.
 
 ## Fixed
 
+- New releases in Store show their covers.
+- Long game names wrap instead of being cut off.
+- The Sunshine page no longer scrolls by itself.
+- The BC-250's graphics cores page reads the cores on boards it refused before, and says what went wrong if it can't.
+- Options in Store opens again for everyone.
+- Up and down work at once in Crossbar's in-game menu.
 - Leaving the power menu no longer starts the game behind it again.
 - The performance overlay is now one setting for each game, the same in the in-game menu and on the game's page.
 - Identify controller shakes only the controller you chose, and controllers show their Bluetooth name.
 - Long lists keep your place when you close a submenu.
 - Notifications no longer cover a code you need to scan.
 - Store descriptions no longer show codes in place of some characters.
-
 - Refresh rate in the in-game menu now changes the display.
 - The power limit you choose on a handheld is set again after a restart.
 
 ## Changed
 
+- The buttons at the foot of the screen sit in one bar, and LB and RB say where they go.
+- The battery is one icon with the percentage inside.
+- The screen for no connected controller shows only what you need: the state of the search and a code to scan.
 - Volume and brightness: press A, change them with left and right, then confirm.
 - Storage shows your drives side by side, with the games on the one you choose.
 - Remote access and phone pairing are one page, with one list of devices.

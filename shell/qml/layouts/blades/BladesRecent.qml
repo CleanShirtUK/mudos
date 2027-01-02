@@ -8,12 +8,12 @@ FocusScope {
     id: blade
     property var shell
     signal searching()
-    HomeFeed { id: feed; maxAvailable: 0; runningId: blade.shell ? blade.shell.runningId : "" }
+    HomeFeed { id: feed; maxAvailable: 0; maxItems: 8; runningId: blade.shell ? blade.shell.runningId : "" }
     readonly property var entry: feed.items[list.currentIndex] || null
     readonly property var current: entry ? entry.game : null
     readonly property bool running: !!current && !!shell && shell.runningId === current.id
     readonly property real listTop: Theme.barHeight + 24
-    readonly property real room: Ui.wholeRows(finder.y - 24 - listTop, true)   // the list's
+    readonly property real room: Ui.wholeRows(finder.y - 24 - listTop, true)   // the list's: eight, so it stays put
     readonly property real col: 600
     function openGame() { if (current) shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: shell, gameId: current.id }) }
     function play(event) {
@@ -38,6 +38,7 @@ FocusScope {
             id: list
             focus: true
             clip: true
+            grooved: true
             model: feed.model
             delegate: Item {
                 id: cell
@@ -67,8 +68,8 @@ FocusScope {
     }
     BladeGroove {
         visible: feed.count > 0
-        x: 36 + blade.col - 6; y: blade.listTop
-        width: 20; height: blade.room
+        x: 36; y: blade.listTop
+        width: blade.col + 14; height: blade.room
         open: list.activeFocus
         from: list.currentIndex * 74 - list.contentY - 2
         to: from + 74 + 44 + 2
@@ -112,11 +113,11 @@ FocusScope {
         height: finder.y - y - 24
         Rectangle {   // a picture in a frame of light
             id: frame
-            width: parent.width; height: Math.round(width * 0.44)
+            width: parent.width; height: Math.round((width - 18) * 9 / 16) + 18
             radius: Theme.radius
             color: Qt.rgba(1, 1, 1, 0.5)
             border.width: 2; border.color: Qt.rgba(0, 0, 0, 0.45)
-            GameArt { anchors { fill: parent; margins: 9 } kind: "hero"; art: about.g.art || ({}); title: ""; provider: about.g.provider || "" }
+            GamePicture { anchors { fill: parent; margins: 9 } game: about.g; decodeSize: Qt.size(960, 540) }
         }
         Text {
             id: name

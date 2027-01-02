@@ -285,13 +285,7 @@ SubPage {
                          detail: fits ? qsTr("%1 free").arg(Format.bytes(d.free || 0)) : qsTr("Not enough space (%1 free)").arg(Format.bytes(d.free || 0)) }
             }).concat([g.managedInstall
                 ? { text: qsTr("Manage in Accounts"), action: () => page.shell.openSettings("accounts") }
-                : { text: qsTr("Uninstall"), action: () => confirm.ask(
-                        qsTr("Uninstall %1?").arg(g.title),
-                        (g.installSize ? qsTr("Frees %1.").arg(Format.bytes(g.installSize)) + " " : "")
-                        + qsTr("Your saves stay, and you can install it again."),
-                        qsTr("Uninstall"),
-                        () => Busy.run("uninstall:" + g.id, qsTr("Uninstalling…"), "library.uninstall", { gameId: g.id },
-                                       () => page.shell.toast(qsTr("%1 is being uninstalled").arg(g.title), "info"))) }]),
+                : { text: qsTr("Uninstall"), action: () => uninstalls.ask(g, () => page.shell.toast(qsTr("%1 is being uninstalled").arg(g.title), "info")) }]),
             note: others.length && !canMove && g.moveReason ? g.moveReason : ""
         }
     }

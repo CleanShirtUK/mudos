@@ -172,6 +172,8 @@ FocusScope {
                 BlockCard {
                     id: cover
                     anchors.centerIn: parent
+                    width: grid.cardWidth
+                    height: grid.cardHeight
                     readonly property var pictures: cell.entry.art || ({})
                     art: cell.own ? pictures : ({ cover: pictures.cover || pictures.wide || "" })
                     title: cell.entry.title || ""

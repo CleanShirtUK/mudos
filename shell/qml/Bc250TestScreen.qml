@@ -189,6 +189,7 @@ FocusScope {
                 wrapMode: Text.WordWrap
             }
             HintBar {
+                seated: true
                 anchors.right: parent.right
                 hints: root.results ? [{ button: "a", text: qsTr("Continue") }] : [{ button: "b", text: qsTr("Stop the test") }]
             }

@@ -416,11 +416,11 @@ Item {
             o.active = true
             answer("companion.controllerPairLink", { url: "http://192.168.1.5/x" })
             o.statusText = "Couldn't connect to Controller. Turn on pairing on it again, or plug it in with a cable. ".repeat(3)   // a wordy language
-            const last = find(o, i => (i.text || "").startsWith("Xbox: hold")), head = find(o, i => i.text === "No controller connected")
+            const said = find(o, i => i.text === o.statusText), code = find(o, i => (i.text || "").startsWith("Scan with your phone")), head = find(o, i => i.text === "No controller connected")
             const card = find(o, i => i.width === 1220)
-            tryVerify(() => head.height > 0 && head.parent.height > 400)
+            tryVerify(() => head.height > 0 && said.height > 200)
             wait(100)       // laid out
-            const top = head.mapToItem(card, 0, 0).y, end = last.mapToItem(card, 0, last.height).y
+            const top = head.mapToItem(card, 0, 0).y, end = Math.max(said.mapToItem(card, 0, said.height).y, code.mapToItem(card, 0, code.height).y)
             verify(top >= 50 && end <= card.height - 50, top + " to " + end + " of " + card.height)
         }
         function test_the_no_controller_screen_too() {
@@ -903,14 +903,69 @@ Item {
             verify(Math.abs(panel.height - b.y - room) <= 1, panel.height - b.y)
         }
         Component { id: hintRow; HintBar { hints: [{ button: "a", text: "Open" }, { button: "b", text: "Back" }] } }
-        function test_button_hints_have_their_box_around_them() {
+        function test_button_hints_are_a_band_across_the_foot() {
             if (!Theme.panes || Theme.bladed) return      // on a blade they are on the band across its foot
             const bare = createTemporaryObject(hintRow, root, { seated: true }), boxed = createTemporaryObject(hintRow, root, { areas: false })
-            compare(boxed.width, bare.width + 48)
-            compare(boxed.height, bare.height + 32)
+            compare(boxed.width, root.width)
+            compare(boxed.height, Theme.footHeight)
             compare(bare.shownHints.length, 2)
-            compare(createTemporaryObject(hintRow, root).shownHints[0].button, "bumpers")      // the areas, first on every screen
+            // The bumpers say where they go, not that they go somewhere.
+            const on = createTemporaryObject(zoned, root, { zone: "owned" }).children[0]
+            compare(on.sides.map(h => h.button + " " + h.text), ["lb Installed", "rb Store"])
+            compare(createTemporaryObject(hintRow, root).sides.length, 0)      // in no area, over the screen: nowhere
         }
+        Component { id: zoned; Item { property string zone: ""; width: 1920; height: 1080; HintBar { hints: [{ button: "a", text: "Open" }] } } }
+        function test_every_guide_has_the_games_controls_and_settings() {
+            if (Theme.panes) {
+                const keys = Panes.inGame(false).map(p => p.key)
+                for (const k of ["game", "quick", "performance", "controls", "friends", "power"]) verify(keys.includes(k), k)
+                return
+            }
+            if (!Theme.crossed) return
+            const o = createTemporaryObject(guideRows, root, { shell: guideShell })
+            const texts = o.items.map(i => i.text)
+            for (const t of ["Resume", "Friends", "Achievements", "Controls", "Game settings", "Performance overlay", "Frame generation", "Quick settings", "Quit game"]) verify(texts.includes(t), t)
+        }
+        Component { id: guideRows; GuideRows {} }
+        QtObject {
+            id: guideShell
+            property var social: ({ unread: 0 })
+            property int friendsOnline: 2
+            property var runningAchievements: null
+            property var emulatorRows: []
+            function perfLevelName() { return "Off" }
+            function frameGenActive() { return false }
+        }
+
+        // ---- a port that needs the player's own copy -----------------------------
+        function port(more) {
+            return Object.assign({ port: { slug: "x", consoles: ["Nintendo 64"] }, title: "X", how: "rom", description: "About it.",
+                                   needs: [{ id: "a", label: "The game (USA)", state: "missing", versions: [] }] }, more || {})
+        }
+        function test_a_port_says_what_it_needs_and_looks_for_it() {
+            const page = open("PortPage.qml", { game: { title: "X", port: { slug: "x" } } })
+            answer("ports.detail", port())
+            answer("ports.requestRom", { url: "http://192.168.1.5:80/send/K7M4PX", kind: "rom", facts: { name: "The game (USA)", platform: "Nintendo 64", version: "", formats: "Z64, ZIP" } })
+            verify(page.asks)
+            verify(find(page, i => i.text === "192.168.1.5:80/send/K7M4PX"))
+            verify(find(page, i => (i.text || "").includes("provide the ROM file required")))
+            verify(!find(page, i => /30 minutes|RomM again|Send it/.test(i.text || "")))
+            page.checkFiles()
+            answer("ports.checkFiles", { found: [], missing: ["The game (USA)"], why: "" })
+            compare(page.looked, "The game (USA) was not found.")
+            page.checkFiles()
+            answer("ports.checkFiles", { found: [{ label: "The game (USA)", where: "console" }], missing: [], why: "" })
+            answer("ports.detail", port({ needs: [{ id: "a", label: "The game (USA)", state: "console", versions: [] }] }))
+            verify(!page.asks)
+        }
+        function test_what_to_uninstall_is_asked_for_each_part() {
+            const sheet = createTemporaryObject(uninstalls, root, { shell: shell })
+            sheet.ask({ id: "g", title: "G" })
+            const last = asked("library.uninstallParts")
+            compare(last.length, 1)
+        }
+        Component { id: uninstalls; UninstallSheet { anchors.fill: parent } }
+
         Component { id: block; ChosenBlock { width: 200; height: 72 } }
         function test_only_what_is_chosen_is_bright() {
             if (!Theme.hard) return
