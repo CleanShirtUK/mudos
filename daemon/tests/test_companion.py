@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 import unittest
+import urllib.parse
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,9 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from unittest import mock
 
 from mudosd import companion as companion_mod
-from mudosd.companion import Companion, lan_peer, safe_filename, safe_folder  # noqa: E402
-from mudosd.db import Database  # noqa: E402
-from mudosd.paths import Paths  # noqa: E402
+from mudosd.companion import Companion, lan_peer, safe_filename, safe_folder
+from mudosd.db import Database
+from mudosd.paths import Paths
 
 
 async def request(port, method, path, body=b"", headers=None):
@@ -87,6 +88,132 @@ class Server(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         await self.c.close()
+
+    async def test_sign_in_link(self):
+        with mock.patch.object(companion_mod, "_lan_address", return_value="192.168.1.8"), \
+                mock.patch.object(companion_mod.secrets, "token_urlsafe", return_value="random-link") as generate:
+            link = self.c.rpc_start_sign_in("gog", "https://login.example/?a=1&b=2")
+        generate.assert_called_once_with(12)
+        self.assertEqual(link, {"token": "random-link", "url": f"http://192.168.1.8:{self.port}/signin/random-link"})
+        path = "/signin/" + link["token"]
+        self.c.ctx.library.providers = {"gog": SimpleNamespace(name="GOG & Friends")}
+        status, headers, body = await request(self.port, "GET", path)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertIn(b"GOG &amp; Friends", body)
+        self.assertIn(b'href="https://login.example/?a=1&amp;b=2"', body)
+        self.assertIn(b'target="_blank" rel="noopener noreferrer"', body)
+        self.assertIn(b"Open sign-in page", body)
+        self.assertIn(b'name="captured"', body)
+        self.assertIn(b"Complete sign-in on console", body)
+        self.c.rpc_cancel_sign_in(link["token"])
+        self.c.rpc_cancel_sign_in(link["token"])
+        for gone in (path, path + "x", "/signin/"):
+            for method in ("GET", "POST"):
+                status, _, body = await request(self.port, method, gone, b"captured=unused")
+                self.assertEqual(status, 404)
+                self.assertNotIn(b"login.example", body)
+
+    async def test_sign_in_expires_even_if_scanned(self):
+        with mock.patch.object(companion_mod, "time") as clock:
+            clock.monotonic.return_value = 1000.0
+            link = self.c.rpc_start_sign_in("epic", "https://login.example/")
+            path = "/signin/" + link["token"]
+            clock.monotonic.return_value += 599
+            self.assertEqual((await request(self.port, "GET", path))[0], 200)
+            clock.monotonic.return_value += 1
+            for method in ("POST", "GET"):
+                status, _, body = await request(self.port, method, path, b"captured=unused")
+                self.assertEqual(status, 404)
+                self.assertNotIn(b"login.example", body)
+
+    async def test_phone_sign_in_replacement_invalidates_only_the_old_attempt(self):
+        first = self.c.rpc_start_sign_in("epic", "https://login.example/")
+        other = self.c.rpc_start_sign_in("gog", "https://login.example/")
+        latest = self.c.rpc_start_sign_in("epic", "https://login.example/")
+        self.assertNotEqual(first["token"], latest["token"])
+        self.assertEqual((await request(self.port, "GET", "/signin/" + first["token"]))[0], 404)
+        for link in (other, latest):
+            self.assertEqual((await request(self.port, "GET", "/signin/" + link["token"]))[0], 200)
+
+    async def test_phone_sign_in_completes_once(self):
+        complete = self.c.ctx.library.rpc_complete_sign_in = mock.AsyncMock()
+        notify = self.c.ctx.rpc.notify = mock.Mock()
+        link = self.c.rpc_start_sign_in("itchio", "https://itch.io/user/oauth", "attempt")
+        path = "/signin/" + link["token"]
+        captured = "https://callback.example/?code=phone%2Bcode&state=attempt"
+        form = urllib.parse.urlencode({"captured": captured}).encode()
+        headers = {"Content-Type": "application/x-www-form-urlencoded", "Origin": "http://x"}
+        status, _, body = await request(self.port, "POST", path, form, headers)
+        self.assertEqual(status, 200)
+        self.assertIn(b"Signed in!", body)
+        self.assertNotIn(b"phone%2Bcode", body)
+        for method in ("GET", "POST"):
+            self.assertEqual((await request(self.port, method, path, form, headers))[0], 404)
+        complete.assert_awaited_once_with("itchio", captured, "attempt")
+        notify.assert_called_once_with("companion.signInCompleted", {"provider": "itchio", "ok": True})
+
+    async def test_phone_sign_in_retries_without_echoing_credentials(self):
+        complete = self.c.ctx.library.rpc_complete_sign_in = mock.AsyncMock()
+        link = self.c.rpc_start_sign_in("epic", "https://login.example/", "private-session")
+        path = "/signin/" + link["token"]
+        headers = {"Content-Type": "application/json"}
+        captured = "https://callback.example/?code=private-code"
+        data = json.dumps({"captured": captured}).encode()
+        complete.side_effect = [companion_mod.RpcError("Epic refused <this> code. Try again."),
+                                companion_mod.ProviderError(f"Invalid {captured} private-session private-code"),
+                                RuntimeError("private-code"), None]
+        with self.assertNoLogs(companion_mod.log, level="WARNING"):
+            for i in range(3):
+                status, _, body = await request(self.port, "POST", path, data, headers)
+                self.assertEqual(status, 400)
+                if i == 0:
+                    self.assertIn(b"Epic refused &lt;this&gt; code. Try again.", body)
+                self.assertIn(b'name="captured"', body)
+                self.assertNotIn(b"private-code", body)
+                self.assertNotIn(b"private-session", body)
+                self.assertNotIn(link["token"].encode(), body)
+        self.assertEqual(self.notes, [])
+        status, _, _ = await request(self.port, "POST", path, b'{"captured":"new-code"}', headers)
+        self.assertEqual(status, 200)
+        complete.assert_awaited_with("epic", "new-code", "private-session")
+        self.assertEqual(self.notes, ["companion.signInCompleted"])
+
+    async def test_phone_sign_in_refuses_invalid_input(self):
+        complete = self.c.ctx.library.rpc_complete_sign_in = mock.AsyncMock()
+        with self.assertRaises(companion_mod.RpcError):
+            self.c.rpc_start_sign_in("gog", "javascript:alert(1)")
+        link = self.c.rpc_start_sign_in("gog", "https://login.example/")
+        path = "/signin/" + link["token"]
+        for data in (b"{}", b"[]", b"{", b'{"captured":true}', b'{"captured":" "}'):
+            status, _, _ = await request(self.port, "POST", path, data, {"Content-Type": "application/json"})
+            self.assertEqual(status, 400)
+        for form in (b"", b"captured=+", b"captured=" + b"x" * 16384):
+            self.assertEqual((await request(self.port, "POST", path, form))[0], 400)
+        status, _, _ = await request(self.port, "POST", path, b"captured=code", {"Origin": "http://other.example"})
+        self.assertEqual(status, 403)
+        complete.assert_not_awaited()
+        self.assertEqual((await request(self.port, "GET", path))[0], 200)
+
+    async def test_phone_sign_in_reserves_code_during_exchange(self):
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def exchange(*_):
+            started.set()
+            await finish.wait()
+
+        complete = self.c.ctx.library.rpc_complete_sign_in = mock.AsyncMock(side_effect=exchange)
+        link = self.c.rpc_start_sign_in("gog", "https://login.example/")
+        path = "/signin/" + link["token"]
+        first = asyncio.create_task(request(self.port, "POST", path, b"captured=one"))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            self.assertEqual((await request(self.port, "POST", path, b"captured=two"))[0], 409)
+        finally:
+            finish.set()
+        self.assertEqual((await first)[0], 200)
+        complete.assert_awaited_once_with("gog", "one", "")
+        self.assertEqual(self.notes, ["companion.signInCompleted"])
 
     async def test_brand_assets_public_and_allowlisted(self):
         expected = {
@@ -180,8 +307,8 @@ class Server(unittest.IsolatedAsyncioTestCase):
         roms = self.paths.roms / "snes"
         roms.mkdir(parents=True)
         (roms / "Mario.sfc").write_bytes(b"m")
-        get = lambda path: request(self.port, "GET", path, headers={"Cookie": cookie})  # noqa: E731
-        post = lambda path: request(self.port, "POST", path, headers={"Cookie": cookie})  # noqa: E731
+        get = lambda path: request(self.port, "GET", path, headers={"Cookie": cookie})
+        post = lambda path: request(self.port, "POST", path, headers={"Cookie": cookie})
         status, _, body = await get("/api/files?area=roms&path=snes")
         self.assertEqual(status, 200)
         self.assertIn(b'"Mario.sfc"', body)
@@ -435,7 +562,7 @@ class Server(unittest.IsolatedAsyncioTestCase):
 
     async def test_remove_device_refreshes_database_backup(self):
         code = self.c.rpc_start_pairing()["pairUrl"].split("code=")[1]
-        status, hdrs, _ = await request(self.port, "GET", f"/pair?code={code}")
+        status, _, _ = await request(self.port, "GET", f"/pair?code={code}")
         self.assertEqual(status, 303)
         device = self.c.rpc_status()["devices"][0]["id"]
         # Simulate a start that wrote library.db.bak while the phone was still paired.
@@ -453,6 +580,7 @@ class Server(unittest.IsolatedAsyncioTestCase):
 
     async def test_local_upload_duplicate_sanitized_names_kept_separate(self):
         import json as _json
+
         from mudosd.providers.local import LocalGameProvider
 
         local = LocalGameProvider(self.c.ctx)
@@ -484,15 +612,18 @@ class Server(unittest.IsolatedAsyncioTestCase):
         status, _, _ = await request(self.port, "GET", f"/pair?code={code}")
         self.assertEqual(status, 303)
         device = self.c.rpc_status()["devices"][0]["id"]
-        with mock.patch.object(self.c.ctx.db, "record_revoked_device", side_effect=OSError(28, "No space left on device")):
-            with self.assertRaisesRegex(RpcError, "still paired"):
-                self.c.rpc_remove_device(device)
+        with (
+            mock.patch.object(self.c.ctx.db, "record_revoked_device", side_effect=OSError(28, "No space left on device")),
+            self.assertRaisesRegex(RpcError, "still paired"),
+        ):
+            self.c.rpc_remove_device(device)
         self.assertEqual([d["id"] for d in self.c.rpc_status()["devices"]], [device])
 
     async def test_local_upload_no_hardlink_fallback_never_overwrites_competing_file(self):
         import errno as _errno
         import json as _json
         import os as _os
+
         from mudosd.providers.local import LocalGameProvider
 
         local = LocalGameProvider(self.c.ctx)

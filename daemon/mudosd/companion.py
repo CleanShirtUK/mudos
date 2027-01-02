@@ -22,6 +22,7 @@ import asyncio
 import contextlib
 import errno
 import hashlib
+import html
 import json
 import logging
 import os
@@ -32,11 +33,13 @@ import socket
 import time
 import urllib.parse
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .companion_fs import CompanionFileManager
 from .providers.base import ProviderError
+from .redact import redact
 from .rpc import RpcError
 from .terminal import TerminalManager
 
@@ -49,6 +52,7 @@ log = logging.getLogger("mudosd.companion")
 
 PORT = 8090
 PAIR_TTL = 300.0
+SIGN_IN_TTL = 600.0
 BT_LINK_TTL = 900.0
 PAIR_PIN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 PAIR_PIN_MAX_ATTEMPTS = 5
@@ -87,6 +91,16 @@ def _is_hashed_token(stored: str) -> bool:
     return len(digest) == 64 and all(ch in _HEX_CHARS for ch in digest)
 
 
+@dataclass
+class _SignIn:
+    provider: str
+    url: str
+    session: str
+    created_at: float
+    expiry: asyncio.TimerHandle
+    busy: bool = False
+
+
 class Companion:
     def __init__(self, ctx: Context, port: int = PORT) -> None:
         self.ctx = ctx
@@ -96,6 +110,7 @@ class Companion:
         self._pair_pin = ""
         self._pair_until = 0.0
         self._pair_attempts = 0
+        self._sign_ins: dict[str, _SignIn] = {}
         self._refresh_handle: asyncio.TimerHandle | None = None
         # Links asking for one file: {code: {key, title, ask, note, facts, extensions, accept, folder}}
         self._requests: dict[str, dict] = {}
@@ -121,6 +136,8 @@ class Companion:
         await self._terminals.close_all(reason)
 
     async def close(self) -> None:
+        for token in list(self._sign_ins):
+            self.rpc_cancel_sign_in(token)
         await self._terminals.close_all("Console shutting down.")
         if self._server:
             self._server.close()
@@ -200,6 +217,94 @@ class Companion:
         self._pair_pin = _new_pair_pin()
         self._pair_attempts = 0
         return self.rpc_status()
+
+    def rpc_start_sign_in(self, provider: str, url: str, session: str = "") -> dict:
+        if not self._server or not self._server.is_serving():
+            raise RpcError("the companion page is not running")
+        try:
+            login = urllib.parse.urlsplit(url)
+        except ValueError:
+            raise RpcError("Invalid sign-in address.") from None
+        if login.scheme not in ("https", "http") or not login.hostname:
+            raise RpcError("Invalid sign-in address.")
+        # A new attempt replaces the old link for this provider.
+        for previous, entry in list(self._sign_ins.items()):
+            if entry.provider == provider:
+                self.rpc_cancel_sign_in(previous)
+        token = secrets.token_urlsafe(12)
+        port = self._server.sockets[0].getsockname()[1]
+        link = f"http://{_lan_address()}:{port}/signin/{token}"
+        expiry = self._server.get_loop().call_later(SIGN_IN_TTL, self.rpc_cancel_sign_in, token)
+        self._sign_ins[token] = _SignIn(provider, url, session, time.monotonic(), expiry)
+        return {"token": token, "url": link}
+
+    def rpc_cancel_sign_in(self, token: str) -> None:
+        if entry := self._sign_ins.pop(token, None):
+            entry.expiry.cancel()
+
+    def _sign_in(self, token: str) -> _SignIn | None:
+        entry = self._sign_ins.get(token)
+        if entry and time.monotonic() - entry.created_at >= SIGN_IN_TTL:
+            self.rpc_cancel_sign_in(token)
+            return None
+        return entry
+
+    async def _sign_in_route(self, method: str, token: str, headers: dict[str, str],
+                             reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        mime = "text/html; charset=utf-8"
+        entry = self._sign_in(token)
+        if not entry:
+            await _respond(writer, 404, mime, PAGE_SIGN_IN_GONE.encode())
+            return
+        provider = entry.provider
+        store = getattr(self.ctx.library, "providers", {}).get(provider)
+        name = store.name if store else provider
+        if method == "GET":
+            await _respond(writer, 200, mime, _sign_in_page(name, entry.url))
+            return
+        try:
+            if "application/json" in headers.get("content-type", "").lower():
+                captured = (await _read_json(reader, headers)).get("captured")
+            else:
+                length = _length(headers)
+                if not 0 < length <= 16384:
+                    raise ValueError("bad request body")
+                body = await asyncio.wait_for(reader.readexactly(length), 30)
+                form = urllib.parse.parse_qs(body.decode(), max_num_fields=8)
+                captured = form.get("captured", [""])[0]
+        except (ValueError, RecursionError):
+            captured = ""
+        # The body read yields: check again before reserving the exchange.
+        if self._sign_in(token) is not entry:
+            await _respond(writer, 404, mime, PAGE_SIGN_IN_GONE.encode())
+            return
+        if not isinstance(captured, str) or not captured.strip():
+            await _respond(writer, 400, mime, _sign_in_page(name, entry.url, "Paste the redirect URL or code."))
+            return
+        if entry.busy:
+            await _respond(writer, 409, mime, _sign_in_page(name, entry.url, "Already signing in. Please wait."))
+            return
+        entry.busy = True
+        captured = captured.strip()
+        try:
+            await self.ctx.library.rpc_complete_sign_in(provider, captured, entry.session)
+        except (RpcError, ProviderError) as err:
+            message = _sign_in_error(str(err), captured, entry, token)
+        except Exception:  # noqa: BLE001 - provider tracebacks can contain credentials, even in the HTTP logger.
+            message = "Sign-in failed. Please try again."
+        else:
+            message = None
+        finally:
+            entry.busy = False
+        if self._sign_in(token) is not entry:
+            await _respond(writer, 404, mime, PAGE_SIGN_IN_GONE.encode())
+            return
+        if message is not None:
+            await _respond(writer, 400, mime, _sign_in_page(name, entry.url, message))
+            return
+        self.rpc_cancel_sign_in(token)
+        self.ctx.rpc.notify("companion.signInCompleted", {"provider": provider, "ok": True})
+        await _respond(writer, 200, mime, PAGE_SIGNED_IN.encode())
 
     def rpc_controller_pair_link(self) -> dict:
         """One-time phone URL for manual Bluetooth controller pairing when no controller is connected.
@@ -497,6 +602,9 @@ class Companion:
                 return
         if path == "/pair" and method in ("GET", "POST"):
             await self._pair(method, query, headers, reader, writer)
+            return
+        if path.startswith("/signin/") and method in ("GET", "POST"):
+            await self._sign_in_route(method, path[len("/signin/"):], headers, reader, writer)
             return
         if path.startswith("/send/"):           # a link for one file: its code is the only key
             token = path[len("/send/"):].strip("/").upper()     # (typed, as often as not)
@@ -1321,6 +1429,44 @@ _STYLE = """
  .pair-form input[name="pin"]{font:600 20px ui-monospace,monospace;letter-spacing:0.18em;text-transform:uppercase;padding:10px 14px;width:180px;text-align:center;border-radius:10px;border:1px solid #3a4152;background:#1b1f29;color:#eef0f5}
  .pair-form button{padding:11px 20px;font-weight:600;background:#5aa0ff;color:#0b1220;border:none;cursor:pointer}
 </style>"""
+
+PAGE_SIGN_IN_GONE = f"""<!doctype html><title>Mudos</title>{_STYLE}
+<h1>This sign-in link has expired</h1><p>Get a new QR code on your console.</p>"""
+
+PAGE_SIGNED_IN = f"""<!doctype html><title>Mudos</title>{_STYLE}
+<h1 class="ok">Signed in! You can return to your console.</h1>"""
+
+
+def _sign_in_error(message: str, captured: str, entry: _SignIn, token: str) -> str:
+    # A provider may quote just the code from a pasted redirect, or a bare
+    # value from its query string. Remove those before the general redactor.
+    for secret in (captured, entry.url, entry.session, token):
+        if secret:
+            message = message.replace(secret, "…")
+    for value in re.findall(r"[?&#][^=&#]+=([^&#]+)", captured):
+        message = message.replace(value, "…").replace(urllib.parse.unquote_plus(value), "…")
+    return redact(message)
+
+
+def _sign_in_page(name: str, url: str, error: str = "") -> bytes:
+    return f"""<!doctype html><meta charset="utf-8"><title>Mudos</title>{_STYLE}
+<style>
+ a{{color:#5aa0ff;font-weight:600}}
+ textarea{{box-sizing:border-box;width:100%;font:inherit;padding:12px;border-radius:8px;
+           border:1px solid #3a4152;background:#1b1f29;color:inherit}}
+ .pair-form{{display:block}}
+</style>
+<h1>Sign in to {html.escape(name)}</h1>
+<p>1. Tap <a href="{html.escape(url)}" target="_blank" rel="noopener noreferrer">Open sign-in page</a>
+and sign in on your phone.</p>
+<form method="post" class="pair-form" autocomplete="off">
+ <p><label for="captured">2. Copy the final redirect URL from your browser’s address bar
+ or the authorization code. Paste it below, then tap <b>Complete sign-in on console</b>.</label></p>
+ <textarea id="captured" name="captured" rows="4" autocapitalize="none" spellcheck="false" required></textarea>
+ <p class="err" role="alert">{html.escape(error)}</p>
+ <button type="submit">Complete sign-in on console</button>
+</form>""".encode()
+
 
 _PAIR_FORM = """<form class="pair-form" method="post" action="/pair">
   <input name="pin" type="text" placeholder="ABC-DEF" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" autofocus required>
