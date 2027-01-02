@@ -43,7 +43,6 @@ QtObject {
     // The menu over a running game.
     function inGame(hasAchievements) {
         return [
-            { key: "game", text: qsTr("This game"), page: "InGamePage.qml", props: { part: "game" } },
             { key: "quick", text: qsTr("Quick settings"), page: "InGamePage.qml", props: { part: "quick" } },
             { key: "performance", text: qsTr("Post-processing"), page: "InGamePage.qml", props: { part: "performance" } },
             { key: "controls", text: qsTr("Controls"), page: "InGamePage.qml", props: { part: "controls" } },

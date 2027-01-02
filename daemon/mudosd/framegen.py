@@ -91,6 +91,7 @@ class FrameGen:
         self.active: dict | None = None   # settings the running game started with, or None
         self._active_backend: str | None = None
         self._active_game_id: str | None = None
+        self._active_shaders_loaded: bool = False
         self._owned: tuple[float, bool | None] = (0.0, None)   # (when asked, answer) from Steam
 
     # ---- state -------------------------------------------------------------
@@ -258,6 +259,7 @@ class FrameGen:
         self.active = None
         self._active_backend = None
         self._active_game_id = None
+        self._active_shaders_loaded = False
         game_id = game["id"]
         preset_id = self.game_preset(game_id)
         if (not self.enabled_for(game_id) and not preset_id) or self.ready():
@@ -285,20 +287,17 @@ class FrameGen:
                 env["DISABLE_MAKO_SPATIAL_SCALING"] = "1"
             if s["antiLag"]:
                 env["MAKO_ANTI_LAG"] = "1"
-            if shaders_on:
+            vk_dir = reshade.mako_vkbasalt_dir(self.ctx.paths.home)
+            self._active_shaders_loaded = bool(shaders_on)
+            if vk_dir or shaders_on:
                 self._write_vkbasalt(s, game_id)
-                env["ENABLE_VKBASALT"] = "1"
                 env["VKBASALT_CONFIG_FILE"] = str(self.vkbasalt_config_file)
                 env["VKBASALT_CONFIG_RELOAD"] = "1"
+            if vk_dir:
+                env["VK_ADD_IMPLICIT_LAYER_PATH"] = str(vk_dir)
+            if shaders_on:
+                env["ENABLE_VKBASALT"] = "1"
                 env["DISABLE_MANGOHUD"] = "1"
-                if vk_dir := reshade.mako_vkbasalt_dir(self.ctx.paths.home):
-                    layer_dirs = [str(vk_dir)]
-                    for lf in (*MAKO_LAYER_FILES, self.ctx.paths.home / ".local/share/vulkan/implicit_layer.d/VkLayer_MAKO_render.json"):
-                        if lf.is_file():
-                            layer_dirs.append(str(lf.parent))
-                            break
-                    env["VK_IMPLICIT_LAYER_PATH"] = ":".join(layer_dirs)
-                    env["VK_INSTANCE_LAYERS"] = "VK_LAYER_MAKO_render:VK_LAYER_VKBASALT_post_processing"
             return env
         self._write(s)
         log.info("%s: lsfg-vk frame generation %dx", game_id, s["multiplier"])
@@ -315,6 +314,7 @@ class FrameGen:
         self.active = None
         self._active_backend = None
         self._active_game_id = None
+        self._active_shaders_loaded = False
 
     def _write_vkbasalt(self, s: dict, game_id: str | None = None) -> tuple[list[str], list[str]]:
         preset_id = self.game_preset(game_id) if game_id else ""
@@ -452,6 +452,7 @@ class FrameGen:
             "settings": s,
             "multipliers": MULTIPLIERS,
             "running": {"gameId": running["gameId"], "active": self.active is not None,
+                        "shadersLoaded": self._active_shaders_loaded,
                         "settings": self.active} if running else None,
         }
 
@@ -567,13 +568,19 @@ class FrameGen:
             if bad:
                 raise RpcError(f"unknown shader effect: {bad[0]}")
             s["shaderEffects"] = list(dict.fromkeys(shader_effects))
+        if shaders is None and any(x is not None for x in (shader_effects, shader_sharpening, shader_anti_aliasing)):
+            s["shaders"] = bool(
+                s.get("shaderEffects")
+                or s.get("shaderSharpening", "none") != "none"
+                or s.get("shaderAntiAliasing", "none") != "none"
+            )
         self.ctx.db.set_setting("framegen", s)
         # A game running with post-processing picks the change up live.
         if self.active is not None:
             self.active = dict(s)
             if (self._active_backend or self.effective_backend(s)) == "mako":
                 self._write_mako(self.active)
-                if self._shaders_active(self.active, self._active_game_id):
+                if self._active_shaders_loaded or self._shaders_active(self.active, self._active_game_id) or self.vkbasalt_config_file.is_file():
                     self._write_vkbasalt(self.active, self._active_game_id)
             else:
                 self._write(self.active)

@@ -18,16 +18,16 @@ FocusScope {
     property var frameGen: null             // what the game started with, changed live from here
     property alias settings: emulator
     property alias controls: controls
-    readonly property var names: ({ friends: "friends", quickSettings: "quick", achievements: "achievements", controls: "controls", emulator: "game" })
+    readonly property var names: ({ friends: "friends", quickSettings: "quick", achievements: "achievements", controls: "controls", emulator: "quick" })
 
     function reset() {
         controls.editing = false
         Backend.call("framegen.status", {}, (r, err) => { root.frameGen = !err ? r : null })
-        view.open("game", "resume")
+        view.open("quick", "resume")
         view.forceActiveFocus()
     }
     function openPart(name) {
-        view.open(names[name] || "game", name === "emulator" ? "settings" : "")
+        view.open(names[name] || "quick", name === "emulator" ? "settings" : "")
         view.forceActiveFocus()
     }
     Keys.onPressed: (event) => {

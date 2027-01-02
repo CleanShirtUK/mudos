@@ -28,7 +28,8 @@ Window {
     // A game's own level, or the console's: the same choice in the Guide and on
     // the game's page. `game`: perfoverlay.game's answer. pick("default" or a level).
     function perfChoice(game, pick) {
-        return { current: game ? String(game.level) : "default",
+        return { value: perfLevelName(game && game.effective !== undefined ? game.effective : perfLiveLevel),
+                 current: game ? String(game.level) : "default",
                  options: [{ value: "default", text: qsTr("Same as Settings"), detail: game && game.level === "default" ? perfLevelName(game.effective) : "" }]
                      .concat([0, 1, 2, 3, 4].map(l => ({ value: String(l), text: perfLevelName(l) }))),
                  pick: v => pick(v === "default" ? v : parseInt(v)) }
@@ -1951,8 +1952,9 @@ Window {
             stage: home.running && home.running.stage ? home.running.stage : ""
             detail: home.running && home.running.detail ? home.running.detail : ""
             HintBar {
+                id: cancelHint1
                 visible: home.canCancelLaunch
-                anchors { bottom: parent.bottom; right: parent.right; margins: Theme.margin }
+                anchors { right: parent.right; bottom: parent.bottom; rightMargin: rise; bottomMargin: rise }
                 hints: [{ button: "b", text: qsTr("Cancel") }]
             }
             // The development Guide (F12, previews) sits under it: without
@@ -2282,8 +2284,9 @@ Window {
             stage: home.running && home.running.stage ? home.running.stage : ""
             detail: home.running && home.running.detail ? home.running.detail : ""
             HintBar {
+                id: cancelHint2
                 visible: home.canCancelLaunch
-                anchors { bottom: parent.bottom; right: parent.right; margins: Theme.margin }
+                anchors { right: parent.right; bottom: parent.bottom; rightMargin: rise; bottomMargin: rise }
                 hints: [{ button: "b", text: qsTr("Cancel") }]
             }
         }

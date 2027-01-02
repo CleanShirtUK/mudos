@@ -57,6 +57,9 @@ SubPage {
         const payload = { shaderEffects: cur }
         if (idx < 0 && !s.shaders) payload.shaders = true
         page.setFg(payload, "fx:" + id)
+        if (idx < 0 && page.owner && page.owner.frameGen && !page.owner.frameGen.enabled && !page.owner.frameGen.reason) {
+            page.change("framegen", qsTr("Changing…"), "framegen.setGame", { mode: "on" }, r => { if (page.owner) page.owner.frameGen = r })
+        }
     }
     function togglePreset(presetId) {
         const gid = page.gameId || (owner && owner.gameId) || ""
@@ -104,6 +107,7 @@ SubPage {
     readonly property var performanceRows: {
         const o = owner, fg = o && o.frameGen, pg = o && o.perfGame
         const st = page.fgStatus || ({}), s = st.settings || null
+        const overlayEffective = pg && typeof pg === "object" && pg.effective !== undefined ? pg.effective : (shell && shell.perfLiveLevel || 0)
         const rows = [
             Object.assign({ key: "framegen", text: qsTr("Post-processing"), pending: !fg }, fg && fg.reason
                 ? { value: qsTr("Not set up"), opens: true,
@@ -111,6 +115,11 @@ SubPage {
                 : { panel: Object.assign({ title: qsTr("Post-processing"),
                                            about: fg && fg.emulated ? qsTr("Emulated games run slower with frame generation") : qsTr("Enable MAKO post-processing for this game.") },
                                          Ui.onOff(!!fg && fg.enabled, v => page.change("framegen", qsTr("Changing…"), "framegen.setGame", { mode: v ? "on" : "off" }, r => { if (o) o.frameGen = r }))) }),
+            {
+                key: "overlay", text: qsTr("Performance overlay"), pending: !pg,
+                value: shell && shell.perfLevelName ? shell.perfLevelName(overlayEffective) : "",
+                panel: shell && shell.perfChoice ? shell.perfChoice(pg, l => page.change("overlay", qsTr("Changing…"), "perfoverlay.setGame", { level: l }, r => { if (o) o.perfGame = r })) : undefined
+            },
         ]
 
         if (s) {
@@ -128,13 +137,63 @@ SubPage {
                 rows[rows.length - 1].panel.toggle = true
             }
 
-            if (st.makoInstalled || st.lsfgInstalled) {
-                const engines = []
-                if (st.makoInstalled) engines.push({ value: "mako", text: qsTr("MAKO") })
-                if (st.lsfgInstalled) engines.push({ value: "lsfg", text: qsTr("lsfg-vk") })
-                row("backend", qsTr("Engine"),
-                    qsTr("MAKO includes frame generation, scaling, Anti-Lag and ReShade shaders. lsfg-vk is kept as a second choice and needs Lossless Scaling."),
-                    engines, be, true)
+            if (isMako) {
+                // Single-level Built-in filters list (checkmark items only, stays open).
+                const selected = Array.isArray(s.shaderEffects) ? s.shaderEffects : []
+                const catalog = st.shaderCatalog || []
+                const filterSummary = selected.length > 0
+                    ? (selected.length === 1 ? qsTr("1 active") : qsTr("%1 active").arg(Format.number(selected.length)))
+                    : qsTr("Off")
+                const filterSubRows = catalog.map(fx => {
+                    const on = selected.indexOf(fx.id) >= 0
+                    return {
+                        key: "fx:" + fx.id,
+                        text: fx.label,
+                        option: true,
+                        stays: true,
+                        inUse: on,
+                        value: on ? qsTr("✓ On") : "",
+                        detail: on ? qsTr("On") : "",
+                        enabled: true,
+                        busy: Busy.about("framegen") === ("fx:" + fx.id) ? Busy.text("framegen") : "",
+                        hint: on ? qsTr("Turn off") : qsTr("Turn on"),
+                        action: () => page.toggleShader(fx.id),
+                    }
+                })
+                const filterPanelOpts = catalog.map(fx => {
+                    const on = selected.indexOf(fx.id) >= 0
+                    return {
+                        text: fx.label,
+                        detail: on ? qsTr("✓ On") : "",
+                        busy: Busy.about("framegen") === ("fx:" + fx.id) ? Busy.text("framegen") : "",
+                        action: () => page.toggleShader(fx.id),
+                    }
+                })
+                rows.push(Object.assign({
+                    key: "shaders-menu",
+                    text: qsTr("Built-in filters"),
+                    value: filterSummary,
+                    detail: filterSummary,
+                    enabled: true,
+                    about: qsTr("Apply built-in MAKO post-processing filters. Performance overlay is paused while shaders are on."),
+                }, Theme.panes ? { rows: filterSubRows } : {
+                    panel: { title: qsTr("Built-in filters"),
+                             about: qsTr("Apply built-in MAKO post-processing filters. Performance overlay is paused while shaders are on."),
+                             options: filterPanelOpts }
+                }))
+
+                const activePresetObj = page.presets.find(p => p.id === page.activePreset)
+                const presetLabel = activePresetObj ? (activePresetObj.name || activePresetObj.id)
+                    : (fg && fg.preset ? fg.preset.name : qsTr("Browse"))
+                rows.push({
+                    key: "reshade-presets",
+                    text: qsTr("ReShade presets"),
+                    value: presetLabel,
+                    detail: presetLabel,
+                    opens: true,
+                    about: qsTr("Browse, install, or switch ReShade presets for this game."),
+                    action: () => page.openReShadePresets(),
+                })
             }
 
             toggleRow("frameGenEnabled", qsTr("Frame generation"),
@@ -188,14 +247,6 @@ SubPage {
             }
 
             if (isMako) {
-                toggleRow("antiLag", qsTr("Anti-Lag"),
-                          qsTr("Experimental frame queue reduction for DXVK and VKD3D games. Applies on restart."), s.antiLag, true)
-                row("hdrQuality", qsTr("HDR quality"),
-                    qsTr("Precision of HDR buffers used by scaling and shaders."),
-                    [{ value: "performance", text: qsTr("Performance") },
-                     { value: "balanced", text: qsTr("Balanced") },
-                     { value: "quality", text: qsTr("Quality") }],
-                    s.hdrQuality || "performance", true)
                 toggleRow("scaling", qsTr("Scaling"),
                           qsTr("Scales a lower in-game resolution up to fit your screen."), s.scaling, true)
                 if (s.scaling) {
@@ -217,138 +268,40 @@ SubPage {
                     toggleRow("scalingAntiAliasing", qsTr("Scaling anti-aliasing"),
                               qsTr("Smooths edges with SMAA before MAKO Scaler upscales the image."), s.scalingAntiAliasing, true)
                 }
+                toggleRow("antiLag", qsTr("Anti-Lag"),
+                          qsTr("Experimental frame queue reduction for DXVK and VKD3D games. Applies on restart."), s.antiLag, true)
+                row("hdrQuality", qsTr("HDR quality"),
+                    qsTr("Precision of HDR buffers used by scaling and shaders."),
+                    [{ value: "performance", text: qsTr("Performance") },
+                     { value: "balanced", text: qsTr("Balanced") },
+                     { value: "quality", text: qsTr("Quality") }],
+                    s.hdrQuality || "performance", true)
+                row("shaderSharpening", qsTr("Shader sharpening"),
+                    qsTr("Contrast-adaptive or deep learning sharpening after filters."),
+                    [{ value: "none", text: qsTr("Off") }, { value: "cas", text: qsTr("CAS") }, { value: "dls", text: qsTr("DLS") }],
+                    s.shaderSharpening || "none", true)
+                row("shaderAntiAliasing", qsTr("Shader anti-aliasing"),
+                    qsTr("Post-process edge smoothing inside vkBasalt."),
+                    [{ value: "none", text: qsTr("Off") }, { value: "fxaa", text: qsTr("FXAA") }, { value: "smaa", text: qsTr("SMAA") }],
+                    s.shaderAntiAliasing || "none", true)
+            }
 
-                // Nested Shaders & filters with multi-select checkmarks + ReShade presets.
-                const selected = Array.isArray(s.shaderEffects) ? s.shaderEffects : []
-                const catalog = st.shaderCatalog || []
-                const sharpVal = s.shaderSharpening || "none"
-                const aaVal = s.shaderAntiAliasing || "none"
-                const totalActive = selected.length + (page.activePreset ? 1 : 0)
-                const shaderActive = !!s.shaders || totalActive > 0 || sharpVal !== "none" || aaVal !== "none"
-                const shaderSummary = totalActive > 0
-                    ? (totalActive === 1 ? qsTr("1 active") : qsTr("%1 active").arg(Format.number(totalActive)))
-                    : shaderActive ? qsTr("On") : qsTr("Off")
-                const sharpLabel = sharpVal === "cas" ? qsTr("CAS") : sharpVal === "dls" ? qsTr("DLS") : qsTr("Off")
-                const aaLabel = aaVal === "fxaa" ? qsTr("FXAA") : aaVal === "smaa" ? qsTr("SMAA") : qsTr("Off")
-
-                const shaderSubRows = [
-                    { key: "shaders-on", text: qsTr("Enable shaders"),
-                      busy: Busy.about("framegen") === "shaders" ? Busy.text("framegen") : "",
-                      panel: Object.assign({ title: qsTr("Enable shaders"),
-                                             about: qsTr("Enables MAKO's built-in vkBasalt and ReShade filters. Performance overlay is paused while shaders are on.") },
-                                           Ui.onOff(!!s.shaders, v => page.setFg({ shaders: v }, "shaders"))) },
-                    { key: "shaderSharpening", text: qsTr("Shader sharpening"),
-                      busy: Busy.about("framegen") === "shaderSharpening" ? Busy.text("framegen") : "",
-                      panel: { title: qsTr("Shader sharpening"),
-                               about: qsTr("Contrast-adaptive or deep learning sharpening after filters."),
-                               options: [{ value: "none", text: qsTr("Off") }, { value: "cas", text: qsTr("CAS") }, { value: "dls", text: qsTr("DLS") }],
-                               current: sharpVal, pick: v => page.setFg({ shaderSharpening: v }, "shaderSharpening") } },
-                    { key: "shaderAntiAliasing", text: qsTr("Shader anti-aliasing"),
-                      busy: Busy.about("framegen") === "shaderAntiAliasing" ? Busy.text("framegen") : "",
-                      panel: { title: qsTr("Shader anti-aliasing"),
-                               about: qsTr("Post-process edge smoothing inside vkBasalt."),
-                               options: [{ value: "none", text: qsTr("Off") }, { value: "fxaa", text: qsTr("FXAA") }, { value: "smaa", text: qsTr("SMAA") }],
-                               current: aaVal, pick: v => page.setFg({ shaderAntiAliasing: v }, "shaderAntiAliasing") } },
-                ]
-                for (let i = 0; i < catalog.length; i++) {
-                    const fx = catalog[i]
-                    const on = selected.indexOf(fx.id) >= 0
-                    shaderSubRows.push({
-                        key: "fx:" + fx.id,
-                        text: fx.label,
-                        inUse: on,
-                        value: on ? qsTr("✓ On") : "",
-                        detail: on ? qsTr("On") : "",
-                        enabled: true,
-                        busy: Busy.about("framegen") === ("fx:" + fx.id) ? Busy.text("framegen") : "",
-                        hint: on ? qsTr("Turn off") : qsTr("Turn on"),
-                        action: () => page.toggleShader(fx.id),
-                    })
-                }
-                for (let pIdx = 0; pIdx < page.presets.length; pIdx++) {
-                    const pr = page.presets[pIdx]
-                    const isOn = pr.id === page.activePreset
-                    shaderSubRows.push({
-                        key: "preset:" + pr.id,
-                        text: pr.name || pr.id,
-                        inUse: isOn,
-                        value: isOn ? qsTr("✓ On") : "",
-                        detail: isOn ? qsTr("On") : "",
-                        enabled: true,
-                        busy: Busy.about("reshade-active") === ("preset:" + pr.id) ? Busy.text("reshade-active") : "",
-                        hint: isOn ? qsTr("Turn off") : qsTr("Turn on"),
-                        action: () => page.togglePreset(pr.id),
-                    })
-                }
-                shaderSubRows.push({
-                    key: "browse-reshade",
-                    text: qsTr("Browse ReShade presets…"),
-                    opens: true,
-                    action: () => page.openReShadePresets(),
-                })
-
-                const shaderPanelOpts = [
-                    { text: qsTr("Enable shaders"), detail: s.shaders ? qsTr("On") : qsTr("Off"),
-                      busy: Busy.about("framegen") === "shaders" ? Busy.text("framegen") : "",
-                      action: () => page.setFg({ shaders: !s.shaders }, "shaders") },
-                    { text: qsTr("Shader sharpening"), detail: sharpLabel,
-                      busy: Busy.about("framegen") === "shaderSharpening" ? Busy.text("framegen") : "",
-                      action: () => {
-                          const order = ["none", "cas", "dls"]
-                          page.setFg({ shaderSharpening: order[(order.indexOf(sharpVal) + 1) % order.length] }, "shaderSharpening")
-                      } },
-                    { text: qsTr("Shader anti-aliasing"), detail: aaLabel,
-                      busy: Busy.about("framegen") === "shaderAntiAliasing" ? Busy.text("framegen") : "",
-                      action: () => {
-                          const order = ["none", "fxaa", "smaa"]
-                          page.setFg({ shaderAntiAliasing: order[(order.indexOf(aaVal) + 1) % order.length] }, "shaderAntiAliasing")
-                      } },
-                ].concat(catalog.map(fx => {
-                    const on = selected.indexOf(fx.id) >= 0
-                    return {
-                        text: fx.label,
-                        detail: on ? qsTr("✓ On") : "",
-                        busy: Busy.about("framegen") === ("fx:" + fx.id) ? Busy.text("framegen") : "",
-                        action: () => page.toggleShader(fx.id),
-                    }
-                }), page.presets.map(pr => {
-                    const isOn = pr.id === page.activePreset
-                    return {
-                        text: pr.name || pr.id,
-                        detail: isOn ? qsTr("✓ On") : "",
-                        busy: Busy.about("reshade-active") === ("preset:" + pr.id) ? Busy.text("reshade-active") : "",
-                        action: () => page.togglePreset(pr.id),
-                    }
-                }), [{
-                    text: qsTr("Browse ReShade presets…"),
-                    action: () => page.openReShadePresets(),
-                }])
-
-                rows.push(Object.assign({
-                    key: "shaders-menu",
-                    text: qsTr("Shaders & filters"),
-                    value: shaderSummary,
-                    detail: shaderSummary,
-                    enabled: true,
-                    about: qsTr("Apply built-in MAKO shaders and ReShade filters concurrently. Performance overlay is paused while shaders are on."),
-                }, Theme.panes ? { rows: shaderSubRows } : {
-                    panel: { title: qsTr("Shaders & filters"),
-                             about: qsTr("Apply built-in MAKO shaders and ReShade filters concurrently. Performance overlay is paused while shaders are on."),
-                             options: shaderPanelOpts }
-                }))
+            if (st.makoInstalled || st.lsfgInstalled) {
+                const engines = []
+                if (st.makoInstalled) engines.push({ value: "mako", text: qsTr("MAKO") })
+                if (st.lsfgInstalled) engines.push({ value: "lsfg", text: qsTr("lsfg-vk") })
+                row("backend", qsTr("Engine"),
+                    qsTr("MAKO includes frame generation, scaling, Anti-Lag and ReShade shaders. lsfg-vk is kept as a second choice and needs Lossless Scaling."),
+                    engines, be, true)
             }
         } else {
             rows.push({
-                key: "reshade", text: qsTr("Shaders & filters"), pending: !fg, opens: true,
+                key: "reshade-presets", text: qsTr("ReShade presets"), pending: !fg, opens: true,
                 value: fg && fg.preset ? fg.preset.name : (fg && fg.presetsCount > 0 ? qsTr("%1 saved").arg(Format.number(fg.presetsCount)) : qsTr("Browse")),
                 action: () => page.openReShadePresets(),
             })
         }
 
-        rows.push({
-            key: "overlay", text: qsTr("Performance overlay"), pending: !pg,
-            panel: shell && shell.perfChoice ? shell.perfChoice(pg, l => page.change("overlay", qsTr("Changing…"), "perfoverlay.setGame", { level: l }, r => { if (o) o.perfGame = r })) : undefined
-        })
         return rows
     }
 
