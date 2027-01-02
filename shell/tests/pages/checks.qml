@@ -68,14 +68,15 @@ Item {
             shell.browserUrl = ""
             const page = open("BrowserPage.qml")
             answer("web.status", { bookmarks: [{ url: "https://a.example/", title: "A" }], forget: [] })
-            const list = listIn(page), row = key => page.rows.find(r => r.key === key)
-            verify(page.listing && list.visible)
+            const row = key => page.rows.find(r => r.key === key)
+            verify(page.listing && !page.onPage)
             verify(!row("page") && !row("reload"))      // no page yet
             row("b:https://a.example/").action()
             verify(!page.listing)
             compare(shell.browserUrl, "https://a.example/")
-            page.onBack()                               // nothing behind it: the list, over the page
-            verify(page.listing && row("page") && row("reload"))
+            page.onBack()                               // nothing behind it: the drawer, over the page
+            const list = listIn(page)
+            verify(page.listing && list && list.visible && row("page") && row("reload"))
             row("mark").action()
             compare(asked("web.setBookmark")[0].params.on, false)
             answer("web.setBookmark", { bookmarks: [], forget: [] })

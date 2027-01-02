@@ -17,6 +17,7 @@ SubPage {
     property string statusText: ""
     property var androidStatus: ({})
     readonly property bool waydroidReady: !isApk || !!androidStatus.ready
+        || (!!androidStatus.waydroidInstalled && !!androidStatus.initialized && androidStatus.binderAvailable !== false)
     title: game.title || qsTr("App")
     detail: isApk ? qsTr("Android APK") : qsTr("Flathub")
     hints: confirm.visible ? []
@@ -68,6 +69,27 @@ SubPage {
         }
     }
 
+    Connections {
+        target: Backend
+        function onNotification(method, params) {
+            if (method !== "apps.changed") return
+            if (page.isApk) {
+                Backend.call("android.apps", {}, (r, err) => {
+                    if (!err && r) {
+                        page.androidStatus = r.status || page.androidStatus
+                        page.installed = (r.apps || []).some(a => (a.packageName || a.key) === page.packageName)
+                    }
+                })
+            } else {
+                Backend.call("web.apps", {}, (r, err) => {
+                    if (!err && r) {
+                        page.installed = (r.flatpakApps || []).some(a => a.appId === page.appId && !!a.installed)
+                    }
+                })
+            }
+        }
+    }
+
     function installApp() {
         if (page.busy) return
         if (page.isApk && !page.waydroidReady) {
@@ -88,6 +110,10 @@ SubPage {
                     page.shell.toast(err, "bad")
                     return
                 }
+                if (r && r.queued) {
+                    page.shell.toast(qsTr("Downloading %1 in Downloads…").arg(page.title), "info")
+                    return
+                }
                 page.installed = true
                 page.shell.toast(qsTr("Installed %1").arg(page.title), "good")
             })
@@ -97,6 +123,10 @@ SubPage {
                 page.statusText = ""
                 if (err) {
                     page.shell.toast(err, "bad")
+                    return
+                }
+                if (r && r.queued) {
+                    page.shell.toast(qsTr("Downloading %1 in Downloads…").arg(page.title), "info")
                     return
                 }
                 page.installed = true

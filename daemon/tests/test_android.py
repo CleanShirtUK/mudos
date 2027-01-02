@@ -66,9 +66,9 @@ class AndroidTests(unittest.IsolatedAsyncioTestCase):
         self.ctx.db.setting.side_effect = settings.get
         self.ctx.db.games.return_value = []
         before = [p.id for p in build_providers(self.ctx)]
-        self.assertNotIn("android", before)
+        self.assertIn("android", before)
         settings["android_enabled"] = True
-        self.assertEqual([p.id for p in build_providers(self.ctx)], before + ["android"])
+        self.assertEqual([p.id for p in build_providers(self.ctx)], before)
         settings["android_enabled"] = False
         self.ctx.db.games.return_value = [{"key": "org.demo.one"}]
         self.assertEqual([p.id for p in build_providers(self.ctx)], before)

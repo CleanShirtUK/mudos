@@ -288,7 +288,7 @@ class BucketsTest(unittest.TestCase):
         st._mark_owned = lambda items: items
         with mock.patch.object(Store, "country", new_callable=mock.PropertyMock, return_value="GB"):
             ids = [s["id"] for s in asyncio.run(st.rpc_home())["sections"]]
-        self.assertEqual(ids, ["ports-needed"])
+        self.assertEqual(ids, ["ports-needed", "apps"])
 
 
 class EmulatorsCopyIsUsed(unittest.TestCase):

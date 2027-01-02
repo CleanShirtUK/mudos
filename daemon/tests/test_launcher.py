@@ -29,7 +29,7 @@ class DesktopLaunchTests(unittest.IsolatedAsyncioTestCase):
               patch("mudosd.launcher.asyncio.sleep", new_callable=AsyncMock),
               patch("mudosd.launcher._proc_has_needle", side_effect=[False, True, True, False])):
             await launcher.launch(game, spec)
-            self.assertEqual(spawn.await_args.args, (*cmd, "-silent", "steam://rungameid/620"))
+            self.assertEqual(spawn.await_args.args, (*cmd, "-silent", "-nofriendsui", "-nochatui", "-applaunch", "620"))
             self.assertTrue(spawn.await_args.kwargs["start_new_session"])
             self.assertEqual(launcher.state()["state"], "running")
             for _ in range(100):

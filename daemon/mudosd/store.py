@@ -1033,6 +1033,12 @@ class Store:
         if android is None:
             raise RpcError("Android support is not available.")
         download_url = await self._resolve_apk_url(url, package_name)
+        if hasattr(android, "rpc_install_remote"):
+            return await android.rpc_install_remote(
+                url=download_url,
+                title=title or package_name,
+                package_name=package_name,
+            )
 
         def _download(dest: Path) -> None:
             req = urllib.request.Request(download_url, headers={"User-Agent": USER_AGENT})
