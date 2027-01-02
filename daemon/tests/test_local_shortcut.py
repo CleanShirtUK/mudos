@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from mudosd.providers.local import LocalGameProvider
-from mudosd.rpc import RpcError
+from mudosd.rpc import RpcError, RpcServer
 
 
 class LocalShortcutTest(unittest.TestCase):
@@ -28,7 +28,7 @@ class LocalShortcutTest(unittest.TestCase):
         )
         ctx = SimpleNamespace(
             paths=paths,
-            library=SimpleNamespace(refresh_provider=mock.AsyncMock()),
+            library=SimpleNamespace(refresh_now=mock.AsyncMock()),
         )
         return LocalGameProvider(ctx)
 
@@ -66,6 +66,32 @@ class LocalShortcutTest(unittest.TestCase):
             self.assertEqual(apps[0]["args"], ["--play"])
             self.assertFalse(apps[1]["isGame"])
             self.assertEqual(apps[1]["args"], [])
+
+    def test_desktop_rpc_discovers_flatpak_and_launches_selected_app(self):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            prov = self._make(tmp)
+            prov.ctx.mode = "desktop"
+            apps = tmp / ".local/share/flatpak/exports/share/applications"
+            apps.mkdir(parents=True)
+            exe = tmp / "test game"
+            exe.write_text("#!/bin/sh\n")
+            exe.chmod(0o755)
+            wd = tmp / "data"
+            wd.mkdir()
+            (apps / "bad.desktop").write_bytes(b"\xff")
+            (apps / "test.desktop").write_text(
+                f'[Desktop Entry]\nType=Application\nName=Local Test\nExec="{exe}" --fast %u\nPath={wd}\n'
+            )
+            server = RpcServer(tmp / "test.sock")
+            server.register_object("local", prov)
+            app = next(a for a in server._methods["local.desktopApps"]() if a["name"] == "Local Test")
+            result = asyncio.run(server._methods["local.addShortcut"](
+                title=app["name"], exe=app["exe"], args=app["args"], working_dir=app["workingDir"]))
+            prov.ctx.library.refresh_now.assert_awaited_once_with("local")
+            spec = asyncio.run(prov.launch(result))
+            self.assertEqual(spec.argv, [str(exe), "--fast"])
+            self.assertEqual(spec.cwd, str(wd))
 
     def test_add_shortcut_linux_windows_launch_and_safe_uninstall(self):
         with tempfile.TemporaryDirectory() as d:

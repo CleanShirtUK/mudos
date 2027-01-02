@@ -310,29 +310,34 @@ class Launcher:
         if desktop and not self.session_env:
             self.session_env = {k: os.environ[k] for k in SESSION_ENV_KEYS if os.environ.get(k)}
 
-        # Detached desktop handoff (e.g. desktop Steam steam://rungameid/<appid>):
-        # fire-and-forget to the host's running Steam client without holding a scope.
+        # Detached games use a host client outside our systemd scopes.
         if spec.detached or spec.handoff:
             if spec.handoff:
                 await spec.handoff()
             else:
                 env_full = {**os.environ, **self.session_env, **spec.env, "MUDOS_GAME_ID": game["id"]}
                 log.info("launch detached %s: %s", game["id"], _program(spec.argv))
+                argv = spec.argv
+                if desktop and game["id"].startswith("steam:") and argv and argv[-1].startswith("steam://rungameid/"):
+                    # Keep both native and Flatpak command prefixes intact.
+                    argv = [*argv[:-1], "-silent", argv[-1]]
                 await asyncio.create_subprocess_exec(
-                    *spec.argv, env=env_full, cwd=spec.cwd or None,
+                    *argv, env=env_full, cwd=spec.cwd or None, start_new_session=desktop,
                     stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
                 )
             now = time.time()
-            self.ctx.db.record_play(game["id"], now, now)
             self.ctx.library.touch(game["id"])
             self._stop_auth_watch()
-            self.current = None
+            appid = str((game.get("extra") or {}).get("appId") or game["id"].partition(":")[2])
+            if desktop and game["id"].startswith("steam:") and appid.isdigit():
+                self._check_cancelled(game["id"])
+                self.current = {"gameId": game["id"], "state": "running", "started": now, "frozen": False,
+                                "detached": True, "stage": f"Launching {game['title']}…"}
+                asyncio.create_task(self._watch_desktop_steam(self.current, appid))
+            else:
+                self.ctx.db.record_play(game["id"], now, now)
+                self.current = None
             self._push()
-            # Watch detached desktop Steam game exit in background so non-Steam-Cloud
-            # titles still back up saves to the Home Server once the game closes.
-            if game["id"].startswith("steam:") and hasattr(self.ctx, "saves"):
-                appid = str((game.get("extra") or {}).get("appId") or game["id"].split(":", 1)[-1])
-                asyncio.create_task(self._watch_detached_steam_saves(game["id"], appid))
             return {"gameId": game["id"], "state": "detached", "started": now}
 
         unit = unit_name(game["id"])
@@ -443,30 +448,30 @@ class Launcher:
             if stage:
                 self.set_stage(stage, detail)
 
-    async def _watch_detached_steam_saves(self, game_id: str, appid: str) -> None:
-        """Poll for a detached Desktop Steam AppID's reaper/game process and trigger
-        Home Server save upload when it exits."""
-        if not appid.isdigit():
-            return
+    async def _watch_desktop_steam(self, current: dict, appid: str) -> None:
+        """Steam owns the game. Track its lifetime independently of the client."""
+        game_id = current["gameId"]
         uid = str(os.getuid())
         needle = f"appid={appid}"
-        # Wait up to 90s for Steam to spawn the game's reaper process
-        seen = False
-        for _ in range(45):
-            await asyncio.sleep(2.0)
-            if await asyncio.to_thread(_proc_has_needle, uid, needle):
-                seen = True
-                break
-        if not seen:
-            return
-        # Wait until the game closes (poll every 5s)
-        while await asyncio.to_thread(_proc_has_needle, uid, needle):
-            await asyncio.sleep(5.0)
         try:
-            await self.ctx.saves.after(game_id)
-            self.ctx.rpc.notify("saves.synced", {"gameId": game_id, "ok": True})
-        except Exception as err:  # noqa: BLE001
-            log.warning("detached save sync for %s failed: %s", game_id, err)
+            for _ in range(45):
+                await asyncio.sleep(2.0)
+                if self.current is not current:
+                    return
+                if await asyncio.to_thread(_proc_has_needle, uid, needle):
+                    break
+            else:
+                return
+            while await asyncio.to_thread(_proc_has_needle, uid, needle):
+                await asyncio.sleep(2.0)
+        finally:
+            if self.current is current:
+                self.current = None
+                self._push()
+        self.ctx.db.record_play(game_id, current["started"], time.time())
+        self.ctx.library.touch(game_id)
+        if hasattr(self.ctx, "saves"):
+            await self._sync_saves_after(game_id)
 
     async def _pass_setup_dialogs(self, game_id: str) -> None:
         """Answer SETUP_WINDOWS for the player, in a
@@ -860,7 +865,7 @@ class Launcher:
         """Every unit holding the game. Launchers such as `flatpak run` move the
         game out of our scope into their own, so ask the kernel where the main
         process lives now rather than assuming."""
-        if not self.current:
+        if not self.current or self.current.get("detached"):
             return []
         extra = self.current.setdefault("extraUnits", [])
         own = self.current["unit"] + ".scope"
@@ -904,6 +909,8 @@ class Launcher:
         """Games left running by an earlier daemon (restarted for an update):
         nothing tracks them any more, and a new launch could not take their
         unit name. Stop them; the console starts with no game running."""
+        if getattr(self.ctx, "mode", "console") == "desktop":
+            return
         try:
             out = await procutil.run(["systemctl", "--user", "list-units", "--plain", "--no-legend",
                                       "--state=active", "mudos-game-*"], timeout=10)
@@ -945,6 +952,10 @@ class Launcher:
         # and left a frozen Soulstorm running under the next game).
         current = self.current
         if not current:
+            return
+        if current.get("detached"):
+            self.current = None
+            self._push()
             return
         if current.get("state") == "starting" or current.get("prelaunch"):
             # Nothing has been started yet (saves, prefix or sign-in still
@@ -1055,7 +1066,7 @@ class Launcher:
     async def set_frozen(self, frozen: bool) -> None:
         async with self._freeze_lock:
             current = self.current
-            if not current or current["frozen"] == frozen:
+            if not current or current.get("detached") or current["frozen"] == frozen:
                 return
             # A closing game is never frozen: its window going away brings Home
             # back, and a freeze then left it unstoppable (UAT SD-21).
@@ -1147,7 +1158,7 @@ async def _game_has_keyboard(app_id: int, env: dict) -> bool:
 
 
 def _proc_has_needle(uid: str, needle: str) -> bool:
-    needle_l = needle.lower()
+    token = re.compile(rb"(?<![a-z0-9_])" + re.escape(needle.encode()) + rb"(?![0-9])", re.I)
     try:
         for entry in os.scandir("/proc"):
             if not entry.name.isdigit():
@@ -1156,7 +1167,7 @@ def _proc_has_needle(uid: str, needle: str) -> bool:
                 if str(os.stat(entry.path).st_uid) != uid:
                     continue
                 raw = Path(entry.path, "cmdline").read_bytes()
-                if raw and needle_l in raw.replace(b"\x00", b" ").decode(errors="replace").lower():
+                if token.search(raw):
                     return True
             except OSError:
                 continue

@@ -5,6 +5,11 @@ import Mudos
 
 Window {
     id: home
+    // Set before the first frame, including before the daemon replies.
+    property bool desktopSession: false
+    property bool modeKnown: false
+    property bool yieldedToGame: false
+    onClosing: (close) => { if (Ui.desktopMode) Qt.quit() }
     visible: true
     visibility: Window.FullScreen
     width: 1920
@@ -179,27 +184,64 @@ Window {
     // everything else; during quit/exit, a clean "Closing…" cover shows instead.
     // Held until the game's window has settled (F21): launchers and splash
     // windows that come and go first are never seen.
-    readonly property bool launchCover: runningId !== "" && Gamescope.gameInFront && !Gamescope.gameSettled && !hasShownGame && !isStopping
+    readonly property bool launchCover: runningId !== "" && !hasShownGame && !isStopping && !quitting
+        && (Ui.desktopMode || (Gamescope.gameInFront && !Gamescope.gameSettled))
+    readonly property bool canCancelLaunch: (startCover || launchCover) && !quitting && !isStopping
+    // A desktop compositor sends no gamescope window events. Wait for the
+    // process handoff, then give the new window time to map before stepping aside.
+    Timer {
+        interval: 2000
+        running: Ui.desktopMode && home.launchCover && home.running && home.running.state === "running"
+        onTriggered: {
+            home.yieldedToGame = true
+            home.showMinimized()
+            home.hasShownGame = true
+        }
+    }
+    function restoreDesktop() {
+        yieldedToGame = false
+        showFullScreen()
+        raise()
+        requestActivate()
+    }
+    function cancelLaunch() {
+        if (!canCancelLaunch) return
+        ++startAttempt
+        launchNext = ""
+        endStart()
+        if (runningId) quitGame()
+        else Backend.call("library.quit", {}, (r, err) => { if (err) toast(err, "bad") })
+        toast(qsTr("Launch cancelled"), "info")
+    }
     // The game's window changing mid-session (a launcher handing over to the
     // game, a setup window): black until the new one settles, then a fade.
-    onLaunchCoverChanged: console.info("cover: launch", launchCover, "settled", Gamescope.gameSettled)
+    onLaunchCoverChanged: {
+        if (launchCover) {
+            Gamepad.target = home
+            Gamepad.passthrough = false
+            startShield.forceActiveFocus()
+        } else if (runningId && !guideOpen && !overlayPowerOpen && !overlayKeyboardOpen && !quitting && !isStopping) {
+            Gamepad.target = null
+            Gamepad.passthrough = true
+        }
+    }
     onSwitchCoverChanged: console.info("cover: switch", switchCover, "settled", Gamescope.gameSettled)
-    readonly property bool switchCover: runningId !== "" && Gamescope.gameInFront && hasShownGame && !isStopping && !quitting
+    readonly property bool switchCover: !Ui.desktopMode && runningId !== "" && Gamescope.gameInFront && hasShownGame && !isStopping && !quitting
         && Gamescope.gameShown && !Gamescope.gameSettled
     // Quit chosen: the cover goes up at once, over the game while it closes
     // (B18: a game that takes its grace to close showed and played on).
     property bool quitting: false
     readonly property bool stopCover: runningId !== "" && (quitting
-        || Gamescope.gameInFront && !Gamescope.gameShown && (isStopping || (hasShownGame && !managedLauncherRunning)))
+        || !Ui.desktopMode && Gamescope.gameInFront && !Gamescope.gameShown && (isStopping || (hasShownGame && !managedLauncherRunning)))
     // Gamescope draws the overlay window above the game: the Guide, quick menus, power, keyboard, or splash.
-    readonly property bool overlayShown: guideOpen || overlayPowerOpen || overlayKeyboardOpen || !!overlayGameLink || launchCover || stopCover
-        || transitionCover.opacity > 0
+    readonly property bool overlayShown: !Ui.desktopMode && (guideOpen || overlayPowerOpen || overlayKeyboardOpen
+        || !!overlayGameLink || launchCover || stopCover || transitionCover.opacity > 0)
     onOverlayShownChanged: Gamescope.setOverlayShown(overlay, overlayShown)
     Connections {
         target: Gamescope
         function onGameSettledChanged() {
             const firstShow = !home.hasShownGame
-            if (Gamescope.gameSettled && home.runningId !== "") {
+            if (!Ui.desktopMode && Gamescope.gameSettled && home.runningId !== "") {
                 home.hasShownGame = true
                 // Only Battle.net's first window is its login form. Ubisoft
                 // Connect shows a splash and its updater first: a keyboard
@@ -262,7 +304,10 @@ Window {
     // Friends on every network (social.overview), kept current for Tools and the Guide.
     property var social: ({ networks: [], friends: [], unread: 0, ready: false })
     readonly property int friendsOnline: (social.friends || []).filter(f => f.state === "ingame" || f.state === "online").length
-    function loadSocial() { Backend.call("social.overview", {}, (r, err) => { if (!err) home.social = r }) }
+    function loadSocial() {
+        Backend.call("social.overview", {}, (r, err) => { if (!err) home.social = r })
+        if (Ui.desktopMode) Backend.call("social.watch", { on: true })
+    }
     function openSocial() {
         if (runningId !== "") {
             if (!guideOpen) openGuide()
@@ -466,7 +511,14 @@ Window {
     function launch(gameId) {
         const game = Backend.games.get(gameId)
         gameId = game.partnerGameId || gameId
-        if (runningId === gameId) { resumeGame(); return }
+        if (runningId === gameId) {
+            if (Ui.desktopMode) {
+                yieldedToGame = true
+                showMinimized()
+            }
+            else resumeGame()
+            return
+        }
         if (runningId) { askSwitch(gameId); return }
         if (startingId) return
         savesChoiceId = ""
@@ -1218,19 +1270,21 @@ Window {
         Gamescope.game = runningId
         if (runningId) {
             wake()
-            Gamepad.target = null
             Gamescope.gameInFront = true
-            Gamepad.passthrough = true
+            Gamepad.target = launchCover ? home : null
+            Gamepad.passthrough = !launchCover
             const prof = (running && running.gamepadProfile) ? running.gamepadProfile : gamepadProfiles[0]
             announcedProfileId = running.gamepadProfile ? prof.id : ""
             applyGamepadProfile(prof)
             startCover = false      // launchCover has it from here
+            if (launchCover) startShield.forceActiveFocus()
             if (running.pointer)
                 toast(qsTr("Left stick moves the pointer, A clicks, Guide + X opens keyboard."))
             else if (prof.mode === "kbm")
                 toast(qsTr("Input type: %1").arg(inputTypeName(prof.mode)), "info")
         } else {
             startCover = false
+            if (yieldedToGame) restoreDesktop()
             closeGuide(true)
             quitting = false
             if (launchNext) {
@@ -1254,7 +1308,7 @@ Window {
     function checkOnboarding() {
         if (onboardingChecked || !Backend.connected || !bootSplash.done) return
         onboardingChecked = true
-        if (Ui.desktopMode || Backend.previewValue("MUDOS_DESKTOP_MODE")) { Ui.desktopMode = true; return }
+        if (desktopSession || Ui.desktopMode || Backend.previewValue("MUDOS_DESKTOP_MODE")) { Ui.desktopMode = true; return }
         Backend.call("system.onboarding", {}, (r, err) => {
             // No answer: ask again, or a new console is never set up.
             if (err || !r) { home.onboardingChecked = false; onboardingAgain.restart(); return }
@@ -1278,7 +1332,10 @@ Window {
                 Backend.call("network.status", {}, (r, e) => { if (!e && r) Ui.network = r })
                 Backend.call("remote.status", {}, (r, e) => { if (!e) remoteKeys.pending = r.pending || [] })
                 Backend.call("session.info", {}, (r, err) => {
-                    if (!err && r && r.mode === "desktop") Ui.desktopMode = true
+                    if (!err && r) {
+                        if (r.mode === "desktop") Ui.desktopMode = true
+                        home.modeKnown = true
+                    }
                 })
                 Backend.call("system.info", {}, (r, err) => {
                     if (!err && r) {
@@ -1433,6 +1490,10 @@ Window {
     // Detail). Overlays and dialogs outside the stack are left alone.
     onActiveFocusItemChanged: Qt.callLater(keepFocusOnTop)
     function keepFocusOnTop() {
+        if (canCancelLaunch && !guideOpen && !topModal(home)) {
+            if (!startShield.activeFocus) startShield.forceActiveFocus()
+            return
+        }
         // The full-window item holding the pages and overlays takes no input:
         // focus left there (an overlay closed under it) goes to the page.
         if (home.activeFocusItem === stage || home.activeFocusItem === home.contentItem) {
@@ -1631,6 +1692,10 @@ Window {
     }
 
     Component.onCompleted: {
+        if (desktopSession) {
+            Ui.desktopMode = true
+            modeKnown = true
+        }
         Gamescope.registerHome(home)
         Gamepad.target = home
         Qt.callLater(Gamepad.focusTarget)   // once the window is actually shown
@@ -1863,8 +1928,11 @@ Window {
             id: startShield
             // Only while it is needed: a notice that opened during a start gave
             // the controller back here as it closed, and no press did anything.
-            visible: home.startCover
-            Keys.onPressed: (event) => { event.accepted = true }
+            visible: home.startCover || home.launchCover
+            Keys.onPressed: (event) => {
+                if (!event.isAutoRepeat && (Buttons.is(event, Buttons.b) || event.key === Qt.Key_B)) home.cancelLaunch()
+                event.accepted = true
+            }
         }
         LaunchScreen {
             anchors.fill: parent
@@ -1872,6 +1940,11 @@ Window {
             mode: home.stopCover ? "stopping" : "starting"
             stage: home.running && home.running.stage ? home.running.stage : ""
             detail: home.running && home.running.detail ? home.running.detail : ""
+            HintBar {
+                visible: home.canCancelLaunch
+                anchors { bottom: parent.bottom; right: parent.right; margins: Theme.margin }
+                hints: [{ button: "b", text: qsTr("Cancel") }]
+            }
             // The development Guide (F12, previews) sits under it: without
             // gamescope a game never settles, so the cover would hide it.
             visible: (home.startCover || home.launchCover || home.stopCover) && !guidePreview.active
@@ -1903,7 +1976,7 @@ Window {
             id: noController
             anchors.fill: parent
             shell: home
-            active: noControllerGraceDone && Gamepad.ready && Gamepad.controllers.length === 0
+            active: home.modeKnown && noControllerGraceDone && Gamepad.ready && Gamepad.controllers.length === 0
                     && !Ui.desktopMode
                     && !home.runningId && Backend.connected && !updateScreen.visible && !Backend.previewValue("SEQ")
                     && !Backend.previewValue("TAB") && !Backend.previewValue("OPEN")
@@ -2138,7 +2211,7 @@ Window {
         x: 0; y: 0
         width: home.width
         height: home.height
-        visible: Gamescope.available
+        visible: !Ui.desktopMode && Gamescope.available
         Component.onCompleted: Gamescope.registerNotifier(notifier)
         Item {
             width: 1920
@@ -2173,7 +2246,7 @@ Window {
         x: 0; y: 0
         width: home.width
         height: home.height
-        visible: Gamescope.available
+        visible: !Ui.desktopMode && Gamescope.available
         Component.onCompleted: Gamescope.registerOverlay(overlay)
 
         // Black under the launch screen while a window switch settles, then
@@ -2188,7 +2261,7 @@ Window {
             Behavior on opacity { NumberAnimation { duration: transitionCover.opacity > 0.5 ? 240 : 0; easing.type: Easing.OutCubic } }
         }
         LaunchScreen {
-            visible: (home.launchCover || home.stopCover) && !home.guideOpen && !home.overlayPowerOpen && !home.overlayGameLink && !home.overlayKeyboardOpen
+            visible: !Ui.desktopMode && (home.launchCover || home.stopCover) && !home.guideOpen && !home.overlayPowerOpen && !home.overlayGameLink && !home.overlayKeyboardOpen
             sounds: false
             width: stage.width
             height: stage.height
@@ -2198,6 +2271,11 @@ Window {
             mode: home.stopCover ? "stopping" : "starting"
             stage: home.running && home.running.stage ? home.running.stage : ""
             detail: home.running && home.running.detail ? home.running.detail : ""
+            HintBar {
+                visible: home.canCancelLaunch
+                anchors { bottom: parent.bottom; right: parent.right; margins: Theme.margin }
+                hints: [{ button: "b", text: qsTr("Cancel") }]
+            }
         }
         Item {
             visible: home.guideOpen   // nothing to render while hidden
@@ -2285,27 +2363,6 @@ Window {
                             })
                         }
                         onClosed: home.closeOverlayKeyboard()
-                    }
-                    Rectangle {
-                        anchors.horizontalCenter: ovKb.horizontalCenter
-                        anchors.bottom: ovKb.dockTop ? undefined : ovKb.top
-                        anchors.bottomMargin: 8
-                        anchors.top: ovKb.dockTop ? ovKb.bottom : undefined
-                        anchors.topMargin: 8
-                        width: ovKbHint.implicitWidth + 32
-                        height: 36
-                        radius: 18
-                        color: Theme.fade(Theme.surface, 0.9)
-                        border.width: 1
-                        border.color: Theme.glassRim
-                        Text {
-                            id: ovKbHint
-                            anchors.centerIn: parent
-                            text: qsTr("A types, X deletes, Y space, View tab, LB/RB move, Start enter, B closes, Guide + X shows or hides it")
-                            color: Theme.textDim
-                            font.family: Theme.font
-                            font.pixelSize: Theme.textSmall
-                        }
                     }
                 }
             }

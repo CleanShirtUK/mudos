@@ -88,7 +88,13 @@ int main(int argc, char *argv[]) {
     const bool recovery = app.arguments().contains(QStringLiteral("--recovery"));
     const bool desktopMode = app.arguments().contains(QStringLiteral("--desktop"))
                              || qEnvironmentVariableIsSet("MUDOS_DESKTOP_MODE");
-    if (desktopMode) qputenv("MUDOS_DESKTOP_MODE", "1");
+    if (desktopMode) {
+        qputenv("MUDOS_DESKTOP_MODE", "1");
+        if (!qEnvironmentVariableIsSet("MUDOS_SOCKET")) {
+            const auto runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+            qputenv("MUDOS_SOCKET", (runtime + QStringLiteral("/mudos-desktop.sock")).toUtf8());
+        }
+    }
     Boot boot(recovery);
     WebCookies::finishClearing();
 
@@ -111,6 +117,7 @@ int main(int argc, char *argv[]) {
     engine.addImageProvider("qr", new QrProvider);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(3); }, Qt::QueuedConnection);   // 3: the QML did not load
+    if (!recovery) engine.setInitialProperties({{QStringLiteral("desktopSession"), desktopMode}});
     engine.loadFromModule("Mudos", recovery ? "RecoveryMain" : "Main");
     const int rc = app.exec();
     // Quit on purpose (SIGTERM, a restart): mudos-session does not count this

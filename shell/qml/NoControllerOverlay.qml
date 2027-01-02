@@ -28,6 +28,7 @@ FocusScope {
     }
     property int search: 0           // an answer to an earlier search is not this one's
     function startPairing() {
+        if (Ui.desktopMode) return
         const mine = ++search
         statusText = searching
         btAvailable = true
@@ -43,9 +44,13 @@ FocusScope {
     // The link ends once a controller was connected through it. If that one
     // went away again while this screen is still up, offer a fresh one.
     function newLink() {
+        if (Ui.desktopMode) return
         Backend.call("companion.controllerPairLink", {}, (r, err) => { if (!err && r && r.url) root.qrUrl = r.url })
     }
     function stopPairing() {
+        if (Ui.desktopMode) return
+        if (!search) return   // initial visibility change before any search began
+        search = 0
         Backend.call("system.bluetoothAutoPair", { active: false, owner: "screen" })
     }
 
