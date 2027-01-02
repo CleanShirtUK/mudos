@@ -125,7 +125,6 @@ Item {
             anchors.fill: parent
             color: "#000000"
             opacity: card.selected ? 0 : Theme.cardDim
-            visible: opacity > 0
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
         }
     }

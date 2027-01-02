@@ -78,7 +78,7 @@ QtObject {
     readonly property color badge: c.badge || accent
     readonly property color scrim: c.scrim                  // behind dialogs
     readonly property color dim: c.dim                      // over art: "not installed"
-    readonly property real cardDim: 0.28                    // slight darkening on unselected game cards
+    readonly property real cardDim: 0.48                    // darkening on unselected game cards
     readonly property color neutralButton: c.neutralButton  // glyphs for non-face buttons
     readonly property color glyph: c.glyph                  // letters on controller button glyphs
 
