@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from .providers.base import ProviderError
+from .providers.flatpak import FlatpakProvider
 from .rpc import RpcError
 
 WIDEVINE_PATHS = (
@@ -151,3 +153,51 @@ class Web:
         saved[aid] = entry
         self.ctx.db.set_setting("webMedia", saved)
         return self.rpc_media()
+
+    def _flatpak(self) -> FlatpakProvider:
+        library = getattr(self.ctx, "library", None)
+        providers = getattr(library, "providers", None) or {}
+        prov = providers.get("flatpak")
+        if isinstance(prov, FlatpakProvider):
+            return prov
+        cached = getattr(self, "_flatpak_provider", None)
+        if cached is None:
+            cached = FlatpakProvider(self.ctx)
+            self._flatpak_provider = cached
+        return cached
+
+    async def rpc_apps(self) -> dict[str, Any]:
+        """Return web apps and Flatpak utility/media apps for the Apps tab."""
+        media = self.rpc_media()
+        fp = await self._flatpak().list_apps()
+        return {
+            "webApps": media["apps"],
+            "widevine": media["widevine"],
+            "flatpakAvailable": fp["available"],
+            "flatpakReason": fp["reason"],
+            "flatpakApps": fp["apps"],
+        }
+
+    async def rpc_install_flatpak(self, app_id: str) -> dict[str, Any]:
+        fp = self._flatpak()
+        try:
+            res = await fp.install_app(app_id)
+        except ProviderError as err:
+            raise RpcError(str(err)) from None
+        listed = await fp.list_apps()
+        return {**res, "flatpakAvailable": listed["available"], "flatpakApps": listed["apps"]}
+
+    async def rpc_uninstall_flatpak(self, app_id: str) -> dict[str, Any]:
+        fp = self._flatpak()
+        try:
+            res = await fp.uninstall_app(app_id)
+        except ProviderError as err:
+            raise RpcError(str(err)) from None
+        listed = await fp.list_apps()
+        return {**res, "flatpakAvailable": listed["available"], "flatpakApps": listed["apps"]}
+
+    async def rpc_launch_flatpak(self, app_id: str) -> dict[str, Any]:
+        try:
+            return await self._flatpak().launch_app(app_id)
+        except ProviderError as err:
+            raise RpcError(str(err)) from None

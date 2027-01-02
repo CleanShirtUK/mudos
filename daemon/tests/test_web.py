@@ -1,7 +1,10 @@
 """The web browser's bookmarks, and the sites a store's sign-out forgets."""
 import unittest
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
+from mudosd.providers.base import ProviderError
+from mudosd.providers.flatpak import FlatpakProvider
 from mudosd.rpc import RpcError
 from mudosd.web import BOOKMARKS, SITES, Web
 
@@ -51,6 +54,48 @@ class WebTest(unittest.TestCase):
         for bad in ("file:///etc/passwd", "javascript:alert(1)", "ftp://example.org"):
             with self.assertRaises(RpcError):
                 self.web.rpc_set_media("jellyfin", url=bad)
+
+
+class WebAppsRpcTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.kept = {}
+        db = SimpleNamespace(setting=lambda k, d=None: self.kept.get(k, d), set_setting=self.kept.__setitem__)
+        self.fp = FlatpakProvider(SimpleNamespace())
+        self.fp.list_apps = AsyncMock(return_value={
+            "available": True,
+            "reason": "",
+            "apps": [{"id": "flatpak:com.discordapp.Discord", "appId": "com.discordapp.Discord", "title": "Discord", "installed": False}],
+        })
+        self.fp.install_app = AsyncMock(return_value={"installed": True, "appId": "com.discordapp.Discord"})
+        self.fp.uninstall_app = AsyncMock(return_value={"uninstalled": True, "appId": "com.discordapp.Discord"})
+        self.fp.launch_app = AsyncMock(return_value={"launched": True, "appId": "com.discordapp.Discord"})
+        ctx = SimpleNamespace(
+            db=db,
+            rpc=SimpleNamespace(notify=lambda m, p: None),
+            library=SimpleNamespace(providers={"flatpak": self.fp}),
+        )
+        self.web = Web(ctx)
+
+    async def test_web_apps_and_flatpak_rpcs(self):
+        res = await self.web.rpc_apps()
+        self.assertEqual([a["id"] for a in res["webApps"]], ["youtube", "twitch", "plex", "jellyfin", "spotify", "archive"])
+        self.assertTrue(res["flatpakAvailable"])
+        self.assertEqual(res["flatpakApps"][0]["appId"], "com.discordapp.Discord")
+
+        inst = await self.web.rpc_install_flatpak("com.discordapp.Discord")
+        self.assertTrue(inst["installed"])
+        self.assertEqual(inst["flatpakApps"][0]["appId"], "com.discordapp.Discord")
+
+        launched = await self.web.rpc_launch_flatpak("com.discordapp.Discord")
+        self.assertTrue(launched["launched"])
+
+        removed = await self.web.rpc_uninstall_flatpak("com.discordapp.Discord")
+        self.assertTrue(removed["uninstalled"])
+
+    async def test_flatpak_provider_error_maps_to_rpc_error(self):
+        self.fp.install_app = AsyncMock(side_effect=ProviderError("Flatpak is not installed"))
+        with self.assertRaises(RpcError):
+            await self.web.rpc_install_flatpak("com.discordapp.Discord")
 
 
 if __name__ == "__main__":
