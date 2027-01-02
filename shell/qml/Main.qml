@@ -465,6 +465,7 @@ Window {
         if (!homePage) return
         if (where === "search") homePage.search(passing)
         else if (tabsHome && tabsHome.openZone) tabsHome.openZone(where, passing)
+        else if (where === "apps") stack.push(Qt.resolvedUrl("AppsPage.qml"), { shell: home })
         else if (where === "downloads") openDownloads()
         else if (where === "power") openPowerMenu()
         else showTab(({ home: 0, installed: 1, owned: 2, store: 3, friends: 4, settings: 5 })[where])

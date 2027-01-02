@@ -64,8 +64,13 @@ We've built HDR support but couldn't test it, because we don't have an HDR displ
 - Store descriptions no longer show codes in place of some characters.
 - Refresh rate in the in-game menu now changes the display.
 - The power limit you choose on a handheld is set again after a restart.
-- Unselected game cards across Home, Installed, Owned, and Store now darken slightly so the focused card stands out clearly.
-- Neubrutalism's top bar now has even padding between the separator after Power and the leftmost status/clockbar icon.
+- Unselected game cards across Home, Installed, Owned, and Store now darken clearly (`0.48`) so the focused card stands out.
+- Top bar now has even separator padding after Power, tighter time/network icon spacing, a spinning indicator while a download starts, and LB/RB navigation through **Apps**, **Downloads**, and a fullscreen **Power** view.
+- **Apps** is now a top-level tab next to **Store** for non-game Android apps (with clear Waydroid setup status), installable Flatpak utility/media apps, web apps, and the **Web browser** (which now fills the viewport with a nav-styled control bar and is no longer inside the Guide).
+- **Post-processing** now holds all MAKO controls directly in the in-game Guide and Game Manage, with a standalone **Frame generation** toggle separate from its multiplier, nested multi-select checkmark **Shaders & filters**, and Settings Performance overlay folded in.
+- Webview-only stores (itch.io, Amazon Games, Epic, GOG) now offer a single-use LAN **Phone QR sign-in** relay alongside the on-console browser.
+- Cloud save status on Game Detail now reflects native cloud sync (Steam Cloud, Xbox Cloud, EA, Ubisoft, Battle.net, Epic, GOG) instead of permanently showing "Saves not synced".
+- Fixed EA Peggle launch, hidden Steam client notification audio, RomM + port uninstall options, itch.io OAuth scope, ReShade GameBanana preset search, Xodus Game Pass eligibility errors, Dead by Daylight achievements, BC-250 Btrfs/efivar hibernate setup, on-screen keyboard hint overflow/duplicates, Launch screen title wrapping and B-to-cancel, Guide right-panel opacity, Mudos Desktop Add Game + `mudos-shell` install, and Big Picture Mode windowing, Power menu, Social, and Bluetooth auto-pair suppression.
 
 ## Changed
 

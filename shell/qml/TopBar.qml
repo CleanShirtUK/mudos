@@ -25,7 +25,7 @@ FocusScope {
     height: Theme.barHeight
     readonly property int inset: Theme.hard ? 0 : 20      // its pills clear of the screen's edge, over the categories' own
 
-    readonly property var words: ["installed", "owned", "store"].map(a => ({ area: a, text: Panes.areaNames[a] }))
+    readonly property var words: ["installed", "owned", "store", "apps"].map(a => ({ area: a, text: Panes.areaNames[a] }))
     readonly property var icons: [{ area: "search", icon: "search" }, { area: "friends", icon: "people" }, { area: "downloads", icon: "download" }, { area: "settings", icon: "gear" }, { area: "power", icon: "power" }]
     readonly property var places: ["home"].concat(words.map(w => w.area), icons.map(i => i.area))
     property string at: ""

@@ -835,7 +835,8 @@ Item {
             if (!Theme.panes) return
             compare(Nav.areas.includes("search"), !Nav.tiers)
             compare([Nav.beside("downloads", -1), Nav.beside("downloads", 1)], ["friends", "settings"])
-            compare([Nav.beside("home", -1), Nav.beside("store", 1)], ["", Nav.tiers ? "friends" : "search"])
+            compare([Nav.beside("home", -1), Nav.beside("store", 1)], ["", "apps"])
+            compare([Nav.beside("apps", -1), Nav.beside("apps", 1)], ["store", Nav.tiers ? "friends" : "search"])
             const grid = createTemporaryObject(covers, root), press = (key, held) => ({ key: key, isAutoRepeat: !!held, accepted: false, modifiers: 0 })
             let outs = 0
             const out = () => outs++

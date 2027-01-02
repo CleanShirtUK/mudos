@@ -63,7 +63,7 @@ FocusScope {
         MouseArea {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
-            onClicked: tab.shell.push(Qt.resolvedUrl("AppsPage.qml"), { shell: tab.shell })
+            onClicked: tab.shell.openArea("apps")
         }
     }
     ListView {
@@ -113,7 +113,7 @@ FocusScope {
             if (a) { tab.open(); event.accepted = true }
             else if (event.key === Buttons.x) { tab.shell.launch(tab.current.id); event.accepted = true }
             else if (event.key === Buttons.y && tab.running) { tab.shell.askQuitGame(); event.accepted = true }
-            else if (Buttons.is(event, Buttons.select)) { tab.shell.push(Qt.resolvedUrl("AppsPage.qml"), { shell: tab.shell }); event.accepted = true }
+            else if (Buttons.is(event, Buttons.select)) { tab.shell.openArea("apps"); event.accepted = true }
             else Sounds.step(row, event, "across")
         }
     }

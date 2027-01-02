@@ -16,7 +16,6 @@ QtObject {
         { key: "storage", text: qsTr("Storage"), page: "StoragePage.qml" },
         { key: "accounts", text: qsTr("Accounts"), page: "AccountsPage.qml" },
         { key: "saves", text: qsTr("Saves"), page: "HomeSavesPage.qml" },
-        { key: "performance", text: qsTr("Performance"), page: "FrameGenPage.qml", props: { part: "performance" } },
         { key: "framegen", text: qsTr("Post-processing"), page: "FrameGenPage.qml", props: { part: "framegen" } },
         { key: "proton", text: qsTr("Proton"), page: "RunnersPage.qml" },
         { key: "artwork", text: qsTr("Artwork"), page: "MetadataPage.qml" },
@@ -34,7 +33,7 @@ QtObject {
         return [
             { key: "manage", text: qsTr("Manage game"), page: "GameManagePage.qml" },
             { key: "launch", text: qsTr("Launch options"), page: "GameLaunchOptionsPage.qml" },
-            { key: "performance", text: qsTr("Performance"), page: "GameManagePage.qml", props: { part: "performance" } },
+            { key: "performance", text: qsTr("Post-processing"), page: "GameManagePage.qml", props: { part: "performance" } },
             { key: "controls", text: qsTr("Controls"), page: "GameManagePage.qml", props: { part: "controls" } },
             { key: "artwork", text: qsTr("Artwork"), page: "ArtworkPage.qml" },
             { key: "mods", text: qsTr("Mods"), page: "ModsPage.qml" },
@@ -46,7 +45,7 @@ QtObject {
         return [
             { key: "game", text: qsTr("This game"), page: "InGamePage.qml", props: { part: "game" } },
             { key: "quick", text: qsTr("Quick settings"), page: "InGamePage.qml", props: { part: "quick" } },
-            { key: "performance", text: qsTr("Performance"), page: "InGamePage.qml", props: { part: "performance" } },
+            { key: "performance", text: qsTr("Post-processing"), page: "InGamePage.qml", props: { part: "performance" } },
             { key: "controls", text: qsTr("Controls"), page: "InGamePage.qml", props: { part: "controls" } },
             hasAchievements ? { key: "achievements", text: qsTr("Achievements"), page: "AchievementsPage.qml" } : null,
             { key: "friends", text: qsTr("Friends"), page: "FriendsPane.qml" },
@@ -60,10 +59,10 @@ QtObject {
     }
     // The areas of the main bar, in the order the bumpers go through them.
     readonly property var areas: Theme.bladed
-        ? ["home", "installed", "owned", "store", "friends", "settings"]
-        : ["home", "installed", "owned", "store", "search", "friends", "downloads", "settings", "power"]
+        ? ["home", "installed", "owned", "store", "apps", "friends", "settings"]
+        : ["home", "installed", "owned", "store", "apps", "search", "friends", "downloads", "settings", "power"]
     readonly property var areaNames: ({ home: qsTr("Home"), installed: qsTr("Installed"), owned: qsTr("Owned"), store: qsTr("Store"),
-                                        search: qsTr("Search"), friends: qsTr("Friends"), downloads: qsTr("Downloads"),
+                                        apps: qsTr("Apps"), search: qsTr("Search"), friends: qsTr("Friends"), downloads: qsTr("Downloads"),
                                         settings: qsTr("Settings"), power: qsTr("Power") })
     // Where the bumpers go from one, for the hints.
     function beside(area) {

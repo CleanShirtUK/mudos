@@ -521,7 +521,7 @@ class Social:
         """The daemon is stopping (B25): no helper (Steam's live chat, the
         mudos-discord bridge) may outlive it. On the console systemd would end
         them anyway; Mudos Desktop's daemons have no such guard."""
-        tasks = [task for task in (self._task, self._once) if task and not task.done()]
+        tasks = [task for task in (getattr(self, "_task", None), getattr(self, "_once", None)) if task and not task.done()]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

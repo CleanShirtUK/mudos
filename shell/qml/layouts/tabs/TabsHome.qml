@@ -10,7 +10,7 @@ FocusScope {
     property int tab: 0
     readonly property bool wholeScreen: true
     readonly property var here: content.children[tab] || null
-    readonly property var zones: ["home", "installed", "owned", "store", "friends", "settings", "search", "downloads", "power"]
+    readonly property var zones: ["home", "installed", "owned", "store", "friends", "settings", "search", "downloads", "power", "apps"]
     readonly property string zone: zones[tab]      // the area it is in, as the bumpers count them (Panes.areas)
 
     onShellChanged: if (shell) shell.tabsHome = page
@@ -143,6 +143,7 @@ FocusScope {
                 hints: powerPage.shownHints
             }
         }
+        AppsPage { id: appsTab; shell: page.shell }
     }
     TopBar {
         id: bar
