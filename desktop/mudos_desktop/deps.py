@@ -266,6 +266,25 @@ SYSTEM_PACKAGES: dict[str, SystemPackage] = {
                      "/usr/lib64/girepository-1.0/WebKit-6.0.typelib",
                      "/usr/lib/x86_64-linux-gnu/girepository-1.0/WebKit-6.0.typelib"),
     ),
+    "gamescope": SystemPackage(
+        id="gamescope",
+        name="gamescope (optional)",
+        description="Nested Wayland compositor so Big Picture Mode keeps launched games and the Guide overlay in one window",
+        pacman="gamescope",
+        dnf="gamescope",
+        apt="gamescope",
+        check_bins=("gamescope",),
+    ),
+    "aurelia": SystemPackage(
+        id="aurelia",
+        name="Aurelia (optional, AUR)",
+        description="Hybrid Steam QR sign-in for owned uninstalled games and Steam achievements without a Web API key",
+        pacman="",
+        aur="aurelia-bin",
+        dnf="",
+        apt="",
+        check_bins=("aurelia",),
+    ),
 }
 
 FEATURES: tuple[FeatureSpec, ...] = (

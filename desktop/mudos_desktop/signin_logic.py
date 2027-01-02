@@ -37,9 +37,15 @@ def safe_text(text: str) -> str:
 
 
 def navigation_verdict(uri: str, capture: re.Pattern[str] | None) -> str:
-    """``capture``: the URL itself finishes the sign-in (it carries ``code=``);
+    """``capture``: the URL itself finishes the sign-in (it carries ``code=``
+    or Amazon's ``openid.oa2.authorization_code=``);
     ``block``: a non-web hand-off the view must not follow; ``allow``."""
-    if capture is not None and uri and capture.search(uri) and re.search(r"[?&]code=", uri):
+    if (
+        capture is not None
+        and uri
+        and capture.search(uri)
+        and re.search(r"[?&](?:openid\.oa2\.authorization_code|code)=", uri)
+    ):
         return "capture"
     scheme = uri_scheme(uri)
     if not scheme or scheme in WEB_SCHEMES or scheme in IN_PAGE_SCHEMES:
@@ -161,6 +167,8 @@ def battlenet_cert_host_ok(uri: str, host: str = "localbattle.net") -> bool:
 DESKTOP_STORES: tuple[tuple[str, str, str], ...] = (
     ("epic", "Epic Games", "Uses Legendary + umu-launcher — no Epic launcher needed"),
     ("gog", "GOG", "DRM-free installs via gogdl + Comet achievements"),
+    ("itchio", "itch.io", "DRM-free indie games and butler installs from itch.io"),
+    ("amazon", "Amazon Games", "Prime Gaming & Amazon Games library via Nile"),
     ("xodus", "Xbox / Game Pass", "Sign in with your Microsoft account for your Xbox PC and Game Pass library"),
     ("ea", "EA app", "Your EA library through maxima-cli — no EA app needed to sign in"),
     ("ubisoft", "Ubisoft Connect", "Your Ubisoft library through optima-cli"),

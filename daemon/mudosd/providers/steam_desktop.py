@@ -22,6 +22,7 @@ import logging
 import os
 import re
 import shutil
+import struct
 import subprocess
 import urllib.error
 import urllib.parse
@@ -30,7 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..rpc import RpcError
-from .base import LaunchSpec, Provider, ProviderError
+from .base import LaunchSpec, Provider, ProviderError, SignIn
 
 if TYPE_CHECKING:
     from ..context import Context
@@ -54,6 +55,16 @@ OWNED_GAMES_API = (
     "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/"
     "?key={key}&steamid={steamid}&include_appinfo=1&include_played_free_games=1&format=json"
 )
+PLAYER_ACHIEVEMENTS_API = (
+    "https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/"
+    "?key={key}&steamid={steamid}&appid={appid}&l=english"
+)
+GAME_SCHEMA_API = (
+    "https://api.steampowered.com/ISteamUserStats/GetSchemaForGame/v2/"
+    "?key={key}&appid={appid}&l=english"
+)
+STEAM_ICON_CDN = "https://shared.steamstatic.com/community_assets/images/apps/{appid}/{icon}"
+STEAMID64_OFFSET = 76561197960265728
 
 # Steam runtime / Proton / Redistributable app IDs that are tools, not games
 IGNORED_APP_IDS = {
@@ -244,6 +255,291 @@ def _fetch_owned_games(api_key: str, steam_id: str) -> list[dict]:
     return (payload.get("response") or {}).get("games") or []
 
 
+def _find_aurelia() -> str:
+    """Locate the Aurelia CLI binary if installed on this desktop."""
+    if found := shutil.which("aurelia"):
+        return found
+    candidates: list[Path] = []
+    if env := os.environ.get("MUDOS_LIBEXEC"):
+        candidates.append(Path(env) / "bin" / "aurelia")
+    candidates.append(Path.home() / ".local" / "lib" / "mudos" / "bin" / "aurelia")
+    candidates.append(Path("/usr/lib/mudos/bin/aurelia"))
+    for cand in candidates:
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    return ""
+
+
+def parse_binary_vdf(data: bytes) -> dict[str, Any]:
+    """Parse Valve's binary KeyValues (VDF) format used by local Steam stats/schema files.
+
+    Type tags: 0x00 dict, 0x01 string, 0x02 uint32, 0x03 float32, 0x04 ptr,
+    0x05 wstring, 0x06 color, 0x07 uint64, 0x08 end of dict, 0x0a int64.
+    """
+    n = len(data)
+    pos = 0
+
+    def read_cstr() -> str:
+        nonlocal pos
+        end = data.find(b"\x00", pos)
+        if end == -1:
+            raise ValueError("truncated binary VDF string")
+        raw = data[pos:end]
+        pos = end + 1
+        return raw.decode("utf-8", errors="replace")
+
+    def read_wstr() -> str:
+        nonlocal pos
+        start = pos
+        while pos + 1 < n:
+            if data[pos] == 0 and data[pos + 1] == 0:
+                raw = data[start:pos]
+                pos += 2
+                return raw.decode("utf-16le", errors="replace")
+            pos += 2
+        raise ValueError("truncated binary VDF wstring")
+
+    def parse_dict(depth: int = 0) -> dict[str, Any]:
+        nonlocal pos
+        if depth > 32:
+            raise ValueError("binary VDF nesting too deep")
+        out: dict[str, Any] = {}
+        while pos < n:
+            tag = data[pos]
+            pos += 1
+            if tag == 0x08:
+                return out
+            key = read_cstr()
+            if tag == 0x00:
+                out[key] = parse_dict(depth + 1)
+            elif tag == 0x01:
+                out[key] = read_cstr()
+            elif tag == 0x02:
+                if pos + 4 > n:
+                    raise ValueError("truncated binary VDF uint32")
+                out[key] = struct.unpack_from("<I", data, pos)[0]
+                pos += 4
+            elif tag == 0x03:
+                if pos + 4 > n:
+                    raise ValueError("truncated binary VDF float32")
+                out[key] = struct.unpack_from("<f", data, pos)[0]
+                pos += 4
+            elif tag in (0x04, 0x06):
+                if pos + 4 > n:
+                    raise ValueError("truncated binary VDF 32-bit field")
+                out[key] = struct.unpack_from("<I", data, pos)[0]
+                pos += 4
+            elif tag == 0x05:
+                out[key] = read_wstr()
+            elif tag == 0x07:
+                if pos + 8 > n:
+                    raise ValueError("truncated binary VDF uint64")
+                out[key] = struct.unpack_from("<Q", data, pos)[0]
+                pos += 8
+            elif tag == 0x0A:
+                if pos + 8 > n:
+                    raise ValueError("truncated binary VDF int64")
+                out[key] = struct.unpack_from("<q", data, pos)[0]
+                pos += 8
+            else:
+                raise ValueError(f"unknown binary VDF tag 0x{tag:02x}")
+        return out
+
+    return parse_dict()
+
+
+def _localized_text(val: Any) -> str:
+    if isinstance(val, str):
+        return val
+    if isinstance(val, dict):
+        return str(val.get("english") or next((v for v in val.values() if isinstance(v, str) and v), "") or "")
+    return ""
+
+
+def _candidate_account32s(root: Path, steam_id: str = "") -> list[str]:
+    out: list[str] = []
+    if steam_id.isdecimal():
+        sid_int = int(steam_id)
+        if sid_int >= STEAMID64_OFFSET:
+            out.append(str(sid_int - STEAMID64_OFFSET))
+        elif sid_int > 0:
+            out.append(str(sid_int))
+    userdata = root / "userdata"
+    if userdata.is_dir():
+        for entry in sorted(userdata.iterdir()):
+            if entry.is_dir() and entry.name.isdecimal() and entry.name not in out:
+                out.append(entry.name)
+    return out
+
+
+def read_local_steam_achievements(home: Path, app_id: str, steam_id: str = "") -> list[dict]:
+    """Read unlocked achievement flags & timestamps from Steam's local binary VDF stats files.
+
+    Combines `UserGameStats_<account32>_<app_id>.bin` (player bitfields and
+    `AchievementTimes`) with `UserGameStatsSchema_<app_id>.bin` (definitions).
+    Returns [] when files are missing or unreadable so callers can fall back to
+    the public Steam achievement catalogue.
+    """
+    if not app_id.isdecimal():
+        return []
+    root = find_steam_root(home)
+    if not root:
+        return []
+    accounts = _candidate_account32s(root, steam_id)
+    if not accounts:
+        return []
+
+    stats_data: dict[str, Any] | None = None
+    chosen_acct = ""
+    for acct in accounts:
+        for rel in (
+            Path("userdata") / acct / "config" / "stats" / f"UserGameStats_{acct}_{app_id}.bin",
+            Path("appcache") / "stats" / f"UserGameStats_{acct}_{app_id}.bin",
+        ):
+            p = root / rel
+            if p.is_file():
+                try:
+                    stats_data = parse_binary_vdf(p.read_bytes())
+                    chosen_acct = acct
+                    break
+                except (OSError, ValueError) as err:
+                    log.debug("steam_desktop: failed parsing %s: %s", p, err)
+        if stats_data is not None:
+            break
+    if not stats_data:
+        return []
+
+    schema_data: dict[str, Any] | None = None
+    schema_paths = [
+        root / "appcache" / "stats" / f"UserGameStatsSchema_{app_id}.bin",
+        root / "userdata" / chosen_acct / "config" / "stats" / f"UserGameStatsSchema_{app_id}.bin",
+    ]
+    for p in schema_paths:
+        if p.is_file():
+            try:
+                schema_data = parse_binary_vdf(p.read_bytes())
+                break
+            except (OSError, ValueError) as err:
+                log.debug("steam_desktop: failed parsing %s: %s", p, err)
+    if not schema_data:
+        return []
+
+    schema_root = schema_data.get(app_id) if isinstance(schema_data.get(app_id), dict) else schema_data
+    schema_stats = schema_root.get("stats") if isinstance(schema_root, dict) else None
+    if not isinstance(schema_stats, dict):
+        return []
+
+    player_root = stats_data.get(app_id) if isinstance(stats_data.get(app_id), dict) else stats_data
+    if isinstance(player_root, dict) and isinstance(player_root.get("cache"), dict):
+        player_root = player_root["cache"]
+    if not isinstance(player_root, dict):
+        player_root = {}
+
+    items: list[dict] = []
+    for stat_id, stat_def in schema_stats.items():
+        if not isinstance(stat_def, dict):
+            continue
+        stat_type = str(stat_def.get("type") or stat_def.get("type_int") or "")
+        bits = stat_def.get("bits")
+        if stat_type != "4" and not isinstance(bits, dict):
+            continue
+        if not isinstance(bits, dict):
+            continue
+        pstat = player_root.get(stat_id)
+        if not isinstance(pstat, dict):
+            pstat = {}
+        try:
+            bitfield = int(pstat.get("data") or 0)
+        except (TypeError, ValueError):
+            bitfield = 0
+        times = pstat.get("AchievementTimes") if isinstance(pstat.get("AchievementTimes"), dict) else {}
+        for bit_key, bit_def in bits.items():
+            if not isinstance(bit_def, dict) or not str(bit_key).isdecimal():
+                continue
+            bit_idx = int(bit_key)
+            ach_key = str(bit_def.get("name") or "").strip()
+            if not ach_key:
+                continue
+            disp = bit_def.get("display") if isinstance(bit_def.get("display"), dict) else {}
+            name = _localized_text(disp.get("name")) or ach_key
+            desc = _localized_text(disp.get("desc"))
+            hidden_raw = disp.get("hidden", bit_def.get("hidden", 0))
+            visible = not (str(hidden_raw) in ("1", "true", "True"))
+            icon = str(bit_def.get("icon") or "")
+            icon_gray = str(bit_def.get("icon_gray") or "")
+            unlocked = bool(bitfield & (1 << bit_idx))
+            unlock_time = 0
+            if unlocked and str(bit_idx) in times:
+                try:
+                    unlock_time = int(times[str(bit_idx)])
+                except (TypeError, ValueError):
+                    unlock_time = 0
+            items.append({
+                "achievement_key": ach_key,
+                "name": name,
+                "description": desc,
+                "unlocked": unlocked,
+                "unlock_time": unlock_time,
+                "image_url_unlocked": STEAM_ICON_CDN.format(appid=app_id, icon=icon) if icon else "",
+                "image_url_locked": STEAM_ICON_CDN.format(appid=app_id, icon=icon_gray) if icon_gray else "",
+                "visible": visible,
+            })
+    return items
+
+
+def _fetch_web_api_achievements(api_key: str, steam_id: str, app_id: str) -> list[dict]:
+    """Fetch player achievement progress + schema from the Steam Web API."""
+    key_q = urllib.parse.quote(api_key.strip())
+    sid_q = urllib.parse.quote(steam_id.strip())
+    app_q = urllib.parse.quote(app_id.strip())
+    req_player = urllib.request.Request(
+        PLAYER_ACHIEVEMENTS_API.format(key=key_q, steamid=sid_q, appid=app_q),
+        headers={"User-Agent": "mudos-desktop/1.0"},
+    )
+    with urllib.request.urlopen(req_player, timeout=20) as resp:
+        player_payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+    ps = player_payload.get("playerstats") if isinstance(player_payload, dict) else None
+    if not isinstance(ps, dict) or not ps.get("success"):
+        return []
+    player_rows = ps.get("achievements") or []
+    if not isinstance(player_rows, list) or not player_rows:
+        return []
+
+    schema_map: dict[str, dict] = {}
+    try:
+        req_schema = urllib.request.Request(
+            GAME_SCHEMA_API.format(key=key_q, appid=app_q),
+            headers={"User-Agent": "mudos-desktop/1.0"},
+        )
+        with urllib.request.urlopen(req_schema, timeout=20) as resp:
+            schema_payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+        defs = (((schema_payload.get("game") or {}).get("availableGameStats") or {}).get("achievements")) or []
+        for d in defs:
+            if isinstance(d, dict) and d.get("name"):
+                schema_map[str(d["name"])] = d
+    except (urllib.error.URLError, OSError, ValueError) as err:
+        log.debug("steam_desktop: GetSchemaForGame failed for %s: %s", app_id, err)
+
+    out: list[dict] = []
+    for row in player_rows:
+        if not isinstance(row, dict) or not row.get("apiname"):
+            continue
+        key = str(row["apiname"])
+        meta = schema_map.get(key) or {}
+        unlocked = bool(row.get("achieved"))
+        out.append({
+            "achievement_key": key,
+            "name": str(meta.get("displayName") or row.get("name") or key),
+            "description": str(meta.get("description") or row.get("description") or ""),
+            "unlocked": unlocked,
+            "unlock_time": int(row.get("unlocktime") or 0) if unlocked else 0,
+            "image_url_unlocked": str(meta.get("icon") or ""),
+            "image_url_locked": str(meta.get("icongray") or ""),
+            "visible": not bool(meta.get("hidden")),
+        })
+    return out
+
+
 class DesktopSteamProvider(Provider):
     """Desktop Steam provider using native Steam's local VDF/ACF manifests and steam:// URIs."""
 
@@ -254,6 +550,89 @@ class DesktopSteamProvider(Provider):
 
     def __init__(self, ctx: "Context") -> None:
         super().__init__(ctx)
+        self._aurelia = None
+
+    def _get_aurelia(self):
+        exe = _find_aurelia()
+        if not exe:
+            self._aurelia = None
+            return None
+        if self._aurelia is None:
+            from .steam import SteamProvider
+            self._aurelia = SteamProvider(self.ctx)
+        self._aurelia.exe = exe
+        return self._aurelia
+
+    def aurelia_installed(self) -> bool:
+        return bool(_find_aurelia())
+
+    def aurelia_signed_in(self) -> bool:
+        helper = self._get_aurelia()
+        return bool(helper and helper.has_credentials())
+
+    async def sign_in_start(self) -> SignIn:
+        helper = self._get_aurelia()
+        if not helper:
+            raise ProviderError("Aurelia is not installed. Install aurelia-bin for QR sign-in.")
+        return await helper.sign_in_start()
+
+    async def sign_in_complete(self, captured: str, session: str = "") -> None:
+        helper = self._get_aurelia()
+        if not helper:
+            raise ProviderError("Aurelia is not installed.")
+        await helper.sign_in_complete(captured, session)
+
+    async def sign_in_cancel(self) -> None:
+        helper = self._get_aurelia()
+        if helper:
+            await helper.sign_in_cancel()
+
+    async def sign_out(self) -> None:
+        helper = self._get_aurelia()
+        if helper and helper.has_credentials():
+            await helper.sign_out()
+
+    async def _json(self, *args: str, timeout: float = 120, player: bool = False) -> Any:
+        helper = self._get_aurelia()
+        if not helper or not helper.has_credentials():
+            raise ProviderError("Aurelia is not signed in.")
+        return await helper._json(*args, timeout=timeout, player=player)
+
+    async def achievements(self, app_id: str) -> list[dict]:
+        """Zero-config achievement progress for Desktop Steam games.
+
+        Order: Aurelia (if installed & signed in) -> Steam Web API (if apiKey &
+        steamId configured) -> local Steam binary VDF stats/schema files -> []
+        (letting achievements.py fall back to the public Steam catalogue).
+        """
+        if not str(app_id).isdecimal():
+            return []
+        helper = self._get_aurelia()
+        if helper and helper.has_credentials():
+            try:
+                out = await helper._json("achievements", app_id, timeout=60)
+                rows = out.get("achievements") if isinstance(out, dict) else out
+                if isinstance(rows, list) and rows:
+                    return rows
+            except (ProviderError, OSError) as err:
+                log.info("steam_desktop: Aurelia achievements unavailable for %s: %s", app_id, err)
+
+        cfg = self._config()
+        if cfg["apiKey"] and cfg["steamId"]:
+            try:
+                rows = await asyncio.to_thread(_fetch_web_api_achievements, cfg["apiKey"], cfg["steamId"], app_id)
+                if rows:
+                    return rows
+            except (urllib.error.URLError, OSError, ValueError) as err:
+                log.info("steam_desktop: Web API achievements unavailable for %s: %s", app_id, err)
+
+        try:
+            rows = await asyncio.to_thread(read_local_steam_achievements, self.ctx.paths.home, app_id, cfg["steamId"])
+            if rows:
+                return rows
+        except (OSError, ValueError) as err:
+            log.debug("steam_desktop: local VDF achievements unavailable for %s: %s", app_id, err)
+        return []
 
     def _steam_cmd(self) -> list[str]:
         exe = shutil.which("steam")
@@ -349,6 +728,12 @@ class DesktopSteamProvider(Provider):
         except OSError:
             log.warning("steam: could not resend %s", url)
 
+    def rpc_aurelia_status(self) -> dict:
+        return {
+            "aureliaInstalled": self.aurelia_installed(),
+            "aureliaSignedIn": self.aurelia_signed_in(),
+        }
+
     def rpc_status(self) -> dict:
         root = find_steam_root(self.ctx.paths.home)
         cfg = self._config()
@@ -361,6 +746,8 @@ class DesktopSteamProvider(Provider):
             "detectedSteamId": cfg["detectedSteamId"],
             "personaName": cfg["personaName"],
             "hasApiKey": bool(cfg["apiKey"]),
+            "aureliaInstalled": self.aurelia_installed(),
+            "aureliaSignedIn": self.aurelia_signed_in(),
         }
 
     def rpc_configure(self, api_key: str | None = None, steam_id: str | None = None) -> dict:
@@ -409,6 +796,21 @@ class DesktopSteamProvider(Provider):
                     }
                 except (OSError, ValueError) as err:
                     log.debug("steam_desktop: skipped %s: %s", acf, err)
+
+        # Optional: merge owned games from Aurelia hybrid session if installed & signed in
+        helper = self._get_aurelia()
+        if helper and helper.has_credentials():
+            try:
+                aurelia_rows = await helper.catalogue()
+                for row in aurelia_rows:
+                    appid = str(row.get("key") or "").strip()
+                    if not appid or appid in IGNORED_APP_IDS or appid in installed:
+                        continue
+                    if appid != "993090" and _is_tool_name(str(row.get("title") or "")):
+                        continue
+                    installed[appid] = row
+            except (ProviderError, OSError, ValueError) as err:
+                log.warning("steam_desktop: Aurelia catalogue lookup failed: %s", err)
 
         # Optional: pull full owned backlog from Steam Web API if API key + SteamID64 configured
         cfg = self._config()
@@ -468,11 +870,16 @@ class DesktopSteamProvider(Provider):
 
     async def launch(self, game: dict) -> LaunchSpec:
         appid = str((game.get("extra") or {}).get("appId") or game["key"])
+        extra = game.get("extra") or {}
+        if not extra.get("desktopSteam") and self.aurelia_signed_in():
+            helper = self._get_aurelia()
+            if helper is not None:
+                return await helper.launch(game)
         cmd = self._steam_cmd()
         if not cmd:
             raise ProviderError("Desktop Steam is not installed on this computer.")
         return LaunchSpec(
-            argv=[*cmd, f"steam://rungameid/{appid}"],
+            argv=[*cmd, "-silent", "-nofriendsui", "-nochatui", "-applaunch", appid],
             env={},
             cwd=None,
             detached=True,

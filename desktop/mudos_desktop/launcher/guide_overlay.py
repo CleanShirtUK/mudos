@@ -119,7 +119,7 @@ class GuideOverlayWindow(Adw.Window):
         self._po = Setting(self.po_combo, "selected", self._send_po)
         qs_grp.add(self.po_combo)
 
-        self.fg_switch = Adw.SwitchRow(title="Frame Generation (LSFG-VK) for This Game", subtitle="Applies on next launch")
+        self.fg_switch = Adw.SwitchRow(title="Post-processing for This Game", subtitle="Applies on next launch")
         self._fg = Setting(self.fg_switch, "active", self._send_fg)
         qs_grp.add(self.fg_switch)
 

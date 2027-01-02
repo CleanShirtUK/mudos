@@ -122,6 +122,43 @@ class SteamTest(unittest.TestCase):
         self.assertEqual(items[0]["unlockedAt"], 5.0)
         self.assertEqual(items[1]["rarity"], -1)
 
+    def test_provider_without_json_or_raising_attribute_error_falls_back_to_catalogue(self):
+        public = {"response": {"achievements": [
+            {"internal_name": "DBD_1", "localized_name": "First Hook", "localized_desc": "Desc",
+             "icon": "a.jpg", "icon_gray": "b.jpg", "player_percent_unlocked": "12.5"}]}}
+
+        for steam_obj in (
+            SimpleNamespace(),  # DesktopSteamProvider without _json or achievements
+            SimpleNamespace(_json=mock.AsyncMock(side_effect=AttributeError("missing _json"))),
+            SimpleNamespace(achievements=mock.AsyncMock(return_value=[])),
+        ):
+            game = {"provider": "steam", "key": "381210", "id": "steam:381210", "installed": True, "extra": {"appId": "381210"}}
+            db = mock.Mock()
+            db.game.return_value = game
+            db.achievements.return_value = None
+            ctx = SimpleNamespace(db=db, library=SimpleNamespace(providers={"steam": steam_obj}))
+            ach = Achievements(ctx)
+            with mock.patch("mudosd.achievements._http", return_value=public) as http:
+                res = asyncio.run(ach.rpc_for_game("steam:381210"))
+            self.assertIn("appid=381210", http.call_args.args[0])
+            self.assertEqual((res["total"], res["unlocked"]), (1, 0))
+            self.assertEqual(res["items"][0]["id"], "DBD_1")
+
+    def test_achievements_method_preferred_over_json(self):
+        steam = SimpleNamespace(
+            achievements=mock.AsyncMock(return_value=[
+                {"achievement_key": "K1", "name": "Done", "unlocked": True, "unlock_time": 42}
+            ]),
+            _json=mock.AsyncMock(side_effect=AssertionError("should not call _json")),
+        )
+        ctx = SimpleNamespace(library=SimpleNamespace(providers={"steam": steam}))
+        items = asyncio.run(Achievements(ctx)._steam({"provider": "steam", "key": "381210", "extra": {"appId": "381210"}}))
+        steam.achievements.assert_awaited_once_with("381210")
+        steam._json.assert_not_awaited()
+        self.assertEqual(len(items), 1)
+        self.assertTrue(items[0]["unlocked"])
+        self.assertEqual(items[0]["unlockedAt"], 42.0)
+
     def test_retro_handles_list_payloads(self):
         ctx = SimpleNamespace(library=SimpleNamespace(providers={}))
         ach = Achievements(ctx)

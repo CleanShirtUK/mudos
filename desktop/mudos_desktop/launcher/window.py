@@ -5,20 +5,22 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import shutil
-import subprocess
+import threading
 import time
 import webbrowser
 from typing import Any, Callable
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
+from ..config import load_prefs
 from ..daemon import DaemonClient
 from ..feedback import press
 from ..usb_creator.view import UsbCreatorView
 from .add_game import AddGameDialog
+from .big_picture import BigPictureSession
 from .cards import GameCardWidget, PROVIDER_NAMES, format_bytes
 from .detail import GameDetailDialog
-from .guide_overlay import GuideOverlayWindow
+from .guide_overlay import GuideOverlayWindow, suppress_steam_guide_hijack
 from .ports_dialog import PortDetailDialog
 from .settings import SettingsView
 
@@ -79,6 +81,15 @@ class LauncherWindow(Adw.ApplicationWindow):
         self._detail: GameDetailDialog | None = None
         self._stop_back: Callable[[], None] | None = None   # puts Force Stop back
         self._cancelling: set[Any] = set()                  # jobs asked to stop
+
+        # Suppress Steam's Big Picture Guide-button hijack by default (R2-14).
+        if load_prefs().get("suppress_steam_guide", True):
+            threading.Thread(
+                target=suppress_steam_guide_hijack,
+                args=(True,),
+                daemon=True,
+                name="mudos-steam-guide-suppress",
+            ).start()
 
         self.toast_overlay = Adw.ToastOverlay()
         self.split = Adw.NavigationSplitView(min_sidebar_width=210, max_sidebar_width=260)
@@ -969,11 +980,9 @@ class LauncherWindow(Adw.ApplicationWindow):
         if not shell_bin:
             self.toast("Big Picture Mode requires mudos-shell to be installed.")
             return
-        env = dict(os.environ)
-        env["MUDOS_SOCKET"] = str(self.daemon.sock_path)
-        env["MUDOS_DESKTOP_MODE"] = "1"
+        session = BigPictureSession(self.daemon, shell_bin, parent_window=self)
         try:
-            proc = subprocess.Popen([shell_bin, "--desktop"], env=env)
+            proc, _nested = session.start()
         except OSError as err:
             self.toast(f"Could not start Big Picture Mode: {err}")
             return
@@ -982,6 +991,7 @@ class LauncherWindow(Adw.ApplicationWindow):
         def _poll() -> bool:
             if proc.poll() is None:
                 return True
+            session.restore_host_session()
             self.set_visible(True)
             self.present()
             self._refresh_all()

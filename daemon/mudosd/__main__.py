@@ -71,9 +71,8 @@ def build_providers(ctx: Context) -> list:
              PortsProvider(ctx), RommProvider(ctx), EmulationProvider(ctx)]
     if ctx.profile == "bc250":
         provs.append(KytyPs5Provider(ctx))
-    if ctx.db.setting("android_enabled", False) is True:
-        provs.append(AndroidProvider(ctx))
-    elif ctx.db.games(AndroidProvider.id):
+    provs.append(AndroidProvider(ctx))
+    if ctx.db.setting("android_enabled", False) is not True and ctx.db.games(AndroidProvider.id):
         ctx.db.sync_provider(AndroidProvider.id, [])
     if ctx.db.setting("openbnet.enabled", False) is True:
         from .providers.openbnet import OpenBNetProvider
