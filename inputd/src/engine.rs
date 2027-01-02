@@ -59,6 +59,23 @@ pub struct GamePad {
     pub triggers: [i32; 2],
 }
 
+/// The buttons of these names the game's pad has, by their place in it.
+pub fn game_buttons(names: &[String]) -> Vec<usize> {
+    GAME_BUTTONS.iter().enumerate()
+        .filter(|(_, (b, _))| names.iter().any(|n| n == b.name()))
+        .map(|(i, _)| i).collect()
+}
+
+/// A view of the pad with a tap's buttons held as well, while it lasts.
+fn with_tap(mut view: GamePad, tap: Option<&(Vec<usize>, Instant)>, now: Instant) -> GamePad {
+    if let Some((buttons, _)) = tap.filter(|(_, until)| now < *until) {
+        for b in buttons {
+            view.buttons[*b] = true;
+        }
+    }
+    view
+}
+
 /// Write the differences between two game views to the pad.
 pub fn write_game(dev: &mut uinput::Device, from: &GamePad, to: &GamePad) {
     for (i, (_, code)) in GAME_BUTTONS.iter().enumerate() {
@@ -161,6 +178,9 @@ pub struct Player {
     pub wheel: i32,
     /// For the shell, from playing the layout (menus to draw).
     pub events: Vec<Value>,
+    /// Buttons Mudos presses in the game for the player (an emulator's own
+    /// menu, from the Guide), and when it lets go.
+    pub tap: Option<(Vec<usize>, Instant)>,
 }
 
 impl Player {
@@ -197,7 +217,10 @@ impl Player {
         let mut s = self.state;
         s.buttons &= !(self.suppressed | shell_only_mask());
         let f = self.play.frame(&s, now);
-        self.show(f.pad);
+        self.show(with_tap(f.pad, self.tap.as_ref(), now));
+        if self.tap.as_ref().is_some_and(|(_, until)| now >= *until) {
+            self.tap = None;
+        }
         self.mouse.0 += f.mouse.0;
         self.mouse.1 += f.mouse.1;
         self.wheel += f.wheel;
@@ -221,6 +244,7 @@ impl Player {
     pub fn set_mode(&mut self, mode: Mode, now: Instant) {
         match mode {
             Mode::Shell => {
+                self.tap = None;
                 self.show(GamePad::default());
                 self.play.reset();
                 self.events.push(json!({"t": "menu", "id": self.id, "open": false}));   // every menu closes
@@ -241,6 +265,14 @@ impl Player {
         if mode == Mode::Game {
             // Whatever is held now was pressed under the old layout.
             self.suppressed = self.state.buttons;
+            self.play_frame(now);
+        }
+    }
+
+    /// Presses buttons in the game, in game mode only: play_frame lets go.
+    pub fn tap(&mut self, buttons: Vec<usize>, ms: u32, mode: Mode, now: Instant) {
+        if mode == Mode::Game && !buttons.is_empty() {
+            self.tap = Some((buttons, now + Duration::from_millis(ms as u64)));
             self.play_frame(now);
         }
     }
@@ -303,6 +335,21 @@ mod tests {
         assert!(events.iter().any(|e| e["t"] == "key" && e["key"] == "volume_up" && e["v"] == 1));
         let events = shell_events(1, &up, &State::default());
         assert!(events.iter().any(|e| e["key"] == "volume_up" && e["v"] == 0));
+    }
+
+    #[test]
+    fn a_tap_holds_its_buttons_and_lets_go() {
+        let names = ["select".to_owned(), "start".to_owned(), "guide".to_owned(), "nonsense".to_owned()];
+        let buttons = game_buttons(&names);
+        assert_eq!(buttons.len(), 2);       // the Guide is never the game's
+        let now = Instant::now();
+        let mut held = GamePad::default();
+        held.buttons[0] = true;
+        let tap = (buttons, now + Duration::from_millis(100));
+        let view = with_tap(held, Some(&tap), now);
+        assert!(view.buttons[0] && view.buttons[6] && view.buttons[7]);
+        assert_eq!(with_tap(held, Some(&tap), now + Duration::from_millis(100)), held);
+        assert_eq!(with_tap(held, None, now), held);
     }
 
     fn pressed(buttons: &[Button]) -> State {

@@ -1436,7 +1436,7 @@ def _xodus_leftovers(plan: dict[str, Any], folders: Callable, add: Callable) -> 
 
 
 def _port_leftovers(plan: dict[str, Any], folders: Callable, add: Callable) -> None:
-    from .providers.ports import STATE
+    from .providers.ports import OLD_ROMS, ROMS, STATE
     ports = plan["ports"]
     try:
         chosen = json.loads(ports._chosen_file.read_text())
@@ -1456,7 +1456,7 @@ def _port_leftovers(plan: dict[str, Any], folders: Callable, add: Callable) -> N
             elif folder.name in listed:
                 if not state:       # chosen, and its install did not finish
                     add("port", "ports", folder, names.get(folder.name, ""))
-            elif state or folder.name in names or (folder / ".mudos-fetch").is_dir() or (folder / ".mudos-roms").is_dir():
+            elif state or folder.name in names or any((folder / n).is_dir() for n in (".mudos-fetch", OLD_ROMS, ROMS)):
                 add("port", "ports", folder, names.get(folder.name, ""))
 
 

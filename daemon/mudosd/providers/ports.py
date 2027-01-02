@@ -58,6 +58,10 @@ FALLBACK_API = "https://famous-wildebeest-660.convex.site/api/v1"
 CATALOGUE_AGE = 12 * 3600
 USER_AGENT = "mudos"
 STATE = ".mudos-port.json"
+# The game files Mudos puts in a port's folder: a plain name, so that a port's
+# own file picker shows it (up to RC3 it was OLD_ROMS, which pickers hide).
+ROMS = "mudos-roms"
+OLD_ROMS = ".mudos-roms"
 PREPARE_LIMIT = 300     # seconds a port's first-run setup may take, at most
 PREPARE_IDLE = 30       # ...and to start writing its archive
 
@@ -1672,7 +1676,7 @@ class PortsProvider(Provider):
                 target = _root(setup, folder) / setup["destination"]
             else:
                 name = main.name if main.suffix.lower() in DISC_SHEETS else setup["id"] + _suffix(main, setup)
-                target = folder / ".mudos-roms" / setup["id"] / name
+                target = folder / ROMS / setup["id"] / name
             target.parent.mkdir(parents=True, exist_ok=True)
             for f, to in [(main, target), *((t, target.parent / t.name) for t in extras)]:
                 if persistent and not _in_dir(f, temp):
@@ -1725,7 +1729,8 @@ class PortsProvider(Provider):
         if setup.get("destination"):
             target = _root(setup, folder) / setup["destination"]
         else:
-            target = folder / ".mudos-roms" / setup["id"] / held.name
+            # (Several files from RomM come in the hidden folder they were fetched to.)
+            target = folder / ROMS / setup["id"] / ("files" if held.name.startswith(".") else held.name)
         if target.is_symlink() or target.is_file():
             target.unlink()
         elif target.is_dir():
@@ -1899,6 +1904,7 @@ class PortsProvider(Provider):
         played = ((state or {}).get("games") or {}).get(part) if part else None
         if not state or (part and not played):
             raise ProviderError(f"{game['title']} is not installed")
+        state = await asyncio.to_thread(_show_roms, folder, state)
         exe = folder / state["exe"]
         if not exe.is_file():
             raise ProviderError(f"{game['title']} is damaged; reinstall it")
@@ -2615,6 +2621,44 @@ def _inside(folder: Path, rel: str) -> Path:
     if not target.is_relative_to(folder.resolve()):
         raise ProviderError("The catalogue named a file outside the port's folder.")
     return target
+
+
+def _show_roms(folder: Path, state: dict) -> dict:
+    """An install from RC3 or before: its game files go from the hidden
+    folder to the plain one, and the state with them. The old name stays as a
+    link, for a path the port itself has saved. Each step can be the last one
+    done (a power cut): the next start carries on. A drive that has no links
+    keeps the old folder."""
+    old, new = folder / OLD_ROMS, folder / ROMS
+    try:
+        if old.is_dir() and not old.is_symlink():
+            if os.path.lexists(new):
+                return state
+            trial = folder / ".mudos-link"
+            trial.unlink(missing_ok=True)
+            trial.symlink_to(ROMS)
+            old.rename(new)
+            trial.rename(old)
+        elif new.is_dir() and not os.path.lexists(old) and (folder / ".mudos-link").is_symlink():
+            (folder / ".mudos-link").rename(old)
+        if not old.is_symlink():
+            return state
+        pairs = [(str(old), str(new))]
+        for group in sorted(p for p in new.iterdir() if p.is_dir() and not p.is_symlink()):
+            hidden, shown = group / ".mudos-fetch", group / "files"
+            if hidden.is_dir() and not hidden.is_symlink() and not os.path.lexists(shown):
+                hidden.rename(shown)
+            if shown.is_dir() and not os.path.lexists(hidden) and str(old / group.name / ".mudos-fetch") in json.dumps(state, ensure_ascii=False):
+                hidden.symlink_to("files")
+            if hidden.is_symlink():
+                pairs.insert(0, (str(old / group.name / ".mudos-fetch"), str(shown)))
+        moved = {**state, **{k: _rewrite_paths(state[k], pairs) for k in ("launch", "start", "games") if k in state}}
+        if moved != state:
+            _write_state(folder, moved)
+        return moved
+    except OSError as err:
+        log.info("%s: its game files stay in %s: %s", folder.name, OLD_ROMS, err)
+        return state
 
 
 def _read_state(folder: Path) -> dict | None:

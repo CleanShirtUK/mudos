@@ -252,7 +252,8 @@ class BucketsTest(unittest.TestCase):
         async def run():
             st = Store.__new__(Store)
             sent = []
-            st.ctx = SimpleNamespace(rpc=SimpleNamespace(notify=lambda method, params: sent.append(params)))
+            st.ctx = SimpleNamespace(rpc=SimpleNamespace(notify=lambda method, params: sent.append(params)),
+                                     db=SimpleNamespace(setting=lambda _k, d=None: d))
             st._cache = {}
             st._mark_owned = lambda items: items
             st._ports = mock.AsyncMock(return_value=[{"id": "ports-needed", "items": [self.card("a")]}])
@@ -278,7 +279,8 @@ class BucketsTest(unittest.TestCase):
     def test_store_leaves_ready_ports_to_available(self):
         from mudosd.store import Store
         st = Store.__new__(Store)
-        st._ports = mock.AsyncMock(return_value=[{"id": "ports-ready", "items": [1]}, {"id": "ports-needed", "items": [2]}])
+        st.ctx = SimpleNamespace(db=SimpleNamespace(setting=lambda _k, d=None: d))
+        st._ports = mock.AsyncMock(return_value=[{"id": "ports-ready", "items": [{"title": "a"}]}, {"id": "ports-needed", "items": [{"title": "b"}]}])
         st._steam_featured = mock.AsyncMock(return_value={})
         st._gog = mock.AsyncMock(return_value=[])
         st._epic_free = mock.AsyncMock(return_value=([], []))

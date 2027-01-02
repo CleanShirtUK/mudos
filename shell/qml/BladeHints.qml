@@ -36,7 +36,7 @@ Item {
                 text: Buttons.label(face.key)
                 color: face.on && face.key !== "y" ? "#ffffff" : "#1a1d1c"
                 font.family: Theme.font
-                font.pixelSize: 24
+                font.pixelSize: text.length < 3 ? 24 : 13     // a keyboard's "Enter"
                 font.weight: Font.Bold
             }
         }

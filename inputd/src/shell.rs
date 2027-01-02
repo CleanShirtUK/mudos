@@ -36,6 +36,8 @@ pub enum Request {
     /// How long, and which pad (none: every one).
     Rumble(u32, Option<u32>),
     Haptic { side: u8, strong: bool },
+    /// Press these on the first player's game pad together, for so long (ms).
+    Tap(Vec<String>, u32),
 }
 
 impl Server {
@@ -151,6 +153,12 @@ pub fn parse(line: &[u8]) -> Option<Request> {
         "layout" => Some(Request::Layout(v.get("layout").cloned().unwrap_or(Value::Null))),
         "rumble" => Some(Request::Rumble(v.get("ms")?.as_u64()?.min(5000) as u32,
                                          v.get("id").and_then(Value::as_u64).map(|i| i as u32))),
+        "tap" => {
+            let buttons: Vec<String> = v.get("buttons")?.as_array()?.iter()
+                .filter_map(|b| b.as_str().map(str::to_owned)).take(4).collect();
+            let ms = v.get("ms").and_then(Value::as_u64).unwrap_or(150).clamp(20, 1000) as u32;
+            (!buttons.is_empty()).then_some(Request::Tap(buttons, ms))
+        }
         "haptic" => Some(Request::Haptic {
             side: match v.get("side").and_then(Value::as_str).unwrap_or("both") {
                 "right" => 0,
@@ -208,6 +216,9 @@ mod tests {
                    Some(Request::Haptic { side: 1, strong: true }));
         assert_eq!(parse(br#"{"t":"haptic"}"#), Some(Request::Haptic { side: 2, strong: false }));
         assert_eq!(parse(b"nonsense"), None);
+        assert_eq!(parse(br#"{"t":"tap","buttons":["select","start"],"ms":9000}"#),
+                   Some(Request::Tap(vec!["select".into(), "start".into()], 1000)));
+        assert_eq!(parse(br#"{"t":"tap","buttons":[]}"#), None);
         assert_eq!(parse(br#"{"t":"other"}"#), None);
     }
 

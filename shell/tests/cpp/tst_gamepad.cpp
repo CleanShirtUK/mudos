@@ -29,6 +29,8 @@ class Taker : public QQuickItem {
 public:
     using QQuickItem::QQuickItem;
     QList<int> keys;
+    bool text = false;      // a text field
+    QVariant inputMethodQuery(Qt::InputMethodQuery q) const override { return q == Qt::ImEnabled ? text : QVariant(); }
 protected:
     void keyPressEvent(QKeyEvent *e) override { keys << e->key(); e->accept(); }
 };
@@ -58,6 +60,7 @@ public:
 
 class TestGamepad : public QObject {
     Q_OBJECT
+    static constexpr int SDL_BUTTON_SOUTH = 0;
     static constexpr int kStickDown = 1003;    // gamepad.cpp's own number for it
     static void button(Gamepad &pad, int b, bool down) {
         QMetaObject::invokeMethod(&pad, "onButton", Q_ARG(int, b), Q_ARG(bool, down), Q_ARG(QString, QStringLiteral("xbox")));
@@ -134,6 +137,44 @@ private slots:
 
     // A controller, or the whole input engine, gone with a stick and Guide
     // held: the pointer stops, and nobody pressed Guide.
+    // A real keyboard drives the shell: letters are the pad's buttons, but not
+    // in a text field or with Ctrl, and the pad takes the hints back.
+    void aRealKeyboard() {
+        Gamepad pad(nullptr);
+        struct Filter : QObject {
+            Gamepad *pad;
+            bool eventFilter(QObject *o, QEvent *e) override { return pad->deskInput(o, e); }
+        } filter;
+        filter.pad = &pad;
+        qApp->installEventFilter(&filter);
+        Window window;
+        window.resize(200, 200);
+        auto *page = new Taker(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        pad.setTarget(&window);
+        page->forceActiveFocus();
+        QSignalSpy guide(&pad, &Gamepad::guidePressed);
+        QVERIFY(!pad.keyboard());
+        for (int k : {Qt::Key_X, Qt::Key_Q, Qt::Key_PageDown, Qt::Key_K, Qt::Key_Down}) QTest::keyClick(&window, Qt::Key(k));
+        QVERIFY(pad.keyboard());
+        QTest::keyClick(&window, Qt::Key_X, Qt::ControlModifier);
+        QTest::keyClick(&window, Qt::Key_Home);
+        QCOMPARE(guide.count(), 1);
+        const QList<int> wanted{Gamepad::KeyX, Gamepad::KeyLB, Gamepad::KeyRB, Qt::Key_K, Qt::Key_Down, Qt::Key_Control, Qt::Key_X};
+        QCOMPARE(page->keys, wanted);
+        page->keys.clear();
+        page->setFlag(QQuickItem::ItemAcceptsInputMethod);
+        page->text = true;
+        QTest::keyClick(&window, Qt::Key_X);
+        QCOMPARE(page->keys, QList<int>{Qt::Key_X});
+        button(pad, SDL_BUTTON_SOUTH, true);
+        button(pad, SDL_BUTTON_SOUTH, false);
+        QVERIFY(!pad.keyboard());
+        QVERIFY(!pad.tapGame({"select"}));      // no engine
+        qApp->removeEventFilter(&filter);
+    }
+
     void goneWhileHeld_data() {
         QTest::addColumn<bool>("engineGoes");
         QTest::newRow("the controller") << false;
@@ -161,6 +202,9 @@ private slots:
         const double start = pad.pointerPos().x();
         engine.axis(1, "leftx", 32767);
         QTRY_VERIFY(pad.pointerPos().x() > start + 20);
+        QVERIFY(pad.tapGame({"select", "start"}));          // (the engine plays it in the game)
+        QByteArray told;
+        QTRY_VERIFY((told += engine.shell->readAll()).contains("\"t\":\"tap\""));
         QSignalSpy guide(&pad, &Gamepad::guidePressed), held(&pad, &Gamepad::guideHeld);
         engine.guide(1, true);
         QTest::qWait(100);

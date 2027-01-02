@@ -1,6 +1,7 @@
 """PC ports from Quiver's catalogue: which are listed, where their game
 comes from, and checking the copy the player sends."""
 import hashlib
+import os
 import sys
 import tempfile
 import unittest
@@ -15,6 +16,8 @@ import tarfile
 from unittest.mock import patch
 
 from mudosd.providers.ports import (
+    OLD_ROMS,
+    ROMS,
     PortsProvider,
     _as_wanted,
     _data_dir,
@@ -25,6 +28,7 @@ from mudosd.providers.ports import (
     _overlay,
     _path_size_no_follow,
     _read_state,
+    _show_roms,
     _unpack,
     _write_state,
     check_dump,
@@ -593,6 +597,46 @@ class CrossDriveAndMovePortsTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(folder.exists())
             self.assertTrue(base_rom.is_file())
             self.assertEqual(base_rom.read_bytes(), b"keep-me")
+
+    def _hidden_port(self, root: Path) -> tuple[Path, dict]:
+        folder = root / "Tést"
+        fetched = folder / OLD_ROMS / "game" / ".mudos-fetch"
+        fetched.mkdir(parents=True)
+        (fetched / "base.pkg").write_bytes(b"rom")
+        state = {"slug": "t", "exe": "run", "launch": [{"path": str(fetched / "base.pkg"), "folder": str(fetched), "pick": True}]}
+        _write_state(folder, state)
+        return folder, state
+
+    def test_hidden_game_files_become_visible(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder, state = self._hidden_port(Path(tmp))
+            moved = _show_roms(folder, state)
+            shown = folder / ROMS / "game" / "files"
+            self.assertEqual(moved["launch"][0], {"path": str(shown / "base.pkg"), "folder": str(shown), "pick": True})
+            self.assertEqual(_read_state(folder), moved)
+            self.assertFalse((folder / ROMS).is_symlink())
+            # What the port saved itself still opens.
+            self.assertEqual(Path(state["launch"][0]["path"]).read_bytes(), b"rom")
+            self.assertEqual(os.readlink(folder / OLD_ROMS), ROMS)      # relative: it moves with the folder
+            self.assertEqual(_show_roms(folder, moved), moved)
+
+    def test_a_power_cut_in_the_move_is_made_good(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder, state = self._hidden_port(Path(tmp))
+            (folder / ".mudos-link").symlink_to(ROMS)
+            (folder / OLD_ROMS).rename(folder / ROMS)
+            moved = _show_roms(folder, state)
+            self.assertTrue(Path(moved["launch"][0]["path"]).is_file())
+            self.assertTrue(Path(state["launch"][0]["path"]).is_file())
+            self.assertFalse(os.path.lexists(folder / ".mudos-link"))
+
+    def test_a_drive_without_links_keeps_the_old_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder, state = self._hidden_port(Path(tmp))
+            with patch.object(Path, "symlink_to", side_effect=OSError(errno.EPERM, "no links")):
+                self.assertEqual(_show_roms(folder, state), state)
+            self.assertTrue(Path(state["launch"][0]["path"]).is_file())
+            self.assertFalse((folder / ROMS).exists())
 
     async def test_folder_discovers_across_roots_and_move_rewrites_paths(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -189,6 +189,11 @@ class _LaunchHandle:
             await self._launcher.quit()
 
 
+# Emulators with a menu of their own, and the buttons that open it: KytyPS5's
+# is on Share+Options once the Guide is kept from it (sdl_pads.py).
+EMULATOR_MENUS = {"ps5": ["select", "start"]}
+
+
 class LaunchCancelled(RpcError):
     """The player quit a game while it was still getting ready (P0-2)."""
 
@@ -239,8 +244,11 @@ class Launcher:
     def state(self) -> dict | None:
         if not self.current:
             return None
-        return {k: self.current.get(k)
-                for k in ("gameId", "unit", "state", "frozen", "started", "pointer", "quiet", "stage", "detail", "gamepadProfile")}
+        state = {k: self.current.get(k)
+                 for k in ("gameId", "unit", "state", "frozen", "started", "pointer", "quiet", "stage", "detail", "gamepadProfile")}
+        # The emulator's own menu, by the buttons that open it (the Guide can).
+        state["emulatorMenu"] = EMULATOR_MENUS.get(self.current.get("optionSystem") or "", [])
+        return state
 
     def _push(self) -> None:
         self.ctx.rpc.notify("game.state", self.state())

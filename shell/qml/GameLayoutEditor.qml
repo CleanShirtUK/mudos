@@ -97,7 +97,7 @@ SubPage {
         if (id === "right") return qsTr("D-pad right")
         if (id === "l3") return qsTr("Left stick click")
         if (id === "r3") return qsTr("Right stick click")
-        return Buttons.label(id) || id.toUpperCase()
+        return Buttons.padLabel(id) || id.toUpperCase()
     }
 
     function outputLabel(value) {

@@ -32,6 +32,9 @@ class Gamepad : public QObject {
     // a dialog over its page (the item it is in) has the focus.
     Q_PROPERTY(QQuickItem *interceptor READ interceptor WRITE setInterceptor NOTIFY interceptorChanged)
     Q_PROPERTY(QString style READ style NOTIFY styleChanged)  // xbox | playstation | nintendo
+    // The last input came from a real keyboard (or a mouse, with no controller
+    // connected): hints name its keys.
+    Q_PROPERTY(bool keyboard READ keyboard NOTIFY keyboardChanged)
     Q_PROPERTY(QVariantList controllers READ controllers NOTIFY controllersChanged)
     Q_PROPERTY(bool ready READ ready NOTIFY readyChanged)
     // The display is off for idleness: the press that wakes it does nothing
@@ -81,6 +84,10 @@ public:
     QString style() const { return m_style; }
     QVariantList controllers() const { return m_controllers; }
     bool ready() const { return m_ready; }
+    bool keyboard() const { return m_keyboard; }
+    // Every event of the app, before its receiver: a real keyboard's keys
+    // become the buttons of Buttons.qml. True: dealt with here.
+    bool deskInput(QObject *receiver, QEvent *event);
     bool mouseMode() const { return m_mouseMode; }
     void setMouseMode(bool v);
     QVariantMap profile() const { return m_profile; }
@@ -95,6 +102,10 @@ public:
     // `rumbled` says whether it could: a controller without motors, or one
     // that has gone, could not.
     Q_INVOKABLE void rumble(int id, int durationMs);
+    // Presses these together on the pad the game sees, and lets go (an
+    // emulator's own menu, from the Guide): "select", "start"… Names as the
+    // input engine's. False without the engine: the game reads the pad itself.
+    Q_INVOKABLE bool tapGame(const QStringList &buttons, int durationMs = 150);
     // A press and release, as the pad sends them (previews: MUDOS_PREVIEW_SEQ "keys").
     Q_INVOKABLE void tap(int key) { sendKey(key, true, false); sendKey(key, false, false); }
 
@@ -103,6 +114,7 @@ signals:
     void targetChanged();
     void interceptorChanged();
     void styleChanged();
+    void keyboardChanged();
     void controllersChanged();
     void readyChanged();
     void blankedChanged();
@@ -141,6 +153,7 @@ private slots:
 private:
     void sendLayout();
     void sendKey(int key, bool pressed, bool autoRepeat);
+    void setKeyboard(bool v);
     void press(int key);
     void release(int key);
     void mouseButton(int button, bool pressed);
@@ -167,6 +180,7 @@ private:
     QString m_style = QStringLiteral("xbox");
     QVariantList m_controllers;
     bool m_ready = false;
+    bool m_keyboard = false;
     QTimer m_repeat;
     int m_repeatKey = 0;
     QTimer m_guideHold;

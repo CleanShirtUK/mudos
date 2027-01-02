@@ -4,7 +4,7 @@ Reviewed 2 January 2027, after RC3. Source: the feature-requests channel on Disc
 The title decides: a request marked `[Post-v1]` in its title waits, everything else is in.
 "Post-v1" in a body is out of date and was ignored.
 
-Nothing here is started. Sizes: **S** one subsystem, **M** several files across daemon and
+Building started 2 January 2027, in table order. Sizes: **S** one subsystem, **M** several files across daemon and
 shell, **L** a project of its own with real hardware or account tests.
 
 ## At a glance
@@ -12,15 +12,15 @@ shell, **L** a project of its own with real hardware or account tests.
 | Order | Request | Size | Needs first |
 |---|---|---|---|
 | – | Square icons for messages and thumbnails (FR-2) | – | **Shipped in RC3** |
-| 1 | Kyty menu from Guide › Game settings (FR-1) | S | – |
-| 2 | Keyboard and mouse without a controller (FR-3) | S | – |
-| 3 | Port ROMs in a visible folder | S | – |
-| 4 | BC-250 graphics cores: finish the page (FR-5) | S | – |
-| 5 | Hide adult games (FR-8) | S | – |
+| 1 | Kyty menu from Guide › Game settings (FR-1) | S | **Built**, not tried on a console |
+| 2 | Keyboard and mouse without a controller (FR-3) | S | **Built**, not tried on a console |
+| 3 | Port ROMs in a visible folder | S | **Built**, not tried on a console |
+| 4 | BC-250 graphics cores: finish the page (FR-5) | S | **Built**, not tried on a console |
+| 5 | Hide adult games (FR-8) | S | **Built**, not tried on a console |
 | 6 | Built-in web browser, shared sign-ins (FR-6) | M | – |
 | 7 | MAKO for frame generation (FR-4) | M | – |
 | 8 | PS4 `.pkg` unpacking in port setup | M | 3 |
-| 9 | itch.io store | M | A Butler release, an itch.io app ID |
+| 9 | itch.io store | M | – |
 | 10 | Amazon Games store | M | 9 |
 | 11 | BC-250 sleep and hibernate | L | Board tests |
 | 12 | Android apps | L | – |
@@ -76,7 +76,8 @@ follow in order, and the studies for 11, 12 and 14 can start alongside.
 
 ### 4. BC-250 graphics cores (FR-5)
 - **Now:** mostly in RC3: the grid, the factory map, and a test that keeps a choice only if it passes.
-- **Build:** the remaining wording and presets, and "Test" apart from "Save".
+- **Built:** one press puts the factory cores back or turns all on, leaving out pairs that failed.
+  "Test" is not split from "Save": a choice is kept only after it passes, which is safer.
 - **Check:** the saved choice after a restart has not been tested on the board yet. Do this first.
 
 ### 5. Hide adult games (FR-8, low priority)
@@ -125,10 +126,12 @@ follow in order, and the studies for 11, 12 and 14 can start alongside.
 ### 9. itch.io
 - **Now:** the `post-v1/itchio` branch has the provider and tests (1,145 lines). It is 160
   commits behind and conflicts in `base.py` and `DownloadsPage.qml`.
-- **Waiting for:** the first Butler release after 15.32.0 (October 2026). `Launch.External` was added
+- **Butler:** no stable release has `Launch.External` yet (15.32.0, October 2026). It was added
   to its main branch on 12 December 2026; no version or date is announced. Without it Mudos cannot close or overlay a game.
-- **From Josh:** register an itch.io OAuth app with the redirect `mudos://itchio/oauth`.
-- **Build:** bring the branch up to date now, off by default; turn on after the Butler release.
+- **Decided:** use Butler's development builds (`linux-amd64-head`), pinned by checksum, and move to
+  the stable release when it has `Launch.External`. The OAuth app is registered (public client ID
+  `280210ca48b7e3c1aae4abc8f95b37ca`).
+- **Build:** bring the branch up to date, fetch and check the pinned Butler, and offer itch.io in Accounts.
 
 ### 10. Amazon Games
 - Nothing built. Reuses the download, sign-in and launch shape settled by itch.io. Needs a

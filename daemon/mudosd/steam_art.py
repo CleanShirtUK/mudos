@@ -21,6 +21,7 @@ BASE = "https://shared.steamstatic.com/store_item_assets/"
 GUESS = BASE + "steam/apps/{}/{}"
 API = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json="
 CHUNK = 100
+ADULTS_ONLY = 3         # Steam's content descriptor "Adult Only Sexual Content"
 FRESH = 30 * 86400          # a picture may be replaced: asked again after this
 # Ours: Steam's names for it, the best first.
 KINDS = {"cover": ("library_capsule_2x", "library_capsule"), "hero": ("library_hero",),
@@ -46,9 +47,9 @@ def from_assets(assets: Any) -> dict[str, str]:
     return out
 
 
-def ask(http: Any, apps: Iterable[Any]) -> dict[str, dict[str, str]]:
+def ask(http: Any, apps: Iterable[Any], adult: set[str] | None = None) -> dict[str, dict[str, str]]:
     """Blocking: {app: art} for the games Steam has pictures of. `http` is a
-    metadata.Http; what it raises is the caller's."""
+    metadata.Http; what it raises is the caller's. The adults-only ones go in `adult`."""
     wanted = list(dict.fromkeys(str(a) for a in apps if str(a).isdecimal()))
     found: dict[str, dict[str, str]] = {}
     for i in range(0, len(wanted), CHUNK):
@@ -56,7 +57,11 @@ def ask(http: Any, apps: Iterable[Any]) -> dict[str, dict[str, str]]:
                  "context": {"language": "english", "country_code": "US"}, "data_request": {"include_assets": True}}
         reply = http.call(API + urllib.parse.quote(json.dumps(query, separators=(",", ":"))), headers={}) or {}
         for row in (reply.get("response") or {}).get("store_items") or []:
-            if isinstance(row, dict) and (art := from_assets(row.get("assets"))):
+            if not isinstance(row, dict):
+                continue
+            if adult is not None and ADULTS_ONLY in (row.get("content_descriptorids") or []):
+                adult.add(str(row.get("appid")))
+            if art := from_assets(row.get("assets")):
                 found[str(row.get("appid"))] = art
     return found
 

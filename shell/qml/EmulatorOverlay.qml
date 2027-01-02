@@ -19,7 +19,11 @@ FocusScope {
     }
 
     // Hard-edged: rows of the in-game menu, under Game settings (TabsGuide).
-    readonly property var items: Theme.panes ? rows.map(row => asides(row)).concat([
+    // The emulator has a menu of its own, which the Guide can open.
+    readonly property var ownMenu: shell.running && (shell.running.emulatorMenu || []).length
+        ? [{ key: "menu", text: qsTr("Emulator menu"), enabled: !saving, about: qsTr("Goes back to the game and opens the emulator's own menu."),
+             help: qsTr("Goes back to the game and opens the emulator's own menu."), action: () => shell.openEmulatorMenu() }] : []
+    readonly property var items: Theme.panes ? ownMenu.concat(rows.map(row => asides(row))).concat([
         { key: "scope", text: scope === "game" ? qsTr("Set for all games") : qsTr("Set for this game"), enabled: !saving, action: () => change("", scope === "game" ? "system" : "game") },
         { key: "reset", text: scope === "game" ? qsTr("Same as other games") : qsTr("Back to standard settings"), enabled: !saving,
           about: scope === "game" ? qsTr("Forgets what you changed for this game.") : qsTr("For every game on this system, except what you changed for one game."),
@@ -126,12 +130,12 @@ FocusScope {
                     detail: root.picker.value === value ? qsTr("Selected") : "",
                     enabled: !root.saving, action: () => root.change(root.picker.key, root.scope, value)
                   }))
-                : root.rows.map(row => ({
+                : root.ownMenu.map(r => ({ text: r.text, help: r.help, enabled: r.enabled, action: r.action })).concat(root.rows.map(row => ({
                     text: row.title, detail: root.choiceLabel(row, row.value), help: root.timing(row), about: row.help || "",
                     subtitle: row.pending && !row.overridden && row.activeValue
                               ? qsTr("In use now: %1").arg(root.choiceLabel(row, row.activeValue)) : "",
                     enabled: !root.saving, action: () => root.choose(row)
-                  })).concat([{
+                  }))).concat([{
                       text: root.scope === "game" ? qsTr("Same as other games") : qsTr("Back to standard settings"),
                       help: root.scope === "game" ? qsTr("Forgets what you changed for this game.")
                                                   : qsTr("For every game on this system, except what you changed for one game."),

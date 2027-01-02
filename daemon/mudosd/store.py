@@ -31,6 +31,8 @@ log = logging.getLogger(__name__)
 STEAM = "https://store.steampowered.com/api/"
 STEAM_PAGE = "https://store.steampowered.com/app/{}/"
 GOG_CATALOG = "https://catalog.gog.com/v1/catalog"
+# GOG's tag for its adults-only games ("mature" and "nudity" are on ordinary ones too).
+GOG_ADULT = "nsfw"
 GOG_PRODUCT = "https://api.gog.com/products/{}?expand=description,screenshots&locale=en-GB"
 EPIC_FREE = "https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions?locale=en-GB&country={c}&allowCountries={c}"
 EPIC_PAGE = "https://store.epicgames.com/en-GB/p/{}"
@@ -154,6 +156,8 @@ def merge(items: list[dict]) -> list[dict]:
         have["offers"] += [o for o in it["offers"] if o["store"] not in stores]
         for k, v in it["art"].items():
             have["art"].setdefault(k, v)
+        if it.get("adult"):
+            have["adult"] = True
     return list(out.values())
 
 
@@ -191,6 +195,23 @@ class Store:
     @property
     def country(self) -> str:
         return str(self.ctx.db.setting("storeCountry", "GB") or "GB").upper()
+
+    @property
+    def hides_adult(self) -> bool:
+        return self.ctx.db.setting("storeHideAdult", True) is not False
+
+    def _suitable(self, items: list[dict]) -> list[dict]:
+        """Without the adults-only games, unless the player shows them. Each
+        store says which they are; Epic does not sell such games."""
+        return [i for i in items if not i.get("adult")] if self.hides_adult else items
+
+    def rpc_settings(self) -> dict:
+        return {"hideAdult": self.hides_adult}
+
+    def rpc_set_hide_adult(self, hide: bool) -> dict:
+        self.ctx.db.set_setting("storeHideAdult", bool(hide))
+        self.ctx.rpc.notify("store.changed", self.rpc_settings())
+        return self.rpc_settings()
 
     async def _cached(self, kind: str, key: str, make, *, force: bool = False, expires_at_fn=None) -> Any:
         hit = self._cache.get(f"{kind}:{key}")
@@ -271,15 +292,19 @@ class Store:
 
     async def _real_art(self, items: list[dict]) -> None:
         """Where Steam says these games' pictures are, in place of the guess:
-        a new game's are at addresses of their own. No answer, no change."""
+        a new game's are at addresses of their own. No answer, no change.
+        The same answer marks the adults-only ones."""
         by_app = {str(it["offers"][0]["id"]): it for it in items}
+        adult: set[str] = set()
         try:
-            found = await asyncio.to_thread(steam_art.ask, self.steam, by_app)
+            found = await asyncio.to_thread(steam_art.ask, self.steam, by_app, adult)
         except Exception as err:  # noqa: BLE001 - the shelf is worth more than its covers
             log.warning("steam artwork addresses: %s", err)
             return
         for it in items:
             it["art"] = {**it["art"], **found.get(str(it["offers"][0]["id"]), {})}
+            if str(it["offers"][0]["id"]) in adult:
+                it["adult"] = True
 
     def _steam_item(self, app: Any, name: str, cents: int | None, original: int | None, currency: str,
                     wide: str = "") -> dict:
@@ -339,7 +364,8 @@ class Store:
         url = p.get("storeLink") or f"https://www.gog.com/en/game/{p.get('slug', '')}"
         art = {k: v for k, v in (("cover", p.get("coverVertical")), ("hero", p.get("galaxyBackgroundImage")),
                                  ("wide", p.get("coverHorizontal"))) if v}
-        return item(p["title"], [offer("gog", p["id"], url, cents=cents, original=original, currency=cur)], art)
+        return item(p["title"], [offer("gog", p["id"], url, cents=cents, original=original, currency=cur)], art,
+                    **({"adult": True} if any(t.get("slug") == GOG_ADULT for t in p.get("tags") or []) else {}))
 
     async def _gog(self, *, required: bool = False, **params: str) -> list[dict]:
         q = {"limit": "24", "countryCode": self.country, "locale": "en-GB", "productType": "in:game,pack",
@@ -599,7 +625,7 @@ class Store:
                 {"id": "f2p", "title": "Free to play", "items": results.get("gog-free", [])},
             ]
             for section in sections:
-                section["items"] = self._mark_owned([dict(i) for i in section["items"]])
+                section["items"] = self._mark_owned([dict(i) for i in self._suitable(section["items"])])
             ports = [s for s in results.get("ports", []) if s["id"] != "ports-ready"]
             return {"sections": ports + [s for s in sections if s["items"]], "unavailable": sorted(unavailable)}
 
@@ -663,7 +689,7 @@ class Store:
             if not port_hits:
                 raise items
             items = []
-        return {"items": port_hits + self._mark_owned([dict(i) for i in items])}
+        return {"items": port_hits + self._mark_owned([dict(i) for i in self._suitable(items)])}
 
     async def rpc_media(self, game_id: str) -> dict:
         """A library game's screenshots for its page (F22), fetched when the

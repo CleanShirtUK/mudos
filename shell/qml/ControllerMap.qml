@@ -56,10 +56,10 @@ Item {
         up: qsTr("D-pad up"), down: qsTr("D-pad down"), left: qsTr("D-pad left"), right: qsTr("D-pad right")
     })
     // Face, View and Menu buttons by the connected pad's own labels (✕, Options…).
-    function name(control) { return names[control] || qsTr("%1 button").arg(Buttons.label(control) || control) }
+    function name(control) { return names[control] || qsTr("%1 button").arg(Buttons.padLabel(control) || control) }
     function glyph(control) {
         return ({ ls: "LS", rs: "RS", up: "↑", down: "↓", left: "←", right: "→" })[control]
-               || Buttons.label(control) || control.toUpperCase()
+               || Buttons.padLabel(control) || control.toUpperCase()
     }
     readonly property var keyNames: ({
         Control_L: "Ctrl", Control_R: "Right Ctrl", Shift_L: "Shift", Shift_R: "Right Shift",
@@ -341,7 +341,7 @@ Item {
                 border.color: map.line; border.width: map.stroke
                 Text {
                     anchors.centerIn: parent
-                    text: Buttons.label(modelData)
+                    text: Buttons.padLabel(modelData)
                     color: "#14181b"
                     font.family: Theme.font
                     font.weight: Font.Bold

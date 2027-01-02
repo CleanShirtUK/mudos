@@ -12,7 +12,7 @@ SubPage {
     hints: !known ? [{ button: "b", text: qsTr("Back") }] : [
         { button: "a", text: isOn(row, column) ? qsTr("Turn off") : qsTr("Turn on") },
         { button: "x", text: qsTr("Test and use") },
-        { button: "y", text: qsTr("Factory setting") },
+        { button: "y", text: atFactory ? qsTr("Turn all on") : qsTr("Factory setting") },
         { button: "b", text: qsTr("Back") },
     ]
 
@@ -25,6 +25,9 @@ SubPage {
     readonly property var failed: parse(cu.failed) || [0, 0, 0, 0]
     readonly property bool known: !!factory
     readonly property bool changed: !!now && masks.some((m, i) => m !== now[i])
+    readonly property bool atFactory: known && masks.every((m, i) => m === factory[i])
+    // Every pair but those that failed a test on this board.
+    function preset() { return atFactory ? failed.map(f => 31 & ~f || 1) : factory.slice() }
     readonly property int count: masks.reduce((sum, m) => sum + pairs(m), 0) * 2
 
     function parse(text) {
@@ -112,7 +115,7 @@ SubPage {
             else if (k === Qt.Key_Down) page.row = Math.min(3, page.row + 1)
             else if (Buttons.is(event, Buttons.a)) page.toggle(page.row, page.column)
             else if (k === Buttons.x) page.askTest()
-            else if (k === Buttons.y) page.masks = page.factory.slice()
+            else if (k === Buttons.y) page.masks = page.preset()
             else return
             event.accepted = true
         }

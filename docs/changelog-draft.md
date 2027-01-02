@@ -26,6 +26,11 @@ We've built HDR support but couldn't test it, because we don't have an HDR displ
 - Change version lists every version in one place, including those not installed.
 - Ports and recomps: Check for files looks on the console, in the inbox and on RomM for the file a port needs. You can also send it from a phone or computer with a short address that no longer runs out after 30 minutes.
 - Games have square icons, used in lists and notices. Change one in Artwork.
+- Mudos can be used with a keyboard and mouse alone: the hints name keys while you use them. Q and E are LB and RB, X and Y are themselves, M is Menu and V is View. Any key or click closes the No controller screen.
+- PS5 games: open the emulator's own menu from Game settings in the in-game menu.
+- The files Mudos prepares for a port are in a visible folder, mudos-roms, so a port's own file picker can find them.
+- Adults-only games are hidden in the Store. Show them in Accounts.
+- BC-250: one button puts the factory graphics cores back or turns them all on.
 - Crossbar shows a game's background once you rest on it, and its in-game menu has Controls and Game settings.
 
 ## Fixed

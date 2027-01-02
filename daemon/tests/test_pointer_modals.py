@@ -36,6 +36,12 @@ class PointerModalTests(unittest.TestCase):
         }
         return launcher, pushes
 
+    def test_the_shell_is_told_how_an_emulators_own_menu_opens(self):
+        launcher, _ = self._make_launcher()
+        self.assertEqual(launcher.state()["emulatorMenu"], [])
+        launcher.current["optionSystem"] = "ps5"
+        self.assertEqual(launcher.state()["emulatorMenu"], ["select", "start"])
+
     def test_switches_to_setup_pointer_and_restores_across_sequential_modals(self):
         launcher, pushes = self._make_launcher()
         # Simulate two sequential "Nexus - Cloud saves" dialogs (container 1, then common).

@@ -18,6 +18,7 @@ FocusScope {
     property Item dialogParent: parent   // full-screen item the confirm dialog covers
     property alias currentIndex: menu.currentIndex
     // The selected row's state, for a DetailPanel beside the list.
+    property var settings: []       // rows of the page it is on, below the accounts
     readonly property var currentPanel: (menu.items[menu.currentIndex] || {}).panel || null
     implicitHeight: menu.implicitHeight
 
@@ -175,6 +176,7 @@ FocusScope {
                          facts: [{ label: qsTr("Account"), value: fluxer.signedIn ? (fluxer.account || qsTr("Signed in")) : qsTr("Not signed in") }] },
                 action: () => root.shell.push(Qt.resolvedUrl("FluxerSignInPage.qml"), { shell: root.shell, network: fluxer }),
             })
+            for (const r of root.settings) rows.push(Object.assign({ setting: true }, r))
             if (root.offerContinue) rows.push({ text: qsTr("Continue"), action: () => root.continued() })
             return rows
         }
@@ -184,6 +186,7 @@ FocusScope {
     readonly property var flatRows: {
         const rows = []
         for (const r of menu.rows) {
+            if (r.setting) { rows.push(r); continue }
             if (r.under) { rows.find(x => x.key === r.under).rows.push(Object.assign({ about: (r.panel || {}).about }, r)); continue }
             const p = r.provider, out = r.provider && p.account
             if (p) rows.push({ key: p.id, text: p.id === "xodus" ? qsTr("Xbox / Game Pass") : r.text, enabled: r.enabled, busy: r.busy,

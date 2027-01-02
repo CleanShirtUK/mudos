@@ -89,8 +89,20 @@ FocusScope {
         }
         return true
     }
+    // A real keyboard types straight in. Only its keys carry text: the pad's don't.
+    function typeKey(event) {
+        const t = event.text
+        if (!t) return false
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) enter()
+        else if (event.key === Qt.Key_Backspace) backspace()
+        else if (event.key === Qt.Key_Tab) tab()
+        else if (event.key === Qt.Key_Escape) closed()
+        else if (t.charCodeAt(0) >= 32 && t.charCodeAt(0) !== 127) typed(t)
+        else return false
+        return true
+    }
     // Modal: consume every key press and release so nothing leaks beneath the keyboard.
-    Keys.onPressed: (event) => { handle(event.key); event.accepted = true }
+    Keys.onPressed: (event) => { if (!typeKey(event)) handle(event.key); event.accepted = true }
     Keys.onReleased: (event) => { event.accepted = true }
 
     // Compact height so the active input field and page stay clearly visible.

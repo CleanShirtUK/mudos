@@ -8,6 +8,7 @@
 #include <QMutex>
 #include <QGuiApplication>
 #include <qpa/qwindowsysteminterface.h>
+#include <QInputMethodQueryEvent>
 #include <QKeyEvent>
 #include <QLoggingCategory>
 #include <QQuickItem>
@@ -164,6 +165,10 @@ public:
     std::atomic_bool stop{false};
     QMutex shakeLock;
     QList<std::pair<int, int>> shakes;    // controller, for how long
+    // Buttons to press on the game's pad (tapGame), and whether the engine is there to.
+    std::atomic_bool engineUp{false};
+    QList<std::pair<QStringList, int>> taps;
+    void tap(const QStringList &names, int ms) { QMutexLocker lock(&shakeLock); taps.append({names, ms}); }
     void shake(int id, int ms) { QMutexLocker lock(&shakeLock); shakes.append({id, ms}); }
     // Keyboard-and-mouse mode over a game (B2): the pads are grabbed so the
     // game no longer receives them, and read here instead (SDL's own handle
@@ -223,6 +228,10 @@ public slots:
             {
                 QMutexLocker lock(&shakeLock);
                 asked.swap(shakes);
+                for (auto &[names, ms] : taps)
+                    if (engineFd >= 0)
+                        queue(QJsonObject{{"t", "tap"}, {"buttons", QJsonArray::fromStringList(names)}, {"ms", ms}});
+                taps.clear();
             }
             for (auto [id, ms] : std::as_const(asked)) {
                 if (engineFd >= 0 && enginePads.contains(id))    // (it answers)
@@ -611,6 +620,7 @@ private:
             return false;
         }
         engineFd = fd;
+        engineUp = true;
         engineConnectedAt = SDL_GetTicks();
         return true;
     }
@@ -635,6 +645,7 @@ private:
     void leaveEngine() {
         ::close(engineFd);
         engineFd = -1;
+        engineUp = false;
         for (auto [id, pad] : enginePads.asKeyValueRange()) {
             for (int b : pad.down) letGo(b, pad.style);
             releaseAxes(id);
@@ -1270,6 +1281,67 @@ void Gamepad::syncKeyboard() {
     updatePointerTimer();
 }
 
+bool Gamepad::tapGame(const QStringList &buttons, int durationMs) {
+    auto *worker = static_cast<SdlWorker *>(m_worker);
+    if (!worker->engineUp) return false;
+    worker->tap(buttons, durationMs);
+    return true;
+}
+
+void Gamepad::setKeyboard(bool v) {
+    if (v == m_keyboard) return;
+    m_keyboard = v;
+    emit keyboardChanged();
+}
+
+bool Gamepad::deskInput(QObject *receiver, QEvent *event) {
+    // Only what the window system sent: the pad's own presses are sent by us.
+    if (!event->spontaneous()) return false;
+    const auto type = event->type();
+    if (type == QEvent::MouseButtonPress) {
+        if (m_controllers.isEmpty()) setKeyboard(true);
+        return false;
+    }
+    if (type != QEvent::KeyPress && type != QEvent::KeyRelease) return false;
+    QQuickWindow *window = m_target;
+    if (!window || receiver != window) return false;
+    auto *e = static_cast<QKeyEvent *>(event);
+    setKeyboard(true);
+    if (e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) return false;
+    // An open on-screen keyboard: typed straight in (it tells by the text).
+    if (QQuickItem *kb = activeKeyboard()) {
+        QKeyEvent typed(type, e->key(), e->modifiers(), e->text(), e->isAutoRepeat());
+        QCoreApplication::sendEvent(kb, &typed);
+        return true;
+    }
+    const bool web = m_interceptor && m_interceptor->isVisible() && m_interceptor->window() == window && !webCovered();
+    if (web) {      // the page has the keyboard; Escape still leaves it
+        if (e->key() != Qt::Key_Escape) return false;
+        sendKey(KeyB, type == QEvent::KeyPress, e->isAutoRepeat());
+        return true;
+    }
+    if (const QObject *focus = QGuiApplication::focusObject()) {
+        QInputMethodQueryEvent ask(Qt::ImEnabled);
+        QCoreApplication::sendEvent(const_cast<QObject *>(focus), &ask);
+        if (ask.value(Qt::ImEnabled).toBool()) return false;    // a text field
+    }
+    if (e->key() == Qt::Key_Home) {
+        if (type == QEvent::KeyPress && !e->isAutoRepeat()) emit guidePressed();
+        return true;
+    }
+    static const QHash<int, int> buttons{
+        {Qt::Key_X, KeyX}, {Qt::Key_Y, KeyY},
+        {Qt::Key_Q, KeyLB}, {Qt::Key_E, KeyRB}, {Qt::Key_PageUp, KeyLB}, {Qt::Key_PageDown, KeyRB},
+        {Qt::Key_BracketLeft, KeyLT}, {Qt::Key_BracketRight, KeyRT},
+        {Qt::Key_M, KeyStart}, {Qt::Key_V, KeySelect},
+    };
+    const int button = buttons.value(e->key());
+    if (!button) return false;
+    QKeyEvent pressed(type, button, Qt::NoModifier, QString(), e->isAutoRepeat());
+    QCoreApplication::sendEvent(window, &pressed);
+    return true;
+}
+
 void Gamepad::rumble(int id, int durationMs) { static_cast<SdlWorker *>(m_worker)->shake(id, durationMs); }
 
 void Gamepad::onControllers(const QVariantList &list) {
@@ -1332,7 +1404,7 @@ void Gamepad::onTouchpad(int /*touchpad*/, int kind, float dx, float dy) {
 void Gamepad::onButton(int button, bool pressed, const QString &style) {
     qCDebug(lcPad) << "button" << button << pressed;
     const bool wasBlanked = m_blanked;
-    if (pressed) emit anyInput();
+    if (pressed) { setKeyboard(false); emit anyInput(); }
     if (pressed && wasBlanked) { m_wakePresses.insert(button); return; }
     if (!pressed && m_wakePresses.remove(button)) return;
     if (button == kGuide) {

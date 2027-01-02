@@ -423,6 +423,38 @@ Item {
             const top = head.mapToItem(card, 0, 0).y, end = Math.max(said.mapToItem(card, 0, said.height).y, code.mapToItem(card, 0, code.height).y)
             verify(top >= 50 && end <= card.height - 50, top + " to " + end + " of " + card.height)
         }
+        function test_any_key_or_click_closes_the_no_controller_screen() {
+            for (const go of [() => keyClick(Qt.Key_K), () => mouseClick(root)]) {
+                const o = createTemporaryObject(noController, root)
+                o.active = true
+                verify(o.visible)
+                go()
+                verify(!o.visible)
+                o.destroy()
+                wait(0)
+            }
+        }
+        Component { id: osk; OnScreenKeyboard {} }
+        function test_a_real_keyboard_types_into_the_on_screen_one() {
+            const kb = createTemporaryObject(osk, root)
+            let said = ""
+            kb.typed.connect(t => said += t)
+            kb.backspace.connect(() => said += "<")
+            kb.enter.connect(() => said += "!")
+            kb.forceActiveFocus()
+            keyClick("H"); keyClick(Qt.Key_7); keyClick(Qt.Key_Backspace); keyClick(Qt.Key_Return)
+            compare(said.toLowerCase(), "h7<!")
+            said = ""
+            kb.handle(Buttons.a)        // the pad's A: the key it is on
+            compare(said, "q")
+        }
+        function test_hints_name_the_keyboards_keys_once_it_is_used() {
+            compare(Buttons.label("lb"), "LB")
+            Gamepad.keyboard = true
+            compare(Buttons.label("lb"), "Q")
+            compare(Buttons.padLabel("lb"), "LB")
+            Gamepad.keyboard = false
+        }
         function test_the_no_controller_screen_too() {
             const screen = open("NoControllerOverlay.qml", { visible: false })
             screen.visible = true; screen.visible = false; screen.visible = true

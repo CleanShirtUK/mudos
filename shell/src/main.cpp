@@ -55,7 +55,7 @@ public:
 class ActivityFilter : public QObject {
 public:
     explicit ActivityFilter(Gamepad *pad) : m_pad(pad) {}
-    bool eventFilter(QObject *, QEvent *event) override {
+    bool eventFilter(QObject *receiver, QEvent *event) override {
         switch (event->type()) {
         case QEvent::KeyPress: case QEvent::MouseButtonPress: case QEvent::Wheel: case QEvent::TouchBegin:
             emit m_pad->anyInput();
@@ -63,7 +63,7 @@ public:
         default:
             break;
         }
-        return false;
+        return m_pad->deskInput(receiver, event);   // (a real keyboard's keys as buttons)
     }
 private:
     Gamepad *m_pad;

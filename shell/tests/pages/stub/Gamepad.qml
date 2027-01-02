@@ -4,6 +4,7 @@ import QtQuick
 QtObject {
     property var controllers: []
     property string style: "xbox"
+    property bool keyboard: false
     property bool ready: true
     property bool mouseMode: false
     property var profile: ({})
@@ -16,4 +17,5 @@ QtObject {
     function syncKeyboard() {}
     signal rumbled(string id, bool ok)
     function rumble(id, ms) {}
+    function tapGame(buttons, ms) { return true }
 }

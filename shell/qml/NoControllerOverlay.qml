@@ -3,8 +3,9 @@ import Mudos
 
 // Shown automatically when no controller is connected: turns on continuous
 // Bluetooth auto-pairing for gamepads AND shows a one-time QR code to let the
-// player pick/pair a controller manually from a phone if needed. Dismisses the
-// instant any controller connects.
+// player pick/pair a controller manually from a phone if needed. Goes the
+// instant any controller connects, or on any key or click: whoever has a
+// keyboard or a mouse can play the shell with it.
 FocusScope {
     id: root
     property var shell
@@ -94,15 +95,13 @@ FocusScope {
         onTriggered: root.newLink()      // the same link while it is unused
     }
 
-    // Keyboard escape hatch for testing / keyboard-only users
-    Keys.onPressed: (event) => {
-        if (event.key === Qt.Key_Escape || Buttons.is(event, Buttons.b)) {
-            root.tookFocus = false
-            root.dismissed = true
-            if (shell) shell.focusContent()
-            event.accepted = true
-        }
+    function dismiss() {
+        root.tookFocus = false
+        root.dismissed = true
+        if (shell) shell.focusContent()
     }
+    Keys.onPressed: (event) => { if (!event.isAutoRepeat) root.dismiss(); event.accepted = true }
+    MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: root.dismiss() }
 
     Rectangle {
         anchors.fill: parent

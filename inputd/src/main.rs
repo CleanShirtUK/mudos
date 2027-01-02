@@ -388,6 +388,7 @@ impl Engine {
             mouse: (0, 0),
             wheel: 0,
             events: Vec::new(),
+            tap: None,
         });
         self.publish();
     }
@@ -421,6 +422,12 @@ impl Engine {
                 }
                 if let Some(id) = id {
                     self.server.broadcast(&json!({"t": "rumbled", "id": id, "ok": shook}));
+                }
+            }
+            shell::Request::Tap(names, ms) => {
+                let buttons = engine::game_buttons(&names);
+                if let Some(p) = self.players.first_mut() {
+                    p.tap(buttons, ms, self.mode, Instant::now());
                 }
             }
             shell::Request::Haptic { side, strong } => {

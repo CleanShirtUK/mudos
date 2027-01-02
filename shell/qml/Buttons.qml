@@ -15,7 +15,8 @@ QtObject {
     readonly property int start: Qt.Key_F19
     readonly property int select: Qt.Key_F20
 
-    // A real keyboard (development) maps naturally too.
+    // A real keyboard's keys arrive as these too (Gamepad::deskInput): X, Y,
+    // Q and E (or Page Up and Down), [ and ], M, V, and Home for the Guide.
     function is(event, button) {
         if (event.key === button) return true
         if (button === a) return event.key === Qt.Key_Enter || event.key === Qt.Key_Space
@@ -23,7 +24,14 @@ QtObject {
         return false
     }
 
+    // What to press: on the keyboard when that was used last.
+    readonly property var keys: ({ a: "Enter", b: "Esc", x: "X", y: "Y", lb: "Q", rb: "E", lt: "[", rt: "]",
+                                   start: "M", select: "V", guide: "Home" })
     function label(button) {
+        return Gamepad.keyboard && keys[button] || padLabel(button)
+    }
+    // The controller's own name for it, whatever was used last.
+    function padLabel(button) {
         if (button === "lr") return "◀ ▶"    // the d-pad's left and right
         if (button === "guide") return "Guide"
         const s = Gamepad.style

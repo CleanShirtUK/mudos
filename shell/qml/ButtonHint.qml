@@ -31,8 +31,8 @@ Row {
         readonly property bool face: ["a", "b", "x", "y"].indexOf(hint.button) >= 0
         // Menu and View carry drawn icons, not words.
         readonly property bool small: hint.button === "start" || hint.button === "select"
-        readonly property bool drawn: small && Gamepad.style !== "nintendo"
-        width: face || small ? 40 : Math.max(52, glyph.implicitWidth + (Theme.panes ? 16 : 20))
+        readonly property bool drawn: small && !Gamepad.keyboard && Gamepad.style !== "nintendo"
+        width: (face || small) && glyph.text.length < 3 ? 40 : Math.max(52, glyph.implicitWidth + (Theme.panes ? 16 : 20))
         height: 40
         radius: Theme.corner(20)
         color: Theme.bladed ? "#b0161b1e" : Theme.neutralButton
@@ -51,7 +51,7 @@ Row {
             text: Buttons.label(hint.button === "bumpers" ? "rb" : hint.button === "triggers" ? "rt" : hint.button)
             color: cap.face && Theme.bladed ? "#ffffff" : cap.face ? Qt.lighter(Buttons.color(hint.button), 1.35) : Theme.glyph
             font.family: Theme.panes ? Theme.headingFont : Theme.font
-            font.pixelSize: Theme.panes ? Theme.textSmall : cap.face ? 24 : 18
+            font.pixelSize: Theme.panes ? Theme.textSmall : cap.face && text.length < 3 ? 24 : 18
             font.weight: Theme.panes ? Theme.labelWeight : Font.Bold
         }
         Column {   // Menu / Options: three bars

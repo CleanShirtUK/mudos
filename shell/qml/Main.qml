@@ -893,6 +893,21 @@ Window {
         if (managedLauncherRunning && running.pointer) applyGamepadProfile(running.gamepadProfile)
         Gamepad.passthrough = true
     }
+    // The emulator's own menu, in the game: back to it, then the buttons that open it.
+    function openEmulatorMenu() {
+        resumeGame()
+        emulatorMenuTimer.restart()
+    }
+    Timer {
+        id: emulatorMenuTimer
+        interval: 500       // the game goes on again first
+        onTriggered: {
+            const buttons = home.running && home.running.emulatorMenu || []
+            if (!buttons.length || !Gamepad.passthrough) return
+            if (Gamepad.mouseMode || !Gamepad.tapGame(buttons))
+                home.toast(qsTr("Press %1 together to open the emulator's menu.").arg(buttons.map(b => Buttons.padLabel(b)).join(" + ")), "info")
+        }
+    }
     function openOverlayKeyboard() {
         if (!runningId || overlayKeyboardOpen) return
         if (overlayGameLink) {
