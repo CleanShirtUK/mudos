@@ -998,7 +998,20 @@ bc250-hibernate:*)
         *) echo "invalid bc250-hibernate action: $cmd" >&2; exit 2 ;;
     esac
     [[ -x /usr/lib/mudos/bc250-hibernate ]] || { echo "bc250-hibernate is not installed" >&2; exit 2; }
-    /usr/lib/mudos/bc250-hibernate "$cmd"
+    # The console's user service may lack access to the system journal.
+    # Save this action's diagnostics as well as sending both streams to the unit.
+    report="/run/mudos-bc250-hibernate-$cmd.log"
+    rm -f "$report"
+    tmp=$(mktemp "$report.XXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+    if ! /usr/lib/mudos/bc250-hibernate "$cmd" 2>&1 | tee "$tmp"; then
+        rc=${PIPESTATUS[0]}
+        (( rc != 0 )) || rc=1
+        echo "bc250-hibernate $cmd exited with status $rc" >&2
+        chmod 644 "$tmp"
+        mv -f "$tmp" "$report"
+        exit "$rc"
+    fi
     ;;
 bc250-safe-defaults)
     # Stock: the factory's graphics cores now; no processor overclock from the next start
