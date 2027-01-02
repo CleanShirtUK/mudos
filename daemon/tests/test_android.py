@@ -10,8 +10,9 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from mudosd import procutil
 from mudosd.__main__ import build_providers
-from mudosd.providers.android import AndroidProvider
+from mudosd.providers.android import AndroidProvider, classify_android_app
 from mudosd.providers.base import ProviderError
+from mudosd.rpc import RpcError
 
 FAKE = r"""
 import json
@@ -173,3 +174,49 @@ class AndroidTests(unittest.IsolatedAsyncioTestCase):
         res = await self.provider.rpc_install_apk(str(apk))
         self.assertEqual(res, {"installed": True})
         self.assertEqual(self.commands()[-1], ["waydroid", "app", "install", str(apk)])
+
+    async def test_classification_and_rpc_apps_ordering(self):
+        self.assertEqual(classify_android_app("com.discord"), (False, "Social"))
+        self.assertEqual(classify_android_app("com.spotify.music"), (False, "Media"))
+        self.assertEqual(classify_android_app("com.android.chrome"), (False, "Browser"))
+        self.assertEqual(classify_android_app("com.termux"), (False, "Utility"))
+        self.assertEqual(classify_android_app("com.supercell.clashroyale"), (True, "Game"))
+        self.assertEqual(classify_android_app("org.demo.any", categories=["android.intent.category.GAME"]), (True, "Game"))
+
+        os.environ["APPS"] = (
+            "Name: Alpha Game\npackageName: com.supercell.alpha\ncategories:\n\tandroid.intent.category.LAUNCHER\n"
+            "Name: Discord\npackageName: com.discord\ncategories:\n\tandroid.intent.category.LAUNCHER\n"
+            "Name: Tagged Game\npackageName: org.demo.tagged\ncategories:\n\tandroid.intent.category.GAME\n"
+            "Name: Chrome\npackageName: com.android.chrome\n"
+        )
+        res = await self.provider.rpc_apps()
+        apps = res["apps"]
+        self.assertEqual([(a["packageName"], a["isGame"], a["category"]) for a in apps], [
+            ("com.android.chrome", False, "Browser"),
+            ("com.discord", False, "Social"),
+            ("com.supercell.alpha", True, "Game"),
+            ("org.demo.tagged", True, "Game"),
+        ])
+
+    async def test_status_always_clear_when_waydroid_absent(self):
+        (self.root / "waydroid").unlink()
+        self.ctx.db.setting.return_value = False
+        st = self.provider.rpc_status()
+        self.assertFalse(st["waydroidInstalled"])
+        self.assertFalse(st["enabled"])
+        self.assertFalse(st["ready"])
+        self.assertIn("not installed", st["reason"].lower())
+        self.assertTrue(len(st["setupHint"]) > 10)
+        listed = await self.provider.rpc_apps()
+        self.assertEqual(listed["apps"], [])
+        self.assertEqual(listed["status"]["waydroidInstalled"], False)
+
+    async def test_rpc_launch_and_stop(self):
+        launched = await self.provider.rpc_launch("org.demo.two")
+        self.assertEqual(launched, {"launched": True, "packageName": "org.demo.two"})
+        stopped = await self.provider.rpc_stop("org.demo.two")
+        self.assertEqual(stopped, {"stopped": True, "packageName": "org.demo.two"})
+        with self.assertRaises(RpcError):
+            await self.provider.rpc_launch("bad;pkg")
+        with self.assertRaises(RpcError):
+            await self.provider.rpc_stop("bad;pkg")

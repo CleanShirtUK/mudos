@@ -1,18 +1,56 @@
-"""The Flatpak provider's recipes, the order of systems, and moving old
-"ports" rows to it."""
+"""The Flatpak provider's recipes, utility apps, the order of systems, and moving
+old "ports" rows to it."""
+import json
+import os
 import sqlite3
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from mudosd import recipes  # noqa: E402
-from mudosd.db import Database  # noqa: E402
-from mudosd.library import _platforms  # noqa: E402
-from mudosd.providers.emulation import load_systems  # noqa: E402
+from mudosd import recipes
+from mudosd.db import Database
+from mudosd.library import _platforms
+from mudosd.providers.base import ProviderError
+from mudosd.providers.emulation import load_systems
+from mudosd.providers.flatpak import FlatpakProvider
+from mudosd.rpc import RpcError
+
+FAKE_FLATPAK = r"""
+import json
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+with Path(__file__).with_name("calls").open("a") as log:
+    print(json.dumps(args), file=log)
+state_file = Path(__file__).with_name("state.json")
+state = json.loads(state_file.read_text()) if state_file.exists() else {}
+
+if args[:2] == ["list", "--app"]:
+    for aid, info in state.items():
+        print(f"{aid}\t{info['name']}\t{info['installation']}")
+elif args[:3] == ["list", "--user", "--app"]:
+    for aid, info in state.items():
+        if info["installation"] == "user":
+            print(aid)
+elif args[:1] == ["install"]:
+    aid = args[-1]
+    state[aid] = {"name": aid.rsplit(".", 1)[-1], "installation": "user"}
+    state_file.write_text(json.dumps(state))
+elif args[:1] == ["uninstall"]:
+    aid = args[-1]
+    state.pop(aid, None)
+    state_file.write_text(json.dumps(state))
+elif args[:1] == ["run"]:
+    pass
+sys.exit(int(os.environ.get("FLATPAK_EXIT", "0")))
+"""
 
 
 class RecipesTest(unittest.TestCase):
@@ -59,6 +97,79 @@ class RetirePortsTest(unittest.TestCase):
             db.conn.execute(row, ("ports:banjo", "ports", "banjo", "Banjo", "banjo", "{}", time.time(), 9.0))
             db.conn.close()
             self.assertEqual([g["id"] for g in Database(path).games("ports")], ["ports:banjo"])
+
+
+class FlatpakUtilityAppsTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        tool = self.root / "flatpak"
+        tool.write_text(f"#!{sys.executable}\n" + FAKE_FLATPAK)
+        tool.chmod(0o700)
+        self.calls = self.root / "calls"
+        self.calls.touch()
+        self.state = self.root / "state.json"
+        self.state.write_text(json.dumps({
+            "com.discordapp.Discord": {"name": "Discord", "installation": "user"},
+            "org.supertuxproject.SuperTux": {"name": "SuperTux", "installation": "user"},
+            "org.example.NotePad": {"name": "NotePad", "installation": "user"},
+            "org.videolan.VLC": {"name": "VLC", "installation": "system"},
+        }))
+        self.enterContext(patch.dict(os.environ, PATH=str(self.root)))
+        self.ctx = Mock()
+        self.ctx.launcher = Mock(session_env={"DISPLAY": ":0"})
+        self.provider = FlatpakProvider(self.ctx)
+
+    def commands(self):
+        return [json.loads(line) for line in self.calls.read_text().splitlines() if line.strip()]
+
+    async def test_list_apps_merges_installed_and_curated_excluding_games(self):
+        res = await self.provider.list_apps()
+        self.assertTrue(res["available"])
+        apps = res["apps"]
+        app_ids = [a["appId"] for a in apps]
+        # Game recipe is excluded from utility apps.
+        self.assertNotIn("org.supertuxproject.SuperTux", app_ids)
+        # Curated installed + extra installed appear before uninstalled curated apps.
+        self.assertIn("com.discordapp.Discord", app_ids)
+        self.assertIn("org.example.NotePad", app_ids)
+        self.assertIn("com.moonlight_stream.Moonlight", app_ids)
+        self.assertTrue(all(a["isUtility"] for a in apps))
+        installed_flags = [a["installed"] for a in apps]
+        first_uninstalled = installed_flags.index(False)
+        self.assertTrue(all(installed_flags[:first_uninstalled]))
+        self.assertFalse(any(installed_flags[first_uninstalled:]))
+
+    async def test_install_launch_and_uninstall_lifecycle(self):
+        with self.assertRaises(ProviderError):
+            await self.provider.launch_app("com.moonlight_stream.Moonlight")
+        inst = await self.provider.install_app("com.moonlight_stream.Moonlight")
+        self.assertEqual(inst, {"installed": True, "appId": "com.moonlight_stream.Moonlight"})
+        launched = await self.provider.launch_app("com.moonlight_stream.Moonlight")
+        self.assertEqual(launched, {"launched": True, "appId": "com.moonlight_stream.Moonlight"})
+        uninstalled = await self.provider.uninstall_app("com.moonlight_stream.Moonlight")
+        self.assertEqual(uninstalled, {"uninstalled": True, "appId": "com.moonlight_stream.Moonlight"})
+        cmds = self.commands()
+        self.assertIn(["install", "--user", "--noninteractive", "-y", "flathub", "com.moonlight_stream.Moonlight"], cmds)
+        self.assertIn(["uninstall", "--user", "--noninteractive", "-y", "com.moonlight_stream.Moonlight"], cmds)
+
+    async def test_rejects_invalid_ids_and_system_uninstall(self):
+        for bad in ("", "invalid", "-h", "com.bad;id", "com.bad/name"):
+            with self.assertRaises(RpcError):
+                await self.provider.rpc_install_app(bad)
+            with self.assertRaises(RpcError):
+                await self.provider.rpc_launch_app(bad)
+        with self.assertRaises(RpcError):
+            await self.provider.rpc_uninstall_app("org.videolan.VLC")
+
+    async def test_missing_flatpak_binary_returns_clear_unavailable(self):
+        (self.root / "flatpak").unlink()
+        res = await self.provider.rpc_apps()
+        self.assertFalse(res["available"])
+        self.assertIn("Flatpak", res["reason"])
+        self.assertTrue(len(res["apps"]) > 0)
+        self.assertFalse(any(a["installed"] for a in res["apps"]))
 
 
 if __name__ == "__main__":
