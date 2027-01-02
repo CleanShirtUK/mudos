@@ -13,23 +13,23 @@ shell, **L** a project of its own with real hardware or account tests.
 |---|---|---|---|
 | – | Square icons for messages and thumbnails (FR-2) | – | **Shipped in RC3** |
 | 1 | Kyty menu from Guide › Game settings (FR-1) | S | – |
-| 2 | Keyboard and mouse without a controller (FR-3) | S | Decision 2 |
+| 2 | Keyboard and mouse without a controller (FR-3) | S | – |
 | 3 | Port ROMs in a visible folder | S | – |
 | 4 | BC-250 graphics cores: finish the page (FR-5) | S | – |
-| 5 | Hide adult games (FR-8) | S | Decision 3 |
-| 6 | Built-in web browser, shared sign-ins (FR-6) | M | Decision 4 |
-| 7 | MAKO for frame generation (FR-4) | M | Decision 5 |
+| 5 | Hide adult games (FR-8) | S | – |
+| 6 | Built-in web browser, shared sign-ins (FR-6) | M | – |
+| 7 | MAKO for frame generation (FR-4) | M | – |
 | 8 | PS4 `.pkg` unpacking in port setup | M | 3 |
 | 9 | itch.io store | M | A Butler release, an itch.io app ID |
 | 10 | Amazon Games store | M | 9 |
-| 11 | BC-250 sleep and hibernate | L | Decision 6, board tests |
-| 12 | Android apps | L | Decision 1 |
+| 11 | BC-250 sleep and hibernate | L | Board tests |
+| 12 | Android apps | L | – |
 | 13 | Media section on Home | M | 12, or 6 |
-| 14 | Mudos Desktop Big Picture (FR-7) | L | Decision 1 |
-| 15 | OpenBNet | L | Decision 1, a real upstream |
+| 14 | Mudos Desktop Big Picture (FR-7) | L | – |
+| 15 | OpenBNet | L | A real upstream |
 
-Recommendation: 1–8 make a sensible RC4. 9–11 follow when what they wait for is ready.
-12–15 are each big enough to move v1's date; see decision 1.
+Everything in the table is for v1 (decided 2 January 2027). 1–8 make a sensible RC4; the rest
+follow in order, and the studies for 11, 12 and 14 can start alongside.
 
 ## Deferred (title says Post-v1)
 
@@ -39,23 +39,15 @@ Recommendation: 1–8 make a sensible RC4. 9–11 follow when what they wait for
 - Restore save snapshots from the console
 - Full translations
 
-## Decisions for Josh
+## Decisions (Josh, 2 January 2027)
 
-1. **Do Android, Big Picture and OpenBNet hold up v1?** Their titles bring them in. I would
-   ship v1 without them and add them in 1.x, because each needs a study or hardware work
-   before its size is known.
-2. **No-controller screen.** The sweep cut it to the error, QR code, guidance and status.
-   FR-3 asks for a way to dismiss it. I suggest it goes away by itself on any key press or
-   mouse click, with no extra button.
-3. **Adult games.** What counts as adult: Steam's "adults only sexual content" only, or also
-   "frequent nudity" and "frequent violence"? I suggest the first only.
-4. **Shared sign-ins.** You asked for all web views to share cookies. That means a page in the
-   browser is signed in to your stores as well. I suggest one shared profile, with "Clear
-   browsing data" in Settings and the browser closed to `mudos://` links.
-5. **MAKO as the default?** See item 7. I suggest shipping it beside lsfg-vk for one RC
-   before removing anything.
-6. **BC-250 hibernate writes a BIOS setting and has known hangs.** Is an opt-in, clearly
-   marked experimental, acceptable for v1, or should it wait?
+1. **Android, Big Picture and OpenBNet are in v1.** The road map is filled out while testers are found.
+2. **BC-250 hibernate is in v1**, opt-in and experimental, with a recovery mechanism (item 11).
+3. **MAKO and lsfg-vk both ship.** Only one of them may load in a game.
+4. **All web pages share one sign-in profile.** An existing browser may be used instead of our Qt
+   view if it is more usable or compatible (item 6).
+5. **Any key or click closes the no-controller screen.** No extra button.
+6. **Adult games:** hide the adults-only category, using each store's own tag where it has one (item 5).
 
 ## The requests
 
@@ -88,7 +80,13 @@ Recommendation: 1–8 make a sensible RC4. 9–11 follow when what they wait for
 - **Check:** the saved choice after a restart has not been tested on the board yet. Do this first.
 
 ### 5. Hide adult games (FR-8, low priority)
-- **Build:** a setting, on by default, applied to Steam's lists and search in `store.py`.
+- **Tags:** the Store shows Steam, GOG and Epic's free games.
+  Steam: content descriptor 3, "adults only sexual content", in `appdetails`.
+  GOG: the `nsfw` tag; the catalogue takes `excludeTags=in:nsfw` (checked live: 581 of 6,747 games).
+  It is narrower than GOG's `mature` and `nudity` tags, which cover ordinary games.
+  Epic: no equal tag found. Its rules ban pornography, so nothing is filtered there.
+  itch.io has many adult games: find its marker when item 9 is built.
+- **Build:** a setting, on by default, applied to lists and search in `store.py`.
   Owned games always stay in the library.
 - **Check:** unit tests with fixed store replies.
 
@@ -96,6 +94,9 @@ Recommendation: 1–8 make a sensible RC4. 9–11 follow when what they wait for
 - **Now:** `WebSignIn.qml` is already a web view, but some sign-ins use a throwaway profile.
 - **Build:** one shared profile for every web view, then a browser page with address, back,
   reload and controller pointer. Sharing comes first: it is what shortens onboarding.
+- **Which browser:** start with the Qt view. It is Chromium underneath, and a separate browser keeps
+  its own cookies, so it would lose the shared sign-ins. Try the sites people want first; if they
+  fail or are awkward with a controller, offer an installed browser as well.
 - **Risk:** signing out of a store must clear that store's cookies, or the next person is
   signed straight back in. Two accounts at one store also need thought.
 
@@ -103,10 +104,12 @@ Recommendation: 1–8 make a sensible RC4. 9–11 follow when what they wait for
 - **Found:** github.com/eugeniosegala/MAKO, GPL-3.0-or-later, built from lsfg-vk. Its own model
   is bundled, so Lossless Scaling is no longer required. It also has scaling and shaders, and
   ships an Arch package. Developed on AMD with Mesa, including the Deck.
+- **Overlap:** MAKO can run the Lossless Scaling model itself from the player's own copy, so
+  lsfg-vk is a fallback, not something MAKO needs.
 - **Concern:** the project dates from August 2026 and releases often (5.8.0 and 5.9.0 were three
   days apart in December). The licence of the bundled model was not confirmed.
-- **Build:** pin one version by checksum, move `framegen.py` to its profiles, keep lsfg-vk as the
-  second choice, and add scaling to `FrameGenPage.qml`. Shaders can wait.
+- **Build:** pin one version by checksum, move `framegen.py` to its profiles, keep lsfg-vk
+  installed as a second choice (never both in one game), and add scaling to `FrameGenPage.qml`. Shaders can wait.
 - **Check:** frame times and input delay against lsfg-vk on the Deck and BC-250, and that the
   Guide still opens over the game.
 
@@ -122,8 +125,8 @@ Recommendation: 1–8 make a sensible RC4. 9–11 follow when what they wait for
 ### 9. itch.io
 - **Now:** the `post-v1/itchio` branch has the provider and tests (1,145 lines). It is 160
   commits behind and conflicts in `base.py` and `DownloadsPage.qml`.
-- **Waiting for:** `Launch.External` is in Butler's main branch but not in its latest release,
-  15.32.0 (October 2026). Without it Mudos cannot close or overlay a game.
+- **Waiting for:** the first Butler release after 15.32.0 (October 2026). `Launch.External` was added
+  to its main branch on 12 December 2026; no version or date is announced. Without it Mudos cannot close or overlay a game.
 - **From Josh:** register an itch.io OAuth app with the redirect `mudos://itchio/oauth`.
 - **Build:** bring the branch up to date now, off by default; turn on after the Butler release.
 
@@ -136,9 +139,16 @@ Recommendation: 1–8 make a sensible RC4. 9–11 follow when what they wait for
 - **Found:** `superkeka/bc250-sleep` and `movacx/bc250-native-sleep` (both GPL-2.0-only). Both use
   kernel modules and write a BIOS setting. An open report describes hibernate hanging on 1.2.5,
   the newest version. A tester here had sleep hang, and hibernate work in under two minutes.
-- **Build, if approved:** hibernate only, never falling back to sleep. Requires a matching BIOS
+- **Build:** hibernate only, never falling back to sleep. Requires a matching BIOS
   version, a backup of the setting, enough disk swap, resume in the boot image, and the fan,
   clock and graphics core services started again after waking.
+- **Recovery:**
+  - Save the BIOS setting before changing it; restore it from Settings and when the feature is removed.
+  - Mark each attempt on disk before it starts and clear it after a good wake. A mark found at a
+    normal start means it failed: turn hibernate off and say so.
+  - Discard a saved session that does not resume, so the console always reaches a normal start.
+  - A start menu entry that skips resume and leaves the sleep modules out.
+  - A hang still needs the power cut by hand, so save games are flushed first and the page says so.
 - **Check:** many cycles on more than one board, including power loss during each half.
 
 ### 12. Android apps
@@ -161,4 +171,5 @@ Recommendation: 1–8 make a sensible RC4. 9–11 follow when what they wait for
 - **Now:** an offline prototype with made-up data (332 lines). It talks to nothing.
 - **Concern:** no upstream project has been chosen, and the study lists publisher permission,
   ownership checks and game launch as open. A wrong step could risk a player's account.
-- **Recommendation:** leave under review and keep the current Battle.net route for v1.
+- **First step:** choose an upstream and check its licence and what it can do. Keep the current
+  Battle.net route as the default until installs and launches are proven on a test account.
