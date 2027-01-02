@@ -125,10 +125,13 @@ FocusScope {
         }
         Divide { height: bar.height }
         Item {
-            width: status.width + 22 + 32
+            // Hard-edged themes' visible Divide separator gets symmetric 32px compartment
+            // padding matching the right edge; Liquid's invisible Divide keeps 22+22=44px.
+            readonly property int statusPad: Theme.hard ? 32 : 22
+            width: status.width + statusPad + 32
             height: bar.height
             // As far apart, as large and as heavy as the icons before it.
-            StatusRow { id: status; downloads: false; x: 22; spacing: 44; anchors { verticalCenter: parent.verticalCenter; verticalCenterOffset: -1 } }
+            StatusRow { id: status; downloads: false; x: parent.statusPad; spacing: 44; anchors { verticalCenter: parent.verticalCenter; verticalCenterOffset: -1 } }
         }
     }
     // Blades: a page with the screen to itself; on a blade, the blade says it.

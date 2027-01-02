@@ -64,6 +64,8 @@ We've built HDR support but couldn't test it, because we don't have an HDR displ
 - Store descriptions no longer show codes in place of some characters.
 - Refresh rate in the in-game menu now changes the display.
 - The power limit you choose on a handheld is set again after a restart.
+- Unselected game cards across Home, Installed, Owned, and Store now darken slightly so the focused card stands out clearly.
+- Neubrutalism's top bar now has even padding between the separator after Power and the leftmost status/clockbar icon.
 
 ## Changed
 

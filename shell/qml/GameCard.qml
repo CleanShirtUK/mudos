@@ -54,7 +54,15 @@ Item {
             provider: card.game.provider || ""
             footReserve: compatPill.visible || sourcePill.visible ? Theme.badgeHeight + 8 : 0   // the title clears the badges
         }
+        Rectangle {   // unselected cards recede slightly so focus stands out
+            anchors.fill: parent
+            color: "#000000"
+            opacity: card.selected ? 0 : (notInstalledDim.visible ? Theme.cardDim * 0.5 : Theme.cardDim)
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
+        }
         Rectangle {   // not installed: subtle dim, with a download badge
+            id: notInstalledDim
             anchors.fill: parent
             visible: card.markMissing && card.game.installed === false && card.progress < -1
             color: Theme.dim
