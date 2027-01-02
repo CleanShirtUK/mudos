@@ -144,7 +144,7 @@ class PerFile(unittest.TestCase):
                 plan["files"][2] = (*plan["files"][2][:3], hashlib.sha1(DLC).hexdigest())
                 Server.requests = []
                 job = Job(game_id="romm:7", title="Game", kind="install")
-                self.romm._download_files(7, plan, self.folder, job)
+                self.romm._download_files(7, plan, self.folder, job, self.romm._kept_by_ports(7))
                 self.assertEqual([fid for fid, _ in Server.requests], [2, 3])      # the other dlc.nsp is not it
                 self.assertTrue((self.folder / "Game [v0].nsp").samefile(kept / "Game [v0].nsp"))
                 self.assertEqual((self.folder / "dlc" / "dlc.nsp").read_bytes(), DLC)
@@ -165,6 +165,25 @@ class PerFile(unittest.TestCase):
             got = take("Game.nsp", len(BASE))
         self.assertEqual(got.read_bytes(), BASE)
         self.assertFalse(got.samefile(kept / "rom.nsp"))
+
+    def test_an_install_looks_from_the_services_thread(self):
+        """SQLite answers only the thread that opened it; the download runs in another."""
+        kept = self.port({"Game [v0].nsp": BASE, "Game [v1].nsp": UPDATE, "dlc.nsp": DLC})
+        games, here = self.romm.ctx.db.games, threading.get_ident()
+
+        def asked(provider):
+            self.assertEqual(threading.get_ident(), here)
+            return games(provider)
+        self.romm.ctx.db.games = asked
+        self.romm._system = lambda g: SimpleNamespace(id="switch", kyty=False)
+        self.romm._check_before = self.romm._check_after = lambda *a: None
+        self.romm._firmware = mock.AsyncMock()
+        self.romm.ctx.library = SimpleNamespace(provider=lambda i: SimpleNamespace(install=mock.AsyncMock()))
+        self.game["extra"].update(platform_id=1, system="switch")
+        asyncio.run(self.romm.install(self.game, Job(game_id="romm:7", title="Game", kind="install"), Path(self.tmp.name)))
+        self.assertTrue((self.folder / "dlc" / "dlc.nsp").samefile(kept / "dlc.nsp"))
+        self.assertTrue((self.folder / ".mudos-complete").is_file())
+        self.assertEqual([r for _, r in Server.requests], ["bytes=0-0"])        # how it would send them, no more
 
     def test_installed_files_only_when_whole(self):
         self.port({})

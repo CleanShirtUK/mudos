@@ -400,7 +400,8 @@ class RommProvider(Provider):
         return sorted(p for p in folder.rglob("*") if p.is_file() and not p.name.startswith("."))
 
     def _kept_by_ports(self, rom_id) -> list[Path]:
-        """The game files ports built on this ROM already hold."""
+        """The game files ports built on this ROM already hold. (Reads the
+        database: on the service's own thread, not a download's.)"""
         db = getattr(self.ctx, "db", None)
         found: dict[Path, None] = {}
         for port in db.games("ports") if db is not None else []:
@@ -495,7 +496,8 @@ class RommProvider(Provider):
         job.update(stage="Downloading", progress=0.0, total=game.get("download_size") or 0, force=True)
         try:
             if plan:
-                dest = await asyncio.to_thread(self._download_files, extra["rom_id"], plan, folder, job)
+                dest = await asyncio.to_thread(self._download_files, extra["rom_id"], plan, folder, job,
+                                               self._kept_by_ports(extra["rom_id"]))
             else:
                 dest = None if extra.get("folder", extra.get("multi")) else await asyncio.to_thread(
                     self._take_kept, self._kept_by_ports(extra["rom_id"]), folder / name,
@@ -578,14 +580,13 @@ class RommProvider(Provider):
             return None
         return {"files": plan, "m3u": f"{rom['fs_name']}.m3u"}
 
-    def _download_files(self, rom_id, plan: dict, folder: Path, job) -> Path:
+    def _download_files(self, rom_id, plan: dict, folder: Path, job, kept: list[Path] = ()) -> Path:
         """Each file of the plan into the game folder, skipping those already
         whole; then RomM's playlist (its zip carries one) when the files hold
         none. Progress is over the whole game. Returns the folder."""
         files = plan["files"]
         total = sum(size for _, _, size, _ in files)
         base = 0
-        kept = self._kept_by_ports(rom_id)
         for fid, rel, size, sha1 in files:
             dest = folder / rel
             whole = dest.is_file() and (not size or dest.stat().st_size == size)
