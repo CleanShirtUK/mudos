@@ -16,7 +16,7 @@ FocusScope {
     readonly property bool closed: busyTitle !== ""
     signal opened(string area)
     signal leaving()
-    signal power()                     // these two are not areas, and never passed by the bumpers
+    signal power()                     // opens the Power popup (LB/RB visits the fullscreen Power view)
     signal downloads()
     // How far the download is, beside its icon while there is one.
     readonly property var waiting: Backend.jobs.filter(j => j.state === "running" || j.state === "queued")
@@ -39,7 +39,12 @@ FocusScope {
         forceActiveFocus()
         return true
     }
-    function go(to) { if (to === "power") { at = to; asked = activeFocus; power() } else if (to === area) leaving(); else if (to === "downloads") downloads(); else opened(to) }
+    function go(to) {
+        if (to === area) leaving()
+        else if (to === "power") { at = to; asked = activeFocus; power() }
+        else if (to === "downloads") downloads()
+        else opened(to)
+    }
     Keys.onPressed: (event) => {
         if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
             const to = places[places.indexOf(at) + (event.key === Qt.Key_Left ? -1 : 1)]
