@@ -118,6 +118,11 @@ follow in order, and the studies for 11, 12 and 14 can start alongside.
 - **Found:** shadPS4 removed its own installer. Two small Linux tools look usable: `Antti/orbis`
   (Apache-2.0, merges base and update, active) and `ps4-unpkg` (GPL-2.0, two weeks old). Neither
   has been run or audited.
+- **Checked since (2 January 2027):** Orbis 0.6.0 reads dumps and fake packages, runs no other
+  program and uses no network; its Linux build is pinned by sha256. Not run on a console yet.
+- **Wider than ports:** shadPS4 starts an unpacked `eboot.bin`, so a PS4 package from RomM installs
+  and then can't be played. Unpacking has to serve the emulator and the port, with one copy of the
+  files between them.
 - **Limit:** only packages that are already decryptable can be opened. Retail packages copied
   from a console cannot, and the page must say so plainly.
 - **Build:** pin `orbis`, run it in a confined process on the chosen files, check free space
