@@ -46,6 +46,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from .. import ps4_pkg
 from ..jobs import file_lock
 from ..metadata import Http, best_match, norm
 from ..recipes import load_port_adapters, load_port_setups
@@ -1626,11 +1627,11 @@ class PortsProvider(Provider):
             held = self.held_for(entry, setup)
             if setup.get("kind") in ("folder", "any"):
                 if held is not None:
-                    return await asyncio.to_thread(self._place_sent, entry, setup, held.resolve(), folder, allow_symlink=True)
+                    return await self._place_or_unpack_ps4(entry, setup, held.resolve(), folder, job, allow_symlink=True)
                 base = self.ctx.db.game(entry.get("_plays") or "")
                 base_path = Path(base.get("install_path") or "") if base and base.get("install_path") else None
                 if base_path and base_path.exists():
-                    return await asyncio.to_thread(self._place_sent, entry, setup, base_path, folder, allow_symlink=True)
+                    return await self._place_or_unpack_ps4(entry, setup, base_path, folder, job, allow_symlink=True)
                 romm = self._romm()
                 if romm:
                     index = romm.rom_index()
@@ -1641,12 +1642,12 @@ class PortsProvider(Provider):
                         rom = self.romm_match(entry, setup, index, allow_send=True)
                     if rom and (files := romm.installed_files(rom["id"])):
                         src_path = files[0] if len(files) == 1 else Path(os.path.commonpath([str(f) for f in files]))
-                        return await asyncio.to_thread(self._place_sent, entry, setup, src_path, folder, allow_symlink=True)
+                        return await self._place_or_unpack_ps4(entry, setup, src_path, folder, job, allow_symlink=True)
                     if rom:
                         files = await romm.fetch_rom(rom, temp, job, unpack=not _takes_zip(setup))
                         if files:
                             src_path = files[0] if len(files) == 1 else Path(os.path.commonpath([str(f) for f in files]))
-                            return await asyncio.to_thread(self._place_sent, entry, setup, src_path, folder, allow_symlink=False)
+                            return await self._place_or_unpack_ps4(entry, setup, src_path, folder, job, allow_symlink=False)
                 raise ProviderError(self._needs(setup, self.romm_why_not(entry, setup, romm)))
             base = self.ctx.db.game(entry.get("_plays") or "") if (entry.get("_plays") or "").startswith("emulation:") else None
             persistent = False
@@ -1675,6 +1676,22 @@ class PortsProvider(Provider):
             temp.mkdir(parents=True, exist_ok=True)
             if persistent and len(files) == 1 and files[0].suffix.lower() == ".zip" and not _takes_zip(setup):
                 files, persistent = await asyncio.to_thread(_unzipped, files[0], temp / "zip"), False
+            if _is_ps4_setup(entry, setup) and not _wants_raw_pkg(setup):
+                eboots = [f for f in files if f.name.lower() == "eboot.bin"]
+                pkgs = sorted(f for f in files if f.suffix.lower() == ".pkg")
+                if eboots:
+                    return await asyncio.to_thread(
+                        self._place_sent, entry, setup, eboots[0].parent, folder, allow_symlink=persistent
+                    )
+                if pkgs:
+                    target = _root(setup, folder) / setup["destination"] if setup.get("destination") else folder / ROMS / setup["id"] / "game"
+                    await ps4_pkg.unpack_pkgs(pkgs, target, self.ctx.paths, job)
+                    main = _main_file(target, setup)
+                    return {"path": str(main), "folder": str(target),
+                            "flag": setup.get("flag") or "", "env": setup.get("env") or "",
+                            "positional": bool(setup.get("positional")) and not setup.get("flag"),
+                            "input": setup.get("portInput") or "",
+                            "pick": bool(setup.get("pick")) or not (deliverable(setup) or _folder_deliverable(setup))}
             main, extras, why = await asyncio.to_thread(pick_dump, files, setup, temp)
             if main is None:
                 raise ProviderError(f"{source} is not a copy {entry.get('projectName') or entry['name']} takes. {why}")
@@ -1727,6 +1744,32 @@ class PortsProvider(Provider):
         return {"path": str(target), "flag": setup.get("flag") or "", "env": setup.get("env") or "",
                 "positional": bool(setup.get("positional")) and not setup.get("flag"),
                 "input": setup.get("portInput") or "", "supply": True, "pick": False}
+
+    async def _place_or_unpack_ps4(self, entry: dict, setup: dict, src: Path, folder: Path, job,
+                                   *, allow_symlink: bool = False) -> dict:
+        """For PS4 setups, reuse an unpacked ``eboot.bin`` tree directly, or
+        unpack ``.pkg`` files with Orbis before placing."""
+        if _is_ps4_setup(entry, setup) and not _wants_raw_pkg(setup):
+            if src.is_dir():
+                if eboot := ps4_pkg.find_eboot(src):
+                    return await asyncio.to_thread(
+                        self._place_sent, entry, setup, eboot.parent, folder, allow_symlink=allow_symlink
+                    )
+                pkgs = sorted(p for p in src.rglob("*") if p.is_file() and p.suffix.lower() == ".pkg")
+            elif src.is_file() and src.suffix.lower() == ".pkg":
+                pkgs = [src]
+            else:
+                pkgs = []
+            if pkgs:
+                target = _root(setup, folder) / setup["destination"] if setup.get("destination") else folder / ROMS / setup["id"] / "game"
+                await ps4_pkg.unpack_pkgs(pkgs, target, self.ctx.paths, job)
+                main = _main_file(target, setup)
+                return {"path": str(main), "folder": str(target),
+                        "flag": setup.get("flag") or "", "env": setup.get("env") or "",
+                        "positional": bool(setup.get("positional")) and not setup.get("flag"),
+                        "input": setup.get("portInput") or "",
+                        "pick": bool(setup.get("pick")) or not (deliverable(setup) or _folder_deliverable(setup))}
+        return await asyncio.to_thread(self._place_sent, entry, setup, src, folder, allow_symlink=allow_symlink)
 
     def _place_sent(self, entry: dict, setup: dict, held: Path, folder: Path,
                     *, allow_symlink: bool = False) -> dict:
@@ -2478,6 +2521,22 @@ def _unzipped(path: Path, folder: Path) -> list[Path]:
             _inside(folder, member.filename)
         zf.extractall(folder)
     return sorted(p for p in folder.rglob("*") if p.is_file())
+
+
+def _is_ps4_setup(entry: dict, setup: dict) -> bool:
+    if str(setup.get("system") or "").lower() == "ps4":
+        return True
+    consoles = [str(c).lower() for c in (entry.get("consoles") or [])]
+    return "ps4" in consoles
+
+
+def _wants_raw_pkg(setup: dict) -> bool:
+    """True only when a PS4 setup strictly wants a raw .pkg file, not unpacked files."""
+    contains = [str(c).lower() for c in (setup.get("contains") or [])]
+    if any("eboot.bin" in c for c in contains):
+        return False
+    exts = [e.lower().lstrip(".") for e in (setup.get("extensions") or [])]
+    return exts == ["pkg"]
 
 
 def _takes_zip(setup: dict) -> bool:

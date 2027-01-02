@@ -32,7 +32,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from .. import integrity
+from .. import integrity, ps4_pkg
 from ..integrity import bytes_text
 from ..seed_accounts import write_private
 from .base import Provider, ProviderError, SignIn
@@ -399,6 +399,20 @@ class RommProvider(Provider):
             return []
         return sorted(p for p in folder.rglob("*") if p.is_file() and not p.name.startswith("."))
 
+    def _kept_unpacked_ps4(self, rom_id) -> Path | None:
+        """An already-unpacked PS4 game folder (holding ``eboot.bin``) kept by a
+        port built on this ROM. Runs on the service's own thread (reads DB)."""
+        db = getattr(self.ctx, "db", None)
+        for port in db.games("ports") if db is not None else []:
+            if (port.get("extra") or {}).get("plays") != f"romm:{rom_id}" or not port.get("install_path"):
+                continue
+            for name in KEPT_IN:
+                top = Path(port["install_path"]) / name
+                if top.is_dir() and not top.is_symlink():
+                    if eboot := ps4_pkg.find_eboot(top):
+                        return eboot.parent
+        return None
+
     def _kept_by_ports(self, rom_id) -> list[Path]:
         """The game files ports built on this ROM already hold. (Reads the
         database: on the service's own thread, not a download's.)"""
@@ -478,6 +492,19 @@ class RommProvider(Provider):
         name = extra["fs_name"]
         if (folder / COMPLETE).is_file():
             return          # here already, whole (Install pressed twice): never fetched over itself
+        if system.id == "ps4":
+            unpacked_src = self._kept_unpacked_ps4(extra["rom_id"])
+            if unpacked_src is not None:
+                job.update(stage="Linking from this console", progress=-1, force=True)
+                folder.mkdir(parents=True, exist_ok=True)
+                await asyncio.to_thread(_link_tree_share, unpacked_src, folder / "game")
+                if pick_boot(system, _games_in(folder)) is not None:
+                    (folder / COMPLETE).touch()
+                    if game.get("id"):
+                        self.ctx.db.update_game(game["id"], install_path=str(folder))
+                    log.info("%s: reused unpacked PS4 files from port (%s)", game["title"], unpacked_src)
+                    return
+                await asyncio.to_thread(shutil.rmtree, folder / "game", True)
         # A game of several files comes a file at a time when the server can
         # send them so (F11): each carries on from where it stopped, and the
         # files done stay done. Otherwise it comes as one zip.
@@ -511,6 +538,17 @@ class RommProvider(Provider):
                 await asyncio.to_thread(_unzip, dest, folder)
             job.update(stage="Checking", progress=-1, force=True)
             await asyncio.to_thread(self._check_after, game, system, folder)
+            if system.id == "ps4" and pick_boot(system, _games_in(folder)) is None:
+                pkgs = sorted(p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() == ".pkg")
+                if pkgs:
+                    await ps4_pkg.unpack_pkgs(pkgs, folder / "game", self.ctx.paths, job)
+                    if pick_boot(system, _games_in(folder)) is None:
+                        raise ProviderError(
+                            f"{game['title']}: unpacked PlayStation 4 package did not contain eboot.bin."
+                        )
+                    for pkg in pkgs:
+                        pkg.unlink(missing_ok=True)
+                    _remove_empty_dirs(folder, keep={folder, folder / "game"})
             if system.kyty and dest.suffix.lower() == ".zar":
                 # Faster to read than RomM's zstd copy: see KytyPs5Provider.to_lz4.
                 await self._emulation._kyty().to_lz4(dest, job)
@@ -1009,6 +1047,39 @@ def _sha1_of(path: Path, job) -> str:
                 job.check_stop(token)
             digest.update(block)
     return digest.hexdigest()
+
+
+def _link_tree_share(src: Path, dest: Path) -> None:
+    """Link an unpacked tree from ``src`` to ``dest`` (hardlink where allowed,
+    symlink across devices) so no second copy takes disk space."""
+    if dest.exists() or dest.is_symlink():
+        if dest.is_dir() and not dest.is_symlink():
+            shutil.rmtree(dest)
+        else:
+            dest.unlink(missing_ok=True)
+    dest.mkdir(parents=True, exist_ok=True)
+    for path in src.rglob("*"):
+        to = dest / path.relative_to(src)
+        if path.is_dir():
+            to.mkdir(parents=True, exist_ok=True)
+        elif path.is_file():
+            to.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.link(path, to)
+            except OSError:
+                to.symlink_to(path.resolve())
+
+
+def _remove_empty_dirs(root: Path, keep: set[Path]) -> None:
+    """Remove empty subdirectories below ``root`` after temporary .pkg cleanup."""
+    keep_resolved = {p.resolve() for p in keep}
+    for d in sorted((p for p in root.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+        if d.resolve() in keep_resolved:
+            continue
+        try:
+            d.rmdir()
+        except OSError:
+            pass
 
 
 def _link_or_copy(src: Path, dest: Path, job) -> None:
