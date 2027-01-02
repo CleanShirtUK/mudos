@@ -85,18 +85,9 @@ class ReshadeTest(unittest.TestCase):
                 reshade._safe_extract_zip(arc, tmp / "out")
 
     def test_search_presets_merges_gamebanana_and_github(self):
-        class FakeGB:
-            def search(self, title, platform, query="", page=1):
-                return (
-                    [{"package": "gamebanana:101", "name": "Crisp Look", "author": "alice", "summary": "Nice", "likes": 10}],
-                    False,
-                )
-
-            def files(self, title, platform, package):
-                return (
-                    "Crisp Look",
-                    [{"id": "1", "name": "crisp.ini", "size": 512, "url": "https://files.gamebanana.com/crisp.ini"}],
-                )
+        gb = mock.create_autospec(reshade.gamebanana.GameBanana, instance=True)
+        gb.search.return_value = ([{"id": "gamebanana:101", "name": "Crisp Look", "likes": 10}], False)
+        gb.files.return_value = ("Crisp Look", [{"id": "1", "name": "crisp.ini", "size": 512}])
 
         def fake_http_json(url, timeout=10):
             if "search/repositories" in url:
@@ -125,12 +116,15 @@ class ReshadeTest(unittest.TestCase):
             ]
 
         with (
-            mock.patch("mudosd.reshade.gamebanana.GameBanana", FakeGB),
+            mock.patch("mudosd.reshade.gamebanana.GameBanana", return_value=gb),
             mock.patch("mudosd.reshade._http_json", side_effect=fake_http_json),
         ):
             items = reshade.search_presets("Test Game", "windows")
         self.assertEqual([i["source"] for i in items], ["gamebanana", "github"])
         self.assertEqual(items[0]["files"][0]["name"], "crisp.ini")
+        self.assertEqual(items[0]["files"][0]["url"], "https://gamebanana.com/dl/1")
+        self.assertIn(".ini", gb.search.call_args.kwargs["extensions"])
+        self.assertEqual(gb.files.call_args.args[-1], gb.search.call_args.kwargs["extensions"])
         self.assertEqual(items[1]["files"][0]["name"], "clean.ini")
 
     def test_install_list_and_remove_preset(self):

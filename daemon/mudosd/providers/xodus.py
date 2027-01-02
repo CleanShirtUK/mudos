@@ -533,6 +533,7 @@ class XodusProvider(Provider):
                     pid = str(info.get("productId") or marker.parent.name).upper()
                     found[pid] = {
                         "path": str(marker.parent),
+                        "entitlement": info.get("entitlement", ""),
                         "title": str(info.get("title") or pid),
                         "exe": str(info.get("exe") or ""),
                         "size": int(info.get("size") or 0),
@@ -617,8 +618,8 @@ class XodusProvider(Provider):
             log.info("Game Pass PC catalog unavailable; showing installed/custom titles only")
         elif not gamepass:
             log.info("Game Pass membership %s has no PC games list; showing owned/installed titles", tier)
-        for pid in sigl_ids:
-            owned_only.discard(pid)
+        pass_ids = set(sigl_ids)
+        owned_only.difference_update(pass_ids)
         for pid in sigl_ids:
             if pid not in product_ids:
                 product_ids.append(pid)
@@ -664,8 +665,11 @@ class XodusProvider(Provider):
                 if not entry["installed"] and entry["key"] not in owned_only and entry["key"] not in extra_ids and (
                         partner == EA and not ea_play or partner == UBISOFT and not ubisoft_plus):
                     continue
-                if entry["key"] in owned_only:
+                pid = entry["key"]
+                if pid in member.get("owned", []):
                     entry.setdefault("extra", {})["owned"] = True
+                elif pid in pass_ids or installed.get(pid, {}).get("entitlement") == "gamepass":
+                    entry["extra"]["entitlement"] = "gamepass"
                 seen.add(entry["key"])
                 entries.append(entry)
 
@@ -685,6 +689,7 @@ class XodusProvider(Provider):
                         "productId": pid,
                         "market": market,
                         "exe": inst.get("exe", ""),
+                        "entitlement": inst.get("entitlement", ""),
                         "designation": "GDK / MSIXVC",
                         "source": "Xbox / Game Pass",
                     },
@@ -783,6 +788,7 @@ class XodusProvider(Provider):
         marker = target / MARKER
         marker.write_text(json.dumps({
             "productId": pid,
+            "entitlement": extra.get("entitlement", ""),
             "title": game["title"],
             "market": market,
             "exe": exe_rel,
@@ -925,6 +931,16 @@ class XodusProvider(Provider):
         if not raw_path or not Path(raw_path).is_dir():
             raise ProviderError(f"{game['title']} is not installed")
         install_path = Path(raw_path)
+        extra = game.get("extra") or {}
+        market = str(extra.get("market") or self._auth().get("market") or "US")
+        gamepass = (game.get("entitlement") or extra.get("entitlement")) == "gamepass" and not extra.get("owned")
+        if gamepass:
+            member = await self.membership(market)
+            if pid_key in member.get("owned", []):
+                gamepass = False
+            elif member.get("tier") in ("none", "console"):
+                raise ProviderError("Your PC Game Pass subscription appears inactive or expired. "
+                                    "Check your Xbox account and renew Game Pass or buy the game.")
         sock_path, bridge_port, bridge_key = await self._ensure_service()
 
         # Prefer Proton-XO (Nexus Runtime) when installed, else user's chosen/default Proton
@@ -945,7 +961,6 @@ class XodusProvider(Provider):
             proton_path = windows.proton_path(self.ctx.paths.home)
 
         pid = str((game.get("extra") or {}).get("productId") or game["key"])
-        market = str((game.get("extra") or {}).get("market") or self._auth().get("market") or "US")
         explicit_exe = str((game.get("extra") or {}).get("xodusExe") or "")
         detected_exe = await asyncio.to_thread(_find_gdk_exe, install_path) or str((game.get("extra") or {}).get("exe") or "")
         prefix = windows.prefix_for(self.ctx.paths.games, self.id, pid)
@@ -988,8 +1003,31 @@ class XodusProvider(Provider):
         wine = Path(proton_path) / "files" / "bin" / "wine" if proton_path else None
         if exe_name and wine and wine.is_file():
             close = {"argv": [str(wine), "taskkill", "/IM", exe_name], "env": {"WINEPREFIX": str(prefix / "pfx")}}
+        access = ("Check that Game Pass is active and still includes this game on PC. "
+                  "Renew Game Pass or buy the game if needed." if gamepass else
+                  "Check that you own this game or have an active Game Pass subscription that includes it.")
+        reasons = (
+            (r"(?i)no valid offline licen[cs]e|could not connect to microsoft",
+             "Connect to the internet so Xbox can check the game license."),
+            (r"(?i)(?:token|ticket).*(?:expired|invalid|failed)|(?:failed|invalid|expired).*(?:token|ticket)"
+             r"|unauthori[zs]ed|\b401\b", "Sign in to Xbox again in Accounts. " + access),
+            (r"(?i)not entitled|entitlement|subscription|did not grant a licen[cs]e|no (?:valid )?licen[cs]e"
+             r"|licen[cs]e.*(?:failed|expired|denied|missing)|failed.*licen[cs]e|0x803f8001|0x803f900a", access),
+        )
+        if gamepass:
+            reasons += ((r"(?i)(?:exit (?:code|status)[:= ]+|status=)1\b", access),)
+
+        async def explain_failure(lines: list[str]) -> str:
+            # The launcher passes the journal but no exit status. A silent
+            # xodus-cli license refusal exits 1 before starting Proton.
+            proc = getattr(getattr(self.ctx, "launcher", None), "_proc", None)
+            if not lines and getattr(proc, "returncode", None) == 1:
+                return access
+            return ""
+
         return LaunchSpec(argv=argv, env=env, cwd=str(install_path), quit_keeps=(Path(self.exe).name[:15],),
-                          close_request=close, pointer_windows=POINTER_WINDOWS)
+                          close_request=close, pointer_windows=POINTER_WINDOWS, failure_reasons=reasons,
+                          explain_failure=explain_failure if gamepass else None)
 
 
 # Nexus Runtime's cloud save conflict modal blocks the game and cannot be

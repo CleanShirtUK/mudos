@@ -1324,7 +1324,12 @@ class SteamProvider(Provider):
         try:
             await self._clear_client_unit(force=replace)
             await asyncio.to_thread(_quiet_client, self.client_root)
+            # Aurelia runs games in their own scope. Only Valve's background
+            # unit and its web helpers should lose access to the audio server.
             await procutil.run(["systemd-run", "--user", "--collect", "--quiet", "--unit", CLIENT_UNIT,
+                                "--setenv=SDL_AUDIODRIVER=dummy", "--setenv=PULSE_SERVER=/dev/null",
+                                "--setenv=PIPEWIRE_REMOTE=mudos-disabled-steam-audio",
+                                "--setenv=ALSA_CONFIG_PATH=/dev/null",
                                 "steam", "-silent"], timeout=30)
         except BaseException:
             self._client_started = float("-inf")
@@ -1665,13 +1670,22 @@ _QUIET_CONFIG = {
     "SteamController_XBoxSupport": "0", "SteamController_PSSupport": "0",
     "SteamController_SwitchProSupport": "0", "SteamController_GenericGamepadSupport": "0",
 }
-_QUIET_USER = {"EnableGameOverlay": "0", "StartupMode": "0"}
+_QUIET_USER = {"EnableGameOverlay": "0", "StartupMode": "0", "DisableAllToasts": "1",
+               "DisableToastsInGame": "1", "PlaySoundOnToast": "0"}
+_QUIET_FRIENDS = {
+    "Notifications_ShowInGame": "0", "Sounds_PlayInGame": "0",
+    "Notifications_ShowOnline": "0", "Sounds_PlayOnline": "0",
+    "Notifications_ShowMessage": "0", "Sounds_PlayMessage": "0",
+    "Notifications_ShowChatRoomNotification": "0", "Sounds_PlayChatRoomNotification": "0",
+    "Notifications_EventsAndAnnouncements": "0", "Sounds_EventsAndAnnouncements": "0",
+}
 
 
 def _quiet_client(root: Path) -> None:
     _vdf_set(root / "config/config.vdf", "Steam", _QUIET_CONFIG)
     for local in (root / "userdata").glob("*/config/localconfig.vdf"):
-        _vdf_set(local, "system", _QUIET_USER)
+        _vdf_set(local, "system", _QUIET_USER, create=True)
+        _vdf_set(local, "friends", _QUIET_FRIENDS, create=True)
 
 
 def _want_branch(root: Path, app: str, branch: str, folder: str) -> None:
@@ -1713,7 +1727,7 @@ def _want_branch(root: Path, app: str, branch: str, folder: str) -> None:
     tmp.replace(config)
 
 
-def _vdf_set(path: Path, section: str, values: dict[str, str]) -> None:
+def _vdf_set(path: Path, section: str, values: dict[str, str], *, create: bool = False) -> None:
     """Set flat string keys inside the first block named `section` of a
     Valve KeyValues text file, adding any that are missing."""
     try:
@@ -1721,6 +1735,9 @@ def _vdf_set(path: Path, section: str, values: dict[str, str]) -> None:
     except OSError:
         return
     head = re.search(rf'"{re.escape(section)}"\s*\{{', text, re.IGNORECASE)
+    if not head and create and (root := re.search(r'"UserLocalConfigStore"\s*\{', text, re.IGNORECASE)):
+        text = text[:root.end()] + f'\n\t"{section}"\n\t{{\n\t}}' + text[root.end():]
+        head = re.search(rf'"{re.escape(section)}"\s*\{{', text, re.IGNORECASE)
     if not head:
         return
     # The block's end: the brace that closes it.
@@ -1732,7 +1749,7 @@ def _vdf_set(path: Path, section: str, values: dict[str, str]) -> None:
     indent = re.search(r"\n(\s*)\"", block)
     pad = indent.group(1) if indent else "\t"
     for key, value in values.items():
-        line = re.compile(rf'^(\s*"{re.escape(key)}"\s*)"[^"]*"', re.MULTILINE)
+        line = re.compile(rf'^(\s*"{re.escape(key)}"\s*)"[^"]*"', re.MULTILINE | re.IGNORECASE)
         if line.search(block):
             block = line.sub(lambda m, value=value: m.group(1) + f'"{value}"', block, count=1)
         else:

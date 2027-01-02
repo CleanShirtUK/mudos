@@ -349,6 +349,7 @@ class OAuth(Store):
     async def test_pkce_and_saved_login(self):
         login = await self.provider.sign_in_start()
         fields = parse_qs(urlsplit(login.url).query)
+        self.assertEqual(fields["scope"], ["profile:me profile:owned game:view:uploads"])
         self.assertEqual(fields["code_challenge_method"], ["S256"])
         state, = fields["state"]
         callback = f"{itchio.REDIRECT}?code=sample&state={state}"

@@ -109,6 +109,35 @@ class XodusTests(unittest.TestCase):
             self.assertIn("XODUS_SOCKET", spec.env)
             self.assertNotIn("WINEDLLOVERRIDES", spec.env)
             self.assertEqual(spec.pointer_windows, (r"^Nexus - Cloud saves$",))
+            from mudosd.launcher import _failure_reason
+
+            self.assertIn("own", _failure_reason(spec.failure_reasons, ["Microsoft did not grant a license"]))
+            game["extra"]["entitlement"] = "gamepass"
+            prov.membership = AsyncMock(return_value={"tier": None, "owned": []})
+            with patch("mudosd.providers.windows.umu_id", return_value="umu-default"):
+                spec = asyncio.run(prov.launch(game))
+            for line in ("No entitlement", "subscription expired", "license denied", "exit code 1", "invalid token"):
+                self.assertIn("Game Pass", _failure_reason(spec.failure_reasons, [line]))
+            ctx.launcher = AsyncMock()
+            ctx.launcher._proc.returncode = 1
+            self.assertIn("Game Pass", asyncio.run(spec.explain_failure([])))
+            ctx.launcher._proc.returncode = 0
+            self.assertEqual(asyncio.run(spec.explain_failure([])), "")
+
+    def test_expired_pass_blocks_only_subscription_launch_before_starting_service(self):
+        with tempfile.TemporaryDirectory() as td:
+            prov = XodusProvider(self._make_ctx(Path(td)))
+            prov.exe = "xodus-cli"
+            prov._ensure_service = AsyncMock(side_effect=ProviderError("reached runtime"))
+            game = {"key": "9NTEST", "title": "Balatro", "install_path": td,
+                    "extra": {"entitlement": "gamepass", "market": "GB"}}
+            prov.membership = AsyncMock(return_value={"tier": "none", "owned": []})
+            with self.assertRaisesRegex(ProviderError, "renew Game Pass"):
+                asyncio.run(prov.launch(game))
+            prov._ensure_service.assert_not_awaited()
+            prov.membership.return_value["owned"] = ["9NTEST"]
+            with self.assertRaisesRegex(ProviderError, "reached runtime"):
+                asyncio.run(prov.launch(game))
 
     def test_catalogue_hides_unsupported_by_default(self):
         with tempfile.TemporaryDirectory() as td:
