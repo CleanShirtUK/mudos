@@ -63,6 +63,11 @@ QtObject {
         const on = emulated ? g.system || madeFor(g) : qsTr("PC"), via = emulated ? g.emulator || "" : g.provider === "local" ? "" : providerName(g.partnerLauncher || g.provider)
         return via ? qsTr("%1 (via %2)").arg(on).arg(via) : on
     }
+    // One of its store's builds, by what it runs as: "linux" or "windows".
+    function buildName(g, build) {
+        const name = build === "linux" ? qsTr("Linux version") : qsTr("Windows version")
+        return g && g.provider ? qsTr("%1 (via %2)").arg(name).arg(providerName(g.provider)) : name
+    }
     // The one that tells most, where a row has room for one: a console game's
     // system, else its first store.
     function madeFor(game) {

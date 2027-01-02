@@ -40,9 +40,11 @@ class Daemon:
 
     def __init__(self):
         self.calls = []
+        self.last = {}
 
     def call(self, method, params=None, callback=None):
         self.calls.append((method, callback))
+        self.last = params or {}
 
     def answer(self, result=None, err=None):
         _method, callback = self.calls.pop(0)
@@ -71,12 +73,13 @@ class Install(unittest.TestCase):
     def page(self):
         me = SimpleNamespace(daemon=Daemon(), game={"title": "Star Ferry"}, game_id="steam:1", _gone=False,
                              _install_btn=Button(), _install_back=None, on_toast=Mock(), close=Mock())
-        for name in ("_install", "_start_install", "_install_started", "_install_failed", "_install_ready", "_done", "set_job"):
+        for name in ("_install", "_choose_drive", "_start_install", "_install_started", "_install_failed", "_install_ready", "_done", "set_job"):
             setattr(me, name, getattr(detail.GameDetailDialog, name).__get__(me))
         return me
 
     def to_install(self, me):
         me._install()
+        me.daemon.answer({"builds": []})
         me.daemon.answer({"drives": [{"id": "internal", "ready": True}], "defaultId": "internal"})
         self.assertEqual(me.daemon.calls[0][0], "library.install")
 
@@ -84,10 +87,23 @@ class Install(unittest.TestCase):
         me = self.page()
         me._install()
         self.assertEqual((me._install_btn.label, me._install_btn.on), ("Installing…", False))
+        me.daemon.answer({"builds": []})
         me.daemon.answer({"drives": [], "defaultId": "internal"})
         me.close.assert_not_called()
         me.daemon.answer({})
         me.close.assert_called_once()
+
+    def test_two_versions_are_asked_about(self):
+        me = self.page()
+        with patch.object(detail.Adw, "AlertDialog") as dialog:
+            me._install()
+            me.daemon.answer({"builds": ["windows", "linux"], "chosen": ""})
+        self.assertEqual(me.daemon.calls, [])
+        dlg = dialog.return_value
+        dlg.set_default_response.assert_called_once_with("windows")
+        dlg.connect.call_args.args[1](dlg, "linux")
+        me.daemon.answer({"drives": [], "defaultId": "internal"})
+        self.assertEqual(me.daemon.last["platform"], "linux")
 
     def test_a_failure_is_said_and_install_comes_back(self):
         me = self.page()
@@ -120,6 +136,7 @@ class Install(unittest.TestCase):
     def test_drives_unreadable_does_not_install_anywhere(self):
         me = self.page()
         me._install()
+        me.daemon.answer(err="builds unknown")      # then there is nothing to ask
         me.daemon.answer(err="disk trouble")
         self.assertEqual([m for m, _ in me.daemon.calls], ["jobs.list"])
 

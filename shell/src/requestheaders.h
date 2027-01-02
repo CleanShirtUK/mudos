@@ -5,7 +5,9 @@
 #include <QObject>
 #include <QPointer>
 #include <QQmlEngine>
+#include <QSet>
 #include <QStringList>
+#include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
 #include <QWebEngineUrlRequestInterceptor>
@@ -90,4 +92,37 @@ private:
     QString m_domain;
     QStringList m_names;
     QVariantMap m_cookies;
+};
+
+// Signs web pages out: of some sites, or of everything. The cookies go at
+// once; what pages stored besides them is in files the running browser holds,
+// so clear() leaves a mark and finishClearing() removes them at the next start.
+class WebCookies : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(QObject *profile READ profile WRITE setProfile NOTIFY profileChanged)
+
+public:
+    explicit WebCookies(QObject *parent = nullptr);
+
+    QObject *profile() const;
+    void setProfile(QObject *profile);
+    // A site is a domain, with everything under it.
+    Q_INVOKABLE void forget(const QStringList &sites);
+    Q_INVOKABLE void clear();
+    static void finishClearing();      // before any web page is made
+    static bool under(QString domain, QString site);
+
+signals:
+    void profileChanged();
+    void forgotten(const QStringList &sites);
+
+private:
+    void onCookie(const QNetworkCookie &cookie);
+
+    QPointer<QQuickWebEngineProfile> m_profile;
+    QPointer<QWebEngineCookieStore> m_store;
+    QSet<QString> m_sites;      // being forgotten now
+    QTimer m_done;
 };

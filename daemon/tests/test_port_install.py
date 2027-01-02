@@ -291,6 +291,35 @@ class BucketsTest(unittest.TestCase):
         self.assertEqual(ids, ["ports-needed"])
 
 
+class EmulatorsCopyIsUsed(unittest.TestCase):
+    """A game played in its emulator already is not fetched again for a port."""
+
+    def test_file_and_folder(self):
+        import asyncio
+        import tempfile
+        from types import SimpleNamespace
+        from unittest import mock
+        for kind in ("file", "any"):
+            with self.subTest(kind), tempfile.TemporaryDirectory() as td:
+                rom = Path(td) / "romm" / "Game.z64"
+                rom.parent.mkdir()
+                rom.write_bytes(b"rom" * 100)
+                folder = Path(td) / "port"
+                folder.mkdir()
+                p = PortsProvider.__new__(PortsProvider)
+                p.ctx = SimpleNamespace(db=SimpleNamespace(game=lambda gid: None))
+                romm = SimpleNamespace(rom_index=list, fetch_rom=mock.AsyncMock(), installed_files=lambda rom_id: [rom])
+                with mock.patch.object(p, "supplied", return_value=None), \
+                        mock.patch.object(p, "held_for", return_value=None), \
+                        mock.patch.object(p, "_romm", return_value=romm), \
+                        mock.patch.object(p, "romm_match", return_value={"id": 1, "name": "G", "file": "g"}):
+                    got = asyncio.run(p._provide({"name": "Port", "slug": "port"},
+                                                 {"id": "rom", "kind": kind, "accepts": [".z64"]}, folder,
+                                                 SimpleNamespace(update=lambda **k: None)))
+                romm.fetch_rom.assert_not_awaited()
+                self.assertTrue(Path(got["path"]).samefile(rom))
+
+
 class PausedRommFetchKeepsItsPart(unittest.TestCase):
     """P2-20: pausing (or the daemon stopping) mid-download keeps RomM's
     .part to resume; the player's cancel clears it."""
@@ -311,11 +340,11 @@ class PausedRommFetchKeepsItsPart(unittest.TestCase):
                 (temp / "scratch").write_bytes(b"x")
                 raise asyncio.CancelledError()
 
-            romm = SimpleNamespace(rom_index=list, fetch_rom=fetch_rom)
+            romm = SimpleNamespace(rom_index=list, fetch_rom=fetch_rom, installed_files=lambda rom_id: [])
             with mock.patch.object(p, "supplied", return_value=None), \
                     mock.patch.object(p, "held_for", return_value=None), \
                     mock.patch.object(p, "_romm", return_value=romm), \
-                    mock.patch.object(p, "romm_match", return_value={"name": "G", "file": "g"}), \
+                    mock.patch.object(p, "romm_match", return_value={"id": 1, "name": "G", "file": "g"}), \
                     self.assertRaises(asyncio.CancelledError):
                 asyncio.run(p._provide({"name": "Port"}, {"id": "iso", "kind": "file"}, folder, job))
             fetch = folder / ".mudos-fetch"

@@ -233,6 +233,9 @@ async def main_async(args: argparse.Namespace) -> None:
         from .remote import RemoteAccess
         ctx.remote = RemoteAccess(ctx)
         ctx.rpc.register_object("remote", ctx.remote)
+        from .web import Web
+        ctx.web = Web(ctx)
+        ctx.rpc.register_object("web", ctx.web)
         from .updates import Updates
         ctx.updates = Updates(ctx)
         ctx.rpc.register_object("updates", ctx.updates)

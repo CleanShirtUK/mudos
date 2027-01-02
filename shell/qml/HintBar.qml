@@ -34,7 +34,7 @@ Item {
         if (!areas) return ""
         for (let p = parent; p; p = p.parent) {
             if (p.busyScreen === true || Ui.modals.includes(p)) return ""
-            if (typeof p.zone === "string") return p.zone
+            if (typeof p.zone === "string") return p.zone && Ui.onBlade ? Ui.bladeZone : p.zone
         }
         return ""
     }

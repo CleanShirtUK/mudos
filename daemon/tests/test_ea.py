@@ -1246,6 +1246,49 @@ class EditionMatchTest(unittest.TestCase):
         self.assertEqual(self.match("Need for Speed™ Heat Deluxe Edition"), "need-for-speed-heat")
         self.assertEqual(self.match("Need for Speed™ Payback"), "need-for-speed-payback")
 
+    def test_titles_ea_writes_another_way(self):
+        from mudosd.providers.ea import EaProvider
+        p = EaProvider.__new__(EaProvider)
+        vault = [{"slug": t, "title": t} for t in (
+            "Battlefield 1", "Battlefield V", "Dragon Age 2", "Dragon Age™: Origins", "Dead Space™", "Dead Space™ (2008)",
+            "Mass Effect™ (2007)", "Mass Effect™ 2 (2010)", "Mass Effect™ Legendary Edition", "Peggle® Nights",
+            "STAR WARS™ Battlefront™", "STAR WARS™ Battlefront™ II", "The Sims™ 4", "MySims™: Cozy Bundle")]
+        for title, want in (
+            ("Battlefield™ 1 Revolution", "Battlefield 1"), ("Battlefield™ V Year 2 Edition", "Battlefield V"),
+            ("Dragon Age™ II", "Dragon Age 2"), ("Dead Space", "Dead Space™"), ("Dead Space - 2008", "Dead Space™ (2008)"),
+            ("Mass Effect™", "Mass Effect™ (2007)"), ("Mass Effect 2 (2010 Edition)", "Mass Effect™ 2 (2010)"),
+            ("STAR WARS™ Battlefront™ II: Celebration Edition", "STAR WARS™ Battlefront™ II"),
+            ("The Sims™ 4 EA Play Edition", "The Sims™ 4"), ("MySims™", "MySims™: Cozy Bundle"),
+            ("Peggle®", None), ("Madden NFL 25", None),
+        ):
+            with self.subTest(title=title):
+                found = p._match_vault_entry(title, vault)
+                self.assertEqual(found and found["title"], want)
+
+    def test_older_games_have_offers_of_another_kind(self):
+        for offer in ("OFB-EAST:58738", "DR:225064100", "Origin.OFR.50.0002535"):
+            self.assertEqual(parse_drop_game_offers({"editions": [{"checkoutId": offer}]}), [offer])
+            self.assertEqual(parse_sal_game_offers({"data": {"game": {"slug": "g", "products": {"items": [{"originOfferId": offer}]}}}}),
+                             ("g", [offer]))
+        self.assertEqual(parse_drop_game_offers({"editions": [{"checkoutId": "SKU 1"}]}), [])
+
+    def test_a_32_bit_game_finds_eas_client(self):
+        from mudosd.providers.ea import EaProvider
+        with tempfile.TemporaryDirectory() as tmp:
+            home, proton = Path(tmp) / "home", Path(tmp) / "proton"
+            p = EaProvider.__new__(EaProvider)
+            p.ctx = SimpleNamespace(paths=SimpleNamespace(home=home))
+            p._give_client(proton)                       # no prefix yet: nothing to do
+            there = home / ".local/share/maxima/wine/prefix/drive_c/windows/syswow64"
+            there.mkdir(parents=True)
+            (there / "conhost.exe").symlink_to(Path(tmp) / "gone.exe")
+            source = proton / "files/lib/wine/i386-windows/conhost.exe"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b"MZ")
+            p._give_client(proton)
+            self.assertEqual((there / "conhost.exe").read_bytes(), b"MZ")
+            self.assertFalse((there / "conhost.exe").is_symlink())
+
     def test_another_game_of_the_series_is_not_the_first(self):
         self.assertIsNone(self.match("Need for Speed™ Hot Pursuit Remastered"))
         self.assertIsNone(self.match("Need for Speed Carbon"))

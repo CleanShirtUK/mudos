@@ -1639,6 +1639,9 @@ class PortsProvider(Provider):
                         rom = next((r for r in index if str(r["id"]) == base["key"]), None)
                     if rom is None:
                         rom = self.romm_match(entry, setup, index, allow_send=True)
+                    if rom and (files := romm.installed_files(rom["id"])):
+                        src_path = files[0] if len(files) == 1 else Path(os.path.commonpath([str(f) for f in files]))
+                        return await asyncio.to_thread(self._place_sent, entry, setup, src_path, folder, allow_symlink=True)
                     if rom:
                         files = await romm.fetch_rom(rom, temp, job, unpack=not _takes_zip(setup))
                         if files:
@@ -1662,8 +1665,11 @@ class PortsProvider(Provider):
                 rom = self.romm_match(entry, setup, romm.rom_index()) if romm else None
                 if not rom:
                     raise ProviderError(self._needs(setup, self.romm_why_not(entry, setup, romm)))
-                await self._check_folder(entry, setup, rom, romm)
-                files = await romm.fetch_rom(rom, temp, job, unpack=not _takes_zip(setup))
+                files = romm.installed_files(rom["id"])      # played in its emulator already: not fetched twice
+                persistent = bool(files)
+                if not files:
+                    await self._check_folder(entry, setup, rom, romm)
+                    files = await romm.fetch_rom(rom, temp, job, unpack=not _takes_zip(setup))
                 source = f"RomM's copy of {rom['name'] or rom['file']}"
             job.update(stage="Checking the game", progress=-1, force=True)
             temp.mkdir(parents=True, exist_ok=True)

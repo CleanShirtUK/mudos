@@ -5,7 +5,10 @@ Item {
     property bool active: false
     property bool pointer: false
     property var host: null
-    property bool persistSso: false
+    property bool shared: true
+    property bool browsing: false
+    property bool fullScreen: false
+    property var front: ({ title: "", url: url })
     property string capture: ""
     property string captureScript: ""
     property string captureCookieDomain: ""
@@ -14,4 +17,8 @@ Item {
     signal captured(string value)
     signal hostMessage(string frame)
     signal cancelRequested()
+    signal menuRequested()
+    signal pageLoadStarted()
+    signal pageLoadFailed(string reason)
+    function goBack() { return false }
 }

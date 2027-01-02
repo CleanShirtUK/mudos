@@ -19,6 +19,7 @@ import hashlib
 import http.client
 import json
 import math
+import os
 import threading
 import time
 import re
@@ -46,6 +47,8 @@ USER_AGENT = "mudos"
 LOCAL_CHECK_EVERY = 300   # seconds before asking again whether the address at home answers
 PAGE = 500
 COMPLETE = ".mudos-complete"
+KEPT_IN = ("mudos-roms", ".mudos-roms")   # where a port keeps its game files (the second from RC3 and before)
+SURE_BY_SIZE = 1 << 20    # a file this big with the very size RomM gives is the same one, whatever its name
 
 
 class RommProvider(Provider):
@@ -375,13 +378,66 @@ class RommProvider(Provider):
         job.update(stage=f"Fetching {rom['name'] or rom['file']} from RomM", progress=0.0,
                    total=rom.get("size") or 0, force=True)
         path = f"/api/roms/{rom['id']}/content/{urllib.parse.quote(rom['file'])}"
-        got = await asyncio.to_thread(self._download, path, folder / rom["file"], job)
+        got = None if rom.get("folder") else await asyncio.to_thread(
+            self._take_kept, self._kept_by_ports(rom["id"]), folder / rom["file"], rom.get("size") or 0,
+            rom.get("sha1") or "", job)
+        if got is None:
+            got = await asyncio.to_thread(self._download, path, folder / rom["file"], job)
         # A folder game (a disc's .cue and tracks) arrives as a zip under the
         # folder's name: known by what it is, not what it is called.
         if unpack and (got.suffix.lower() == ".zip" or zipfile.is_zipfile(got)):
             await asyncio.to_thread(_unzip, got, folder)
             got.unlink(missing_ok=True)
         return [p for p in folder.rglob("*") if p.is_file()]
+
+    def installed_files(self, rom_id) -> list[Path]:
+        """The files of a game installed from RomM (to play in its emulator),
+        for a port that runs on the same one. [] when it is not here whole."""
+        game = self.ctx.db.game(f"romm:{rom_id}")
+        folder = Path((game or {}).get("install_path") or "")
+        if not (game or {}).get("install_path") or not (folder / COMPLETE).is_file():
+            return []
+        return sorted(p for p in folder.rglob("*") if p.is_file() and not p.name.startswith("."))
+
+    def _kept_by_ports(self, rom_id) -> list[Path]:
+        """The game files ports built on this ROM already hold."""
+        db = getattr(self.ctx, "db", None)
+        found: dict[Path, None] = {}
+        for port in db.games("ports") if db is not None else []:
+            if (port.get("extra") or {}).get("plays") != f"romm:{rom_id}" or not port.get("install_path"):
+                continue
+            for name in KEPT_IN:
+                top = Path(port["install_path"]) / name
+                if top.is_dir() and not top.is_symlink():
+                    found.update((p, None) for p in sorted(top.rglob("*")) if p.is_file())
+        return list(found)
+
+    def _take_kept(self, kept: list[Path], dest: Path, size: int, sha1: str, job) -> Path | None:
+        """One file of a game from what a port already holds, in place of
+        downloading it again: linked, or copied from another drive. Where it
+        went, or None when none of them is that file."""
+        want = sha1.lower()
+        for path in kept:
+            have = path.stat().st_size
+            opened = dest.suffix.lower() == ".zip" and path.suffix.lower() != ".zip"   # a port had it unpacked
+            if opened:
+                if not want:
+                    continue
+            elif not have or (have != size if size else path.name != dest.name):
+                continue
+            elif path.name != dest.name and (path.suffix.lower() != dest.suffix.lower()
+                                             or (not want and have < SURE_BY_SIZE)):
+                continue
+            if want:
+                job.update(stage="Checking the copy on this console", progress=-1, force=True)
+                if _sha1_of(path, job) != want and (opened or not _zip_holds(path, want)):
+                    continue
+            to = dest.with_suffix(path.suffix) if opened else dest
+            to.parent.mkdir(parents=True, exist_ok=True)
+            log.info("%s: from a port's copy, not downloaded", to.name)
+            _link_or_copy(path, to, job)
+            return to
+        return None
 
     def rom_files(self, rom: dict) -> list[dict] | None:
         """What a folder on the server holds: [{name (its path in it), sha1,
@@ -441,8 +497,13 @@ class RommProvider(Provider):
             if plan:
                 dest = await asyncio.to_thread(self._download_files, extra["rom_id"], plan, folder, job)
             else:
-                # Named as the server names it (a folder game arrives as its file or a zip).
-                dest = await asyncio.to_thread(self._download, path, folder / name, job, extra.get("sha1", ""))
+                dest = None if extra.get("folder", extra.get("multi")) else await asyncio.to_thread(
+                    self._take_kept, self._kept_by_ports(extra["rom_id"]), folder / name,
+                    int(game.get("download_size") or 0), extra.get("sha1") or "", job)
+                if dest is None:
+                    # Named as the server names it (a folder game arrives as its file or a zip).
+                    job.update(stage="Downloading", force=True)
+                    dest = await asyncio.to_thread(self._download, path, folder / name, job, extra.get("sha1", ""))
             if not plan and extra.get("folder", extra.get("multi")) and dest.suffix.lower() == ".zip":
                 job.update(stage="Unpacking", progress=-1, force=True)
                 await asyncio.to_thread(_unzip, dest, folder)
@@ -524,10 +585,12 @@ class RommProvider(Provider):
         files = plan["files"]
         total = sum(size for _, _, size, _ in files)
         base = 0
+        kept = self._kept_by_ports(rom_id)
         for fid, rel, size, sha1 in files:
             dest = folder / rel
             whole = dest.is_file() and (not size or dest.stat().st_size == size)
-            if not whole:
+            if not whole and not self._take_kept(kept, dest, size, sha1, job):
+                job.update(stage="Downloading", force=True)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 path = f"/api/roms/{rom_id}/content/{urllib.parse.quote(dest.name)}?file_ids={fid}"
                 got = self._download(path, dest, _GameProgress(job, base, total), sha1)
@@ -934,6 +997,40 @@ def _find_token(data: Any) -> str:
             if found := _find_token(value):
                 return found
     return ""
+
+
+def _sha1_of(path: Path, job) -> str:
+    token = job.run_token() if hasattr(job, "run_token") else None
+    digest = hashlib.sha1()
+    with open(path, "rb") as f:
+        while block := f.read(1 << 20):
+            if token is not None:
+                job.check_stop(token)
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _link_or_copy(src: Path, dest: Path, job) -> None:
+    """Linked where the drive allows it (no room taken); else copied, by way
+    of a .part so that one cut off is never taken for the file."""
+    dest.unlink(missing_ok=True)
+    try:
+        os.link(src, dest)
+        return
+    except OSError:
+        pass
+    token = job.run_token() if hasattr(job, "run_token") else None
+    part, total, done = dest.with_name(dest.name + ".part"), src.stat().st_size, 0
+    part.with_name(part.name + ".tag").unlink(missing_ok=True)     # a download never carries on from a copy
+    job.update(stage="Copying from this console", progress=0.0, force=True)
+    with open(src, "rb") as f, open(part, "wb") as out:
+        while block := f.read(1 << 20):
+            if token is not None:
+                job.check_stop(token)
+            out.write(block)
+            done += len(block)
+            job.update(progress=done / total)
+    part.replace(dest)
 
 
 def _zip_holds(path: Path, sha1: str) -> bool:

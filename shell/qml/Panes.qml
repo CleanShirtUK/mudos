@@ -62,7 +62,6 @@ QtObject {
                                         search: qsTr("Search"), friends: qsTr("Friends"), settings: qsTr("Settings") })
     // Where the bumpers go from one, for the hints.
     function beside(area) {
-        const at = areas.indexOf(area)
-        return at < 0 ? [] : [["lb", areas[at - 1]], ["rb", areas[at + 1]]].filter(s => s[1]).map(s => ({ button: s[0], text: areaNames[s[1]] }))
+        return [["lb", Nav.beside(area, -1)], ["rb", Nav.beside(area, 1)]].filter(s => s[1]).map(s => ({ button: s[0], text: areaNames[s[1]] }))
     }
 }

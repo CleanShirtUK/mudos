@@ -48,6 +48,7 @@ QtObject {
     // setup and web pages are `covered`: those have the screen to themselves.
     property rect openBlade: Qt.rect(0, 0, 0, 0)
     property bool covered: false
+    property string bladeZone: ""        // the area of the blade that is open (Main)
     readonly property bool onBlade: Theme.layered && pagesOpen > 0 && !covered
     // Is something this wide laid on a blade, not across the screen?
     function laid(w) { return Theme.layered && !!liquidStage && w > 0 && w < liquidStage.width }

@@ -308,6 +308,7 @@ CALLBACK_CERT_WAIT = 90.0
 class Library:
     def __init__(self, ctx: Context, providers: list[Provider]) -> None:
         self._launching = ""
+        self._builds: dict[str, tuple[float, list[str]]] = {}     # rpc_builds, kept an hour
         self._launching_via = ""        # the port it is played through
         self._launch_task: asyncio.Task | None = None
         self.ctx = ctx
@@ -978,6 +979,8 @@ class Library:
     async def rpc_sign_out(self, provider: str) -> None:
         p = self.provider(provider)
         await p.sign_out()
+        if web := getattr(self.ctx, "web", None):
+            web.forget(provider)
         known = dict(self.ctx.db.setting("accounts", {}) or {})
         if known.pop(provider, None) is not None:
             self.ctx.db.set_setting("accounts", known)
@@ -1394,17 +1397,24 @@ class Library:
 
     async def rpc_builds(self, game_id: str) -> dict:
         """The builds a game can be installed as, when there is a choice (a
-        Steam game with a Linux and a Windows version): the install screen
-        asks, Linux first. An empty list: nothing to ask."""
+        Linux and a Windows version): the install screen asks, the one to
+        suggest first, and Change version lists them. An empty list: nothing
+        to ask. ``current``: the one that is installed."""
         game = self.game(game_id)
         provider = self.providers.get(game["provider"])
-        builds = []
-        if provider is not None and hasattr(provider, "builds") and not game["installed"]:
-            try:
-                builds = await provider.builds(game)
-            except ProviderError as err:
-                log.info("%s: builds unknown: %s", game_id, err)
+        builds: list[str] = []
+        if provider is not None and hasattr(provider, "builds"):
+            known = self._builds.get(game_id)
+            if known and time.monotonic() - known[0] < 3600:
+                builds = known[1]
+            else:
+                try:
+                    builds = await provider.builds(game)
+                    self._builds[game_id] = (time.monotonic(), builds)
+                except ProviderError as err:
+                    log.info("%s: builds unknown: %s", game_id, err)
         return {"builds": builds if len(builds) > 1 else [],
+                "current": game.get("platform") or "" if game["installed"] else "",
                 "chosen": (self.ctx.db.setting("install_platform", {}) or {}).get(game_id, "")}
 
     async def _install_partner(self, game: dict, client_id: str) -> dict:
@@ -1512,11 +1522,25 @@ class Library:
             chosen[game_id] = platform
             self.ctx.db.set_setting("install_platform", chosen)
 
+        other = ""
         if game.get("installed"):
             self.check_not_running(game)
+            want = platform
+            if not want and game.get("platform"):        # an install carried on after a restart
+                want = (self.ctx.db.setting("install_platform", {}) or {}).get(game_id, "")
+            if want and want != game.get("platform") and hasattr(self.providers.get(game["provider"]), "builds"):
+                other = {"linux": "Linux", "windows": "Windows"}.get(game.get("platform") or "", "other")
+                storage_id = storage_id or game.get("storage_id") or ""      # where it was
 
         async def work(job):
             await self._wait_for_drive(job, storage_id)
+            if other:
+                # One build at a time, in the same folder: the old one goes first.
+                # (Its saves stay, as after any uninstall.)
+                job.update(stage=f"Removing the {other} version", progress=-1, force=True)
+                now = self.game(game_id)
+                if now["installed"]:
+                    await self.providers[now["provider"]].uninstall(now)
             await self.install_now(game_id, job, storage_id)
 
         job = self.ctx.jobs.submit(game_id, game["title"], "install", work)

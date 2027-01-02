@@ -35,5 +35,6 @@ Item {
         onLeaving: frame.page.leaveBar()
         onOpened: where => frame.page.shell.openArea(where)
         onPower: frame.page.shell.openPowerMenu()
+        onDownloads: frame.page.shell.openDownloads()
     }
 }

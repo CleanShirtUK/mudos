@@ -99,7 +99,7 @@ class SteamCleanupTests(unittest.IsolatedAsyncioTestCase):
             p = _make_provider(root)
             lib = p.library
             (lib / "steamapps" / "common" / "KeepMe").mkdir(parents=True)
-            p._choose_platform = AsyncMock(return_value="linux")
+            p._choose_platform = AsyncMock(return_value=("linux", False))
             game = {"extra": {"appId": "1755580"}, "title": "Jackbox"}
 
             async def fail_install(*_args, **_kwargs):

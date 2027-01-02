@@ -163,5 +163,7 @@ FocusScope {
         area: "installed"
         onLeaving: actions.forceActiveFocus()
         onOpened: where => block.owner.shell.openArea(where)
+        onPower: block.owner.shell.openPowerMenu()
+        onDownloads: block.owner.shell.openDownloads()
     }
 }

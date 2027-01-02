@@ -59,6 +59,7 @@ FocusScope {
         loadPerfOverlay()
         loadGamepadMode()
         loadPorts()
+        loadBuilds()
         loadStorage()
         loadCompat()
         loadAchievements()
@@ -298,16 +299,24 @@ FocusScope {
     }
 
     // ---- its versions: the game itself, native versions, community clients ----
-    readonly property string usedVersion: !game ? "" : game.playVia || (activeClient ? "client:" + activeClient.id : hasOwnInstall ? "game" : "")
+    // The game's own builds, where its store has more than one: {builds, current}.
+    property var builds: ({ builds: [], current: "" })
+    readonly property bool hasBuilds: builds.builds.length > 1
+    function loadBuilds() {
+        if (game && game.id && ["steam", "gog"].includes(game.provider) && !game.unsupported)
+            Backend.call("library.builds", { gameId: gameId }, (r, err) => { if (!err && r) page.builds = r })
+    }
+    onHasOwnInstallChanged: loadBuilds()
+    readonly property string usedVersion: !game ? "" : game.playVia || (activeClient ? "client:" + activeClient.id : !hasOwnInstall ? "" : hasBuilds ? "game:" + builds.current : "game")
     function versionsLine() {
         const g = game, at = usedVersion
-        return at === "game" || !at ? Format.originalName(g) : at.startsWith("client:") ? page.activeClient.name : page.playingWith
+        return at.startsWith("game:") ? Format.buildName(g, builds.current) : at === "game" || !at ? Format.originalName(g) : at.startsWith("client:") ? page.activeClient.name : page.playingWith
     }
     // One flat list, those not installed too: A plays with it from now on,
     // installing it first if need be. What can't run here says why.
     function versionRows() {
         const g = game
-        if (!g || !g.id || g.unsupported || g.partnerLauncher || !page.ports.length && !page.clients.length) return []
+        if (!g || !g.id || g.unsupported || g.partnerLauncher || !page.ports.length && !page.clients.length && !page.hasBuilds) return []
         const run = (method, params, done) => Busy.run("version:" + g.id, qsTr("Changing the version…"), method, Object.assign({ gameId: g.id }, params), done || null,
                                                        { failed: error => shell.notice(g.title, error) })
         const size = n => n > 0 ? qsTr("Not installed, %1").arg(Format.bytes(n)) : qsTr("Not installed")
@@ -320,8 +329,20 @@ FocusScope {
             const own = () => page.ports.some(p => p.installed) ? run("library.setPlayWith", { via: "game" }, then) : then ? then() : 0
             if (on && !page.rescued) run("clients.setEnabled", { client: on.id, enabled: false }, own); else own()
         }
-        return [row("game", Format.originalName(g), page.hasOwnInstall, g.downloadSize, page.rescued ? g.vanillaUnsupported : "",
-                    () => plain(page.hasOwnInstall ? null : () => shell.installGame(g.id)))]
+        const why = page.rescued ? g.vanillaUnsupported : ""
+        // Its store's own builds, each by name; one replaces the other.
+        const own = !page.hasBuilds
+            ? [row("game", Format.originalName(g), page.hasOwnInstall, g.downloadSize, why, () => plain(page.hasOwnInstall ? null : () => shell.installGame(g.id)))]
+            : page.builds.builds.map(b => {
+                const here = page.hasOwnInstall && page.builds.current === b
+                return row("game:" + b, Format.buildName(g, b), here, 0, why, () => {
+                    if (here) plain(null)
+                    else if (!page.hasOwnInstall) plain(() => shell.installBuild(g.id, b))
+                    else confirm.ask(qsTr("Change to the %1?").arg(Format.buildName(g, b)), qsTr("The installed version is removed, then this one downloads. Saved games stay, but the two versions may not share them."),
+                                     qsTr("Change"), () => plain(() => shell.installBuild(g.id, b)))
+                })
+            })
+        return own
             // Built on the game's own files, which come with it in the one download.
             .concat(page.ports.map(p => row(p.gameId, p.project, p.installed, 0, p.installed ? "" : p.noBuild,
                                             () => p.installed ? run("library.setPlayWith", { via: p.gameId }) : shell.installPort(g.id, p.slug))))

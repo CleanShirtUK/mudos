@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .prefetch import Prefetch
     from .achievements import Achievements
+    from .web import Web
     from .compat import CompatibilityService
     from .saves import CloudSaves
     from .companion import Companion
@@ -55,6 +56,7 @@ class Context:
     companion: "Companion" = field(init=False)
     remote: "RemoteAccess" = field(init=False)
     updates: "Updates" = field(init=False)
+    web: "Web" = field(init=False)
     achievements: "Achievements" = field(init=False)
     saves: "CloudSaves" = field(init=False)
     seed: "SeedService" = field(init=False)

@@ -17,7 +17,7 @@ shell, **L** a project of its own with real hardware or account tests.
 | 3 | Port ROMs in a visible folder | S | **Built**, not tried on a console |
 | 4 | BC-250 graphics cores: finish the page (FR-5) | S | **Built**, not tried on a console |
 | 5 | Hide adult games (FR-8) | S | **Built**, not tried on a console |
-| 6 | Built-in web browser, shared sign-ins (FR-6) | M | – |
+| 6 | Built-in web browser, shared sign-ins (FR-6) | M | **Built**, not tried on a console |
 | 7 | MAKO for frame generation (FR-4) | M | – |
 | 8 | PS4 `.pkg` unpacking in port setup | M | 3 |
 | 9 | itch.io store | M | – |

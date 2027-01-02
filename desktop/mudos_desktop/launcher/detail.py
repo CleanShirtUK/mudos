@@ -410,6 +410,24 @@ class GameDetailDialog(Adw.Dialog):
     def _install(self) -> None:
         self._install_back = press(self._install_btn, "Installing…")
 
+        # A Linux and a Windows version: the player says which, every time.
+        def _on_builds(r, err):
+            builds = [] if err else (r or {}).get("builds") or []
+            if len(builds) < 2:
+                self._choose_drive("")
+                return
+            names = {"linux": "Linux version", "windows": "Windows version"}
+            dlg = Adw.AlertDialog(heading=f"Install {self.game.get('title')}", body="Install which version?")
+            dlg.add_response("cancel", "Cancel")
+            for b in reversed(builds):
+                dlg.add_response(b, names.get(b, b))
+            dlg.set_default_response((r or {}).get("chosen") or builds[0])
+            dlg.set_close_response("cancel")
+            dlg.connect("response", lambda _d, b: self._install_ready() if b == "cancel" else self._choose_drive(b))
+            dlg.present(self)
+        self.daemon.call("library.builds", {"gameId": self.game_id}, _on_builds)
+
+    def _choose_drive(self, platform: str) -> None:
         def _on_storage(r, err):
             if err:
                 self._install_failed(err)
@@ -420,20 +438,20 @@ class GameDetailDialog(Adw.Dialog):
                     title=f"Install {self.game.get('title')} to…",
                     drives=ready,
                     default_id=(r or {}).get("defaultId", "internal"),
-                    on_pick=lambda sid: self._start_install(sid),
+                    on_pick=lambda sid: self._start_install(sid, platform),
                     on_cancel=self._install_ready,
                 )
             else:
-                self._start_install((r or {}).get("defaultId", "internal"))
+                self._start_install((r or {}).get("defaultId", "internal"), platform)
         self.daemon.call("storage.list", {}, _on_storage)
 
-    def _start_install(self, storage_id: str) -> None:
+    def _start_install(self, storage_id: str, platform: str = "") -> None:
         def done(_r, err) -> None:
             if err:
                 self._install_failed(err)
             else:
                 self._install_started()
-        self.daemon.call("library.install", {"gameId": self.game_id, "storageId": storage_id}, done)
+        self.daemon.call("library.install", {"gameId": self.game_id, "storageId": storage_id, "platform": platform}, done)
 
     def _install_started(self) -> None:
         self.on_toast(f"Installing {self.game.get('title')}…")

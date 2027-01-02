@@ -44,5 +44,7 @@ FocusScope {
         area: "installed"
         onLeaving: view.forceActiveFocus()
         onOpened: where => page.shell.openArea(where)
+        onPower: page.shell.openPowerMenu()
+        onDownloads: page.shell.openDownloads()
     }
 }

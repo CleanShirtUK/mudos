@@ -155,6 +155,12 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| Web browser over Home or a game (`BrowserPage.qml`, `web.py`), one web profile for it and every store sign-in; a store's sign-out forgets its sites. Headless tests only | HASH |
+| A game with a Linux and a Windows build asks which, in the shell and Mudos Desktop (Steam, GOG); Change version lists both and switches. Steam no longer swaps the build for its own. Left: a port that fetches its PC game takes the suggested build without asking | HASH |
+| EA: offers of every kind are accepted, titles match by edition only, 32-bit games get the `conhost.exe` EA's client starts from. Peggle and Burnout Paradise Remastered started on the BC-250 | HASH |
+| A ROM is fetched once: an emulator install takes the files a port of that game holds, and the other way round (linked, or copied from another drive) | HASH |
+| Downloads icon in the bar, with the progress | HASH |
+| v1 requests 1–5: Kyty menu from the Guide, keyboard and mouse alone, visible port files, core presets, adult games hidden | 6f3ea755 |
 | UX review, themes (2026-12-31): Neubrutalism is the new default; Crossbar is offered again; Metalheart and the dashboard layout are removed (a console set to it gets the default); Aqua and Teletext stay archived. Replaces the 2026-12-15 list below. Checked headless at 1920×1080 and 1280×800, not yet on a console | f0aa9902, 79527040, 39992f02 |
 | UX review, spacing (2026-12-31): padding on an 8 px grid; every grid of covers has the same gap all round (`Ui.gridFit`); the tabs layout's Home no longer hides its cards behind its own art | f0a490cd |
 | UX review, motion (2026-12-31): only the selection moves when it moves, one short OutCubic curve, no staggered reveals; Liquid's glass shows what is really behind it (it showed the screen's corner) and bends less | 7ddbf1fa, 40b8af6d |

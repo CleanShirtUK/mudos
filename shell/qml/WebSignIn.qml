@@ -27,7 +27,28 @@ FocusScope {
     signal pageLoadFailed(string reason)
     signal pageLoadStarted()
     property bool observeBattleNetCallback: false
-    property bool persistSso: false
+    property bool shared: true          // the cookies every page shares (Web)
+    // The web browser (BrowserPage): goes back through its pages, scrolls with
+    // the bumpers, plays films on the whole screen and opens web pages only.
+    property bool browsing: false
+    property bool fullScreen: false
+    signal menuRequested()
+    function goBack() {
+        if (fullScreen) { front.triggerWebAction(WebEngineView.ExitFullScreen); fullScreen = false; return true }
+        if (popup.visible) { if (popup.canGoBack) popup.goBack(); else closePopup(); return true }
+        if (view.canGoBack) { view.goBack(); return true }
+        return false
+    }
+    function closePopup() { popup.visible = false; popup.url = "about:blank"; view.forceActiveFocus() }
+    function allowed(request) {
+        if (!browsing || /^(https?|about|blob|data):/i.test(request.url.toString())) return true
+        request.reject()
+        return false
+    }
+    function scrollPage(way) {
+        front.runJavaScript("(function(){var e=document.activeElement;while(e&&e!==document.body&&!(e.scrollHeight>e.clientHeight+8&&/auto|scroll/.test(getComputedStyle(e).overflowY)))e=e.parentElement;"
+                            + "(e&&e!==document.body?e:window).scrollBy({top:" + way + "*innerHeight*0.8,behavior:'smooth'})})()")
+    }
     signal battleNetCallback(string state)
     readonly property string battleNetCallbackTag: "\u0001mudos-bnet-callback\u0001"
     readonly property string captureTag: "\u0001mudos-capture\u0001"
@@ -67,25 +88,6 @@ FocusScope {
     readonly property bool pointerShown: pointer && active && !keyboard.visible
     readonly property real kbDockHeight: keyboard.visible ? Math.round(keyboard.visualHeight + fieldPreview.height + 24) : 0
 
-    // Prevent websites (notably Microsoft's login.live.com Xbox flow) from
-    // reading the controller directly through Chromium's Web Gamepad API while
-    // Mudos drives navigation and the on-screen keyboard.
-    // No passkeys: Microsoft's sign-in offers "Face, fingerprint, PIN or security
-    // key" whenever the page sees WebAuthn, and nothing here can answer it (no
-    // platform authenticator, no prompt). Without the API it falls back to the
-    // password, a code or the Authenticator app (Xbox UAT 2026-12-21).
-    readonly property string noPasskeyScript: "(()=>{const no=()=>Promise.reject(new DOMException('Passkeys are not available here','NotAllowedError'));try{Object.defineProperty(window,'PublicKeyCredential',{value:undefined,configurable:false});}catch(_){}const c=navigator.credentials;if(c){const g=c.get&&c.get.bind(c),m=c.create&&c.create.bind(c);try{c.get=function(o){return o&&o.publicKey?no():g(o);};}catch(_){}try{c.create=function(o){return o&&o.publicKey?no():m(o);};}catch(_){}}})();"
-    readonly property string noGamepadScript:
-        "(()=>{"
-        + "const e=()=>[];"
-        + "try{Object.defineProperty(Navigator.prototype,'getGamepads',{value:e,configurable:false});}catch(_){}"
-        + "try{Object.defineProperty(navigator,'getGamepads',{value:e,configurable:false});}catch(_){}"
-        + "const a=EventTarget.prototype.addEventListener;"
-        + "EventTarget.prototype.addEventListener=function(t){"
-        + "if(t==='gamepadconnected'||t==='gamepaddisconnected')return;"
-        + "return a.apply(this,arguments);};"
-        + "})();"
-
     readonly property string focusCss:
         "*:focus{outline:4px solid #5aa9ff !important;outline-offset:3px !important;}" +
         "html{scroll-behavior:smooth}"
@@ -99,6 +101,7 @@ FocusScope {
     onPointerShownChanged: Gamepad.pointerItem = pointerShown ? root.front : null
     onFrontChanged: if (pointerShown) Gamepad.pointerItem = root.front
     Component.onDestruction: {
+        agentBack()
         if (Gamepad.interceptor === interceptor) Gamepad.interceptor = null
         if (Gamepad.pointerItem === view || Gamepad.pointerItem === popup) Gamepad.pointerItem = null
     }
@@ -215,25 +218,11 @@ FocusScope {
         root.front.runJavaScript(script)
     }
 
+    // Battle.net's own one-time sign-in: nothing kept, and its callback watched.
     WebEngineProfile {
-        id: profile
-        // Shared SSO profile (cleared on Xbox sign-out) keeps Microsoft sign-in
-        // cookies across Xbox and publisher SSO flows; other logins stay ephemeral.
-        storageName: root.persistSso ? "mudos-sso" : ""
-        offTheRecord: !root.persistSso
-        userScripts.collection: [{
-            name: "mudos-no-gamepad",
-            sourceCode: root.noGamepadScript,
-            injectionPoint: WebEngineScript.DocumentCreation,
-            worldId: WebEngineScript.MainWorld,
-            runsOnSubFrames: true
-        }, {
-            name: "mudos-no-passkey",
-            sourceCode: root.noPasskeyScript,
-            injectionPoint: WebEngineScript.DocumentCreation,
-            worldId: WebEngineScript.MainWorld,
-            runsOnSubFrames: true
-        }].concat(root.observeBattleNetCallback ? [{
+        id: once
+        offTheRecord: true
+        userScripts.collection: root.shared ? [] : Web.scripts.concat(root.observeBattleNetCallback ? [{
             name: "mudos-battlenet-callback",
             sourceUrl: "qrc:/qt/qml/Mudos/assets/battlenet-callback.js",
             injectionPoint: WebEngineScript.DocumentCreation,
@@ -241,6 +230,9 @@ FocusScope {
             runsOnSubFrames: true
         }] : [])
     }
+    readonly property WebEngineProfile cookieJar: root.shared ? Web.profile : once
+    property string _usualAgent: ""     // what the shared pages say they are, put back after a hosted one
+    function agentBack() { if (_usualAgent) { cookieJar.httpUserAgent = _usualAgent; _usualAgent = "" } }
 
     // ---- a page hosted for a backend's own sign-in -------------------------
     // Xodus (Xbox) signs in through Microsoft's Windows sign-in page, which
@@ -259,7 +251,10 @@ FocusScope {
     }
     function hostOpen(url, session, headers) {
         if (!host) return
-        if (host.userAgent) profile.httpUserAgent = host.userAgent
+        if (host.userAgent) {
+            if (!_usualAgent) _usualAgent = cookieJar.httpUserAgent
+            cookieJar.httpUserAgent = host.userAgent
+        }
         view.userScripts.collection = [{
             name: "mudos-host-bridge",
             sourceCode: "window.external={notify:function(m){console.log(" + JSON.stringify(hostTag) + "+String(m))}};",
@@ -289,10 +284,10 @@ FocusScope {
                 root.hostMessage({ type: "ipc", session: session, payload: data })
         })
     }
-    RequestHeaders { id: headerRule; profile: root.host ? profile : null }
+    RequestHeaders { id: headerRule; profile: root.host ? root.cookieJar : null }
     CookieCapture {
         id: cookieCapture
-        profile: root.captureCookieDomain ? profile : null
+        profile: root.captureCookieDomain ? root.cookieJar : null
         domain: root.captureCookieDomain
         names: root.captureCookieNames
         onCookiesChanged: {
@@ -320,13 +315,16 @@ FocusScope {
             bottomMargin: keyboard.visible && !keyboard.dockTop ? root.kbDockHeight : 0
         }
         focus: !popup.visible
-        profile: profile
+        profile: root.cookieJar
         settings.focusOnNavigationEnabled: true
         onLoadingChanged: (info) => {
             root.pageLoaded(view, info)
             if (info.status === WebEngineView.LoadSucceededStatus) root.hostLoaded(info.url.toString())
         }
+        settings.fullScreenSupportEnabled: root.browsing
+        onFullScreenRequested: (request) => { root.fullScreen = request.toggleOn; request.accept() }
         onNavigationRequested: (request) => {
+            if (!root.allowed(request)) return
             const u = request.url.toString()
             if (root.matches(u) && /[?&]code=/.test(u)) {
                 request.reject()
@@ -363,10 +361,13 @@ FocusScope {
         }
         visible: false
         focus: visible
-        profile: profile
+        profile: root.cookieJar
         settings.focusOnNavigationEnabled: true
         onLoadingChanged: (info) => root.pageLoaded(popup, info)
+        settings.fullScreenSupportEnabled: root.browsing
+        onFullScreenRequested: (request) => { root.fullScreen = request.toggleOn; request.accept() }
         onNavigationRequested: (request) => {
+            if (!root.allowed(request)) return
             const u = request.url.toString()
             if (root.matches(u) && /[?&]code=/.test(u)) {
                 request.reject()
@@ -418,6 +419,11 @@ FocusScope {
                 keyboard.handle(event.key)     // the keyboard owns every button while open
                 event.accepted = true
                 return
+            }
+            if (root.browsing && [Buttons.start, Buttons.lb, Buttons.rb].includes(event.key)) {
+                if (event.key !== Buttons.start) root.scrollPage(event.key === Buttons.lb ? -1 : 1)
+                else if (!event.isAutoRepeat) root.menuRequested()
+                event.accepted = true; return
             }
             if (event.key === Buttons.x && !event.isAutoRepeat) {
                 root.pointer = !root.pointer; event.accepted = true; return

@@ -432,7 +432,7 @@ def _is_pro_or_trial_edition(*labels: Any) -> bool:
 
 
 def parse_drop_game_offers(detail: Any) -> list[str]:
-    """Extract candidate standard ``Origin.OFR.*`` IDs from ``drop-api.ea.com/game/<slug>``."""
+    """Extract candidate standard offer IDs from ``drop-api.ea.com/game/<slug>``."""
     if not isinstance(detail, dict):
         return []
     preferred: list[str] = []
@@ -440,7 +440,7 @@ def parse_drop_game_offers(detail: Any) -> list[str]:
 
     def _record(oid: Any, *labels: Any) -> None:
         val = str(oid or "").strip()
-        if not val.startswith("Origin.OFR."):
+        if not _OFFER_ID.fullmatch(val):
             return
         bucket = fallback if _is_pro_or_trial_edition(*labels) else preferred
         if val not in preferred and val not in fallback:
@@ -483,7 +483,7 @@ def parse_sal_game_offers(payload: Any) -> tuple[str, list[str]]:
         if item.get("trialDetails"):
             continue
         oid = str(item.get("originOfferId") or "").strip()
-        if not oid.startswith("Origin.OFR."):
+        if not _OFFER_ID.fullmatch(oid):
             continue
         if _is_pro_or_trial_edition(item.get("edition"), item.get("name")):
             continue
@@ -728,41 +728,57 @@ def _friendly_maxima_error(output: str, rc: int) -> str:
 # Xbox's "Need for Speed™ Payback - Deluxe Edition" is EA Play's "Need for Speed™ Payback".
 _EDITION_WORDS = re.compile(
     r"(?:deluxe|standard|ultimate|gold|silver|complete|definitive|premium|digital|special|collectors?"
-    r"|champions?|legendary|anniversary|enhanced|gameoftheyear|goty|edition|bundle|pack"
+    r"|champions?|legendary|anniversary|enhanced|remastered|gameoftheyear|goty|edition|bundle|pack"
+    r"|revolution|maximum|celebration|starter|planetary|unlimited|cozy|eaplay|year[0-9]"
     r"|version|pc|windows|xboxseriesxs|xboxone|and|for)+")
 
 
+_NUMERALS = {"ii": "2", "iii": "3", "iv": "4"}
+_YEAR = re.compile(r"[\s(-]+(?:19|20)[0-9]{2}\)?\s*$")
+
+
+def _ea_title(title: str, *, year: bool = True) -> str:
+    """A title as it is compared: "Dragon Age II" is "Dragon Age 2", and
+    without ``year`` "Mass Effect (2007)" is "Mass Effect"."""
+    title = re.sub(r"\b(ii|iii|iv)\b", lambda m: _NUMERALS[m[0].lower()], title.translate(str.maketrans("", "", "™®©")), flags=re.I)
+    return partner_title(title if year else _YEAR.sub("", title))
+
+
+def _match_title(title: str, items: list[Any], labels: Any) -> Any:
+    """The item that is this game, by what EA calls it (``labels``)."""
+    want = _ea_title(title)
+    if not want:
+        return None
+    for year in (True, False):     # "Dead Space" and "Dead Space (2008)" are two games
+        exact = [i for i in items if want in {_ea_title(name, year=year) for name in labels(i)}]
+        if len(exact) == 1:
+            return exact[0]
+    return _closest_title(want, items, lambda i: {_ea_title(name) for name in labels(i)} - {""})
+
+
+# What EA sells is numbered three ways, by how old it is.
+_OFFER_ID = re.compile(r"(?:Origin\.OFR\.|OFB-EAST:|DR:)[\w.:-]+")
+
+
 def _closest_title(want: str, items: list[Any], names: Any) -> Any:
-    """The one item one of whose normalised titles starts with the wanted
-    one, or starts it and differs only by an edition's words ("Need for
-    Speed Carbon" is not "Need for Speed"). Several: the one that differs
-    only by an edition's words; else the one closest in length (UAT 2026-12-22: "Need for Speed"
+    """The one item one of whose normalised titles differs from the wanted
+    one only by an edition's words, longer or shorter ("Need for Speed
+    Carbon" is not "Need for Speed", nor is "Peggle Nights" "Peggle").
+    Several: the one closest in length (UAT 2026-12-22: "Need for Speed"
     and "Need for Speed Payback" both start "Need for Speed Payback Deluxe
     Edition", so it found neither)."""
-    found: list[tuple[int, bool, Any]] = []
-    for item in items:
-        best: tuple[int, bool] | None = None
+    found: list[tuple[int, int, Any]] = []
+    for at, item in enumerate(items):
+        gaps = []
         for cand in names(item):
-            if not (cand.startswith(want) or want.startswith(cand)):
-                continue
-            rest = want[len(cand):] if len(want) >= len(cand) else cand[len(want):]
-            edition = bool(_EDITION_WORDS.fullmatch(rest or "edition"))
-            if len(want) > len(cand) and not edition:
-                continue   # "Need for Speed Carbon" is not "Need for Speed"
-            score = (abs(len(want) - len(cand)), not edition)
-            if best is None or score < best:
-                best = score
-        if best is not None:
-            found.append((best[0], best[1], item))
-    if len(found) == 1:
+            short, long = sorted((want, cand), key=len)
+            if long.startswith(short) and _EDITION_WORDS.fullmatch(long[len(short):] or "edition"):
+                gaps.append(len(long) - len(short))
+        if gaps:
+            found.append((min(gaps), at, item))
+    found.sort(key=lambda f: f[:2])
+    if found and (len(found) == 1 or found[0][0] < found[1][0]):
         return found[0][2]
-    editions = [f for f in found if not f[1]]
-    if len(editions) == 1:
-        return editions[0][2]
-    pool = editions or found
-    pool.sort(key=lambda f: f[0])
-    if len(pool) >= 2 and pool[0][0] < pool[1][0]:
-        return pool[0][2]
     return None
 
 class EaProvider(Provider):
@@ -860,6 +876,25 @@ class EaProvider(Provider):
             os.replace(tmp, proton_link)
         except OSError as err:
             log.warning("Could not sync Maxima Proton symlink: %s", err)
+
+    def _give_client(self, proton_dir: str | Path) -> None:
+        """A game that looks for EA's client starts what Maxima named as it, a
+        conhost.exe that does nothing, and then talks to Maxima. Wine has that
+        only for 64-bit games; a 32-bit one ended at once (Burnout Paradise)."""
+        windows = self._maxima_dir() / "wine/prefix/drive_c/windows/syswow64"
+        target = windows / "conhost.exe"
+        if not windows.is_dir() or target.exists():
+            return
+        for wine in ("files/lib/wine", "files/lib", "dist/lib/wine"):
+            source = Path(proton_dir) / wine / "i386-windows/conhost.exe"
+            if source.is_file():
+                try:
+                    target.unlink(missing_ok=True)      # a link to a Proton since removed
+                    shutil.copyfile(source, target)
+                except OSError as err:
+                    log.warning("EA: no client for 32-bit games: %s", err)
+                return
+        log.warning("EA: this Proton has no 32-bit conhost.exe; 32-bit games may not start")
 
     def _maxima_env(self) -> dict[str, str]:
         env = dict(os.environ)
@@ -1527,20 +1562,7 @@ class EaProvider(Provider):
 
     # ---- product resolution ------------------------------------------------
     def _match_owned_game(self, title: str, items: list[dict[str, Any]]) -> dict[str, Any] | None:
-        want = partner_title(title)
-        if not want or not items:
-            return None
-
-        def _names(item: dict[str, Any]) -> set[str]:
-            return {
-                partner_title(str(item.get(field) or ""))
-                for field in ("name", "display_name")
-            } - {""}
-
-        exact = [g for g in items if want in _names(g)]
-        if len(exact) == 1:
-            return exact[0]
-        return _closest_title(want, items, _names)
+        return _match_title(title, items, lambda g: [str(g.get(f) or "") for f in ("name", "display_name")])
 
     # ---- EA Play Vault auto-claim -----------------------------------------
     async def _load_ea_play_vault(self) -> list[dict[str, str]]:
@@ -1573,13 +1595,7 @@ class EaProvider(Provider):
         return []
 
     def _match_vault_entry(self, title: str, items: list[dict[str, str]]) -> dict[str, str] | None:
-        want = partner_title(title)
-        if not want or not items:
-            return None
-        exact = [g for g in items if partner_title(g.get("title") or "") == want]
-        if len(exact) == 1:
-            return exact[0]
-        return _closest_title(want, items, lambda g: {partner_title(g.get("title") or "")} - {""})
+        return _match_title(title, items, lambda g: [g.get("title") or ""])
 
     async def _claim_ea_play_game(self, title: str) -> dict[str, Any] | None:
         now_mono = time.monotonic()
@@ -1610,7 +1626,7 @@ class EaProvider(Provider):
 
         vault = await self._load_ea_play_vault()
         entry = self._match_vault_entry(title, vault)
-        drop_slug = entry["slug"] if entry else re.sub(r"[^a-z0-9]+", "-", partner_title(title)).strip("-")
+        drop_slug = entry["slug"] if entry else re.sub(r"[^a-z0-9]+", "-", re.sub("[™®©'’]", "", title).lower()).strip("-")
         if not drop_slug:
             return None
 
@@ -1744,7 +1760,7 @@ class EaProvider(Provider):
             if self._trouble:
                 raise ProviderError(self._trouble)
             if self._auth().get("xboxLinked"):
-                raise ProviderError(f"Could not find {title or 'this game'} in your EA library or the EA Play catalog.")
+                raise ProviderError(f"EA does not offer {title or 'this game'} for PC on your account, though Xbox lists it.")
             raise ProviderError(
                 "EA does not show this game on your account yet. Make sure your Xbox account "
                 "is linked on EA's Connections page and your Xbox Game Pass / EA Play "
@@ -1984,6 +2000,7 @@ class EaProvider(Provider):
             except ProviderError as err:
                 log.info("maxima-cli register-install skipped for %s: %s", slug, err)
 
+        await asyncio.to_thread(self._give_client, pp)
         self._check_recent_launches(slug)
         return LaunchSpec(
             argv=[self._maxima(), "launch", slug],

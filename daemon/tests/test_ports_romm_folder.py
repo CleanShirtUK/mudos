@@ -28,6 +28,9 @@ class Romm:
     def rom_index(self):
         return self.index
 
+    def installed_files(self, _rom_id):
+        return []
+
     def rom_files(self, _rom):
         return None if self.files is None else [{"name": n, "sha1": "", "crc": ""} for n in self.files]
 

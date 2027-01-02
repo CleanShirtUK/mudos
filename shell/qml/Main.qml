@@ -418,8 +418,14 @@ Window {
         if (where === "search") homePage.search(passing)
         else showTab(({ home: 0, installed: 1, owned: 2, store: 3, friends: 4, settings: 5 })[where])
     }
+    function openDownloads() {
+        const at = stack.currentItem
+        if (at && at.zone === "downloads") return
+        if (runningId !== "" && guideOpen) { closeGuide(true); Gamescope.gameInFront = false }
+        push(Qt.resolvedUrl("DownloadsPage.qml"), { shell: home })
+    }
     function stepArea(from, by) {
-        const to = Nav.areas[Nav.areas.indexOf(from) + by]
+        const to = Nav.beside(from, by)
         if (to) openArea(to, true)
         else Sounds.play("edge")
     }
@@ -429,6 +435,7 @@ Window {
         if (!at || !at.zone || at.busyScreen || topModal(home) || Ui.modals.length || quickOpen || homeKeyboardOpen || startCover) return
         stepArea(Ui.onBlade ? homePage.zone : at.zone, by)      // (on a blade, from that one)
     }
+    Binding { target: Ui; property: "bladeZone"; value: homePage ? homePage.zone : "" }
     Connections { target: Nav; function onTurned(by) { if (stack.depth === 1 || Ui.onBlade) home.bumper(by) } }   // (a page over the blades is left first)
     // One category of Settings, at one of its rows; elsewhere, its page.
     function openSettings(key, row) {
@@ -810,8 +817,8 @@ Window {
         // One download either way: a port on a PC game fetches the game too.
         return port.installed ? qsTr("Installed") : pc ? qsTr("Fetches the game too") : qsTr("Uses your copy")
     }
-    // A game with a Linux and a Windows build (Steam) asks which, Linux
-    // first: it is what installs when nothing is picked. known: what install()
+    // A game with a Linux and a Windows build (Steam) asks which, the one to
+    // suggest first: it is what installs when nothing is picked. known: what install()
     // has read already; held: its Busy id, if it is still busy.
     function installOriginal(gameId, known, held) {
         const r = known.builds
@@ -826,6 +833,15 @@ Window {
                                           text: b === r.builds[0] && !r.chosen ? qsTr("%1 (recommended)").arg(about[b].text) : about[b].text })),
             pick: (platform) => chooseDrive(gameId, known.storage, platform)
         })
+    }
+    // One of its builds, chosen already: in place of the one that is installed,
+    // on the same drive; else the drive is asked as ever.
+    function installBuild(gameId, platform) {
+        if (installBusy(gameId) || jobFor(gameId)) return
+        if (Backend.games.get(gameId).installedOwn) { sendInstall(gameId, { platform: platform }); return }
+        const name = installName(gameId), id = beginInstall(gameId)
+        if (!id) return
+        Busy.gather([["storage.list", {}]], (r) => { if (Busy.holds(name, id)) chooseDrive(gameId, r[0], platform, id) })
     }
     // The game itself, with no question about versions.
     function installGame(gameId) {
@@ -970,6 +986,28 @@ Window {
         Gamepad.target = home
         Gamepad.passthrough = false
         push(Qt.resolvedUrl("GameLinkPage.qml"), { shell: home, url: params.url, gameTitle: params.title })
+    }
+    // The web browser: over the game while one runs (which stays as the Guide
+    // left it, paused or not), else a page of its own.
+    property string browserUrl: ""      // where it was, when a game was gone back to
+    function openBrowser(query) {
+        const first = { shell: home, query: query || "" }
+        if (runningId && Gamescope.available) {
+            guideOpen = false
+            guideMenu.subPanel = ""
+            overlayPowerOpen = false
+            overlayKeyboardOpen = false
+            overlayGameLink = { browser: true }
+            Gamepad.target = overlay
+            Gamepad.passthrough = false
+            Qt.callLater(() => { if (overlayLinkLoader.item) overlayLinkLoader.item.forceActiveFocus() })
+            return
+        }
+        if (runningId) closeGuide(true)
+        closeHomeQuick()
+        Gamepad.target = home
+        Gamepad.passthrough = false
+        push(Qt.resolvedUrl("BrowserPage.qml"), first)
     }
     function closeGameLink() {
         overlayGameLink = null
@@ -1229,6 +1267,8 @@ Window {
             if (Backend.connected) {
                 home.loadSocial()
                 home.loadIdle()
+                // Signed out of a store while the shell was not there to hear of it.
+                Backend.call("web.status", {}, (r, e) => { if (!e && r && r.forget.length) Web.forget(r.forget) })
                 home.loadDisplay()
                 home.loadPerfOverlay()
                 home.loadGamepadProfiles()
@@ -1651,6 +1691,7 @@ Window {
         function onError(message) { home.toast(message, "bad") }
         function onNotification(method, params) {
             if (method === "social.changed") home.social = params
+            else if (method === "web.forget") Web.forget(params.sites)
             else if (method === "network.changed") Ui.network = params
             else if (method === "perfoverlay.changed") home.perfOverlay = params
             else if (method === "gamepad.changed" && params && params.profiles) home.gamepadProfiles = params.profiles
@@ -2185,7 +2226,13 @@ Window {
             height: stage.height
             anchors.centerIn: parent
             scale: home.uiScale
-            sourceComponent: Component {
+            sourceComponent: home.overlayGameLink && home.overlayGameLink.browser ? browserOverGame : linkOverGame
+            Component {
+                id: browserOverGame
+                BrowserPage { shell: home; onBackOverride: () => home.closeGameLink() }
+            }
+            Component {
+                id: linkOverGame
                 GameLinkPage {
                     shell: home
                     url: home.overlayGameLink ? home.overlayGameLink.url : ""

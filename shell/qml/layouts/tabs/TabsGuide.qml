@@ -62,6 +62,7 @@ FocusScope {
         onLeaving: view.forceActiveFocus()
         onOpened: where => root.shell.openArea(where)
         onPower: root.shell.openPowerMenu()
+        onDownloads: root.shell.openDownloads()
     }
     // Their rows are drawn by the pages above; what they open (the button and
     // key editors) is drawn here, over the menu.

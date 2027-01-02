@@ -184,6 +184,8 @@ FocusScope {
                        r => { if (r && root.shell && !playing) root.shell.perfOverlay = r })
           },
           action: () => { if (root.shell) root.shell.cyclePerfOverlay() } },
+        { label: qsTr("Web browser"), kind: "tile", span: 1, icon: "globe", on: false, value: "", hint: qsTr("Open"),
+          action: () => root.shell.openBrowser() },
         bc250
             ? { label: "Fan", kind: "tile", span: 1, icon: "fan", on: true,
                 busy: Busy.text("fan"),

@@ -484,19 +484,9 @@ class GamePassPartnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(compat.cached_for(self.ctx.db.game("xodus:EA")), {})
         self.assertEqual(await compat.lookup(self.ctx.db.game("xodus:EA")), {})
 
-    async def test_xbox_sign_out_clears_sso_storage_and_partner_setup_state(self):
+    async def test_xbox_sign_out_clears_partner_setup_state(self):
         await self.discover()
         self.library.rpc_mark_partner_setup("battlenet")
         self.assertEqual(self.ctx.db.setting("partner_setup_seen", []), ["battlenet"])
-        sso_dir = self.ctx.paths.home / ".local/share/mudos-shell/QtWebEngine/mudos-sso"
-        org_sso_dir = self.ctx.paths.home / ".local/share/mudos/mudos-shell/QtWebEngine/mudos-sso"
-        sso_dir.mkdir(parents=True)
-        org_sso_dir.mkdir(parents=True)
-        (sso_dir / "Cookies").write_text("fixture")
-        (org_sso_dir / "Cookies").write_text("fixture")
-        with patch.dict("os.environ", {"XDG_DATA_HOME": str(self.ctx.paths.home / ".local/share"),
-                                       "XDG_CACHE_HOME": str(self.ctx.paths.home / ".cache")}):
-            await self.library.rpc_sign_out("xodus")
-        self.assertFalse(sso_dir.exists())
-        self.assertFalse(org_sso_dir.exists())
+        await self.library.rpc_sign_out("xodus")
         self.assertEqual(self.ctx.db.setting("partner_setup_seen", []), [])

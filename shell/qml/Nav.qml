@@ -21,6 +21,13 @@ QtObject {
     // The areas in the order they are gone through. (A blade each; Search is
     // on Home's.)
     readonly property var areas: tiers ? Panes.areas.filter(a => a !== "search") : Panes.areas
+    // The area after one, or before it; "" past the ends. (Downloads has a place
+    // on the bar but is no area: it is left for those on either side.)
+    function beside(area, by) {
+        if (area === "downloads") return by < 0 ? "friends" : "settings"
+        const at = areas.indexOf(area)
+        return at < 0 ? "" : areas[at + by] || ""
+    }
     signal turned(int by)              // to the next area, or the one before (Main)
 
     function isSide(event) { return event.key === Qt.Key_Left || event.key === Qt.Key_Right }

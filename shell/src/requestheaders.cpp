@@ -1,5 +1,8 @@
 #include "requestheaders.h"
 
+#include <QDir>
+#include <QFile>
+#include <QStandardPaths>
 #include <QtWebEngineCore/QWebEngineCookieStore>
 #include <QtWebEngineQuick/QQuickWebEngineProfile>
 
@@ -150,4 +153,80 @@ void CookieCapture::onCookieRemoved(const QNetworkCookie &cookie)
     if (!val.isEmpty() && m_cookies.value(key).toString() != val) return;
     m_cookies.remove(key);
     emit cookiesChanged();
+}
+
+static const QString ClearMark = QStringLiteral(".clear-at-start");
+
+WebCookies::WebCookies(QObject *parent) : QObject(parent)
+{
+    // The store tells of each cookie it holds, never that it has told of all.
+    m_done.setSingleShot(true);
+    m_done.setInterval(1500);
+    connect(&m_done, &QTimer::timeout, this, [this] {
+        const QStringList sites(m_sites.cbegin(), m_sites.cend());
+        m_sites.clear();
+        emit forgotten(sites);
+    });
+}
+
+QObject *WebCookies::profile() const { return m_profile; }
+
+void WebCookies::setProfile(QObject *profile)
+{
+    auto *p = qobject_cast<QQuickWebEngineProfile *>(profile);
+    if (p == m_profile) return;
+    if (m_store) disconnect(m_store, nullptr, this, nullptr);
+    m_profile = p;
+    m_store = p ? p->cookieStore() : nullptr;
+    if (m_store) connect(m_store, &QWebEngineCookieStore::cookieAdded, this, &WebCookies::onCookie);
+    emit profileChanged();
+}
+
+bool WebCookies::under(QString domain, QString site)
+{
+    while (domain.startsWith('.')) domain.remove(0, 1);
+    while (site.startsWith('.')) site.remove(0, 1);
+    domain = domain.toLower();
+    site = site.toLower();
+    return !site.isEmpty() && (domain == site || domain.endsWith('.' + site));
+}
+
+void WebCookies::forget(const QStringList &sites)
+{
+    if (!m_store || sites.isEmpty()) return;
+    for (const QString &site : sites) m_sites.insert(site);
+    m_store->loadAllCookies();
+    m_done.start();
+}
+
+void WebCookies::onCookie(const QNetworkCookie &cookie)
+{
+    for (const QString &site : std::as_const(m_sites)) {
+        if (!under(cookie.domain(), site)) continue;
+        m_store->deleteCookie(cookie);
+        return;
+    }
+}
+
+void WebCookies::clear()
+{
+    if (!m_store) return;
+    m_store->deleteAllCookies();
+    m_profile->clearHttpCache();
+    QFile mark(QDir(m_profile->persistentStoragePath()).filePath(ClearMark));
+    if (!mark.open(QIODevice::WriteOnly)) qWarning("web: what pages stored stays: %s", qPrintable(mark.errorString()));
+}
+
+void WebCookies::finishClearing()
+{
+    const QDir web(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/QtWebEngine"));
+    const auto profiles = web.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QString &name : profiles) {
+        const QDir dir(web.filePath(name));
+        if (!dir.exists(ClearMark)) continue;
+        // (Not the cookies: those went already, and there may be new ones.)
+        for (const char *held : {"Local Storage", "Session Storage", "IndexedDB", "Service Worker", "File System", "databases", "WebStorage"})
+            QDir(dir.filePath(QString::fromLatin1(held))).removeRecursively();
+        QFile::remove(dir.filePath(ClearMark));
+    }
 }

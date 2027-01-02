@@ -544,7 +544,7 @@ class SteamProvider(Provider):
         # Which build: as Steam does, the native one when the game has one.
         # Aurelia's own automatic choice is Windows for every game (Portal,
         # FEZ, Stardew Valley…), which put native games through Proton.
-        platform = await self._choose_platform(app_id)
+        platform, firm = await self._choose_platform(app_id)
         if platform:
             log.info("steam %s: installing the %s build", app_id, platform.capitalize())
         tried: set[str | None] = {platform}
@@ -562,6 +562,17 @@ class SteamProvider(Provider):
                     tried.add(current)
                     continue
                 want = _swap_platform(err, current)
+                if want and want != current and firm and current == platform:
+                    # Steam, open, would put its own choice of build over it.
+                    # Closed, it is told about this one and leaves it alone.
+                    firm = False
+                    if self.ctx.launcher.current:
+                        raise ProviderError("Steam has to restart for this version of the game. Quit the game that is running, "
+                                            "then install it again.") from err
+                    log.info("steam %s: closing Steam to keep the %s build", app_id, current)
+                    job.update(stage="Restarting Steam…", progress=-1, force=True)
+                    await self.client_close()
+                    continue
                 if want and want not in tried:
                     log.info("steam %s: Steam expects the %s build; installing that", app_id, want)
                     current = want
@@ -575,38 +586,57 @@ class SteamProvider(Provider):
                 raise
 
     async def builds(self, game: dict) -> list[str]:
-        """The store's builds of the game Mudos can install: "linux" and/or
-        "windows", Linux first (it is the default)."""
-        info = await self._json("info", game["extra"]["appId"], timeout=60)
-        platforms = {str(p).lower() for p in (info or {}).get("platforms") or []}
-        return [p for p in ("linux", "windows") if p in platforms]
+        """The builds of the game Steam can send: "linux" and/or "windows",
+        the one Mudos suggests first. That is the Linux one, unless the store
+        no longer lists it: such a build is often still there but abandoned
+        (Rocket League), and a listed one may not be there (Battle Ram)."""
+        app_id = game["extra"]["appId"]
 
-    async def _choose_platform(self, app_id: str) -> str | None:
-        """The build to install. The one the player picked on the install
+        async def there(platform: str) -> bool | None:
+            try:
+                size = await self._json("install", app_id, "--dry-run", "--platform", platform, timeout=60)
+            except ProviderError as err:
+                return False if _no_linux_build(err) else None
+            return bool((size or {}).get("download_size"))
+
+        listed, linux, windows = await asyncio.gather(self._listed(app_id), there("linux"), there("windows"))
+        found = {"linux": linux, "windows": windows}
+        order = ("linux", "windows") if listed is None or "linux" in listed else ("windows", "linux")
+        return [p for p in order if (found[p] if found[p] is not None else p in (listed or ()))]
+
+    async def _listed(self, app_id: str) -> set[str] | None:
+        """What the store says the game runs on; None: it did not say."""
+        try:
+            info = await self._json("info", app_id, timeout=60)
+        except ProviderError as err:
+            log.info("steam %s: store info unavailable: %s", app_id, err)
+            return None
+        return {str(p).lower() for p in (info or {}).get("platforms") or []} or None
+
+    async def _choose_platform(self, app_id: str) -> tuple[str | None, bool]:
+        """The build to install, and whether it is that or nothing (the
+        player picked it, or the store lists no other). The one the player picked on the install
         screen; otherwise Linux when the game has a Linux version, unless
         Aurelia explicitly chose Windows for it: a per-game platform, or
         a Proton version pinned to it (a game Proton is forced for). Aurelia's
         *automatic* choice is not explicit (it says Windows for every game).
-        With no Linux version, None: Aurelia installs the Windows build."""
+        With nothing known of it, None: Aurelia picks the build."""
         picked = (self.ctx.db.setting("install_platform", {}) or {}).get(f"steam:{app_id}")
         if picked in ("linux", "windows"):
-            return picked
+            return picked, True
         try:
             cfg = await self._json("config", "game", app_id, timeout=60) or {}
             chosen = str(cfg.get("platform_preference") or "").lower()
             if chosen in ("linux", "windows"):
-                return chosen
+                return chosen, False
             if cfg.get("forced_proton_version"):
-                return "windows"
+                return "windows", False
         except ProviderError as err:
             log.info("steam %s: no per-game settings: %s", app_id, err)
-        try:
-            info = await self._json("info", app_id, timeout=60)
-        except ProviderError as err:
-            log.info("steam %s: store info unavailable, Aurelia picks the build: %s", app_id, err)
-            return None
-        platforms = {str(p).lower() for p in (info or {}).get("platforms") or []}
-        return "linux" if "linux" in platforms else None
+        listed = await self._listed(app_id)
+        if not listed:
+            return None, False
+        return ("linux", False) if "linux" in listed else ("windows", True)
 
     async def move_game(self, game: dict, target_library: Path, job: Job) -> Path:
         app_id = str(game["extra"]["appId"])

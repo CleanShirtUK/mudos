@@ -14,7 +14,8 @@ FocusScope {
     property string at: "all"
     readonly property bool typing: keyboard.visible
     readonly property var categories: [{ key: "all", text: qsTr("All") }, { key: "installed", text: qsTr("Installed") },
-                                       { key: "owned", text: qsTr("Owned") }, { key: "store", text: qsTr("Store") }]
+                                       { key: "owned", text: qsTr("Owned") }, { key: "store", text: qsTr("Store") },
+                                       { key: "web", text: qsTr("Web") }]
 
     // A new search, each time the area is opened.
     function arrive() { typed = ""; at = "all" }
@@ -50,6 +51,7 @@ FocusScope {
     property string asked: ""          // what `offers` are for, or will be
     property bool loading: false
     property bool failed: false
+    readonly property bool web: at === "web"      // a page of its own, with what was asked here
     readonly property bool storesIn: at === "all" || at === "store"
     onQueryChanged: {
         if (query === asked) return
@@ -121,7 +123,8 @@ FocusScope {
 
     Keys.onPressed: (event) => {
         if (keyboard.visible) return
-        if (event.key === Buttons.y || !query && Buttons.is(event, Buttons.a)) { if (!event.isAutoRepeat) openKeyboard(); event.accepted = true }
+        if (web && Buttons.is(event, Buttons.a)) { if (!event.isAutoRepeat) shell.openBrowser(query); event.accepted = true }
+        else if (event.key === Buttons.y || !query && Buttons.is(event, Buttons.a)) { if (!event.isAutoRepeat) openKeyboard(); event.accepted = true }
         else if (event.key === Buttons.x && mine && !current.unsupported) {
             if (current.installed) shell.launch(current.id); else shell.install(current.id)
             event.accepted = true
@@ -142,10 +145,11 @@ FocusScope {
         rows: view.categories
         at: view.at
         heading: !Theme.bladed && grid.activeFocus && view.current && view.current.title || view.categories.find(c => c.key === view.at).text
-        detail: !view.query ? "" : ["“" + view.query + "”", view.storesIn && view.loading ? qsTr("searching the stores…") : Format.games(view.keys.length),
+        detail: !view.query ? "" : view.web ? "“" + view.query + "”" : ["“" + view.query + "”", view.storesIn && view.loading ? qsTr("searching the stores…") : Format.games(view.keys.length),
                                     view.storesIn && view.failed ? qsTr("the stores can't be reached") : ""].filter(x => x).join(", ")
         hintsOn: !view.typing
-        hints: !view.query ? [{ button: "a", text: qsTr("Search") }, { button: "b", text: qsTr("Back") }]
+        hints: view.web ? [{ button: "a", text: qsTr("Open") }, { button: "y", text: qsTr("Search") }, { button: "b", text: qsTr("Back") }]
+             : !view.query ? [{ button: "a", text: qsTr("Search") }, { button: "b", text: qsTr("Back") }]
              : (!view.current ? [] : [{ button: "a", text: view.mine ? qsTr("Details") : view.current.port ? qsTr("Open") : qsTr("Buy options") }]
                 .concat(view.mine && !view.current.unsupported ? [{ button: "x", text: view.current.installed ? qsTr("Play") : qsTr("Install") }] : []))
                .concat([{ button: "y", text: qsTr("Search") }, { button: "b", text: Nav.tiers ? qsTr("Back") : qsTr("Clear search") }])
@@ -206,7 +210,8 @@ FocusScope {
         Notice {
             anchors.centerIn: parent
             visible: !view.typing && (!view.query || !view.keys.length && !(view.storesIn && view.loading))
-            text: view.query ? qsTr("Nothing found for “%1”").arg(view.query) : qsTr("Search your games and every store")
+            text: view.web ? view.query ? qsTr("Search the web for “%1”").arg(view.query) : qsTr("Open the web browser")
+                 : view.query ? qsTr("Nothing found for “%1”").arg(view.query) : qsTr("Search your games and every store")
         }
     }
 

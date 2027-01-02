@@ -73,7 +73,8 @@ class InterruptedDownloadTest(unittest.TestCase):
         (target / "Done Game").mkdir()
         (target / "Done Game" / "goggame-7.info").write_text("{}")
         p = gog.GogProvider.__new__(gog.GogProvider)
-        p.ctx = SimpleNamespace(paths=SimpleNamespace(home=home, data=home / "data"))
+        p.ctx = SimpleNamespace(paths=SimpleNamespace(home=home, data=home / "data"),
+                                db=SimpleNamespace(setting=lambda _k, d=None: d))
         p._cli = lambda *a: ["gogdl", *a]
         main = threading.get_ident()
         wiped_on = []
@@ -111,7 +112,7 @@ class InterruptedDownloadTest(unittest.TestCase):
         stale = manifests / "42"
         stale.write_text('{"version": 2}')
         p.exe = "gogdl"
-        p.ctx = SimpleNamespace(storage=None, paths=SimpleNamespace(install_root=lambda _pid: target))
+        p.ctx = SimpleNamespace(storage=None, db=SimpleNamespace(setting=lambda _k, d=None: d), paths=SimpleNamespace(install_root=lambda _pid: target))
         p._cli = lambda *args: list(args)
         game = {"title": "Test Game", "extra": {"gogId": "42", "platform": "windows"}}
         job = SimpleNamespace(resumable=True, update=lambda **k: None)

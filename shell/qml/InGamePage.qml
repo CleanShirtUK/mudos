@@ -23,6 +23,7 @@ SubPage {
         { key: "resume", text: qsTr("Resume"), action: () => shell.resumeGame() },
         Object.assign({ key: "settings", text: qsTr("Game settings") }, guide && guide.settings.items.length && shell.emulatorRows.length
             ? { rows: guide.settings.items, value: "" } : { enabled: false, about: qsTr("Not supported for this game") }),
+        { key: "web", text: qsTr("Web browser"), action: () => shell.openBrowser() },
         { key: "quit", text: qsTr("Quit game"), action: () => guide.askQuit() },
     ]
     readonly property var powerRows: power.rows.map(r => r.key === "sleep" ? r : Object.assign({}, r, { action: () => guide.askPower(r.text, r.action) }))

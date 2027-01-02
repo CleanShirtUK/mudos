@@ -276,7 +276,8 @@ class GogProvider(Provider):
                 "installed": inst is not None,
                 "install_path": inst["path"] if inst else None,
                 "art": art,
-                "extra": {"gogId": gid, "platform": platform},
+                "extra": {"gogId": gid, "platform": platform,
+                          "builds": [b for b, key in (("linux", "Linux"), ("windows", "Windows")) if works.get(key)]},
             })
         return entries
 
@@ -355,9 +356,14 @@ class GogProvider(Provider):
         return base / "manifests" / str(gid)
 
     # ---- lifecycle ---------------------------------------------------------
+    async def builds(self, game: dict) -> list[str]:
+        """What GOG has it for, of what Mudos can run; Linux first."""
+        return list(game["extra"].get("builds") or [])
+
     async def install(self, game: dict, job: "Job", install_root=None) -> None:
         gid = game["extra"]["gogId"]
-        platform = game["extra"].get("platform", "windows")
+        picked = (self.ctx.db.setting("install_platform", {}) or {}).get(f"{self.id}:{gid}")
+        platform = picked if picked in ("linux", "windows") else game["extra"].get("platform", "windows")
         target = install_root or self.root
         target.mkdir(parents=True, exist_ok=True)
         # An interrupted GOG download starts again from nothing (the partial

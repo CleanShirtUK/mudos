@@ -17,6 +17,9 @@ Item {
         property var said: []
         property bool canSuspend: true
         property var idle: null
+        property string browserUrl: ""
+        property string runningId: ""
+        property var runningGame: ({})
         function toast(text, kind) { said = said.concat([text]) }
         function notice(title, text) { said = said.concat([title]) }
         function push(file, props) { return stack.push(file, props || {}) }
@@ -52,6 +55,35 @@ Item {
             const all = asked(method)
             verify(all.length, method + " was not asked")
             all[which === undefined ? all.length - 1 : which].answer(result, error || "")
+        }
+
+        // ---- the web browser --------------------------------------------------
+        function test_the_browser_opens_on_its_list_and_b_leads_back_to_it() {
+            shell.browserUrl = ""
+            const page = open("BrowserPage.qml")
+            answer("web.status", { bookmarks: [{ url: "https://a.example/", title: "A" }], forget: [] })
+            const list = listIn(page), row = key => page.rows.find(r => r.key === key)
+            verify(page.listing && list.visible)
+            verify(!row("page") && !row("reload"))      // no page yet
+            row("b:https://a.example/").action()
+            verify(!page.listing)
+            compare(shell.browserUrl, "https://a.example/")
+            page.onBack()                               // nothing behind it: the list, over the page
+            verify(page.listing && row("page") && row("reload"))
+            row("mark").action()
+            compare(asked("web.setBookmark")[0].params.on, false)
+            answer("web.setBookmark", { bookmarks: [], forget: [] })
+            verify(!page.rows.some(r => r.bookmark))
+            page.onBack()                               // out
+            compare(stack.depth, 1)
+            compare(shell.browserUrl, "")
+        }
+        function test_a_browser_left_by_guide_opens_where_it_was() {
+            shell.browserUrl = "https://b.example/guide"
+            const page = open("BrowserPage.qml")
+            verify(!page.listing)
+            compare(page.address, "https://b.example/guide")
+            shell.browserUrl = ""
         }
 
         // ---- recovery ---------------------------------------------------------
@@ -796,6 +828,8 @@ Item {
         function test_left_and_right_are_the_layouts() {
             if (!Theme.panes) return
             compare(Nav.areas.includes("search"), !Nav.tiers)
+            compare([Nav.beside("downloads", -1), Nav.beside("downloads", 1)], ["friends", "settings"])
+            compare([Nav.beside("home", -1), Nav.beside("store", 1)], ["", Nav.tiers ? "friends" : "search"])
             const grid = createTemporaryObject(covers, root), press = (key, held) => ({ key: key, isAutoRepeat: !!held, accepted: false, modifiers: 0 })
             let outs = 0
             const out = () => outs++

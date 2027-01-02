@@ -15,17 +15,24 @@ FocusScope {
     readonly property bool closed: busyTitle !== ""
     signal opened(string area)
     signal leaving()
-    signal power()                     // its last icon: not an area, and never passed by the bumpers
+    signal power()                     // these two are not areas, and never passed by the bumpers
+    signal downloads()
+    // How far the download is, beside its icon while there is one.
+    readonly property var waiting: Backend.jobs.filter(j => j.state === "running" || j.state === "queued")
+    readonly property string progress: {
+        const job = waiting.find(j => j.state === "running") || waiting[0]
+        return !job ? "" : job.progress >= 0 ? qsTr("%1%").arg(Format.number(Math.round(job.progress * 100))) : "…"
+    }
     height: Theme.barHeight
     readonly property int inset: Theme.hard ? 0 : 20      // its pills clear of the screen's edge, over the categories' own
 
     readonly property var words: ["installed", "owned", "store"].map(a => ({ area: a, text: Panes.areaNames[a] }))
-    readonly property var icons: [{ area: "search", icon: "search" }, { area: "friends", icon: "people" }, { area: "settings", icon: "gear" }, { area: "power", icon: "power" }]
-    readonly property var places: Panes.areas.concat(["power"])
+    readonly property var icons: [{ area: "search", icon: "search" }, { area: "friends", icon: "people" }, { area: "downloads", icon: "download" }, { area: "settings", icon: "gear" }, { area: "power", icon: "power" }]
+    readonly property var places: ["home"].concat(words.map(w => w.area), icons.map(i => i.area))
     property string at: ""
     readonly property string lit: activeFocus ? at : ""
     property bool asked: false         // the power menu is open from here: back to its icon
-    onActiveFocusChanged: if (activeFocus && asked) asked = false; else if (activeFocus) at = Panes.areas.includes(area) ? area : "home"
+    onActiveFocusChanged: if (activeFocus && asked) asked = false; else if (activeFocus) at = places.includes(area) ? area : "home"
     // Comes up here, for the page's Up.
     function enter() {
         if (closed || Theme.bladed) return false    // (the blades are the bar)
@@ -33,7 +40,7 @@ FocusScope {
         forceActiveFocus()
         return true
     }
-    function go(to) { if (to === "power") { at = to; asked = activeFocus; power() } else if (to === area) leaving(); else opened(to) }
+    function go(to) { if (to === "power") { at = to; asked = activeFocus; power() } else if (to === area) leaving(); else if (to === "downloads") downloads(); else opened(to) }
     Keys.onPressed: (event) => {
         if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
             const to = places[places.indexOf(at) + (event.key === Qt.Key_Left ? -1 : 1)]
@@ -52,13 +59,24 @@ FocusScope {
         property string area: ""
         property string word: ""
         property string icon: ""
+        property string note: ""       // after the icon
         readonly property bool lit: bar.lit === area && area !== ""
         readonly property bool on: bar.area === area
         readonly property color ink: lit ? Theme.selectedText : on ? Theme.text : word ? Theme.textDim : Theme.text
         height: bar.height - Theme.edge
-        width: icon ? 84 : label.implicitWidth + 48
+        width: note ? 84 + noted.implicitWidth + 12 : icon ? 84 : label.implicitWidth + 48
         ChosenBlock { anchors { fill: parent; margins: Theme.hard ? 0 : 12; leftMargin: Theme.hard ? 0 : 4; rightMargin: Theme.hard ? 0 : 4 } radius: Theme.pill(height); lift: 0; chosen: spot.lit; inUse: spot.on }
-        Icon { anchors.centerIn: parent; name: spot.icon; size: 40; color: spot.ink }
+        Icon { x: 22; anchors.verticalCenter: parent.verticalCenter; name: spot.icon; size: 40; color: spot.ink }
+        Text {
+            id: noted
+            visible: !!spot.note
+            x: 74; anchors.verticalCenter: parent.verticalCenter
+            text: spot.note
+            color: spot.ink
+            font.family: Theme.headingFont
+            font.pixelSize: Theme.textSmall
+            font.weight: Theme.labelWeight
+        }
         Text {
             id: label
             visible: !spot.icon
@@ -103,14 +121,14 @@ FocusScope {
         anchors.right: parent.right
         Repeater {
             model: bar.closed ? [] : bar.icons
-            Spot { required property var modelData; area: modelData.area; icon: modelData.icon }
+            Spot { required property var modelData; area: modelData.area; icon: modelData.icon; note: area === "downloads" ? bar.progress : "" }
         }
         Divide { height: bar.height }
         Item {
             width: status.width + 22 + 32
             height: bar.height
             // As far apart, as large and as heavy as the icons before it.
-            StatusRow { id: status; x: 22; spacing: 44; anchors { verticalCenter: parent.verticalCenter; verticalCenterOffset: -1 } }
+            StatusRow { id: status; downloads: false; x: 22; spacing: 44; anchors { verticalCenter: parent.verticalCenter; verticalCenterOffset: -1 } }
         }
     }
     // Blades: a page with the screen to itself; on a blade, the blade says it.

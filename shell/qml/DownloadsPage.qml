@@ -5,7 +5,7 @@ import Mudos
 SubPage {
     id: page
     title: qsTr("Downloads")
-    zone: "owned"
+    zone: "downloads"
     detail: Backend.jobs.length ? Format.games(Backend.jobs.length) : ""
     // Only what applies: Pause and Cancel for a job still going, its order
     // (Menu), Clear for finished ones.

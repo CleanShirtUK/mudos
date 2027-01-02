@@ -17,6 +17,7 @@
 #include <QQmlNetworkAccessManagerFactory>
 #include <QQuickWindow>
 #include <QStandardPaths>
+#include "requestheaders.h"
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
 
 namespace {
@@ -86,6 +87,7 @@ int main(int argc, char *argv[]) {
     // no console service), for when the console itself cannot start.
     const bool recovery = app.arguments().contains(QStringLiteral("--recovery"));
     Boot boot(recovery);
+    WebCookies::finishClearing();
 
     // One instance of each; QML gets these through their create() factories.
     Backend backend(nullptr);

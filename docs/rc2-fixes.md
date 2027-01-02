@@ -264,7 +264,7 @@ During Guided Tuning on a real BC-250 (`mircoho`), the **stock 24 CUs** baseline
 
 ### FR-1: Trigger KytyPS5-Native menu directly from Guide › Game settings
 
-- **Status:** Planned
+- **Status:** Built on `dev` (6f3ea755), not tried on a console
 - **Area:** `shell/qml/GuideOverlay.qml`, `daemon/mudosd/emulator_settings.py`, `daemon/mudosd/providers/kyty_ps5.py`
 - **Discord:** https://discord.com/channels/1585910682686070857/1587984627811754036
 - **Summary:** Because `daemon/mudosd/sdl_pads.py` strips the `Guide` button from KytyPS5-Native's SDL mapping (preventing both overlays from opening at once), Kyty's in-game menu is only accessible via the non-obvious `Share + Options` (`Back + Start`) combo. Add an **Open Kyty menu** action inside **Guide → Game settings** while a `kyty_ps5` game is running to close Mudos's Guide and trigger Kyty's native in-game menu cleanly.
@@ -278,7 +278,7 @@ During Guided Tuning on a real BC-250 (`mircoho`), the **stock 24 CUs** baseline
 
 ### FR-3: Keyboard & mouse detection and dismissible "No controller connected" overlay
 
-- **Status:** Planned
+- **Status:** Built on `dev` (6f3ea755), not tried on a console
 - **Area:** `shell/qml/NoControllerOverlay.qml`, `shell/qml/Main.qml`
 - **Discord:** https://discord.com/channels/1585910682686070857/1588015356126175375
 - **Summary:** During first-boot onboarding, testers who want to use a keyboard & mouse are blocked by the full-screen **No controller connected** overlay. `shell/qml/NoControllerOverlay.qml:98-105` already has an undocumented `Esc`/`Backspace` (`Buttons.b`) escape hatch — detect attached keyboard/mouse devices, show an explicit on-screen hint when KB/M is present, allow dismissing cleanly on keypress or click, and optionally auto-hide or remember a Settings preference to suppress the prompt when KB/M is connected (while keeping controller auto-pairing as the default experience).
@@ -293,14 +293,14 @@ During Guided Tuning on a real BC-250 (`mircoho`), the **stock 24 CUs** baseline
 
 ### FR-5: BC-250 Hardware — Visual 4×5 WGP grid, factory CU map & live test-before-save
 
-- **Status:** Planned
+- **Status:** Built on `dev` (6f3ea755): the grid, live test and custom set came with RC3; the presets since
 - **Area:** `shell/qml/Bc250CoresPage.qml`, `daemon/mudosd/hardware/bc250.py`, `builds/bc250/bc250-cu-apply`
 - **Discord:** https://discord.com/channels/1585910682686070857/1588028146572329141
 - **Summary:** Post-RC2 upgrade building on `RC2-7` using `WinnieLV/bc250-cu-live-manager`'s UX as a blueprint (native MIT implementation — we do not bundle the upstream bash script because it has no licence): (1) show the board's real `amdgpu` factory topology with per-WGP live state (`D+` factory-active, `S+` unlocked spare, `D!` disabled factory, `--` off), (2) render an interactive 4×5 WGP grid (`SE0.SH0`..`SE1.SH1` × `WGP0`..`WGP4` = `CU0–1`..`CU8–9`) with a live `Active & routed: X / 40 CUs` readout and **Factory 24 CUs** / **Full 40 CUs** / **Custom** presets, and (3) separate temporary **Test live** (with confirmation/revert) from **Save for boot** (`/etc/bc250-cu-live-manager.conf`).
 
 ### FR-6: Expose a built-in web browser
 
-- **Status:** Planned
+- **Status:** Built on `dev`, not tried on a console. Decided since: pages and store sign-ins share one profile
 - **Area:** `shell/qml/WebSignIn.qml`, `shell/qml/SystemTab.qml`, new browser page QML
 - **Discord:** https://discord.com/channels/1585910682686070857/1588043070518333440
 - **Summary:** Expose a general-purpose console web browser reusing `WebSignIn.qml`'s controller-friendly `QtWebEngine` surface (D-pad spatial navigation, `X` virtual pointer + right-stick scroll, on-screen keyboard on text fields) with its own isolated `WebEngineProfile` (separate from store OAuth/SSO credentials), an address/search bar, Back/Forward/Reload controls, basic bookmarks/quick links, and optional download handoff into Mudos's file manager / manual-install flow.
@@ -314,7 +314,7 @@ During Guided Tuning on a real BC-250 (`mircoho`), the **stock 24 CUs** baseline
 
 ### FR-8: Hide adult games from the store by default
 
-- **Status:** Under review (low priority)
+- **Status:** Built on `dev` (6f3ea755), not tried on a console
 - **Area:** `daemon/mudosd/store.py`, Settings
 - **Discord:** https://discord.com/channels/1585910682686070857/1588715307768479764
 - **Summary:** The store's shelves show Steam's lists unfiltered (`_steam_featured` in `store.py`), so adult-only games appear in **New releases**. Hide them from shelves and search by default, with a setting to show them; games already owned stay in the library. Not checked yet: which field marks them. Steam's content descriptors are the likely one, and GOG and Epic need their own answer.

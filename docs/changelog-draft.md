@@ -30,11 +30,16 @@ We've built HDR support but couldn't test it, because we don't have an HDR displ
 - PS5 games: open the emulator's own menu from Game settings in the in-game menu.
 - The files Mudos prepares for a port are in a visible folder, mudos-roms, so a port's own file picker can find them.
 - Adults-only games are hidden in the Store. Show them in Accounts.
+- A web browser: in the in-game menu, in quick settings and in Search. It keeps bookmarks, finds a guide for the game you are playing, and shares its sign-ins with the stores.
+- When a game has a Linux and a Windows version, Mudos asks which to install. Change version lists both, so you can switch later.
+- Downloads has its own icon in the bar, with the progress beside it.
+- A game's files are downloaded once: a port uses the copy you play in an emulator, and the emulator uses the port's.
 - BC-250: one button puts the factory graphics cores back or turns them all on.
 - Crossbar shows a game's background once you rest on it, and its in-game menu has Controls and Game settings.
 
 ## Fixed
 
+- EA: more games install, including Peggle and others that were "not in library", and older 32-bit games such as Burnout Paradise Remastered start.
 - New releases in Store show their covers.
 - Long game names wrap instead of being cut off.
 - The Sunshine page no longer scrolls by itself.

@@ -23,7 +23,8 @@ FocusScope {
     // (Hard-edged, a row opens in the list itself: MenuList.tree.)
     readonly property bool hasAside: !Theme.panes && !!aside
     property var onBack: null
-    // Hard-edged: the area of the main bar it belongs to (Panes.areas), and what
+    // Hard-edged: the area of the main bar it belongs to (Panes.areas, or
+    // "downloads"), and what
     // is on the pane down its left: { title, rows, at } (Panes), by itself the
     // categories of Settings with `category` open. A page of its own shape, with
     // no such pane, says null. `detail`: a word or two at the end of its title.

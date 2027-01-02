@@ -527,6 +527,9 @@ class Switch2SendRecompTest(unittest.IsolatedAsyncioTestCase):
                         "sha1": "", "crc": "", "platform": "switch2",
                     }]
 
+                def installed_files(self, _rom_id):
+                    return []
+
                 async def fetch_rom(self, _rom, temp, _job, unpack=True):
                     temp.mkdir(parents=True, exist_ok=True)
                     dst = temp / "Mario Kart World.nup"

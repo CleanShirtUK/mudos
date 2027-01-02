@@ -14,7 +14,7 @@ from mudosd.providers.steam import SteamProvider  # noqa: E402
 GAME = {"extra": {"appId": "1262060"}, "title": "Battle Ram"}
 
 
-def provider(errors, *, platforms=None, preference=None, forced_proton=None, picked=None):
+def provider(errors, *, platforms=None, preference=None, forced_proton=None, picked=None, sizes=None):
     """`platforms`: the store's list (None: no info, Aurelia picks);
     `preference`: Aurelia's per-game platform; `picked`: the build chosen on
     Mudos's install screen."""
@@ -22,7 +22,9 @@ def provider(errors, *, platforms=None, preference=None, forced_proton=None, pic
     chosen = {"steam:" + GAME["extra"]["appId"]: picked} if picked else {}
     p.ctx = mock.Mock()
     p.ctx.db.setting = lambda key, default=None: chosen if key == "install_platform" else default
+    p.ctx.launcher.current = None
     p._ensure_ready = mock.AsyncMock()
+    p.client_close = mock.AsyncMock()
     calls = []
 
     async def json_(*args, **kw):
@@ -32,6 +34,11 @@ def provider(errors, *, platforms=None, preference=None, forced_proton=None, pic
             if platforms is None:
                 raise ProviderError("no store info")
             return {"platforms": platforms}
+        if args[0] == "install":     # --dry-run: what Steam would send
+            size = (sizes or {}).get(args[-1], 0)
+            if size is None:
+                raise ProviderError("timed out")
+            return {"download_size": size}
         raise AssertionError(args)
     p._json = json_
 
@@ -73,10 +80,12 @@ class NativeByDefaultTest(unittest.TestCase):
         asyncio.run(p.install(GAME, mock.Mock()))
         self.assertEqual(calls, [("--platform", "linux")])
 
-    def test_windows_only_game_lets_aurelia_pick(self):
-        p, calls = provider([None], platforms=["Windows"])
+    def test_a_game_listed_for_windows_only_stays_windows(self):
+        p, calls = provider(["Steam is running and would swap app 252950's Windows build for its Linux build", None],
+                            platforms=["Windows"])       # Rocket League: an abandoned Linux build
         asyncio.run(p.install(GAME, mock.Mock()))
-        self.assertEqual(calls, [()])
+        self.assertEqual(calls, [("--platform", "windows")] * 2)
+        p.client_close.assert_awaited_once()
 
     def test_listed_linux_without_depots_installs_windows(self):
         p, calls = provider(["No native Linux depots found. This game may only support Windows (Proton)."],
@@ -146,11 +155,31 @@ class InstallScreenChoiceTest(unittest.TestCase):
         asyncio.run(p.install(GAME, mock.Mock()))
         self.assertEqual(calls, [("--platform", "linux")])
 
-    def test_builds_linux_first(self):
-        p, _ = provider([], platforms=["Windows", "Linux", "macOS"])
-        self.assertEqual(asyncio.run(p.builds(GAME)), ["linux", "windows"])
-        p, _ = provider([], platforms=["windows"])
-        self.assertEqual(asyncio.run(p.builds(GAME)), ["windows"])
+    def test_picked_windows_is_kept_when_steam_would_swap_it(self):
+        swap = "Steam is running and would swap app 252950's Windows build for its Linux build"
+        p, calls = provider([swap, None], platforms=["windows", "linux"], picked="windows")
+        asyncio.run(p.install(GAME, mock.Mock()))
+        self.assertEqual(calls, [("--platform", "windows")] * 2)
+        p.client_close.assert_awaited_once()
+
+        p, calls = provider([swap], platforms=["windows"], picked="windows")
+        p.ctx.launcher.current = {"gameId": "steam:620"}      # Steam is not closed under a game
+        with self.assertRaisesRegex(ProviderError, "Quit the game"):
+            asyncio.run(p.install(GAME, mock.Mock()))
+        p.client_close.assert_not_awaited()
+
+    def test_builds_are_those_steam_can_send(self):
+        for listed, sizes, want in (
+            (["Windows", "Linux", "macOS"], {"linux": 5, "windows": 9}, ["linux", "windows"]),
+            (["Windows"], {"linux": 5, "windows": 9}, ["windows", "linux"]),     # Rocket League
+            (["Windows", "Linux"], {"linux": 0, "windows": 9}, ["windows"]),     # Battle Ram
+            (["Windows"], {"windows": 9}, ["windows"]),
+            (["Windows", "Linux"], {"linux": None, "windows": None}, ["linux", "windows"]),   # no answer: the store's word
+            (None, {"linux": 5, "windows": 9}, ["linux", "windows"]),
+        ):
+            with self.subTest(listed=listed, sizes=sizes):
+                p, _ = provider([], platforms=listed, sizes=sizes)
+                self.assertEqual(asyncio.run(p.builds(GAME)), want)
 
 
 if __name__ == "__main__":

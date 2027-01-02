@@ -1,7 +1,9 @@
 """F11: a multi-file RomM game comes a file at a time, so a pause keeps the
 files done and the one in progress carries on (no more "starts over")."""
 import asyncio
+import hashlib
 import json
+import shutil
 import sys
 import tempfile
 import threading
@@ -10,6 +12,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -120,6 +123,57 @@ class PerFile(unittest.TestCase):
         self.assertEqual(job.downloaded, len(BASE) + len(UPDATE) + len(DLC))
         self.assertTrue(job.resumable)
 
+    def port(self, files: dict, where="mudos-roms/game/files"):
+        """A recomp built on this game, with its copy of the files."""
+        top = Path(self.tmp.name) / "ports" / "Recomp"
+        for name, body in files.items():
+            path = top / where / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(body)
+        self.romm.ctx.db = SimpleNamespace(
+            games=lambda p: [{"install_path": str(top), "extra": {"plays": "romm:7"}},
+                             {"install_path": str(top), "extra": {"plays": "romm:8"}}],
+            game=lambda i: {"install_path": str(self.folder)} if i == "romm:7" else None)
+        return top / where
+
+    def test_a_ports_files_are_not_fetched_again(self):
+        for where in ("mudos-roms/game/files", ".mudos-roms/game/.mudos-fetch"):
+            with self.subTest(where):
+                kept = self.port({"Game [v0].nsp": BASE, "dlc.nsp": b"X" * 1000}, where)
+                plan = self.romm._file_plan(self.game)
+                plan["files"][2] = (*plan["files"][2][:3], hashlib.sha1(DLC).hexdigest())
+                Server.requests = []
+                job = Job(game_id="romm:7", title="Game", kind="install")
+                self.romm._download_files(7, plan, self.folder, job)
+                self.assertEqual([fid for fid, _ in Server.requests], [2, 3])      # the other dlc.nsp is not it
+                self.assertTrue((self.folder / "Game [v0].nsp").samefile(kept / "Game [v0].nsp"))
+                self.assertEqual((self.folder / "dlc" / "dlc.nsp").read_bytes(), DLC)
+                self.assertEqual(job.downloaded, len(BASE) + len(UPDATE) + len(DLC))
+                shutil.rmtree(self.folder)
+                shutil.rmtree(Path(self.tmp.name) / "ports")
+
+    def test_a_kept_file_renamed_unpacked_or_on_another_drive(self):
+        job = Job(game_id="romm:7", title="Game", kind="install")
+        kept = self.port({"rom.nsp": BASE, "small.z64": DLC})
+        files = self.romm._kept_by_ports(7)
+        take = lambda name, size, sha1="": self.romm._take_kept(files, self.folder / name, size, sha1, job)  # noqa: E731
+        self.assertIsNone(take("Game.nsp", len(BASE), "0" * 40))
+        self.assertIsNone(take("Game.z64", len(DLC)))                      # too small to be sure by its size
+        self.assertIsNone(take("Game.zip", 400))
+        self.assertEqual(take("Game.zip", 400, hashlib.sha1(DLC).hexdigest()).name, "Game.z64")
+        with mock.patch("mudosd.providers.romm.os.link", side_effect=OSError):
+            got = take("Game.nsp", len(BASE))
+        self.assertEqual(got.read_bytes(), BASE)
+        self.assertFalse(got.samefile(kept / "rom.nsp"))
+
+    def test_installed_files_only_when_whole(self):
+        self.port({})
+        (self.folder / "a.iso").write_bytes(b"a")
+        self.assertEqual(self.romm.installed_files(7), [])
+        (self.folder / ".mudos-complete").touch()
+        self.assertEqual(self.romm.installed_files(7), [self.folder / "a.iso"])
+        self.assertEqual(self.romm.installed_files(9), [])
+
     def test_one_file_comes_alone_without_a_playlist(self):
         saved = FILES[:]
         FILES[:] = FILES[2:]
@@ -134,7 +188,6 @@ class PerFile(unittest.TestCase):
             FILES[:] = saved
 
     def test_server_sending_the_zip_for_a_file_means_the_zip(self):
-        from unittest import mock
         with mock.patch("mudosd.providers.romm._served_name", lambda h: "Game.zip"):
             self.assertIsNone(self.romm._file_plan(self.game))
 
