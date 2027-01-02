@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 from unittest.mock import patch
 
 from fake_romm import RomM
@@ -10,6 +11,112 @@ from mudosd.saves import CloudSaves, epic_save_path, gog_save_path
 
 C = Path("/p/drive_c")
 USER = C / "users/steamuser"
+
+
+class CloudStatusTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.game = {"id": "steam:42", "provider": "steam", "key": "42", "installed": True, "extra": {}}
+        self.settings = {}
+        self.providers = {}
+        self.ctx = SimpleNamespace(
+            paths=SimpleNamespace(home=self.root, games=self.root / "Games", config=self.root / "config"),
+            rpc=mock.Mock(), library=SimpleNamespace(providers=self.providers),
+            db=SimpleNamespace(game=lambda _: self.game, setting=self.settings.get, set_setting=self.settings.__setitem__))
+        self.cloud = CloudSaves(self.ctx)
+        self.steam = self.root / ".local/share/Steam"
+        self.cache = self.steam / "userdata/17/42/remotecache.vdf"
+
+    async def status(self, provider="steam", **state):
+        game_id = f"{provider}:42"
+        self.game.update(id=game_id, provider=provider)
+        self.settings[f"saves:{game_id}"] = state
+        return await self.cloud.rpc_status(game_id)
+
+    async def test_steam_fresh_install_and_cloud_list(self):
+        self.assertEqual((await self.status())["state"], "automatic")
+        self.assertTrue((await self.status(state="empty"))["automatic"])
+        steam = SimpleNamespace(_json=mock.AsyncMock(return_value={"files": []}))
+        self.providers["steam"] = steam
+        self.assertEqual((await self.status())["state"], "automatic")
+        steam._json.return_value = {"files": [{"timestamp": 123}]}
+        result = await self.status()
+        self.assertEqual((result["state"], result["syncedAt"]), ("synced", 123))
+        self.assertTrue(result["automatic"])
+
+    async def test_steam_cache_is_live_and_never_authorizes_prefix_deletion(self):
+        self.cache.parent.mkdir(parents=True)
+        self.cache.write_text('"42" { "a" { "remotetime" "100" "syncstate" "1" } '
+                              '"b" { "remotetime" "200" "syncstate" "1" } }')
+        result = await self.status()
+        self.assertEqual((result["state"], result["syncedAt"], result["files"]), ("synced", 200, 2))
+        self.assertFalse(self.cloud.safe_elsewhere(self.game))
+        for flag, expected in [('"dirty" "1"', "unsynced"), ('"syncstate" "2"', "unsynced"),
+                               ('"localtime" "101"', "unsynced"), ('"conflict" "1"', "conflict")]:
+            with self.subTest(flag=flag):
+                self.cache.write_text('"42" { "a" { "remotetime" "100" ' + flag + ' } }')
+                result = await self.status(state="synced", at=98)
+                self.assertEqual((result["state"], result["syncedAt"]), (expected, 100))
+
+    async def test_steam_selects_recent_account_and_respects_disabled_cloud(self):
+        self.cache.parent.mkdir(parents=True)
+        self.cache.write_text('"42" { "a" { "remotetime" "50" "syncstate" "1" } }')
+        (self.steam / "userdata/18").mkdir()
+        (self.steam / "config").mkdir()
+        (self.steam / "config/loginusers.vdf").write_text('"users" { "76561197960265745" { "MostRecent" "1" } }')
+        self.assertEqual((await self.status())["syncedAt"], 50)
+        config = self.steam / "userdata/17/config/localconfig.vdf"
+        config.parent.mkdir()
+        config.write_text('"UserLocalConfigStore" { "Software" { "Valve" { "Steam" { "apps" { '
+                          '"42" { "CloudEnabled" "0" } } } } } }')
+        self.assertFalse((await self.status())["supported"])
+
+    async def test_launcher_games_and_explicit_failures(self):
+        for provider in ("xodus", "xbox", "ea", "ubisoft", "battlenet"):
+            with self.subTest(provider=provider):
+                result = await self.status(provider)
+                self.assertTrue(result["supported"])
+                self.assertTrue(result["automatic"])
+                self.assertEqual(result["state"], "automatic")
+                self.assertEqual(result["syncedAt"], 0)
+                await self.cloud.before(self.game["id"])
+                await self.cloud.after(self.game["id"])
+                self.assertEqual((await self.status(provider, at=123))["state"], "synced")
+                for state in ("conflict", "syncing", "error", "unsynced", "empty"):
+                    result = await self.status(provider, state=state, at=100)
+                    self.assertEqual((result["state"], result["syncedAt"]), (state, 100))
+        self.game["extra"]["hasCloudSave"] = False
+        self.assertFalse((await self.status("ea"))["supported"])
+
+    async def test_managed_clouds_keep_their_sync_results(self):
+        self.game["extra"] = {"rom_id": 7, "system": "gba"}
+        self.providers["emulation"] = SimpleNamespace(systems={"gba": SimpleNamespace(core="mgba")})
+        for provider in ("epic", "gog", "romm", "local"):
+            with self.subTest(provider=provider), mock.patch.object(self.cloud, "home", on=True):
+                result = await self.status(provider, state="synced", at=321, homeName="Game")
+                self.assertTrue(result["supported"])
+                self.assertFalse(result["automatic"])
+                self.assertEqual((result["state"], result["syncedAt"]), ("synced", 321))
+                self.assertEqual((await self.status(provider, state="synced", homeName="Game"))["state"], "synced")
+                self.assertEqual((await self.status(provider, state="conflict", at=321, homeName="Game"))["state"],
+                                 "conflict")
+
+    async def test_managed_clouds_report_pending_upload_even_with_previous_timestamp(self):
+        for provider in ("epic", "gog"):
+            result = await self.status(provider, state="synced", lastUpload=42, uploadOwed=True)
+            self.assertEqual((result["state"], result["syncedAt"]), ("unsynced", 42))
+        with mock.patch.object(self.cloud, "home", on=True):
+            result = await self.status("local", state="synced", homeName="Game", homePending=True, at=123)
+            self.assertEqual(result["state"], "unsynced")
+
+    async def test_epic_and_gog_without_cloud_support(self):
+        self.providers["epic"] = SimpleNamespace(_json=mock.AsyncMock(return_value={"game": {}}))
+        self.game["extra"]["appName"] = "42"
+        self.assertFalse((await self.status("epic"))["supported"])
+        with mock.patch.object(self.cloud, "_gog_locations", return_value=[]):
+            self.assertFalse((await self.status("gog"))["supported"])
 
 
 class PathTest(unittest.TestCase):

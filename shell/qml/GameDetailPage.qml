@@ -98,17 +98,21 @@ FocusScope {
         Backend.call("saves.status", { gameId: gameId }, (r, err) => { if (!err) page.saves = r; page.savesIn = true })
     }
     function savesLine(s) {
-        if (s.state === "conflict") return "Changed here and on " + s.serviceName + ": choose which to keep"
-        if (s.state === "error") return s.message || "Could not sync"
-        if (s.state === "syncing") return "Syncing with " + s.serviceName + "…"
-        if (s.state === "empty") return "Nothing in " + s.serviceName + " yet"
-        if (s.syncedAt) return (s.service === "steam" ? "In Steam Cloud, updated " : "Synced with " + s.serviceName + " ")
-                               + Format.ago(s.syncedAt)
-        return "Synced with " + s.serviceName + " each time you play"
+        if (s.state === "conflict" && s.automatic)
+            return qsTr("Resolve the save conflict in %1.").arg(Format.providerName(s.service))
+        if (s.state === "conflict") return qsTr("Changed here and on %1. Choose which to keep.").arg(s.serviceName)
+        if (s.state === "error") return s.message || qsTr("Could not sync")
+        if (s.state === "syncing") return qsTr("Syncing with %1…").arg(s.serviceName)
+        if (s.state === "empty") return qsTr("Nothing in %1 yet").arg(s.serviceName)
+        if (s.state === "unsynced" && (s.automatic || s.syncedAt)) return qsTr("Changes pending in %1").arg(s.serviceName)
+        if (s.syncedAt) return qsTr("Last synced with %1 %2").arg(s.serviceName).arg(Format.ago(s.syncedAt))
+        if (s.state === "synced") return qsTr("Synced with %1").arg(s.serviceName)
+        return qsTr("%1 syncs saves each time you play").arg(s.serviceName)
     }
     // In two words, for its button: nothing syncs "a while ago" there.
     readonly property string savesState: !saves || Busy.text("saves:" + gameId) !== "" || saves.state === "syncing" ? "syncing"
-        : saves.syncedAt && !["conflict", "error", "empty"].includes(saves.state) ? "synced" : "unsynced"
+        : ["conflict", "error", "empty", "unsynced"].includes(saves.state) ? "unsynced"
+        : saves.state === "synced" || saves.automatic || saves.syncedAt ? "synced" : "unsynced"
     function openSaves() {
         const s = page.saves, g = page.game
         const sync = () => Busy.run("saves:" + g.id, qsTr("Syncing saves…"), "saves.sync", { gameId: g.id }, r => {
@@ -119,13 +123,14 @@ FocusScope {
         }, { limit: 180000 })
         savesSheet.title = qsTr("Cloud saves")
         savesSheet.note = page.savesLine(s)
-        savesSheet.rows = s.state === "conflict" ? [
-            { label: "Keep this console's saves", value: "Replaces " + s.serviceName + "'s",
+        savesSheet.rows = s.automatic ? [{ label: qsTr("Managed by %1").arg(Format.providerName(s.service)),
+                                          value: qsTr("As each game starts and ends"), enabled: false }]
+        : s.state === "conflict" ? [
+            { label: qsTr("Keep this console's saves"), value: qsTr("Replaces saves in %1").arg(s.serviceName),
               action: () => resolve("local") },
-            { label: "Use " + s.serviceName + "'s saves", value: "This console's kept aside",
+            { label: qsTr("Use saves from %1").arg(s.serviceName), value: qsTr("This console's kept aside"),
               action: () => resolve("cloud") }]
-        : s.service === "steam" ? [{ label: qsTr("Steam syncs these itself"), value: qsTr("As each game starts and ends"), enabled: false }]
-        : [{ label: "Sync now", value: "Both ways", action: sync }]
+        : [{ label: qsTr("Sync now"), value: qsTr("Both ways"), action: sync }]
         savesSheet.show()
     }
     // Its achievements, where it has them (achievements.forGame): progress
@@ -268,7 +273,9 @@ FocusScope {
         const sv = page.saves
         if (sv && sv.supported && (g.installed || sv.syncedAt))
             items.push({ key: "saves", icon: "cloud-" + (page.savesState === "syncing" ? "syncing" : page.savesState),
-                         text: page.savesState === "syncing" ? qsTr("Syncing saves") : page.savesState === "synced" ? qsTr("Saves synced") : qsTr("Saves not synced"),
+                         text: page.savesState === "syncing" ? qsTr("Syncing saves")
+                             : page.savesState === "unsynced" ? qsTr("Saves not synced")
+                             : sv.state === "automatic" ? qsTr("Cloud saves active") : qsTr("Saves synced"),
                          subtitle: page.savesLine(sv),
                          action: () => page.openSaves() })
 

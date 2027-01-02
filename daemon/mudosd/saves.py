@@ -51,6 +51,7 @@ from .homesaves import HomeSaves
 from .jobs import CANT_SAVE
 from .providers import windows
 from .providers.base import ProviderError
+from .providers.steam_desktop import STEAM_CANDIDATES, parse_vdf
 from .rpc import RpcError
 
 if TYPE_CHECKING:
@@ -80,8 +81,67 @@ def _retro_slot(suffix: str) -> str | None:
     if low not in RETRO_SAVES:
         return None
     return "autosave" if low in MAIN_SAVES else "autosave" + low
-SERVICE_NAMES = {"steam": "Steam Cloud", "epic": "Epic Games", "gog": "GOG", "romm": "RomM",
+
+
+LAUNCHER_CLOUDS = {"steam": "Steam Cloud", "xodus": "Xbox Cloud", "xbox": "Xbox Cloud",
+                   "ea": "EA", "ubisoft": "Ubisoft Connect", "battlenet": "Battle.net"}
+SERVICE_NAMES = {**LAUNCHER_CLOUDS, "epic": "Epic Games", "gog": "GOG", "romm": "RomM",
                  "home": "your home server"}
+
+
+def _steam_cache(root: Path, app: str) -> dict:
+    """Read the current player's cache for display only. Prefix cleanup needs remote proof."""
+    if not app.isdecimal():
+        return {}
+
+    def read(path: Path) -> dict:
+        return parse_vdf(path.read_text(errors="replace"))
+
+    userdata = root / "userdata"
+    if not userdata.is_dir():
+        return {}
+    login = root / "config/loginusers.vdf"
+    users = read(login).get("users", {}) if login.is_file() else {}
+    user = next((sid for sid, info in users.items() if info.get("MostRecent") == "1"), "")
+    if user.isdecimal():
+        account = userdata / str(int(user) & 0xffffffff)
+    else:
+        accounts = [p for p in userdata.iterdir() if p.name.isdecimal()]
+        if len(accounts) != 1:
+            return {}
+        account = accounts[0]
+
+    config = account / "config/localconfig.vdf"
+    if config.is_file():
+        settings = read(config)
+        for key in ("userlocalconfigstore", "software", "valve", "steam"):
+            settings = {k.lower(): v for k, v in settings.items()}.get(key, {})
+        apps = settings.get("apps", settings.get("Apps", {}))
+        options = {k.lower(): v for k, v in apps.get(app, {}).items()}
+        if options.get("cloudenabled") == "0" or options.get("clouddisabled") == "1":
+            return {"state": "off", "at": 0}
+
+    cache = account / app / "remotecache.vdf"
+    if not cache.is_file():
+        return {}
+    entries = read(cache).get(app, {})
+    files = [{k.lower(): v for k, v in entry.items()} for entry in entries.values() if isinstance(entry, dict)]
+    if not files:
+        return {}
+    newest = 0
+    status = "synced"
+    for file in files:
+        remote = int(file.get("remotetime") or 0)
+        local = int(file.get("localtime") or 0)
+        sync = file.get("syncstate", "").lower()
+        if file.get("conflict") == "1" or sync == "conflict":
+            status = "conflict"
+        elif status != "conflict":
+            pending = file.get("dirty") == "1" or sync not in ("", "1", "synced")
+            if pending or ("remotetime" in file and local > remote):
+                status = "unsynced"
+        newest = max(newest, remote or int(file.get("time") or 0))
+    return {"state": status, "at": newest, "files": len(files), "message": ""}
 
 
 class UnknownDevice(ProviderError):
@@ -321,7 +381,9 @@ class CloudSaves:
 
     def _store(self, game: dict) -> str:
         provider = game["provider"]
-        if provider in ("steam", "epic", "gog"):
+        if provider in LAUNCHER_CLOUDS and (game.get("extra") or {}).get("hasCloudSave") is False:
+            return ""
+        if provider in LAUNCHER_CLOUDS or provider in ("epic", "gog"):
             return provider
         if provider == "romm" and game["extra"].get("rom_id") and self._retroarch(game):
             return "romm"
@@ -349,17 +411,27 @@ class CloudSaves:
         service = self.service(game) if game else ""
         state = self._state(game_id) if state is None else state
         lock = self._locks.get(game_id)
-        if state.get("state") == "syncing" and not (lock and lock.locked()):
+        automatic = service in LAUNCHER_CLOUDS
+        if not automatic and state.get("state") == "syncing" and not (lock and lock.locked()):
             # The console went off during it: nothing is syncing now.
             state = {**state, "state": "error", "message": "The last sync did not finish."}
         if service == "home" and state.get("homeName") == "":
             service = ""          # Ludusavi does not know the game
         elif service == "home" and state.get("state") == "none":
             state = {**state, "state": "never", "message": ""}
-        elif state.get("state") == "none":
+        elif state.get("state") in ("none", "off"):
             service = ""          # found out: this game has no cloud saves
+        synced_at = state.get("at") or state.get("lastUpload") or 0.0
+        status = state.get("state") or ("synced" if synced_at else "never")
+        if automatic and status == "never":
+            status = "automatic"
+        elif status == "never":
+            status = "unsynced"
+        if status == "synced" and not automatic and (state.get("homePending") or state.get("uploadOwed")):
+            status = "unsynced"
         return {"supported": bool(service), "service": service, "serviceName": SERVICE_NAMES.get(service, ""),
-                "state": state.get("state", "never" if service else "off"), "syncedAt": state.get("at", 0.0),
+                "automatic": bool(service) and automatic, "state": status if service else "off",
+                "syncedAt": synced_at,
                 "message": state.get("message", ""), "files": state.get("files", 0)}
 
     # ---- RPC -----------------------------------------------------------------------
@@ -368,9 +440,9 @@ class CloudSaves:
         if not game:
             raise RpcError(f"unknown game {game_id}", code=404)
         service = self.service(game)
-        if service == "steam" and "state" not in self._state(game_id):
-            await self._steam_status(game)
-        elif (service == "gog" or (service == "epic" and game["installed"])) and "state" not in self._state(game_id):
+        if service == "steam":
+            return await self._steam_display(game)
+        if (service == "gog" or (service == "epic" and game["installed"])) and "state" not in self._state(game_id):
             # Whether it has cloud saves at all, before the first sync says so.
             try:
                 if service == "gog":
@@ -446,6 +518,8 @@ class CloudSaves:
         game = self.ctx.db.game(game_id)
         if not game:
             raise RpcError(f"unknown game {game_id}", code=404)
+        if self.service(game) in LAUNCHER_CLOUDS:
+            return await self.rpc_status(game_id)
         self._check_idle(game)
         await self.before(game_id, quiet=True)
         if self._state(game_id).get("state") not in ("error", "conflict"):
@@ -490,7 +564,7 @@ class CloudSaves:
             owed = {"uploadOwed": True} if game["provider"] == "steam" else {}
             if not {"launched": True, **owed}.items() <= self._state(game_id).items():
                 self._set_state(game_id, launched=True, **owed)
-        if game and self.service(game) and self.service(game) != "steam":
+        if game and (service := self.service(game)) and service not in LAUNCHER_CLOUDS:
             if not quiet:
                 # Played from here on: an upload is owed until one is
                 # confirmed (P1-8: a power-off mid-game left "synced" from
@@ -516,13 +590,15 @@ class CloudSaves:
         game = self.ctx.db.game(game_id)
         if game:
             await self.sync_profile(game, upload=True)
-        if not game or not self.service(game):
+        if not game or not (service := self.service(game)):
             return
-        if self.service(game) == "steam":
+        if service == "steam":
             await self._steam_status(game)       # Aurelia synced it as the game ended
-            if self._state(game_id).get("state") in ("synced", "empty"):
+            if self._state(game_id).get("state") in ("synced", "automatic"):
                 self._set_state(game_id, uploadOwed=False)
-        else:
+            status = await self._steam_display(game)
+            self.ctx.rpc.notify("saves.changed", {"gameId": game_id, **status})
+        elif service not in LAUNCHER_CLOUDS:
             await self._run(game, "up")
 
     def _in_game(self, game: dict, paths: list[Path]) -> None:
@@ -719,7 +795,7 @@ class CloudSaves:
             # the game hands it to the home server, if there is one.
             for _ in range(2):
                 service = self.service(game)
-                if not service:
+                if not service or service in LAUNCHER_CLOUDS:
                     return
                 self._set_state(game["id"], state="syncing", message="")
                 try:
@@ -852,7 +928,34 @@ class CloudSaves:
                 tmp.replace(path)
 
     # ---- Steam -------------------------------------------------------------------------------
+    async def _steam_display(self, game: dict) -> dict:
+        game_id = game["id"]
+        steam = self.ctx.library.providers.get("steam")
+        state = self._state(game_id)
+        home = getattr(self.ctx.paths, "home", None)
+        root = getattr(steam, "client_root", None)
+        if home or root:
+            roots = [Path(root)] if root else [Path(home) / path for path in STEAM_CANDIDATES]
+            app = str((game.get("extra") or {}).get("appId") or game.get("key") or game_id.partition(":")[2])
+            for path in roots:
+                try:
+                    cache = await asyncio.to_thread(_steam_cache, path, app)
+                except (OSError, ValueError, AttributeError, RecursionError) as err:
+                    log.debug("Steam cache of %s: %s", game_id, err)
+                    continue
+                if cache:
+                    return self._public(game_id, {**state, **cache, "at": cache["at"] or state.get("at", 0)})
+        if not state.get("state") and not state.get("at"):
+            await self._steam_status(game)
+            state = self._state(game_id)
+        # A fresh installation can have Steam Cloud enabled before the first upload.
+        if state.get("state") == "empty":
+            state = {**state, "state": "automatic", "at": 0, "message": ""}
+        return self._public(game_id, state)
+
     async def _steam_status(self, game: dict) -> None:
+        if not hasattr(self.ctx.library.providers.get("steam"), "_json"):
+            return
         try:
             out = await self.ctx.library.providers["steam"]._json("cloud", "list", game["key"], timeout=60)
         except ProviderError as err:
@@ -863,8 +966,7 @@ class CloudSaves:
         if files:
             self._set_state(game["id"], state="synced", at=newest, files=len(files), message="")
         else:
-            self._set_state(game["id"], state="empty", files=0,
-                            message="Nothing in Steam Cloud for this game: it may keep its saves only here.")
+            self._set_state(game["id"], state="automatic", at=0, files=0, message="")
 
     # ---- Epic ----------------------------------------------------------------------------------
     async def _epic(self, game: dict, direction: str, force: bool) -> int | None:

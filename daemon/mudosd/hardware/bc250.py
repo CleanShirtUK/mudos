@@ -35,6 +35,7 @@ PROC_CMDLINE = Path("/proc/cmdline")
 # what it put back.
 ROLLBACK_FILE = Path("/var/lib/mudos/bc250-rollback.json")
 HIBERNATE_STATE = Path("/var/lib/mudos/bc250-hibernate.json")
+HIBERNATE_LOG_DIR = Path("/run")
 HIBERNATE_FAILED = Path("/var/lib/mudos/bc250-hibernate-failed.json")
 HIBERNATE_BIOS_BACKUP = Path("/var/lib/mudos/bc250-bios-before.bin")
 HIBERNATE_USB_RULE = Path("/etc/udev/rules.d/90-mudos-bc250-usb-wake.rules")
@@ -408,9 +409,24 @@ class Bc250Hardware:
         return bool(shutil.which("systemctl"))
 
     async def _run_helper(self, action: str) -> None:
+        timeout = 180 if action == "bc250-hibernate:enable" else 45
+        started = time.time_ns()
         try:
-            await procutil.run_helper(action, timeout=45)
+            await procutil.run_helper(action, timeout=timeout)
         except procutil.CommandError as err:
+            if action.startswith("bc250-hibernate:"):
+                command = action.partition(":")[2]
+                report = HIBERNATE_LOG_DIR / f"mudos-bc250-hibernate-{command}.log"
+                detail = err.output.strip() or str(err)
+                try:
+                    if report.stat().st_mtime_ns >= started:
+                        detail = report.read_text(errors="replace").strip() or detail
+                except OSError:
+                    pass
+                log.error("%s failed (exit %d)\n%s", action, err.code, detail)
+                if err.code == -1:
+                    detail = f"Timed out after {timeout} seconds. {detail}"
+                raise RpcError(f"BC-250 hibernate ({command}) failed. {detail}") from err
             raise RpcError(f"BC-250 hardware action '{action}' failed: {err}") from err
 
     async def _clear_stale_smu(self) -> None:

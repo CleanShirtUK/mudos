@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Opt-in experimental hibernate manager for AMD BC-250 (Cyan Skillfish).
 # Never enables ACPI suspend/s2idle — only S4 hibernate (`HibernateMode=shutdown`).
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "bc250-hibernate: ${FUNCNAME[0]:-main} failed at line $LINENO ($BASH_COMMAND)" >&2' ERR
 
 STATE_DIR="/var/lib/mudos"
 STATE_FILE="${STATE_DIR}/bc250-hibernate.json"
@@ -31,8 +32,15 @@ mem_total_kb() {
     awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0
 }
 
-disk_swap_kb() {
-    awk 'NR>1 && $1 !~ /^\/dev\/zram/ {sum += $3} END {print sum+0}' /proc/swaps 2>/dev/null || echo 0
+swap_active() {
+    awk -v file="$SWAP_FILE" '$1 == file {active=1} END {exit !active}' /proc/swaps
+}
+
+resume_swap() {
+    # One disk-backed area must hold the whole image.
+    awk -v mem="$1" 'NR>1 && mem > 0 && $1 !~ /^\/dev\/(zram|ram|loop)/ && $3-$4 >= mem {
+        if (!best || $5 > priority) {best=$1; priority=$5}
+    } END {print best}' /proc/swaps
 }
 
 write_state() {
@@ -63,18 +71,28 @@ EOF
 }
 
 find_amd_setup_var() {
-    compgen -G "/sys/firmware/efi/efivars/AmdSetup-*" | head -n 1 || true
+    local var
+    for var in /sys/firmware/efi/efivars/AmdSetup-*; do
+        if [[ -f "$var" ]]; then
+            echo "$var"
+            return
+        fi
+    done
+    return 0
 }
 
 backup_bios() {
     local var
     var=$(find_amd_setup_var)
-    if [[ -n "$var" && ! -f "$BIOS_BACKUP" ]]; then
+    if [[ -z "$var" ]]; then
+        echo "AmdSetup EFI variable unavailable. Continuing without a BIOS backup." >&2
+    elif [[ ! -f "$BIOS_BACKUP" ]]; then
         local tmp="${BIOS_BACKUP}.tmp"
-        cp -f "$var" "$tmp"
-        chmod 600 "$tmp"
-        mv -f "$tmp" "$BIOS_BACKUP"
-        sync "$BIOS_BACKUP" 2>/dev/null || true
+        if ! install -m600 "$var" "$tmp" || ! mv -f "$tmp" "$BIOS_BACKUP"; then
+            rm -f "$tmp"
+            echo "Could not back up $var to $BIOS_BACKUP." >&2
+            return 1
+        fi
     fi
 }
 
@@ -94,8 +112,8 @@ cmd_status() {
     swap_ready=false
     local mem disk
     mem=$(mem_total_kb)
-    disk=$(disk_swap_kb)
-    (( mem > 0 && disk >= mem )) && swap_ready=true
+    disk=$(resume_swap "$mem")
+    [[ -n "$disk" ]] && swap_ready=true
     failed_json="null"
     if [[ -f "$FAILED_FILE" ]]; then
         failed_json=$(cat "$FAILED_FILE")
@@ -114,31 +132,110 @@ print(json.dumps({
 ' "$enabled" "$ver" "$compat" "$backed_up" "$swap_ready" "$usb_wake" "$failed_json"
 }
 
-ensure_swap() {
-    local mem disk need_bytes avail_bytes
-    mem=$(mem_total_kb)
-    disk=$(disk_swap_kb)
-    if (( mem > 0 && disk >= mem )); then
-        return 0
-    fi
-    need_bytes=$(( (mem + 2097152) * 1024 ))
-    mkdir -p "$(dirname "$SWAP_FILE")"
-    avail_bytes=$(df -B1 --output=avail "$(dirname "$SWAP_FILE")" | tail -n 1 | tr -d ' ')
-    if (( avail_bytes < need_bytes )); then
-        echo "Not enough free disk space for hibernate swapfile." >&2
+create_swap() {
+    local dir size_mb available
+    dir=$(dirname "$SWAP_FILE")
+    mkdir -p "$dir"
+    # Round up and allow for the swap header. Keep 2 GiB free after allocation.
+    size_mb=$(( ($1 + 1023) / 1024 + 1 ))
+    available=$(df -B1 --output=avail "$dir" | awk 'NR==2 {print $1}')
+    if (( available < (size_mb + 2048) * 1048576 )); then
+        echo "Not enough space in $dir for a $size_mb MiB hibernate swapfile and 2 GiB free." >&2
         return 1
     fi
-    if [[ ! -f "$SWAP_FILE" ]]; then
-        local swap_bytes=$(( mem * 1024 ))
-        if command -v btrfs >/dev/null 2>&1 && [[ "$(stat -f -c %T "$(dirname "$SWAP_FILE")" 2>/dev/null)" == "btrfs" ]]; then
-            btrfs filesystem mkswapfile --size "${swap_bytes}" "$SWAP_FILE"
-        else
-            fallocate -l "$swap_bytes" "$SWAP_FILE"
-            chmod 600 "$SWAP_FILE"
-            mkswap "$SWAP_FILE" >/dev/null
+    local fs
+    fs=$(stat -f -c %T "$dir")
+    if [[ "$fs" == btrfs ]]; then
+        if ! command -v btrfs >/dev/null; then
+            echo "Install btrfs-progs to create a Btrfs hibernate swapfile." >&2
+            return 1
+        fi
+        if ! btrfs filesystem mkswapfile --size "${size_mb}M" "$SWAP_FILE"; then
+            echo "Could not create $SWAP_FILE. Check btrfs-progs and the /swap subvolume." >&2
+            return 1
+        fi
+    else
+        install -m600 /dev/null "$SWAP_FILE"
+        fallocate -l "${size_mb}M" "$SWAP_FILE"
+        mkswap "$SWAP_FILE"
+    fi
+}
+
+rollback_swap() {
+    # An interrupted allocation must leave space for a retry. Only undo work
+    # from this invocation, and never unlink an active swapfile.
+    if [[ -n "$new_unit" ]]; then
+        systemctl disable "$new_unit" || true
+        rm -f "/etc/systemd/system/$new_unit"
+    fi
+    if (( activated )); then
+        swapoff "$SWAP_FILE" || return
+    fi
+    if (( created )); then
+        rm -f "$SWAP_FILE"
+    fi
+}
+
+ensure_swap() {
+    local mem target dir unit offset
+    mem=$(mem_total_kb)
+    if (( mem <= 0 )); then
+        echo "Could not determine RAM size from /proc/meminfo." >&2
+        return 1
+    fi
+    target=$(resume_swap "$mem")
+    if [[ -z "$target" ]]; then
+        if swap_active; then
+            echo "Active $SWAP_FILE has less than $mem KiB free. Free swap space and retry." >&2
+            return 1
+        fi
+        if [[ ! -e "$SWAP_FILE" ]]; then
+            created=1
+            create_swap "$mem"
+        fi
+        chmod 600 "$SWAP_FILE"
+        if ! swapon "$SWAP_FILE"; then
+            echo "Could not activate $SWAP_FILE for hibernation." >&2
+            return 1
+        fi
+        activated=1
+        target=$(resume_swap "$mem")
+        if [[ "$target" != "$SWAP_FILE" ]]; then
+            echo "$SWAP_FILE needs at least $mem KiB of usable swap." >&2
+            return 1
         fi
     fi
-    swapon "$SWAP_FILE" 2>/dev/null || true
+
+    # Mudos boots via UEFI. systemd-sleep records the selected device and page
+    # offset in HibernateLocation for the initrd. Never pin a stale offset in Limine.
+    if [[ -f "$target" && $(stat -f -c %T "$target") == btrfs ]]; then
+        offset=$(btrfs inspect-internal map-swapfile -r "$target")
+        if [[ ! "$offset" =~ ^[0-9]+$ ]]; then
+            echo "Invalid Btrfs resume offset for $target: $offset" >&2
+            return 1
+        fi
+        if [[ -r /sys/power/resume && $(< /sys/power/resume) != 0:0 && $(< /sys/power/resume_offset) != "$offset" ]]; then
+            echo "Configured resume_offset differs from $offset for $target. Check resume= and resume_offset=." >&2
+            return 1
+        fi
+        echo "Hibernate swap $target (Btrfs resume_offset=$offset)"
+    fi
+    if [[ "$target" == "$SWAP_FILE" ]]; then
+        # The installer's /swap/swapfile already has its own fstab entry.
+        unit=$(systemd-escape --path --suffix=swap "$SWAP_FILE")
+        dir=/etc/systemd/system
+        if [[ ! -e "$dir/$unit" ]]; then
+            new_unit=$unit
+        fi
+        cat >"$dir/$unit" <<EOF
+[Swap]
+What=$SWAP_FILE
+
+[Install]
+WantedBy=swap.target
+EOF
+        systemctl enable "$unit"
+    fi
 }
 
 add_safe_boot_entry() {
@@ -204,19 +301,32 @@ cmd_enable() {
         exit 1
     fi
     backup_bios
+    created=0
+    activated=0
+    new_unit=""
+    trap rollback_swap EXIT
     ensure_swap
-    write_sleep_conf yes
     add_safe_boot_entry
-    systemctl enable bc250-hibernate-resume.service bc250-hibernate-boot-check.service >/dev/null 2>&1 || true
+    systemctl enable bc250-hibernate-resume.service bc250-hibernate-boot-check.service
     rm -f "$FAILED_FILE" "$ATTEMPT_FILE"
+    write_sleep_conf yes
     write_state true
+    trap - EXIT
 }
 
 cmd_disable() {
     write_sleep_conf no
     cmd_usb_wake_off
     if [[ -f "$SWAP_FILE" ]]; then
-        swapoff "$SWAP_FILE" 2>/dev/null || true
+        local unit
+        unit=$(systemd-escape --path --suffix=swap "$SWAP_FILE")
+        if [[ -f "/etc/systemd/system/$unit" ]]; then
+            systemctl disable "$unit"
+            rm -f "/etc/systemd/system/$unit"
+        fi
+        if swap_active; then
+            swapoff "$SWAP_FILE"
+        fi
         rm -f "$SWAP_FILE"
     fi
     rm -f "$ATTEMPT_FILE"
@@ -243,9 +353,6 @@ cmd_check_boot() {
         local when
         when=$(cat "$ATTEMPT_FILE" 2>/dev/null || echo "")
         cmd_disable
-        if [[ -f "$SWAP_FILE" ]]; then
-            mkswap "$SWAP_FILE" >/dev/null 2>&1 || true
-        fi
         local tmp="${FAILED_FILE}.tmp"
         python3 -c '
 import json, sys
