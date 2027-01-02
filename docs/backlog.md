@@ -155,7 +155,8 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
-| Post-processing (formerly Frame generation): MAKO Renderer v5.9.0 pinned with `lsfg-vk` fallback and mutual exclusion; Fixed/Adaptive FG, Target FPS, LSFG 3.1/4.0, Ultra Performance, Anti-Lag, GPU Headroom, HDR quality, Scaling + AA, built-in MAKO Shaders (vkBasalt), and per-game public ReShade preset browser (`GameBanana` + GitHub, `ReShadePresetsPage.qml`). Headless tests only | (this commit) |
+| itch.io store enabled by default (`ItchioProvider`, `butlerd.py`, public OAuth client ID, pinned Butler `linux-amd64-head`, `LaunchSession` scope tracking, adult tag marking, `web.forget("itchio")`) and Amazon Games store via pinned Nile v1.2.0 (`AmazonProvider`, web PKCE sign-in, `fuel.json` Proton launch, `web.forget("amazon")`). Headless tests only | (this commit) |
+| Post-processing (formerly Frame generation): MAKO Renderer v5.9.0 pinned with `lsfg-vk` fallback and mutual exclusion; Fixed/Adaptive FG, Target FPS, LSFG 3.1/4.0, Ultra Performance, Anti-Lag, GPU Headroom, HDR quality, Scaling + AA, built-in MAKO Shaders (vkBasalt), and per-game public ReShade preset browser (`GameBanana` + GitHub, `ReShadePresetsPage.qml`). Headless tests only | 437b5476 |
 | B60: PS4 `.pkg` unpacking via pinned Orbis 0.6.0 (`ps4_pkg.py`), merging base + updates, free-space check, encrypted-retail error, and shared unpacked tree between RomM/shadPS4 and ports. Headless tests only | 607ca30b |
 | Web browser over Home or a game (`BrowserPage.qml`, `web.py`), one web profile for it and every store sign-in; a store's sign-out forgets its sites. Headless tests only | effd9b88 |
 | A game with a Linux and a Windows build asks which, in the shell and Mudos Desktop (Steam, GOG); Change version lists both and switches. Steam no longer swaps the build for its own. Left: a port that fetches its PC game takes the suggested build without asking | effd9b88 |

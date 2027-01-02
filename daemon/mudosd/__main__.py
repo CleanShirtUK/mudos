@@ -24,12 +24,14 @@ from .mods import Mods
 from .network import NetworkService
 from .paths import Paths
 from .perfoverlay import PerfOverlay
+from .providers.amazon import AmazonProvider
 from .providers.battlenet import BattleNetProvider
 from .providers.ea import EaProvider
 from .providers.emulation import EmulationProvider
 from .providers.epic import EpicProvider
 from .providers.flatpak import FlatpakProvider
 from .providers.gog import GogProvider
+from .providers.itchio import ItchioProvider
 from .providers.kyty_ps5 import KytyPs5Provider
 from .providers.local import LocalGameProvider
 from .providers.managed_launchers import (
@@ -61,7 +63,7 @@ log = logging.getLogger("mudosd")
 def build_providers(ctx: Context) -> list:
     # PC stores first (the order the Library lists them), then the ROM sources.
     steam = DesktopSteamProvider(ctx) if ctx.mode == "desktop" else SteamProvider(ctx)
-    provs = [steam, EpicProvider(ctx), GogProvider(ctx), XodusProvider(ctx),
+    provs = [steam, EpicProvider(ctx), GogProvider(ctx), ItchioProvider(ctx), AmazonProvider(ctx), XodusProvider(ctx),
              BattleNetProvider(ctx), UbisoftProvider(ctx), EaProvider(ctx),
              *(ManagedLauncher(ctx, client) for client in CLIENTS if client not in (BATTLE_NET, UBISOFT, EA)),
              FlatpakProvider(ctx), LocalGameProvider(ctx),
@@ -324,6 +326,8 @@ async def main_async(args: argparse.Namespace) -> None:
         await ctx.store.close()
         await ctx.updates.close()
     await ctx.rpc.close()
+    if itch := ctx.library.providers.get("itchio"):
+        await itch.butler.close()
 
 
 def _notify_ready() -> None:

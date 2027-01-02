@@ -23,6 +23,30 @@ if TYPE_CHECKING:
 
 
 @dataclass
+class LaunchSession:
+    """A store holds the install lock from spawn until the game leaves its scope."""
+
+    started: asyncio.Future[bool]
+    crashed: asyncio.Future[bool]
+    conversation: asyncio.Task
+    private_env: dict[str, str] = field(default_factory=dict, repr=False)
+
+    async def abort(self):
+        if not self.started.done():
+            self.started.set_result(False)
+            await self.finish()
+
+    async def finish(self):
+        try:
+            await asyncio.wait_for(self.conversation, 5)
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise
+        except Exception:  # noqa: BLE001 - lost playtime ack cannot block cleanup
+            pass
+
+
+@dataclass
 class LaunchSpec:
     """How to start a game. ``argv[0]`` is resolved on PATH by systemd-run."""
 
@@ -94,6 +118,9 @@ class LaunchSpec:
     # {"replace": {exe: path}, "append": {exe: [args]}}. Applied to argv here
     # and, through game.json, by mudos-game-wrapper to a launcher's %command%.
     command_rewrite: dict = field(default_factory=dict)
+    # Hand the start to the store after saves sync, or report our own process lifetime to it.
+    handoff: Callable[[], Awaitable[Any]] | None = None
+    session: LaunchSession | None = None
 
 
 @dataclass

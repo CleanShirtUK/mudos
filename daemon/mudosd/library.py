@@ -1243,6 +1243,7 @@ class Library:
             raise RpcError(f"Reconnect {storage.drive_name(sid)} to play {game['title']}.", code=412)
         self._launching_via = via or ""
         self.ctx.launcher.begin_starting(game, "Preparing game…", "Checking files and runtime")
+        spec = None
         try:
             try:
                 # Played through a port, it is still this game that is running
@@ -1302,6 +1303,9 @@ class Library:
         except Exception:
             self.ctx.launcher.abort_starting(game_id)
             raise
+        finally:
+            if spec and getattr(spec, "session", None) and not spec.session.started.done():
+                await spec.session.abort()
 
     async def rpc_quit(self) -> None:
         if self._launcher_setup and not self._launcher_setup.done():

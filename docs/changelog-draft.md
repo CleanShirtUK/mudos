@@ -38,6 +38,8 @@ We've built HDR support but couldn't test it, because we don't have an HDR displ
 - Crossbar shows a game's background once you rest on it, and its in-game menu has Controls and Game settings.
 - PlayStation 4 packages (`.pkg`) from RomM and ports are unpacked automatically using pinned Orbis 0.6.0, merging updates and sharing one unpacked copy between shadPS4 and ports. Encrypted retail packages are explained plainly and originals are kept.
 - Post-processing (formerly Frame generation) uses MAKO Renderer v5.9.0 by default with `lsfg-vk` kept as a fallback (never both in one game). Exposes Fixed and Adaptive frame generation, scaling, Anti-Lag, GPU Headroom, HDR quality, built-in MAKO Shaders (vkBasalt), and a per-game ReShade filter browser searching GameBanana and GitHub.
+- itch.io store: enabled by default with Mudos's registered OAuth app and pinned Butler (`linux-amd64-head`), launching games inside Mudos's game scope with adult-game tagging and cookie cleanup on sign-out.
+- Amazon Games store: backed by pinned Nile v1.2.0, with web sign-in, library sync, installs/updates/uninstalls, and Proton launches using `fuel.json` and Amazon SDK environment variables.
 
 ## Fixed
 

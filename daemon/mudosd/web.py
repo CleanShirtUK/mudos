@@ -31,6 +31,7 @@ SITES: dict[str, tuple[str, ...]] = {
     "ubisoft": ("ubisoft.com", "ubi.com"),
     "ea": ("ea.com",),
     "itchio": ("itch.io",),
+    "amazon": ("amazon.com", "amazon.co.uk", "gaming.amazon.com", "primegaming.com"),
 }
 
 

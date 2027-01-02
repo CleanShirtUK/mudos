@@ -208,6 +208,7 @@ class Launcher:
         self.session_env: dict[str, str] = {}
         self.current: dict | None = None  # {"gameId", "unit", "started", "state", "frozen"}
         self._proc: asyncio.subprocess.Process | None = None
+        self._session = None
         self._relaunch: tuple | None = None   # (game, spec) to start again after a quick exit
         self._freeze_lock = asyncio.Lock()
         self._link_task: asyncio.Task | None = None
@@ -311,13 +312,16 @@ class Launcher:
 
         # Detached desktop handoff (e.g. desktop Steam steam://rungameid/<appid>):
         # fire-and-forget to the host's running Steam client without holding a scope.
-        if spec.detached:
-            env_full = {**os.environ, **self.session_env, **spec.env, "MUDOS_GAME_ID": game["id"]}
-            log.info("launch detached %s: %s", game["id"], _program(spec.argv))
-            await asyncio.create_subprocess_exec(
-                *spec.argv, env=env_full, cwd=spec.cwd or None,
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-            )
+        if spec.detached or spec.handoff:
+            if spec.handoff:
+                await spec.handoff()
+            else:
+                env_full = {**os.environ, **self.session_env, **spec.env, "MUDOS_GAME_ID": game["id"]}
+                log.info("launch detached %s: %s", game["id"], _program(spec.argv))
+                await asyncio.create_subprocess_exec(
+                    *spec.argv, env=env_full, cwd=spec.cwd or None,
+                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+                )
             now = time.time()
             self.ctx.db.record_play(game["id"], now, now)
             self.ctx.library.touch(game["id"])
@@ -356,7 +360,14 @@ class Launcher:
         pipes = {}
         if spec.option_driver == "retroarch":
             pipes = {"stdin": asyncio.subprocess.PIPE, "stdout": asyncio.subprocess.PIPE}
+        if spec.session:
+            env_full.update(spec.session.private_env)
+            # The game can print its scoped credentials. Keep its output out of the journal.
+            pipes.update(stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
         self._proc = await asyncio.create_subprocess_exec(*argv, env=env_full, cwd=spec.cwd or None, **pipes)
+        self._session = spec.session
+        if spec.session:
+            spec.session.started.set_result(True)
         self._relaunch = (game, spec) if spec.retry_quick_exit else None
         self._failure_reasons = spec.failure_reasons
         self._explain_failure = spec.explain_failure
@@ -366,7 +377,7 @@ class Launcher:
             self.ctx.gamepad.resolve_for_game(game["id"]) if hasattr(self.ctx, "gamepad") else None
         )
         resume_options = set()
-        option_pipe = retroarch_live.SettingsPipe(self._proc) if pipes else None
+        option_pipe = retroarch_live.SettingsPipe(self._proc) if "stdin" in pipes else None
         if option_pipe or (spec.option_values and not desktop and shutil.which("xprop") and shutil.which("xdotool")):
             resume_options = emulator_settings.resume_options(spec.option_system, spec.option_values, spec.option_driver)
         self.current = {"gameId": game["id"], "unit": unit, "started": time.time(),
@@ -823,6 +834,11 @@ class Launcher:
             self.ctx.framegen.game_ended()
             if hasattr(self.ctx, "perfoverlay"):
                 self.ctx.perfoverlay.game_ended()
+            if session := getattr(self, "_session", None):
+                self._session = None
+                if not session.crashed.done():
+                    session.crashed.set_result(bool(code and not current.get("userQuit")))
+                exit_tasks.append(asyncio.create_task(session.finish()))
             if after := getattr(self, "_after_exit", None):
                 self._after_exit = None
                 exit_tasks.append(asyncio.create_task(after()))

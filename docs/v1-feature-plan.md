@@ -20,8 +20,8 @@ shell, **L** a project of its own with real hardware or account tests.
 | 6 | Built-in web browser, shared sign-ins (FR-6) | M | **Built**, not tried on a console |
 | 7 | MAKO post-processing & ReShade filters (FR-4) | M | **Built**, not tried on a console |
 | 8 | PS4 `.pkg` unpacking in port setup & RomM | M | **Built**, not tried on a console |
-| 9 | itch.io store | M | – |
-| 10 | Amazon Games store | M | 9 |
+| 9 | itch.io store | M | **Built**, not tried on a console |
+| 10 | Amazon Games store | M | **Built**, not tried on a console |
 | 11 | BC-250 sleep and hibernate | L | Board tests |
 | 12 | Android apps | L | – |
 | 13 | Media section on Home | M | 12, or 6 |
