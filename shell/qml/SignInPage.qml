@@ -4,8 +4,7 @@ import Mudos
 
 // Signs in to a provider without a keyboard or mouse.
 //  * webview: the provider's own login page, driven by the d-pad (spatial focus)
-//    and the on-screen keyboard; the redirect carrying the authorisation code is
-//    captured automatically, so nothing is ever copied by hand.
+//    and the on-screen keyboard, or a phone that sends the redirect back.
 //  * qr: a code to scan with the provider's phone app.
 // Steam takes two codes in a row (twoStep): Code 1 signs in the console's
 // library and downloads (Aurelia), Code 2 Valve's own client, which DRM games
@@ -35,14 +34,18 @@ SubPage {
     // been left, is not this one's.
     property int attempt: 0
     property bool retrying: false
+    property var phone: null   // null on console, pending until the companion returns its link
+    readonly property bool canSwitch: !!request && request.method === "webview" && !error && !finishing && !hostBusy
+    readonly property var phoneHint: ({ button: "select", text: qsTr("Sign in on phone (QR)") })
     hints: canRetry ? [{ button: "a", text: qsTr("Try again") }, { button: "b", text: qsTr("Cancel") }]
+           : phone ? [{ button: "y", text: qsTr("Sign in on console") }, { button: "b", text: qsTr("Cancel") }]
            : onClient ? [{ button: "x", text: qsTr("Skip for now") }, { button: "b", text: qsTr("Cancel") }]
            : request && request.method === "form" ? [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Cancel") }]
-           : !(request && request.method === "webview") ? [{ button: "b", text: qsTr("Cancel") }]
+           : !canSwitch ? [{ button: "b", text: qsTr("Cancel") }]
            : web.item && web.item.pointer
-           ? [{ button: "a", text: qsTr("Click") }, { button: "y", text: qsTr("Keyboard") }, { button: "x", text: qsTr("Hide pointer") }]
+           ? [{ button: "a", text: qsTr("Click") }, { button: "y", text: qsTr("Keyboard") }, { button: "x", text: qsTr("Hide pointer") }, phoneHint]
            : [{ button: "a", text: qsTr("Select") }, { button: "x", text: qsTr("Pointer") }, { button: "y", text: qsTr("Keyboard") },
-              { button: "b", text: qsTr("Cancel") }]
+              phoneHint, { button: "b", text: qsTr("Cancel") }]
 
     Component.onCompleted: {
         if (clientOnly) startClient()
@@ -73,6 +76,7 @@ SubPage {
     }
     // Over again, once: the old try is ended first.
     function retry() {
+        page.cancelPhone()
         const mine = ++page.attempt
         page.retrying = true
         page.finishing = false
@@ -120,11 +124,47 @@ SubPage {
         Backend.call("library.cancelClientSignIn", { provider: provider.id })
         done(page.withoutClient)
     }
+    // Chromium can consume a key before it bubbles to the page. Use the
+    // web view's own controller interceptor while it owns focus.
+    Connections {
+        target: Gamepad.interceptor && Gamepad.interceptor.parent === web.item ? Gamepad.interceptor.Keys : null
+        function onPressed(event) {
+            if (page.canSwitch && !page.phone && Buttons.is(event, Buttons.select)) {
+                event.accepted = true
+                if (!event.isAutoRepeat) page.startPhone()
+            }
+        }
+    }
     Keys.onPressed: (event) => {
-        if (page.canRetry && Buttons.is(event, Buttons.a)) {
+        if (page.phone && Buttons.is(event, Buttons.y)) {
+            event.accepted = true
+            if (!event.isAutoRepeat) page.cancelPhone()
+        } else if (page.canRetry && Buttons.is(event, Buttons.a)) {
             page.retry()
             event.accepted = true
         } else if (page.onClient && Buttons.is(event, Buttons.x)) { page.skipClient(); event.accepted = true }
+    }
+
+    function startPhone() {
+        const pending = {}
+        page.phone = pending
+        Backend.call("companion.startSignIn",
+                     { provider: provider.id, url: request.url, session: request.session || "" },
+                     function (result, err) {
+                         if (!page || page.phone !== pending) {
+                             if (result && result.token) Backend.call("companion.cancelSignIn", { token: result.token })
+                             return
+                         }
+                         if (err) {
+                             page.phone = null
+                             page.shell.toast(qsTr("Phone sign-in is unavailable. Try again on the console."), "bad")
+                         } else page.phone = result
+                     })
+    }
+    function cancelPhone() {
+        if (!page.phone) return
+        if (page.phone.token) Backend.call("companion.cancelSignIn", { token: page.phone.token })
+        page.phone = null
     }
 
     // The web view loads what the request names: a hosted sign-in opens with
@@ -136,7 +176,7 @@ SubPage {
     }
 
     function complete(captured) {
-        if (finishing) return
+        if (finishing || phone) return
         finishing = true
         const mine = page.attempt
         Backend.call("library.completeSignIn",
@@ -150,8 +190,11 @@ SubPage {
 
     // Leaving before finishing abandons the attempt (stops a pending QR login).
     property bool finished: false
+    StackView.onDeactivating: page.cancelPhone()
     StackView.onRemoved: {
         page.attempt++
+        page.request = null
+        page.cancelPhone()
         if (!finished) Backend.call(onClient ? "library.cancelClientSignIn" : "library.cancelSignIn", { provider: provider.id })
     }
 
@@ -162,7 +205,12 @@ SubPage {
             if (!params || params.provider !== page.provider.id || page.retrying || page.finished) return
             // Code 2's events carry part "client"; Code 1's none.
             if ((params.part === "client") !== page.onClient && method !== "signin.client") return
-            if (method === "signin.client") {
+            if (method === "companion.signInCompleted") {
+                if (page.phone && page.phone.token && params.ok) {
+                    page.done(qsTr("Signed in to %1").arg(page.provider.name))
+                    page.phone = null
+                }
+            } else if (method === "signin.client") {
                 if (page.onClient) page.done(qsTr("Signed in to Steam"))
             } else if (method === "signin.update" && page.request) {    // QR codes rotate; a hosted sign-in moves on
                 const next = { url: params.url }
@@ -176,6 +224,7 @@ SubPage {
                 else if (params.op === "close") page.hostBusy = true
                 else if (params.op === "done") page.complete("hosted")
             } else if (method === "signin.failed") {
+                page.cancelPhone()
                 page.hostBusy = false
                 page.error = params.message
             }
@@ -196,12 +245,19 @@ SubPage {
     }
     Notice {
         anchors.centerIn: parent
-        visible: !page.error && (!page.request || page.finishing || page.hostBusy)
+        visible: !page.error && (!page.request || page.finishing || page.hostBusy || (!!page.phone && !page.phone.url))
         busy: true
         text: page.request ? qsTr("Signing in…") : qsTr("Getting your sign-in ready…")
     }
 
     // ---- QR --------------------------------------------------------------
+    CodeCard {
+        visible: !!url
+        title: qsTr("Scan with your phone")
+        about: qsTr("Use the same network as your console. This link lasts 10 minutes.")
+        url: page.phone ? page.phone.url || "" : ""
+        message: url
+    }
     CodeCard {
         readonly property bool several: page.twoStep || page.clientOnly
         visible: !page.error && !!page.request && page.request.method === "qr"
@@ -237,8 +293,8 @@ SubPage {
         id: web
         anchors.fill: parent
         readonly property bool wanted: !!page.request && page.request.method === "webview"
-        active: wanted
-        visible: wanted && !page.error && !page.finishing && !page.hostBusy
+        active: wanted && !page.phone && !page.finished && page.StackView.status !== StackView.Deactivating
+        visible: active && !page.error && !page.finishing && !page.hostBusy
         focus: visible
         sourceComponent: WebSignIn {
             active: web.visible
