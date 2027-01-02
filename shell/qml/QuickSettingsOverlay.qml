@@ -13,7 +13,7 @@ FocusScope {
     property bool atHome: false
     signal closed()
 
-    // "main" | "wifi" | "bluetooth" | "downloads"
+    // "main" | "wifi" | "bluetooth" | "downloads" | "postprocessing" | "shaders"
     property string view: "main"
     ConsoleControls { id: controls; shell: root.shell }
     property alias audio: controls.audio
@@ -21,6 +21,8 @@ FocusScope {
     property alias bt: controls.bt
     property alias streaming: controls.streaming
     property var frameGen: null
+    property var presets: []
+    property string activePreset: ""
     property alias handheld: controls.handheld
     property var bc250: null
     // Downloads waiting or under way (jobs.list), the running ones first.
@@ -29,8 +31,11 @@ FocusScope {
     property string pendingSsid: ""
     property string wifiPassword: ""
     readonly property var activeTile: mainList.tile
-    readonly property string heading: view === "wifi" ? "Wi-Fi" : view === "bluetooth" ? "Bluetooth"
-                                      : view === "downloads" ? "Downloads" : "Quick settings"
+    readonly property string heading: view === "wifi" ? qsTr("Wi-Fi") : view === "bluetooth" ? qsTr("Bluetooth")
+                                      : view === "downloads" ? qsTr("Downloads")
+                                      : view === "postprocessing" ? qsTr("Post-processing")
+                                      : view === "shaders" ? qsTr("Shaders & filters")
+                                      : qsTr("Quick settings")
 
     function focusMain() { mainList.forceActiveFocus() }
 
@@ -43,11 +48,48 @@ FocusScope {
     }
     function refreshAll() {
         controls.refresh()
-        Backend.call("framegen.status", {}, (r, e) => { root.frameGen = !e && r && r.running && r.running.active ? r : null })
+        Backend.call("framegen.status", {}, (r, e) => { root.frameGen = !e && r && r.settings ? r : null })
+        if (root.shell && root.shell.runningId) {
+            Backend.call("framegen.gamePresets", { gameId: root.shell.runningId }, (r, e) => {
+                if (!e && r) {
+                    root.presets = r.presets || []
+                    root.activePreset = r.active || ""
+                }
+            })
+        } else {
+            root.presets = []
+            root.activePreset = ""
+        }
         if (Ui.hardwareProfile === "bc250")
             Backend.call("bc250.status", {}, (r, e) => { if (!e && r) root.bc250 = r })
         if (root.shell && root.shell.loadPerfOverlay) root.shell.loadPerfOverlay()
         refreshJobs()
+    }
+    function setFg(params, aboutKey) {
+        Busy.run("framegen", qsTr("Changing…"), "framegen.set", params, r => {
+            if (r) root.frameGen = r
+        }, { about: aboutKey || Object.keys(params)[0] })
+    }
+    function toggleShader(id) {
+        const fg = root.frameGen
+        const s = (fg && fg.running && fg.running.active && fg.running.settings) || (fg && fg.settings) || ({})
+        const cur = Array.isArray(s.shaderEffects) ? s.shaderEffects.slice() : []
+        const idx = cur.indexOf(id)
+        if (idx >= 0) cur.splice(idx, 1)
+        else cur.push(id)
+        const payload = { shaderEffects: cur }
+        if (idx < 0 && !s.shaders) payload.shaders = true
+        root.setFg(payload, "fx:" + id)
+    }
+    function togglePreset(presetId) {
+        const gid = root.shell && root.shell.runningId ? root.shell.runningId : ""
+        if (!gid) return
+        const next = root.activePreset === presetId ? "" : presetId
+        Busy.run("reshade-active", qsTr("Updating…"), "framegen.setGamePreset", { gameId: gid, presetId: next }, r => {
+            if (!r) return
+            root.presets = r.presets || []
+            root.activePreset = r.active || ""
+        }, { about: "preset:" + presetId })
     }
     function refreshJobs() {
         Backend.call("jobs.list", {}, (r, e) => {
@@ -93,7 +135,11 @@ FocusScope {
         if (event.accepted) return
         if (kb.visible) return
         if (Buttons.is(event, Buttons.b)) {
-            if (view !== "main") {
+            if (view === "shaders") {
+                view = "postprocessing"
+                Sounds.play("back")
+                Qt.callLater(() => subList.forceActiveFocus())
+            } else if (view !== "main") {
                 view = "main"
                 Sounds.play("back")
                 Qt.callLater(root.focusMain)
@@ -173,7 +219,7 @@ FocusScope {
             ? { label: "Streaming", kind: "tile", span: 1, icon: "stream", on: !!streaming.enabled,
                 value: streaming.enabled ? "On" : "Off", hint: streaming.enabled ? "Turn off" : "Turn on",
                 busy: Busy.text("streaming"), action: () => controls.toggleStreaming() } : null,
-        { label: Theme.panes ? qsTr("Performance") : qsTr("Performance overlay"), kind: "tile", span: 1, icon: "speed",
+        { label: qsTr("Performance overlay"), kind: "tile", span: 1, icon: "speed",
           on: !!(root.shell && root.shell.perfLiveLevel > 0),
           value: root.shell ? root.shell.perfLevelName() : "Off", hint: "Change",
           busy: Busy.text("overlay"),
@@ -200,12 +246,31 @@ FocusScope {
           value: root.shell ? root.shell.gamepadModeName() : "Gamepad",
           hint: "Change", action: () => { if (root.shell) root.shell.cycleGamepadMode() } },
         root.frameGen
-            ? { label: qsTr("Post-processing"), kind: "tile", span: 1, icon: "split", on: true,
-                value: root.frameGen.running.settings.multiplier + "×", hint: "Change", busy: Busy.text("framegen"),
-                action: () => {
-                    const l = root.frameGen.multipliers, now = root.frameGen.running.settings.multiplier
-                    Busy.run("framegen", qsTr("Changing…"), "framegen.set", { multiplier: l[(l.indexOf(now) + 1) % l.length] }, r => root.frameGen = r)
-                } } : null,
+            ? (() => {
+                const fg = root.frameGen
+                const inGame = !!(fg.running)
+                const active = !!(fg.running && fg.running.active)
+                const s = (active && fg.running.settings) || fg.settings || ({})
+                const fgOn = s.frameGenEnabled !== false
+                const anyOn = fgOn || !!s.scaling || !!s.shaders || !!s.antiLag
+                const val = fg.reason ? qsTr("Unavailable")
+                    : (inGame && !active) ? qsTr("Off")
+                    : fgOn ? qsTr("%1×").arg(Format.number(s.multiplier || 2))
+                    : anyOn ? qsTr("On") : qsTr("Off")
+                return {
+                    label: qsTr("Post-processing"), kind: "tile", span: 1, icon: "split",
+                    on: !fg.reason && (inGame ? active && anyOn : anyOn),
+                    value: val,
+                    extra: !fg.reason && (!inGame || active) && fgOn ? qsTr("Frame gen") : "",
+                    hint: qsTr("Configure"), busy: Busy.text("framegen"),
+                    toggle: !fg.reason ? () => root.setFg({ frameGenEnabled: !fgOn }, "frameGenEnabled") : null,
+                    toggleHint: fgOn ? qsTr("Frame gen off") : qsTr("Frame gen on"),
+                    action: () => {
+                        root.view = "postprocessing"
+                        Qt.callLater(() => subList.forceActiveFocus())
+                    }
+                }
+            })() : null,
         (audio.sinks || []).length > 1
             ? { label: "Sound output", kind: "tile", span: 1, icon: "volume", on: true,
                 value: audio.defaultSink || "Default", hint: "Change", busy: Busy.text("sound-output"), action: () => root.cycleSink() } : null,
@@ -281,6 +346,226 @@ FocusScope {
         action: () => { root.closed(); root.shell.push(Qt.resolvedUrl("DownloadsPage.qml"), { shell: root.shell }) } }] : [])
         .concat(root.jobs.length ? root.jobs.map(j => ({ text: j.title, subtitle: root.jobLine(j) }))
                                  : [{ text: qsTr("Nothing downloading"), enabled: false }])
+
+    readonly property var postprocessingItems: {
+        const fg = root.frameGen
+        if (!fg || !fg.settings) return [{ text: qsTr("Unavailable"), enabled: false }]
+        const inGame = !!fg.running
+        const active = !!(fg.running && fg.running.active)
+        const s = (active && fg.running.settings) || fg.settings
+        const be = fg.backend || s.backend || "mako"
+        const isMako = be === "mako"
+        const fgOn = s.frameGenEnabled !== false
+        const rows = []
+        if (fg.reason) {
+            rows.push({ text: qsTr("Status"), detail: qsTr("Unavailable"), subtitle: fg.reason, enabled: false })
+        } else if (inGame && !active) {
+            rows.push({
+                text: qsTr("Turn on and restart game"),
+                subtitle: qsTr("Post-processing activates when the game launches."),
+                action: () => { root.closed(); if (root.shell && root.shell.restartWithFrameGen) root.shell.restartWithFrameGen(fg) }
+            })
+        }
+        if (fg.makoInstalled && fg.lsfgInstalled) {
+            rows.push({
+                text: qsTr("Engine"), detail: isMako ? qsTr("MAKO") : qsTr("lsfg-vk"),
+                busy: Busy.about("framegen") === "backend" ? Busy.text("framegen") : "",
+                action: () => root.setFg({ backend: isMako ? "lsfg" : "mako" }, "backend")
+            })
+        }
+        rows.push({
+            text: qsTr("Frame generation"), detail: fgOn ? qsTr("On") : qsTr("Off"),
+            busy: Busy.about("framegen") === "frameGenEnabled" ? Busy.text("framegen") : "",
+            action: () => root.setFg({ frameGenEnabled: !fgOn }, "frameGenEnabled")
+        })
+        if (fgOn) {
+            const mults = fg.multipliers || [2, 3, 4]
+            rows.push({
+                text: s.fgMode === "adaptive" ? qsTr("Maximum multiplier") : qsTr("Multiplier"),
+                detail: qsTr("%1×").arg(Format.number(s.multiplier || 2)),
+                busy: Busy.about("framegen") === "multiplier" ? Busy.text("framegen") : "",
+                action: () => root.setFg({ multiplier: mults[(mults.indexOf(s.multiplier) + 1) % mults.length] }, "multiplier")
+            })
+            if (isMako) {
+                const isAdapt = s.fgMode === "adaptive"
+                rows.push({
+                    text: qsTr("Mode"), detail: isAdapt ? qsTr("Adaptive") : qsTr("Fixed"),
+                    busy: Busy.about("framegen") === "fgMode" ? Busy.text("framegen") : "",
+                    action: () => root.setFg({ fgMode: isAdapt ? "fixed" : "adaptive" }, "fgMode")
+                })
+                if (isAdapt) {
+                    const fpsChoices = fg.targetFpsChoices || [0, 60, 90, 120]
+                    const curFps = s.targetFps || 0
+                    rows.push({
+                        text: qsTr("Target frame rate"),
+                        detail: curFps === 0 ? qsTr("Match display") : qsTr("%1 FPS").arg(Format.number(curFps)),
+                        busy: Busy.about("framegen") === "targetFps" ? Busy.text("framegen") : "",
+                        action: () => root.setFg({ targetFps: fpsChoices[(fpsChoices.indexOf(curFps) + 1) % fpsChoices.length] }, "targetFps")
+                    })
+                }
+                if (fg.losslessInstalled || s.model === "lossless-scaling") {
+                    const isLs = s.model === "lossless-scaling"
+                    rows.push({
+                        text: qsTr("Model"), detail: isLs ? qsTr("Lossless Scaling") : qsTr("MAKO (built-in)"),
+                        busy: Busy.about("framegen") === "model" ? Busy.text("framegen") : "",
+                        action: () => root.setFg({ model: isLs ? "mako-fg" : "lossless-scaling" }, "model")
+                    })
+                    if (isLs) {
+                        const is4 = s.lsfgModel === "lsfg-4.0"
+                        rows.push({
+                            text: qsTr("Lossless model"), detail: is4 ? qsTr("LSFG 4.0") : qsTr("LSFG 3.1"),
+                            busy: Busy.about("framegen") === "lsfgModel" ? Busy.text("framegen") : "",
+                            action: () => root.setFg({ lsfgModel: is4 ? "lsfg-3.1" : "lsfg-4.0" }, "lsfgModel")
+                        })
+                    }
+                }
+            }
+            const flows = [{ value: 1.0, text: qsTr("Best") }, { value: 0.8, text: qsTr("Balanced") },
+                           { value: 0.6, text: qsTr("Fast") }, { value: 0.4, text: qsTr("Fastest") }]
+            const fi = Math.max(0, flows.findIndex(f => Math.abs(f.value - s.flowScale) < 0.01))
+            rows.push({
+                text: qsTr("Flow quality"), detail: flows[fi].text,
+                busy: Busy.about("framegen") === "flowScale" ? Busy.text("framegen") : "",
+                action: () => root.setFg({ flowScale: flows[(fi + 1) % flows.length].value }, "flowScale")
+            })
+            rows.push({
+                text: qsTr("Performance mode"), detail: s.performance ? qsTr("On") : qsTr("Off"),
+                busy: Busy.about("framegen") === "performance" ? Busy.text("framegen") : "",
+                action: () => root.setFg({ performance: !s.performance }, "performance")
+            })
+            if (isMako) {
+                rows.push({
+                    text: qsTr("Ultra performance"), detail: s.ultraPerformance ? qsTr("On") : qsTr("Off"),
+                    busy: Busy.about("framegen") === "ultraPerformance" ? Busy.text("framegen") : "",
+                    action: () => root.setFg({ ultraPerformance: !s.ultraPerformance }, "ultraPerformance")
+                })
+                const hrs = fg.gpuHeadrooms || [0, 5, 10, 15, 20]
+                const curHr = s.gpuHeadroom || 0
+                rows.push({
+                    text: qsTr("GPU headroom"), detail: curHr === 0 ? qsTr("Off") : qsTr("%1%").arg(Format.number(curHr)),
+                    busy: Busy.about("framegen") === "gpuHeadroom" ? Busy.text("framegen") : "",
+                    action: () => root.setFg({ gpuHeadroom: hrs[(hrs.indexOf(curHr) + 1) % hrs.length] }, "gpuHeadroom")
+                })
+            }
+        }
+        if (isMako) {
+            rows.push({
+                text: qsTr("Anti-Lag"), detail: s.antiLag ? qsTr("On") : qsTr("Off"),
+                busy: Busy.about("framegen") === "antiLag" ? Busy.text("framegen") : "",
+                action: () => root.setFg({ antiLag: !s.antiLag }, "antiLag")
+            })
+            const hdrs = [{ value: "performance", text: qsTr("Performance") },
+                          { value: "balanced", text: qsTr("Balanced") },
+                          { value: "quality", text: qsTr("Quality") }]
+            const hi = Math.max(0, hdrs.findIndex(h => h.value === (s.hdrQuality || "performance")))
+            rows.push({
+                text: qsTr("HDR quality"), detail: hdrs[hi].text,
+                busy: Busy.about("framegen") === "hdrQuality" ? Busy.text("framegen") : "",
+                action: () => root.setFg({ hdrQuality: hdrs[(hi + 1) % hdrs.length].value }, "hdrQuality")
+            })
+            rows.push({
+                text: qsTr("Scaling"), detail: s.scaling ? qsTr("On") : qsTr("Off"),
+                busy: Busy.about("framegen") === "scaling" ? Busy.text("framegen") : "",
+                action: () => root.setFg({ scaling: !s.scaling }, "scaling")
+            })
+            if (s.scaling) {
+                const methods = [{ value: "mako", text: qsTr("MAKO Scaler") }, { value: "native", text: qsTr("Native") }]
+                if (fg.losslessInstalled || s.scalingMethod === "ls1")
+                    methods.splice(1, 0, { value: "ls1", text: qsTr("LS1") })
+                const mi = Math.max(0, methods.findIndex(m => m.value === (s.scalingMethod || "mako")))
+                rows.push({
+                    text: qsTr("Scaling method"), detail: methods[mi].text,
+                    busy: Busy.about("framegen") === "scalingMethod" ? Busy.text("framegen") : "",
+                    action: () => root.setFg({ scalingMethod: methods[(mi + 1) % methods.length].value }, "scalingMethod")
+                })
+                const factors = fg.scalingFactors || [1.25, 1.5, 1.75, 2.0]
+                const fi2 = Math.max(0, factors.findIndex(f => Math.abs(f - (s.scalingFactor || 1.5)) < 0.01))
+                rows.push({
+                    text: qsTr("Scaling factor"), detail: qsTr("%1×").arg(Format.number(factors[fi2])),
+                    busy: Busy.about("framegen") === "scalingFactor" ? Busy.text("framegen") : "",
+                    action: () => root.setFg({ scalingFactor: factors[(fi2 + 1) % factors.length] }, "scalingFactor")
+                })
+                const sharpSteps = [0.0, 0.25, 0.5, 0.8, 1.0]
+                const si = Math.max(0, sharpSteps.findIndex(v => Math.abs(v - (s.scalingSharpness ?? 0.8)) < 0.01))
+                rows.push({
+                    text: qsTr("Sharpness"), detail: qsTr("%1%").arg(Format.number(Math.round(sharpSteps[si] * 100))),
+                    busy: Busy.about("framegen") === "scalingSharpness" ? Busy.text("framegen") : "",
+                    action: () => root.setFg({ scalingSharpness: sharpSteps[(si + 1) % sharpSteps.length] }, "scalingSharpness")
+                })
+                rows.push({
+                    text: qsTr("Scaling anti-aliasing"), detail: s.scalingAntiAliasing ? qsTr("On") : qsTr("Off"),
+                    busy: Busy.about("framegen") === "scalingAntiAliasing" ? Busy.text("framegen") : "",
+                    action: () => root.setFg({ scalingAntiAliasing: !s.scalingAntiAliasing }, "scalingAntiAliasing")
+                })
+            }
+            const selected = Array.isArray(s.shaderEffects) ? s.shaderEffects : []
+            const totalActive = selected.length + (root.activePreset ? 1 : 0)
+            const shaderActive = !!s.shaders || totalActive > 0 || (s.shaderSharpening || "none") !== "none" || (s.shaderAntiAliasing || "none") !== "none"
+            rows.push({
+                text: qsTr("Shaders & filters"),
+                detail: totalActive > 0 ? (totalActive === 1 ? qsTr("1 active") : qsTr("%1 active").arg(Format.number(totalActive)))
+                      : shaderActive ? qsTr("On") : qsTr("Off"),
+                action: () => {
+                    root.view = "shaders"
+                    Qt.callLater(() => subList.forceActiveFocus())
+                }
+            })
+        }
+        return rows
+    }
+
+    readonly property var shaderItems: {
+        const fg = root.frameGen
+        if (!fg || !fg.settings) return []
+        const active = !!(fg.running && fg.running.active)
+        const s = (active && fg.running.settings) || fg.settings
+        const sharpVal = s.shaderSharpening || "none"
+        const aaVal = s.shaderAntiAliasing || "none"
+        const selected = Array.isArray(s.shaderEffects) ? s.shaderEffects : []
+        const catalog = fg.shaderCatalog || []
+        const rows = [
+            { text: qsTr("Enable shaders"), detail: s.shaders ? qsTr("On") : qsTr("Off"),
+              busy: Busy.about("framegen") === "shaders" ? Busy.text("framegen") : "",
+              action: () => root.setFg({ shaders: !s.shaders }, "shaders") },
+            { text: qsTr("Shader sharpening"),
+              detail: sharpVal === "cas" ? qsTr("CAS") : sharpVal === "dls" ? qsTr("DLS") : qsTr("Off"),
+              busy: Busy.about("framegen") === "shaderSharpening" ? Busy.text("framegen") : "",
+              action: () => {
+                  const order = ["none", "cas", "dls"]
+                  root.setFg({ shaderSharpening: order[(order.indexOf(sharpVal) + 1) % order.length] }, "shaderSharpening")
+              } },
+            { text: qsTr("Shader anti-aliasing"),
+              detail: aaVal === "fxaa" ? qsTr("FXAA") : aaVal === "smaa" ? qsTr("SMAA") : qsTr("Off"),
+              busy: Busy.about("framegen") === "shaderAntiAliasing" ? Busy.text("framegen") : "",
+              action: () => {
+                  const order = ["none", "fxaa", "smaa"]
+                  root.setFg({ shaderAntiAliasing: order[(order.indexOf(aaVal) + 1) % order.length] }, "shaderAntiAliasing")
+              } },
+        ]
+        for (let i = 0; i < catalog.length; i++) {
+            const fx = catalog[i]
+            const on = selected.indexOf(fx.id) >= 0
+            rows.push({
+                text: fx.label,
+                inUse: on,
+                detail: on ? (Theme.hard ? qsTr("✓ On") : qsTr("On")) : "",
+                busy: Busy.about("framegen") === ("fx:" + fx.id) ? Busy.text("framegen") : "",
+                action: () => root.toggleShader(fx.id),
+            })
+        }
+        for (let pIdx = 0; pIdx < root.presets.length; pIdx++) {
+            const pr = root.presets[pIdx]
+            const isOn = pr.id === root.activePreset
+            rows.push({
+                text: pr.name || pr.id,
+                inUse: isOn,
+                detail: isOn ? (Theme.hard ? qsTr("✓ On") : qsTr("On")) : "",
+                busy: Busy.about("reshade-active") === ("preset:" + pr.id) ? Busy.text("reshade-active") : "",
+                action: () => root.togglePreset(pr.id),
+            })
+        }
+        return rows
+    }
 
     Rectangle { anchors.fill: parent; color: Theme.scrim }
     // At Home it draws the sheet; in a game the Guide's sheet is under it.
@@ -488,7 +773,11 @@ FocusScope {
                       margins: Theme.panes ? 16 : panel.inset; topMargin: Theme.panes ? 140 : 24; bottomMargin: Theme.panes ? 52 : 24
                       rightMargin: Theme.panes ? 24 : panel.inset }
             rowHeight: Theme.row
-            items: root.view === "wifi" ? root.wifiItems : root.view === "downloads" ? root.downloadItems : root.btItems
+            items: root.view === "wifi" ? root.wifiItems
+                 : root.view === "downloads" ? root.downloadItems
+                 : root.view === "postprocessing" ? root.postprocessingItems
+                 : root.view === "shaders" ? root.shaderItems
+                 : root.btItems
         }
 
         HintBar {

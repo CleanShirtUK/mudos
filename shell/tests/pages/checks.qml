@@ -20,12 +20,18 @@ Item {
         property string browserUrl: ""
         property string runningId: ""
         property var runningGame: ({})
+        property var perfOverlay: ({ installed: true, level: 0, game: 0 })
+        property var display: ({ rates: [], refreshHz: 0 })
+        property var emulatorRows: []
         function toast(text, kind) { said = said.concat([text]) }
         function notice(title, text) { said = said.concat([title]) }
         function push(file, props) { return stack.push(file, props || {}) }
         function pop(expected) { if (stack.depth > 1 && (!expected || stack.currentItem === expected)) stack.pop() }
         function focusContent() {}
         function perfLevelName(level) { return String(level) }
+        function perfChoice(current, pick) { return { current: current, options: [{ value: 0, text: "Off" }, { value: 1, text: "FPS" }], pick: pick } }
+        function frameGenActive(fg) { return !!(fg && fg.running && fg.running.active) }
+        function jobFor() { return null }
         StackView { id: stack; anchors.fill: parent }
     }
     Component { id: plain; Item {} }
@@ -1081,6 +1087,129 @@ Item {
                 verify(ratio(Theme.accent, Theme.background) >= 3, f.id + " as an edge")
             }
             Theme.flavour = was
+        }
+
+        // ---- post-processing, in-game guide, shaders & overlay -----------------
+        function sampleFrameGen(over) {
+            const base = {
+                layer: true, makoInstalled: true, lsfgInstalled: true, vkbasaltInstalled: true,
+                backend: "mako", backends: ["mako", "lsfg"], models: ["mako-fg", "lossless-scaling"],
+                lsfgModels: ["lsfg-3.1", "lsfg-4.0"], fgModes: ["fixed", "adaptive"],
+                targetFpsChoices: [0, 60, 90, 120], gpuHeadrooms: [0, 5, 10, 15, 20],
+                hdrQualities: ["performance", "balanced", "quality"],
+                scalingMethods: ["mako", "ls1", "native"], scalingFactors: [1.25, 1.5, 1.75, 2.0],
+                multipliers: [2, 3, 4], losslessInstalled: false, losslessOwned: false, reason: "",
+                shaderCatalog: [{ id: "clarity", label: "Clarity" }, { id: "vibrance", label: "Vibrance" }],
+                settings: {
+                    backend: "mako", frameGenEnabled: true, fgMode: "fixed", targetFps: 0,
+                    multiplier: 2, flowScale: 0.8, performance: true, model: "mako-fg",
+                    lsfgModel: "lsfg-3.1", ultraPerformance: false, antiLag: false, gpuHeadroom: 0,
+                    hdrQuality: "performance", scaling: false, scalingMethod: "mako",
+                    scalingFactor: 1.5, scalingSharpness: 0.8, scalingAntiAliasing: false,
+                    shaders: false, shaderSharpening: "none", shaderAntiAliasing: "none",
+                    shaderEffects: []
+                },
+                running: { gameId: "steam:10", active: true, settings: null }
+            }
+            const merged = Object.assign({}, base, over || {})
+            if (over && over.settings) merged.settings = Object.assign({}, base.settings, over.settings)
+            if (merged.running && merged.running.active && !merged.running.settings) merged.running.settings = merged.settings
+            return merged
+        }
+        Component {
+            id: mockGuide
+            QtObject {
+                property var frameGen: null
+                property var askRestart: null
+                property var settings: ({ items: [] })
+            }
+        }
+        function test_in_game_guide_has_no_web_browser_and_full_postprocessing() {
+            shell.runningId = "steam:10"
+            shell.runningGame = { id: "steam:10", title: "Demo" }
+            const gamePage = open("InGamePage.qml", { part: "game", guide: createTemporaryObject(mockGuide, root) })
+            verify(!gamePage.gameRows.some(r => r.key === "web"))
+
+            let askedRestart = 0
+            const guideObj = createTemporaryObject(mockGuide, root, { frameGen: sampleFrameGen(), askRestart: () => { askedRestart++ } })
+            const pp = open("InGamePage.qml", { part: "performance", guide: guideObj })
+            compare(pp.title, "Post-processing")
+            answer("framegen.gamePresets", { gameId: "steam:10", active: "", presets: [{ id: "p1", name: "Warm" }] })
+            const keys = () => pp.performanceRows.map(r => r.key)
+            verify(keys().includes("frameGenEnabled"))
+            verify(keys().includes("multiplier"))
+            verify(keys().includes("fgMode"))
+            verify(keys().includes("scaling"))
+            verify(keys().includes("antiLag"))
+            verify(keys().includes("hdrQuality"))
+            verify(keys().includes("shaders-menu"))
+            compare(pp.performanceRows.find(r => r.key === "frameGenEnabled").text, "Frame generation")
+
+            // Turning Frame generation Off hides Multiplier while keeping Post-processing controls.
+            pp.performanceRows.find(r => r.key === "frameGenEnabled").panel.pick(false)
+            compare(asked("framegen.set").slice(-1)[0].params.frameGenEnabled, false)
+            answer("framegen.set", sampleFrameGen({ settings: { frameGenEnabled: false } }))
+            verify(!pp.performanceRows.some(r => r.key === "multiplier"))
+            verify(pp.performanceRows.some(r => r.key === "scaling"))
+            verify(pp.performanceRows.some(r => r.key === "shaders-menu"))
+
+            // Multi-select checkmark shaders & Browse ReShade presets inside nested menu.
+            const shRow = pp.performanceRows.find(r => r.key === "shaders-menu")
+            const subItems = Theme.panes ? shRow.rows : shRow.panel.options
+            verify(subItems.some(r => r.text === "Clarity"))
+            verify(subItems.some(r => r.text === "Vibrance"))
+            verify(subItems.some(r => r.text === "Warm"))
+            verify(subItems.some(r => r.text === "Browse ReShade presets…"))
+            subItems.find(r => r.text === "Clarity").action()
+            compare(asked("framegen.set").slice(-1)[0].params.shaderEffects, ["clarity"])
+            answer("framegen.set", sampleFrameGen({ settings: { shaders: true, shaderEffects: ["clarity"] } }))
+            const shRow2 = pp.performanceRows.find(r => r.key === "shaders-menu")
+            const sub2 = Theme.panes ? shRow2.rows : shRow2.panel.options
+            const clarity2 = sub2.find(r => r.text === "Clarity")
+            verify((clarity2.value || clarity2.detail || "").includes("\u2713"))
+            sub2.find(r => r.text === "Vibrance").action()
+            compare(asked("framegen.set").slice(-1)[0].params.shaderEffects, ["clarity", "vibrance"])
+
+            // Inactive game prompts restart when turning on post-processing.
+            guideObj.frameGen = sampleFrameGen({ running: { gameId: "steam:10", active: false, settings: null } })
+            pp.performanceRows.find(r => r.key === "postproc").action()
+            compare(askedRestart, 1)
+
+            shell.runningId = ""
+            shell.runningGame = ({})
+        }
+        function test_framegen_page_folds_overlay_and_separates_toggle_and_shaders() {
+            const page = open("FrameGenPage.qml", { part: "framegen" })
+            compare(page.title, "Post-processing")
+            answer("framegen.status", sampleFrameGen({ running: null }))
+            answer("perfoverlay.status", { level: 1, levels: [] })
+            const rows = page.flatRows
+            verify(rows.some(r => r.key === "overlay"))
+            verify(rows.some(r => r.key === "frameGenEnabled" && r.text === "Frame generation"))
+            verify(rows.some(r => r.key === "multiplier"))
+            verify(rows.some(r => r.key === "shaders-menu"))
+
+            const perfPart = open("FrameGenPage.qml", { part: "performance" })
+            compare(perfPart.title, "Overlay")
+        }
+        function test_game_manage_postprocessing_exposes_mako_controls() {
+            const owner = {
+                gameId: "steam:42", game: { id: "steam:42", title: "Test Game" },
+                frameGen: { gameId: "steam:42", mode: "on", enabled: true, emulated: false, reason: "", preset: null, presetsCount: 0 },
+                perfGame: 0, loadFrameGen: () => {}
+            }
+            const page = open("GameManagePage.qml", { part: "performance", owner: owner, gameId: "steam:42", gameTitle: "Test Game" })
+            compare(page.title, "Post-processing")
+            answer("framegen.status", sampleFrameGen({ running: null }))
+            answer("framegen.gamePresets", { gameId: "steam:42", active: "", presets: [] })
+            const keys = page.performanceRows.map(r => r.key)
+            verify(keys.includes("framegen"))
+            verify(keys.includes("frameGenEnabled"))
+            verify(keys.includes("multiplier"))
+            verify(keys.includes("scaling"))
+            verify(keys.includes("antiLag"))
+            verify(keys.includes("shaders-menu"))
+            verify(keys.includes("overlay"))
         }
     }
 }
