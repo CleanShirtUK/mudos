@@ -35,7 +35,6 @@ Item {
                    detail: Busy.on("framegen") ? Busy.text("framegen") : s.frameGenActive(fg) ? Format.number(fg.running.settings.multiplier) + "\u00d7" : qsTr("Off"),
                    action: () => s.nextMultiplier(fg, r => rows.frameGen = r) }
                : { text: qsTr("Post-processing"), icon: "split", detail: qsTr("Not used"), enabled: false },
-            { text: qsTr("Web browser"), icon: "globe", action: () => s.openBrowser() },
             { text: qsTr("Quick settings"), icon: "gear", action: () => s.openQuickSettings() },
             { text: qsTr("Power"), icon: "power", action: () => s.openPowerMenu() },
             { text: qsTr("Quit game"), icon: "quit", danger: true, action: () => rows.askQuit ? rows.askQuit() : s.quitGame() },

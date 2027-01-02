@@ -10,31 +10,47 @@ FocusScope {
     property int tab: 0
     readonly property bool wholeScreen: true
     readonly property var here: content.children[tab] || null
-    readonly property var zones: ["home", "installed", "owned", "store", "friends", "settings", "search"]
+    readonly property var zones: ["home", "installed", "owned", "store", "friends", "settings", "search", "downloads", "power"]
     readonly property string zone: zones[tab]      // the area it is in, as the bumpers count them (Panes.areas)
 
+    onShellChanged: if (shell) shell.tabsHome = page
+    Component.onDestruction: if (shell && shell.tabsHome === page) shell.tabsHome = null
+
+    function moveSound(toZone) {
+        const fromPos = Panes.areas.indexOf(zones[tab])
+        const toPos = Panes.areas.indexOf(toZone)
+        Sounds.play(toPos >= fromPos ? "space-right" : "space-left")
+    }
     function showTab(i) {
-        const to = Math.max(0, Math.min(5, i))
-        if (to !== tab) Sounds.play(to > tab ? "space-right" : "space-left")
+        const to = Math.max(0, Math.min(zones.length - 1, i))
+        if (to !== tab) moveSound(zones[to])
         // An area opens on its first category.
         if (to !== tab && content.children[to].arrive) content.children[to].arrive()
         tab = to
         content.children[tab].forceActiveFocus()
     }
+    function openZone(where, passing) {
+        if (where === "search") { search(passing); return }
+        const i = zones.indexOf(where)
+        if (i >= 0) showTab(i)
+    }
     // `passing`: by the bumpers, where the keyboard would stop them.
     function search(passing) {
-        if (tab !== 6) { Sounds.play(tab < 4 ? "space-right" : "space-left"); finder.arrive(); tab = 6 }
+        if (tab !== 6) { moveSound("search"); finder.arrive(); tab = 6 }
         finder.forceActiveFocus()
         if (!passing) finder.openKeyboard()
     }
     function openSettings(key, row) {
-        if (tab !== 5) { Sounds.play("space-right"); tab = 5 }
+        if (tab !== 5) { moveSound("settings"); tab = 5 }
         settings.forceActiveFocus()
         settings.open(key || "", row || "")
     }
     // Starts on Home without taking the controller: a theme switched from a
     // page leaves that page on top, and it keeps the controller.
-    Component.onCompleted: content.children[0].focus = true
+    Component.onCompleted: {
+        content.children[0].focus = true
+        if (shell) shell.tabsHome = page
+    }
 
     Keys.onPressed: (event) => {
         if (event.key === Buttons.start) { showTab(5); event.accepted = true }
@@ -63,6 +79,70 @@ FocusScope {
             function arrive() { at = "network"; toList() }
         }
         SearchView { id: finder; shell: page.shell }
+        FocusScope {
+            id: downloadsTab
+            function arrive() { downloadsPage.forceActiveFocus() }
+            Text {
+                x: Theme.margin; y: 120
+                text: qsTr("Downloads")
+                textFormat: Text.PlainText
+                color: Theme.barText
+                font.family: Theme.headingFont
+                font.pixelSize: Theme.textLarge
+                font.weight: Theme.headingWeight
+            }
+            Text {
+                visible: downloadsPage.detail !== ""
+                anchors { right: parent.right; rightMargin: Theme.margin }
+                y: 129
+                text: downloadsPage.detail
+                textFormat: Text.PlainText
+                color: Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+            }
+            DownloadsPage {
+                id: downloadsPage
+                shell: page.shell
+                bare: true
+                focus: true
+                x: Theme.margin - 24
+                y: 204
+                width: parent.width - 2 * (Theme.margin - 24)
+                height: parent.height - y - Theme.footHeight
+            }
+            HintBar {
+                anchors { right: parent.right; bottom: parent.bottom; rightMargin: rise; bottomMargin: rise }
+                hints: downloadsPage.shownHints
+            }
+        }
+        FocusScope {
+            id: powerTab
+            function arrive() { powerPage.arrive(); powerPage.forceActiveFocus() }
+            Text {
+                x: Theme.margin; y: 120
+                text: qsTr("Power")
+                textFormat: Text.PlainText
+                color: Theme.barText
+                font.family: Theme.headingFont
+                font.pixelSize: Theme.textLarge
+                font.weight: Theme.headingWeight
+            }
+            PowerPage {
+                id: powerPage
+                shell: page.shell
+                bare: true
+                focus: true
+                x: Theme.margin - 24
+                y: 204
+                width: parent.width - 2 * (Theme.margin - 24)
+                height: parent.height - y - Theme.footHeight
+            }
+            HintBar {
+                anchors { right: parent.right; bottom: parent.bottom; rightMargin: rise; bottomMargin: rise }
+                hints: powerPage.shownHints
+            }
+        }
     }
     TopBar {
         id: bar

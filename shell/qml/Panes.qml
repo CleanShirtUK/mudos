@@ -59,9 +59,12 @@ QtObject {
             .concat((networks || []).map(n => ({ key: n.id, text: Format.providerName(n.id), page: "FriendsPane.qml", props: { network: n.id } })))
     }
     // The areas of the main bar, in the order the bumpers go through them.
-    readonly property var areas: ["home", "installed", "owned", "store", "search", "friends", "settings"]
+    readonly property var areas: Theme.bladed
+        ? ["home", "installed", "owned", "store", "friends", "settings"]
+        : ["home", "installed", "owned", "store", "search", "friends", "downloads", "settings", "power"]
     readonly property var areaNames: ({ home: qsTr("Home"), installed: qsTr("Installed"), owned: qsTr("Owned"), store: qsTr("Store"),
-                                        search: qsTr("Search"), friends: qsTr("Friends"), settings: qsTr("Settings") })
+                                        search: qsTr("Search"), friends: qsTr("Friends"), downloads: qsTr("Downloads"),
+                                        settings: qsTr("Settings"), power: qsTr("Power") })
     // Where the bumpers go from one, for the hints.
     function beside(area) {
         return [["lb", Nav.beside(area, -1)], ["rb", Nav.beside(area, 1)]].filter(s => s[1]).map(s => ({ button: s[0], text: areaNames[s[1]] }))

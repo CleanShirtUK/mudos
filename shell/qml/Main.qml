@@ -454,6 +454,7 @@ Window {
     // game still there, stopped: Guide goes back to it.
     // `passing`: on the way along the bar (the bumpers), where Search waits
     // for A: its keyboard would stop them there.
+    property var tabsHome: null
     function openArea(where, passing) {
         if (runningId !== "" && guideOpen) {
             closeGuide(true)
@@ -463,12 +464,20 @@ Window {
         stack.pop(null)
         if (!homePage) return
         if (where === "search") homePage.search(passing)
+        else if (tabsHome && tabsHome.openZone) tabsHome.openZone(where, passing)
+        else if (where === "downloads") openDownloads()
+        else if (where === "power") openPowerMenu()
         else showTab(({ home: 0, installed: 1, owned: 2, store: 3, friends: 4, settings: 5 })[where])
     }
     function openDownloads() {
+        if (runningId !== "" && guideOpen) { closeGuide(true); Gamescope.gameInFront = false }
+        if (tabsHome && tabsHome.openZone) {
+            stack.pop(null)
+            tabsHome.openZone("downloads")
+            return
+        }
         const at = stack.currentItem
         if (at && at.zone === "downloads") return
-        if (runningId !== "" && guideOpen) { closeGuide(true); Gamescope.gameInFront = false }
         push(Qt.resolvedUrl("DownloadsPage.qml"), { shell: home })
     }
     function stepArea(from, by) {
