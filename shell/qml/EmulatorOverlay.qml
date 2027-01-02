@@ -11,6 +11,11 @@ FocusScope {
     property string message: ""
     property int previousIndex: 0
     readonly property bool needsRestart: rows.some(row => row.pending && row.timing === "restart")
+    readonly property string emulatorName: shell && shell.runningGame && shell.runningGame.emulator || ""
+    readonly property string scopeLabel: scope !== "game" ? qsTr("Set for this game")
+        : emulatorName ? qsTr("Set as default for %1").arg(emulatorName) : qsTr("Set as default for this emulator")
+    readonly property string resetLabel: scope === "game" ? qsTr("Revert to default") : qsTr("Back to standard settings")
+    readonly property string resetHelp: scope === "game" ? "" : qsTr("For every game on this system, except what you changed for one game.")
     signal closed()
 
     function timing(row) {
@@ -24,9 +29,8 @@ FocusScope {
         ? [{ key: "menu", text: qsTr("Emulator menu"), enabled: !saving, about: qsTr("Goes back to the game and opens the emulator's own menu."),
              help: qsTr("Goes back to the game and opens the emulator's own menu."), action: () => shell.openEmulatorMenu() }] : []
     readonly property var items: Theme.panes ? ownMenu.concat(rows.map(row => asides(row))).concat([
-        { key: "scope", text: scope === "game" ? qsTr("Set for all games") : qsTr("Set for this game"), enabled: !saving, action: () => change("", scope === "game" ? "system" : "game") },
-        { key: "reset", text: scope === "game" ? qsTr("Same as other games") : qsTr("Back to standard settings"), enabled: !saving,
-          about: scope === "game" ? qsTr("Forgets what you changed for this game.") : qsTr("For every game on this system, except what you changed for one game."),
+        { key: "scope", text: scopeLabel, enabled: !saving, action: () => change("", scope === "game" ? "system" : "game") },
+        { key: "reset", text: resetLabel, enabled: !saving, about: resetHelp,
           action: () => change("reset", scope) },
     ], needsRestart ? [{ key: "restart", text: qsTr("Restart the game"), about: qsTr("So that your changes are used."), enabled: !saving, action: restart }] : []) : []
     function asides(row) {
@@ -136,9 +140,7 @@ FocusScope {
                               ? qsTr("In use now: %1").arg(root.choiceLabel(row, row.activeValue)) : "",
                     enabled: !root.saving, action: () => root.choose(row)
                   }))).concat([{
-                      text: root.scope === "game" ? qsTr("Same as other games") : qsTr("Back to standard settings"),
-                      help: root.scope === "game" ? qsTr("Forgets what you changed for this game.")
-                                                  : qsTr("For every game on this system, except what you changed for one game."),
+                      text: root.resetLabel, help: root.resetHelp,
                       enabled: !root.saving, action: () => root.change("reset", root.scope)
                   }]).concat(root.needsRestart ? [{
                       text: qsTr("Restart the game"),
@@ -177,7 +179,7 @@ FocusScope {
                 anchors { right: parent.right; bottom: parent.bottom }
                 seated: true
                 hints: [{button: "a", text: qsTr("Select")}, {button: "b", text: qsTr("Back")}]
-                       .concat(root.picker ? [] : [{button: "y", text: root.scope === "game" ? qsTr("Set for all games") : qsTr("Set for this game")}])
+                       .concat(root.picker ? [] : [{button: "y", text: root.scopeLabel}])
             }
         }
     }

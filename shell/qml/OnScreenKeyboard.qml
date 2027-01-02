@@ -181,6 +181,8 @@ FocusScope {
     HintBar {
         id: keyHints
         seated: true
+        scale: implicitWidth > kb.width - 48 ? Math.max(0, kb.width - 48) / implicitWidth : 1
+        transformOrigin: Item.Bottom
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 18 }
         hints: [
             { button: "x", text: qsTr("Delete") },

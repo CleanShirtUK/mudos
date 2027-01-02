@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Shapes
 import Mudos
 
 // The bar across the top of every hard-edged screen, and the same on each: the
@@ -19,10 +20,8 @@ FocusScope {
     signal downloads()
     // How far the download is, beside its icon while there is one.
     readonly property var waiting: Backend.jobs.filter(j => j.state === "running" || j.state === "queued")
-    readonly property string progress: {
-        const job = waiting.find(j => j.state === "running") || waiting[0]
-        return !job ? "" : job.progress >= 0 ? qsTr("%1%").arg(Format.number(Math.round(job.progress * 100))) : "…"
-    }
+    readonly property var job: waiting.find(j => j.state === "running") || waiting[0]
+    readonly property string progress: job && job.progress >= 0 ? qsTr("%1%").arg(Format.number(job.progress * 100)) : ""
     height: Theme.barHeight
     readonly property int inset: Theme.hard ? 0 : 20      // its pills clear of the screen's edge, over the categories' own
 
@@ -59,19 +58,43 @@ FocusScope {
         property string area: ""
         property string word: ""
         property string icon: ""
-        property string note: ""       // after the icon
+        readonly property bool loading: area === "downloads" && !!bar.job && !bar.progress
+        readonly property real extra: loading ? spinner.width : noted.implicitWidth
         readonly property bool lit: bar.lit === area && area !== ""
         readonly property bool on: bar.area === area
         readonly property color ink: lit ? Theme.selectedText : on ? Theme.text : word ? Theme.textDim : Theme.text
         height: bar.height - Theme.edge
-        width: note ? 84 + noted.implicitWidth + 12 : icon ? 84 : label.implicitWidth + 48
+        width: extra ? 84 + extra + 12 : icon ? 84 : label.implicitWidth + 48
+        Behavior on width { enabled: spot.area === "downloads"; NumberAnimation { duration: Motion.moveTime; easing.type: Motion.curve } }
         ChosenBlock { anchors { fill: parent; margins: Theme.hard ? 0 : 12; leftMargin: Theme.hard ? 0 : 4; rightMargin: Theme.hard ? 0 : 4 } radius: Theme.pill(height); lift: 0; chosen: spot.lit; inUse: spot.on }
         Icon { x: 22; anchors.verticalCenter: parent.verticalCenter; name: spot.icon; size: 40; color: spot.ink }
+        Loader {
+            id: spinner
+            active: spot.loading
+            x: 74; anchors.verticalCenter: parent.verticalCenter
+            width: 24; height: 24
+            sourceComponent: Shape {
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    strokeColor: spot.ink
+                    strokeWidth: 3
+                    fillColor: "transparent"
+                    capStyle: ShapePath.RoundCap
+                    PathAngleArc { centerX: 12; centerY: 12; radiusX: 10; radiusY: 10; startAngle: -90; sweepAngle: 270 }
+                }
+                RotationAnimation on rotation {
+                    from: 0; to: 360
+                    duration: Motion.ms(900)
+                    loops: Animation.Infinite
+                    running: spinner.visible
+                    paused: running && !Ui.ambient
+                }
+            }
+        }
         Text {
             id: noted
-            visible: !!spot.note
             x: 74; anchors.verticalCenter: parent.verticalCenter
-            text: spot.note
+            text: spot.area === "downloads" ? bar.progress : ""
             color: spot.ink
             font.family: Theme.headingFont
             font.pixelSize: Theme.textSmall
@@ -121,7 +144,7 @@ FocusScope {
         anchors.right: parent.right
         Repeater {
             model: bar.closed ? [] : bar.icons
-            Spot { required property var modelData; area: modelData.area; icon: modelData.icon; note: area === "downloads" ? bar.progress : "" }
+            Spot { required property var modelData; area: modelData.area; icon: modelData.icon }
         }
         Divide { height: bar.height }
         Item {
@@ -130,8 +153,7 @@ FocusScope {
             readonly property int statusPad: Theme.hard ? 32 : 22
             width: status.width + statusPad + 32
             height: bar.height
-            // As far apart, as large and as heavy as the icons before it.
-            StatusRow { id: status; downloads: false; x: parent.statusPad; spacing: 44; anchors { verticalCenter: parent.verticalCenter; verticalCenterOffset: -1 } }
+            StatusRow { id: status; downloads: false; x: parent.statusPad; spacing: 24; anchors { verticalCenter: parent.verticalCenter; verticalCenterOffset: -1 } }
         }
     }
     // Blades: a page with the screen to itself; on a blade, the blade says it.

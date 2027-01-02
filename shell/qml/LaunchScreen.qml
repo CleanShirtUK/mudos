@@ -56,7 +56,7 @@ Rectangle {
     Column {
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 132 }
         spacing: 20
-        HeroTitle { visible: Theme.panes; width: parent.width; ink: "white"; text: root.game.title || "" }
+        HeroTitle { visible: Theme.panes; width: parent.width; lines: 0; ink: "white"; text: root.game.title || "" }
         Text {
             visible: !Theme.panes
             width: parent.width
@@ -68,9 +68,7 @@ Rectangle {
             font.letterSpacing: Theme.displaySpacing
             font.pixelSize: Theme.textHero
             font.weight: Font.Bold
-            fontSizeMode: Text.HorizontalFit
-            minimumPixelSize: Theme.textLarge
-            elide: Text.ElideRight
+            wrapMode: Text.Wrap   // word wrap, breaking even a single word wider than the screen
         }
         Row {
             spacing: 24
