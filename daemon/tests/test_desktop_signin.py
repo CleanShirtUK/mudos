@@ -397,8 +397,16 @@ class DesktopStoresTests(unittest.TestCase):
         self.assertEqual(text.count('system/lib/mudos-maxima-umu-run" "$LIB/bin/maxima-umu-run"'), 2)
 
     def test_features_need_their_clis(self):
-        self.assertEqual(deps.FEATURES_BY_ID["ea"].bundled, ("maxima_cli", "maxima_bootstrap"))
+        self.assertEqual(deps.FEATURES_BY_ID["ea"].bundled, ("maxima_cli", "maxima_bootstrap", "maxima_umu_run"))
         self.assertEqual(deps.FEATURES_BY_ID["ubisoft"].bundled, ("optima_cli",))
+        self.assertEqual(deps.FEATURES_BY_ID["steam"].bundled, ("aurelia",))
+        self.assertEqual(deps.FEATURES_BY_ID["itchio"].bundled, ("butler",))
+        self.assertEqual(deps.FEATURES_BY_ID["amazon"].bundled, ("nile",))
+        self.assertEqual(deps.FEATURES_BY_ID["xodus"].bundled, ("xodus_cli", "xodus_service"))
+        self.assertEqual(deps.FEATURES_BY_ID["emulation"].bundled, ("orbis",))
+        self.assertEqual(deps.FEATURES_BY_ID["lsfg"].bundled, ("mako_renderer",))
+        self.assertIn("gamescope", deps.FEATURES_BY_ID["big_picture"].packages)
+        self.assertIn("waydroid", deps.FEATURES_BY_ID["android"].packages)
         usb = set(deps.FEATURES_BY_ID["usb_accounts"].bundled)
         self.assertTrue({"maxima_cli", "maxima_bootstrap", "optima_cli"} <= usb)
         battlenet = deps.FEATURES_BY_ID["battlenet"].packages
@@ -409,15 +417,38 @@ class DesktopStoresTests(unittest.TestCase):
             deps, "_libexec_search_dirs", return_value=[Path(tmp)]
         ), patch.object(deps.shutil, "which", return_value=None):
             missing, _pkgs = deps.missing_for_features({"ea", "ubisoft"})
-            self.assertEqual(missing, ["maxima_cli", "maxima_bootstrap", "optima_cli"])
+            self.assertEqual(missing, ["maxima_cli", "maxima_bootstrap", "maxima_umu_run", "optima_cli"])
             self.assertIn("maxima-cli", deps.feature_missing_names("ea"))
-            # The shim comes from this checkout, not a download.
+            # The shims come from this checkout, not a download.
             dest = deps.install_bundled_tool("maxima_bootstrap")
             self.assertEqual(dest, Path(tmp) / "bin/maxima-bootstrap")
             self.assertEqual(dest.read_bytes(), (ROOT / "system/lib/mudos-maxima-bootstrap").read_bytes())
             self.assertTrue(os.access(dest, os.X_OK))
             self.assertTrue(deps.is_bundled_installed("maxima_bootstrap"))
-            self.assertEqual(deps.missing_for_features({"ea"})[0], ["maxima_cli"])
+            self.assertEqual(deps.missing_for_features({"ea"})[0], ["maxima_cli", "maxima_umu_run"])
+
+    def test_libexec_bundled_tools_resolve_in_providers(self):
+        from types import SimpleNamespace
+
+        from mudosd.providers.amazon import nile_binary
+        from mudosd.providers.itchio import ItchioProvider
+        from mudosd.ps4_pkg import orbis_binary
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel in ("bin/nile", "bin/orbis", "butler/butler"):
+                p = root / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("#!/bin/sh\n")
+                p.chmod(0o755)
+            paths = SimpleNamespace(
+                libexec=root,
+                data=root / "data",
+                provider_config=lambda _name: root / "cfg",
+            )
+            self.assertEqual(nile_binary(paths), root / "bin/nile")
+            self.assertEqual(orbis_binary(paths), root / "bin/orbis")
+            itch = ItchioProvider(SimpleNamespace(paths=paths, profile="desktop"))
+            self.assertEqual(itch.butler.exe, root / "butler/butler")
 
 
 # ---- The GTK side, when a display and GTK 4 / libadwaita are here -------------

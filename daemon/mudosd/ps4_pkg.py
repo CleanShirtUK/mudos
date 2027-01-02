@@ -61,6 +61,11 @@ def orbis_binary(paths) -> Path:
     override = os.environ.get("MUDOS_ORBIS_BIN", "").strip()
     if override:
         return Path(override)
+    libexec = getattr(paths, "libexec", None)
+    if isinstance(libexec, (str, os.PathLike)):
+        bundled = Path(libexec) / "bin" / "orbis"
+        if bundled.is_file() and os.access(bundled, os.X_OK):
+            return bundled
     return paths.data / "tools" / "orbis" / ORBIS_SHA256 / "orbis.AppImage"
 
 

@@ -9,13 +9,13 @@ from gi.repository import Adw, Gio, GLib, Gtk
 
 from ..config import load_prefs, save_prefs
 from ..daemon import DaemonClient
-from ..feedback import Setting, press
 from ..dialogs import (
     open_homesaves_dialog,
     open_provider_signin_dialog,
     open_retroachievements_dialog,
     open_social_signin_dialog,
 )
+from ..feedback import Setting, press
 from ..guides import KEY_GUIDES, make_link_button
 from ..signin_logic import (
     DESKTOP_STORES,
@@ -487,7 +487,7 @@ class SettingsView(Gtk.ScrolledWindow):
         self._aurelia_signed_in = aurelia_in
         if not aurelia_inst:
             self.steam_aurelia_row.set_subtitle(
-                "Optional — install aurelia-bin (AUR) for full owned library &amp; achievements without an API key"
+                "Run desktop/install-desktop.sh (or install Aurelia in Setup) for full owned library &amp; achievements"
             )
             self.steam_aurelia_btn.set_label("Not Installed")
             self.steam_aurelia_btn.set_sensitive(False)

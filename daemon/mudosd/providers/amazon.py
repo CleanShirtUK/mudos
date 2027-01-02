@@ -40,6 +40,11 @@ def nile_binary(paths) -> Path:
     override = os.environ.get("MUDOS_NILE_BIN", "").strip()
     if override:
         return Path(override)
+    libexec = getattr(paths, "libexec", None)
+    if isinstance(libexec, (str, os.PathLike)):
+        bundled = Path(libexec) / "bin" / "nile"
+        if bundled.is_file() and os.access(bundled, os.X_OK):
+            return bundled
     return paths.data / "tools" / "nile" / NILE_SHA256 / "nile"
 
 

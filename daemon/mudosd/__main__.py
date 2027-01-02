@@ -146,8 +146,13 @@ def _watch_parent(stop: asyncio.Event) -> asyncio.Task | None:
 
 
 async def main_async(args: argparse.Namespace) -> None:
+    import os
     paths = Paths.from_env()
     paths.ensure()
+    libexec_bin = str(paths.libexec / "bin")
+    path_parts = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    if libexec_bin not in path_parts:
+        os.environ["PATH"] = os.pathsep.join([libexec_bin, *path_parts])
     mode = getattr(args, "mode", "console") or "console"
     profile = getattr(args, "profile", "") or ("desktop" if mode == "desktop" else "pc")
     default_sock = paths.runtime / ("mudos-desktop.sock" if mode == "desktop" else "mudos.sock")

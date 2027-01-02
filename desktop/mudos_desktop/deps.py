@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -25,12 +26,15 @@ class BundledTool:
     url: str
     sha256: str
     dest_rel: str          # relative to libexec root (e.g. "bin/legendary")
-    archive_kind: str = "" # "", "targz", "zip"
+    archive_kind: str = "" # "", "targz", "tarxz", "zip", "zip_dir", "mako_pkg"
     archive_member: str = ""
     executable: bool = True
     # Shipped in this checkout instead of downloaded (relative to the
     # repository root, or to the installed lib dir): url/sha256 stay empty.
     local_source: str = ""
+    sha512: str = ""       # optional alternative to sha256 (e.g. nexus-backend)
+    symlink_rel: str = ""  # optional symlink created inside libexec root
+    check_files: tuple[str, ...] = ()  # optional absolute/user paths that satisfy installation
 
 
 @dataclass(frozen=True)
@@ -61,6 +65,14 @@ class FeatureSpec:
 
 
 BUNDLED_TOOLS: dict[str, BundledTool] = {
+    "aurelia": BundledTool(
+        id="aurelia",
+        name="Aurelia",
+        description="Lightweight Steam CLI/daemon (QR sign-in, owned library, and Steam achievements)",
+        url="https://github.com/Drackrath/Aurelia/releases/download/v0.5.8/aurelia_linux_x86_64",
+        sha256="86fd987f57b95bd9ad3ca3edd4235074e29995483e8597de3e48a5ab6ab53ba9",
+        dest_rel="bin/aurelia",
+    ),
     "legendary": BundledTool(
         id="legendary",
         name="Legendary",
@@ -121,6 +133,78 @@ BUNDLED_TOOLS: dict[str, BundledTool] = {
         sha256="",
         dest_rel="bin/maxima-bootstrap",
         local_source="system/lib/mudos-maxima-bootstrap",
+    ),
+    "maxima_umu_run": BundledTool(
+        id="maxima_umu_run",
+        name="maxima-umu-run",
+        description="Mudos's umu-run wrapper for maxima-cli (skips repeat registry imports)",
+        url="",
+        sha256="",
+        dest_rel="bin/maxima-umu-run",
+        local_source="system/lib/mudos-maxima-umu-run",
+    ),
+    "xodus_cli": BundledTool(
+        id="xodus_cli",
+        name="xodus-cli",
+        description="Xbox PC / Game Pass GDK/MSIXVC downloader & launcher CLI (nexus-backend 0.2.16)",
+        url="https://github.com/domsvoboda/nexus-backend/releases/download/backend-v0.2.16/xodus-nexus-backend-0.2.16-linux-x86_64.tar.xz",
+        sha256="",
+        sha512="6010c0ffbc3b56768119981a39485af9aa6932e0837e0140f4ce754467f6eecaa09907efeaa8142be1d405108319b14cb8d4d80f67b2b43ee0126feda9a21473",
+        dest_rel="bin/xodus-cli",
+        archive_kind="tarxz",
+        archive_member="xodus-cli",
+    ),
+    "xodus_service": BundledTool(
+        id="xodus_service",
+        name="xodus-service",
+        description="Xbox PC / Game Pass runtime service daemon (nexus-backend 0.2.16)",
+        url="https://github.com/domsvoboda/nexus-backend/releases/download/backend-v0.2.16/xodus-nexus-backend-0.2.16-linux-x86_64.tar.xz",
+        sha256="",
+        sha512="6010c0ffbc3b56768119981a39485af9aa6932e0837e0140f4ce754467f6eecaa09907efeaa8142be1d405108319b14cb8d4d80f67b2b43ee0126feda9a21473",
+        dest_rel="bin/xodus-service",
+        archive_kind="tarxz",
+        archive_member="xodus-service",
+    ),
+    "nile": BundledTool(
+        id="nile",
+        name="Nile",
+        description="Amazon Games / Prime Gaming CLI (v1.2.0)",
+        url="https://github.com/imLinguin/nile/releases/download/v1.2.0/nile_linux_x86_64",
+        sha256="d73519514df9d52c50c6feec629373cc3a0d9504e087b6c7372a8ca8a95e7bfe",
+        dest_rel="bin/nile",
+    ),
+    "butler": BundledTool(
+        id="butler",
+        name="Butler",
+        description="itch.io download, patching, and install CLI",
+        url="https://broth.itch.zone/butler/linux-amd64-head/14520a9ce53420f46d9f79860c166aefe7f7b47a/archive/default",
+        sha256="847dca3f2723541fb44e30664026d8ab7c0a0589f7e1d15b0f021abc09277c1f",
+        dest_rel="butler/butler",
+        archive_kind="zip_dir",
+        archive_member="butler",
+        symlink_rel="bin/butler",
+    ),
+    "orbis": BundledTool(
+        id="orbis",
+        name="Orbis CLI",
+        description="PlayStation 4 .pkg / FPKG unpacker AppImage (v0.6.0)",
+        url="https://github.com/Antti/orbis/releases/download/v0.6.0/orbis-cli-0.6.0-linux-x86_64.AppImage",
+        sha256="698328815d4ffc3395bb4364b65095598c06bef34d900ac4bfe5b30fd77efbdd",
+        dest_rel="bin/orbis",
+    ),
+    "mako_renderer": BundledTool(
+        id="mako_renderer",
+        name="MAKO Renderer",
+        description="Post-processing Vulkan layer (frame generation, scaling, Anti-Lag, and vkBasalt shaders)",
+        url="https://github.com/eugeniosegala/MAKO/releases/download/render-v5.9.0/mako-renderer-bin-5.9.0-1-x86_64.pkg.tar.zst",
+        sha256="69ca7532cfc08ffe181a0310ae324d7cbf292c92529749cc525f8284aa7f3d59",
+        dest_rel="mako-render/.version",
+        archive_kind="mako_pkg",
+        executable=False,
+        check_files=(
+            "/usr/share/vulkan/implicit_layer.d/VkLayer_MAKO_render.json",
+            "~/.local/share/vulkan/implicit_layer.d/VkLayer_MAKO_render.json",
+        ),
     ),
     "ludusavi": BundledTool(
         id="ludusavi",
@@ -266,6 +350,24 @@ SYSTEM_PACKAGES: dict[str, SystemPackage] = {
                      "/usr/lib64/girepository-1.0/WebKit-6.0.typelib",
                      "/usr/lib/x86_64-linux-gnu/girepository-1.0/WebKit-6.0.typelib"),
     ),
+    "qrencode": SystemPackage(
+        id="qrencode",
+        name="qrencode",
+        description="Renders QR codes for Steam and companion mobile sign-in dialogs",
+        pacman="qrencode",
+        dnf="qrencode",
+        apt="qrencode",
+        check_bins=("qrencode",),
+    ),
+    "waydroid": SystemPackage(
+        id="waydroid",
+        name="Waydroid",
+        description="Android container runtime for installing and launching Android apps (APK / XAPK)",
+        pacman="waydroid",
+        dnf="waydroid",
+        apt="waydroid",
+        check_bins=("waydroid",),
+    ),
     "gamescope": SystemPackage(
         id="gamescope",
         name="gamescope (optional)",
@@ -291,9 +393,10 @@ FEATURES: tuple[FeatureSpec, ...] = (
     FeatureSpec(
         id="steam",
         title="Desktop Steam",
-        subtitle="Auto-detect installed Steam games across all drives + optional uninstalled backlog",
+        subtitle="Auto-detect installed Steam games across all drives + Aurelia QR sign-in and achievements",
         default_enabled=True,
-        packages=("steam",),
+        bundled=("aurelia",),
+        packages=("steam", "qrencode"),
     ),
     FeatureSpec(
         id="epic",
@@ -312,18 +415,35 @@ FEATURES: tuple[FeatureSpec, ...] = (
         packages=("umu-launcher",),
     ),
     FeatureSpec(
+        id="itchio",
+        title="itch.io",
+        subtitle="DRM-free indie games and Butler installs from itch.io",
+        default_enabled=False,
+        bundled=("butler",),
+        packages=("umu-launcher", "webkit"),
+    ),
+    FeatureSpec(
+        id="amazon",
+        title="Amazon Games",
+        subtitle="Prime Gaming &amp; Amazon Games library via Nile and GE-Proton",
+        default_enabled=False,
+        bundled=("nile",),
+        packages=("umu-launcher", "webkit"),
+    ),
+    FeatureSpec(
         id="xodus",
         title="Xbox / Game Pass",
         subtitle="Modern GDK / MSIXVC Xbox PC &amp; Game Pass games via xodus-cli, xgameruntime, and Proton-XO",
         default_enabled=False,
-        packages=("xodus", "umu-launcher", "webkit"),
+        bundled=("xodus_cli", "xodus_service"),
+        packages=("umu-launcher", "webkit"),
     ),
     FeatureSpec(
         id="ea",
         title="EA app",
         subtitle="Your EA and EA Play library via maxima-cli and GE-Proton (no EA app needed)",
         default_enabled=False,
-        bundled=("maxima_cli", "maxima_bootstrap"),
+        bundled=("maxima_cli", "maxima_bootstrap", "maxima_umu_run"),
         packages=("umu-launcher", "webkit"),
     ),
     FeatureSpec(
@@ -344,16 +464,32 @@ FEATURES: tuple[FeatureSpec, ...] = (
     FeatureSpec(
         id="emulation",
         title="Emulation &amp; RomM",
-        subtitle="Play local ROMs or connect a self-hosted RomM server with RetroAchievements",
+        subtitle="Play local ROMs or connect a self-hosted RomM server with RetroAchievements and PS4 .pkg support",
         default_enabled=True,
+        bundled=("orbis",),
         packages=("retroarch",),
     ),
     FeatureSpec(
         id="lsfg",
-        title="Frame Generation (LSFG-VK)",
-        subtitle="Lossless Scaling Vulkan frame generation (2× / 3× / 4×) globally or per game",
-        default_enabled=False,
+        title="Post-processing (MAKO &amp; LSFG-VK)",
+        subtitle="MAKO frame generation, scaling, Anti-Lag, and ReShade shaders (with lsfg-vk fallback)",
+        default_enabled=True,
+        bundled=("mako_renderer",),
         packages=("lsfg-vk",),
+    ),
+    FeatureSpec(
+        id="big_picture",
+        title="Big Picture Mode (Nested Compositor)",
+        subtitle="Runs Big Picture and launched games inside one nested gamescope window",
+        default_enabled=True,
+        packages=("gamescope",),
+    ),
+    FeatureSpec(
+        id="android",
+        title="Android Apps (Waydroid)",
+        subtitle="Install and run Android TV apps, APKs, and XAPKs via Waydroid",
+        default_enabled=False,
+        packages=("waydroid",),
     ),
     FeatureSpec(
         id="mangohud",
@@ -419,6 +555,9 @@ def _local_source(spec: BundledTool) -> Path | None:
 
 def is_bundled_installed(tool_id: str) -> bool:
     spec = BUNDLED_TOOLS[tool_id]
+    for raw in spec.check_files:
+        if Path(raw).expanduser().exists():
+            return True
     for root in _libexec_search_dirs():
         dest = root / spec.dest_rel
         if dest.is_file() and (not spec.executable or os.access(dest, os.X_OK)):
@@ -587,13 +726,67 @@ def package_install_command(package_ids: list[str], *, for_pkexec: bool = False)
     return (["sudo", *base] if pm != "rpm-ostree" else base), pretty
 
 
+def _extract_mako_user_pkg(pkg_path: Path, lib_root: Path) -> Path:
+    """Extract MAKO Renderer `.pkg.tar.zst` user-locally and rewrite layer manifest paths."""
+    mako_lib = lib_root / "mako-render"
+    share_root = Path.home() / ".local" / "share"
+    mako_share = share_root / "mako-render"
+    layer_dir = share_root / "vulkan" / "implicit_layer.d"
+    with tempfile.TemporaryDirectory(prefix="mudos-mako-x-") as work:
+        extracted = Path(work) / "x"
+        extracted.mkdir(parents=True, exist_ok=True)
+        if shutil.which("bsdtar"):
+            subprocess.run(["bsdtar", "-xf", str(pkg_path), "-C", str(extracted)], check=True)
+        else:
+            subprocess.run(["tar", "--zstd", "-xf", str(pkg_path), "-C", str(extracted)], check=True)
+        shutil.rmtree(mako_lib, ignore_errors=True)
+        shutil.rmtree(mako_share, ignore_errors=True)
+        mako_lib.mkdir(parents=True, exist_ok=True)
+        mako_share.mkdir(parents=True, exist_ok=True)
+        layer_dir.mkdir(parents=True, exist_ok=True)
+        if (extracted / "usr/lib").is_dir():
+            shutil.copytree(extracted / "usr/lib", mako_lib / "lib", symlinks=True)
+        if (extracted / "usr/lib32").is_dir():
+            shutil.copytree(extracted / "usr/lib32", mako_lib / "lib32", symlinks=True)
+        if (extracted / "usr/share/mako-render").is_dir():
+            shutil.copytree(extracted / "usr/share/mako-render", mako_share, symlinks=True)
+        if (extracted / "usr/share/vulkan/implicit_layer.d").is_dir():
+            shutil.copytree(extracted / "usr/share/vulkan/implicit_layer.d", layer_dir, symlinks=True, dirs_exist_ok=True)
+
+    manifests = list(layer_dir.glob("*.json"))
+    vk_dir = mako_share / "vulkan" / "vkbasalt.d"
+    if vk_dir.is_dir():
+        manifests.extend(vk_dir.glob("*.json"))
+    for mf in manifests:
+        try:
+            data = json.loads(mf.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        layer = data.get("layer")
+        if not isinstance(layer, dict):
+            continue
+        lib_path = str(layer.get("library_path") or "")
+        if not lib_path or lib_path.startswith("/"):
+            continue
+        arch = str(layer.get("library_arch") or "64")
+        base = mako_lib / ("lib32" if arch == "32" else "lib")
+        matches = list(base.rglob(Path(lib_path).name)) if base.is_dir() else []
+        if matches:
+            layer["library_path"] = str(matches[0])
+            mf.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    stamp = mako_lib / ".version"
+    stamp.write_text("5.9.0\n", encoding="utf-8")
+    return stamp
+
+
 def install_bundled_tool(
     tool_id: str,
     on_progress: Callable[[float, str], None] | None = None,
 ) -> Path:
-    """Download, SHA-256-verify, and install one bundled tool into `~/.local/lib/mudos/`."""
+    """Download, checksum-verify, and install one bundled tool into `~/.local/lib/mudos/`."""
     spec = BUNDLED_TOOLS[tool_id]
-    dest = user_libexec_dir() / spec.dest_rel
+    lib_root = user_libexec_dir()
+    dest = lib_root / spec.dest_rel
     dest.parent.mkdir(parents=True, exist_ok=True)
 
     if spec.local_source:
@@ -615,7 +808,9 @@ def install_bundled_tool(
     with tempfile.NamedTemporaryFile(prefix=f"mudos-{tool_id}-", delete=False) as tmp_fh:
         tmp_path = Path(tmp_fh.name)
     try:
-        h = hashlib.sha256()
+        algo = "sha512" if spec.sha512 else "sha256"
+        expected = spec.sha512 or spec.sha256
+        h = hashlib.new(algo)
         with urllib.request.urlopen(req, timeout=120) as resp, tmp_path.open("wb") as out:
             total = int(resp.headers.get("Content-Length") or 0)
             done = 0
@@ -627,19 +822,55 @@ def install_bundled_tool(
                     on_progress(0.05 + 0.80 * min(1.0, done / total), f"Downloading {spec.name}…")
 
         if on_progress:
-            on_progress(0.88, f"Verifying SHA-256 checksum for {spec.name}…")
+            on_progress(0.88, f"Verifying {algo.upper()} checksum for {spec.name}…")
         digest = h.hexdigest()
-        if digest != spec.sha256:
+        if digest != expected:
             raise RuntimeError(
-                f"{spec.name} checksum mismatch (got {digest[:12]}…, expected {spec.sha256[:12]}…)"
+                f"{spec.name} checksum mismatch (got {digest[:12]}…, expected {expected[:12]}…)"
             )
 
         if on_progress:
             on_progress(0.94, f"Installing {spec.name}…")
 
+        if spec.archive_kind == "mako_pkg":
+            result = _extract_mako_user_pkg(tmp_path, lib_root)
+            if on_progress:
+                on_progress(1.0, f"Installed {spec.name}")
+            return result
+
+        if spec.archive_kind == "zip_dir":
+            target_dir = dest.parent
+            shutil.rmtree(target_dir, ignore_errors=True)
+            target_dir.mkdir(parents=True, exist_ok=True)
+            resolved_dir = target_dir.resolve()
+            with zipfile.ZipFile(tmp_path, "r") as zf:
+                for info in zf.infolist():
+                    mode = info.external_attr >> 16
+                    if (mode & 0o170000) == 0o120000:
+                        raise RuntimeError(f"Unsafe symlink in {spec.name} archive")
+                    out_path = (resolved_dir / info.filename).resolve()
+                    if not out_path.is_relative_to(resolved_dir):
+                        raise RuntimeError(f"Unsafe path in {spec.name} archive")
+                    if info.is_dir():
+                        out_path.mkdir(parents=True, exist_ok=True)
+                        continue
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(info) as src, out_path.open("wb") as out:
+                        shutil.copyfileobj(src, out)
+            os.chmod(dest, 0o755 if spec.executable else 0o644)
+            if spec.symlink_rel:
+                link_path = lib_root / spec.symlink_rel
+                link_path.parent.mkdir(parents=True, exist_ok=True)
+                link_path.unlink(missing_ok=True)
+                link_path.symlink_to(os.path.relpath(dest, link_path.parent))
+            if on_progress:
+                on_progress(1.0, f"Installed {spec.name}")
+            return dest
+
         tmp_dest = dest.with_suffix(dest.suffix + ".tmp")
-        if spec.archive_kind == "targz":
-            with tarfile.open(tmp_path, "r:gz") as tf:
+        if spec.archive_kind in ("targz", "tarxz"):
+            tar_mode = "r:gz" if spec.archive_kind == "targz" else "r:xz"
+            with tarfile.open(tmp_path, tar_mode) as tf:
                 member = next(
                     (m for m in tf.getmembers() if Path(m.name).name == spec.archive_member),
                     None,
@@ -666,6 +897,11 @@ def install_bundled_tool(
 
         os.chmod(tmp_dest, 0o755 if spec.executable else 0o644)
         tmp_dest.replace(dest)
+        if spec.symlink_rel:
+            link_path = lib_root / spec.symlink_rel
+            link_path.parent.mkdir(parents=True, exist_ok=True)
+            link_path.unlink(missing_ok=True)
+            link_path.symlink_to(os.path.relpath(dest, link_path.parent))
         if on_progress:
             on_progress(1.0, f"Installed {spec.name}")
         return dest

@@ -114,6 +114,11 @@ class DaemonClient:
                 if (cand / "bin").is_dir():
                     env["MUDOS_LIBEXEC"] = str(cand)
                     break
+        if libexec := env.get("MUDOS_LIBEXEC"):
+            libexec_bin = str(Path(libexec) / "bin")
+            path_parts = [p for p in env.get("PATH", "").split(os.pathsep) if p]
+            if libexec_bin not in path_parts:
+                env["PATH"] = os.pathsep.join([libexec_bin, *path_parts])
         env.update(self.env)
         cmd = [sys.executable, "-m", "mudosd", "--mode", "desktop", "--socket", str(self.sock_path)]
         log.info("starting desktop daemon: %s", " ".join(cmd))

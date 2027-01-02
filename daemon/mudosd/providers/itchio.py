@@ -88,8 +88,15 @@ class ItchioProvider(Provider):
 
     def __init__(self, ctx):
         super().__init__(ctx)
+        libexec = getattr(ctx.paths, "libexec", None)
+        bundled_butler = Path(libexec) / "butler" / "butler" if isinstance(libexec, (str, os.PathLike)) else None
+        butler_exe = (
+            bundled_butler
+            if bundled_butler is not None and bundled_butler.is_file() and os.access(bundled_butler, os.X_OK)
+            else ctx.paths.data / "tools/butler/butler"
+        )
         self.butler = Butler(
-            ctx.paths.data / "tools/butler/butler",
+            butler_exe,
             ctx.paths.provider_config(self.id) / "butler.db",
             ctx.profile == "handheld",
         )

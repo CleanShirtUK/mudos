@@ -548,7 +548,7 @@ class DesktopSteamProvider(Provider):
     kind = "store"
     needs_account = False
 
-    def __init__(self, ctx: "Context") -> None:
+    def __init__(self, ctx: Context) -> None:
         super().__init__(ctx)
         self._aurelia = None
 
@@ -556,6 +556,9 @@ class DesktopSteamProvider(Provider):
         exe = _find_aurelia()
         if not exe:
             self._aurelia = None
+            return None
+        paths = getattr(self.ctx, "paths", None)
+        if not isinstance(getattr(paths, "data", None), (str, os.PathLike)):
             return None
         if self._aurelia is None:
             from .steam import SteamProvider
@@ -639,7 +642,7 @@ class DesktopSteamProvider(Provider):
         if exe:
             return [exe]
         if shutil.which("flatpak"):
-            r = subprocess.run(["flatpak", "info", "com.valvesoftware.Steam"], capture_output=True)
+            r = subprocess.run(["flatpak", "info", "com.valvesoftware.Steam"], check=False, capture_output=True)
             if r.returncode == 0:
                 return ["flatpak", "run", "com.valvesoftware.Steam"]
         return []
