@@ -1,13 +1,17 @@
 """bc250-cu-apply against a stand-in umr that keeps the registers' values: the
 writes it makes, when it refuses, and this board's own stock cores."""
 
+import importlib.machinery
+import importlib.util
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOL = ROOT / "builds/bc250/bc250-cu-apply"
@@ -58,7 +62,8 @@ class CuApply(unittest.TestCase):
         self.log.write_text("")
         full = {**os.environ, "PATH": f"{self.d / 'bin'}:{os.environ['PATH']}", "BC250_CU_CONF": str(self.conf),
                 "UMR_LOG": str(self.log), "UMR_REGS": str(self.d / "regs"), "BC250_CU_FACTORY": str(self.factory),
-                "BC250_CU_CHANGED": str(self.changed), **env}
+                "BC250_CU_CHANGED": str(self.changed),
+                "BC250_CU_DRI": str(self.d / "no-dri"), **env}         # not this computer's own GPU
         full.pop("UMR_ASIC", None)
         proc = subprocess.run([sys.executable, str(TOOL), *args], env=full, capture_output=True, text=True, check=False)
         return proc.returncode, proc.stdout, self.log.read_text().splitlines()
@@ -140,6 +145,45 @@ class CuApply(unittest.TestCase):
         self.changed.touch()
         code, _, calls = self.run_tool("stock")                 # changed, and what to go back to is unknown
         self.assertEqual((code, self.spi(calls)), (1, []))
+
+    def load(self):
+        loader = importlib.machinery.SourceFileLoader("bc250_cu_apply", str(TOOL))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        mod = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, "dont_write_bytecode", True):
+            loader.exec_module(mod)
+        mod.FACTORY, mod.CHANGED = self.factory, self.changed
+        return mod
+
+    def info(self, *arrays, engines=2):
+        """struct drm_amdgpu_info_device as the kernel fills it in."""
+        bitmap = [0] * 16
+        for at, cus in zip((0, 1, 4, 5), arrays, strict=True):
+            bitmap[at] = cus
+        return struct.pack("<8I2Q2I16I", *[0] * 5, engines, 2, *[0] * 5, *bitmap).ljust(1024, b"\0")
+
+    def test_the_kernels_count_of_the_cores(self):
+        mod = self.load()
+        self.assertEqual(mod.masks_in(self.info(0x3F, 0x3F, 0x3F, 0x3F)), [7] * 4)       # a real board's answer
+        self.assertEqual(mod.masks_in(self.info(0x3F3, 0x3FF, 0x0FF, 0x3FF)), [0x1D, 0x1F, 0x0F, 0x1F])
+        self.assertIsNone(mod.masks_in(self.info(0xFF, 0, 0, 0, engines=1)))             # another GPU
+        self.assertIsNone(mod.masks_in(self.info(0x3E, 0x3F, 0x3F, 0x3F)))               # half a WGP
+        self.assertIsNone(mod.masks_in(self.info(0xFFF, 0x3F, 0x3F, 0x3F)))              # more than 5
+        self.assertIsNone(mod.masks_in(bytes(1024)))
+
+    def test_the_kernel_goes_before_the_registers_and_an_old_record(self):
+        mod = self.load()
+        umr = mock.Mock(dry=False)
+        umr.read.return_value = 0x00FC0001                      # what umr read on that board
+        with mock.patch.object(mod, "kernel_masks", return_value=None):
+            self.assertEqual(mod.factory_masks(umr), [3] * 4)
+        self.changed.parent.mkdir(exist_ok=True)
+        self.changed.touch()                                    # all 40 on since the start
+        with mock.patch.object(mod, "kernel_masks", return_value=[7] * 4):
+            self.assertEqual(mod.factory_masks(umr), [7] * 4)
+        self.assertEqual(self.recorded(), [7] * 4)
+        with mock.patch.object(mod, "kernel_masks", return_value=[0x1F] * 4):
+            self.assertEqual(mod.factory_masks(umr), [7] * 4)   # no reading: the record stands
 
     def test_masks(self):
         for bad in ("0x00,0x1f,0x1f,0x1f", "0x3f,0x1f,0x1f,0x1f", "0x20,0x1f,0x1f,0x1f", "0x1f,0x1f,0x1f",

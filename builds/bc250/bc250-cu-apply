@@ -8,10 +8,14 @@ the factory turned off differs from board to board, so there is no stock mask
 to write down: 0x07 in all four, which Mudos once took for it, is "stock" too.
 
 Through umr (AMD's register tool), on cyan_skillfish's graphics block:
-  0. mmCC_GC_SHADER_ARRAY_CONFIG is read in each shader array: its harvest
-     bits (16 and up, a bit per WGP turned off) are the factory's, until step
-     1 clears them. Kept in /var/lib/mudos/bc250-factory-wgp.json; a mark in
-     /run says that this start's registers are no longer the factory's.
+  0. The factory's masks are asked of the kernel, which counted the cores as
+     its driver started and still says so after step 1. Without an answer,
+     mmCC_GC_SHADER_ARRAY_CONFIG is read in each shader array: its harvest
+     bits (16 and up, a bit per WGP turned off) are the factory's until step
+     1 clears them. The kernel goes first because the two can differ: on one
+     board umr read 2 WGPs an array where the kernel had counted 3.
+     Kept in /var/lib/mudos/bc250-factory-wgp.json; a mark in /run says that
+     this start's registers are no longer the factory's.
   1. mmCC_GC_SHADER_ARRAY_CONFIG = 0, globally and in each shader array
      (clears the harvest bits, so the masks below can enable WGPs),
   2. mmSPI_PG_ENABLE_STATIC_WGP_MASK = the array's mask, in each array
@@ -34,10 +38,13 @@ unlock is rolled back by bc250-trial-check before this runs again.
 
 from __future__ import annotations
 
+import ctypes
+import fcntl
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -47,6 +54,10 @@ CONF = Path(os.environ.get("BC250_CU_CONF", "/etc/bc250-cu-live-manager.conf"))
 FACTORY = Path(os.environ.get("BC250_CU_FACTORY", "/var/lib/mudos/bc250-factory-wgp.json"))
 # In /run, so gone at the next start, as the registers' changes are.
 CHANGED = Path(os.environ.get("BC250_CU_CHANGED", "/run/mudos-bc250-cu-changed"))
+DRI = Path(os.environ.get("BC250_CU_DRI", "/dev/dri"))
+# DRM_IOCTL_AMDGPU_INFO asking AMDGPU_INFO_DEV_INFO (linux/amdgpu_drm.h).
+INFO_IOCTL = 1 << 30 | 32 << 16 | ord("d") << 8 | 0x45
+DEV_INFO = 0x16
 # On the hardware umr names the graphics block from IP discovery (gfx1013, as
 # the community tools use); its offline database calls it gfx1010. The first
 # that answers is used.
@@ -158,18 +169,56 @@ def wait_ready(umr: Umr, attempts: int = 60, delay: float = 1.0) -> None:
     raise RuntimeError(f"the GPU did not answer register reads after {attempts} tries")
 
 
+def masks_in(info: bytes) -> list[int] | None:
+    """The WGPs on in each array, from struct drm_amdgpu_info_device; None if
+    it is not a BC-250's 2 engines of 2 arrays of 5 WGPs."""
+    engines, arrays = struct.unpack_from("<2I", info, 20)
+    bitmap = struct.unpack_from("<16I", info, 56)       # [engine][array], a bit per CU
+    if (engines, arrays) != (2, 2):
+        return None
+    cu = [bitmap[se * 4 + sh] for se, sh in ROWS]
+    masks = [sum(1 << w for w in range(5) if c >> 2 * w & 3 == 3) for c in cu]
+    whole = all(c == sum(3 << 2 * w for w in range(5) if m >> w & 1) for c, m in zip(cu, masks))
+    return masks if whole and valid(masks) else None
+
+
+def kernel_masks() -> list[int] | None:
+    for node in sorted(DRI.glob("renderD*")):
+        buf = ctypes.create_string_buffer(1024)
+        ask = struct.pack("<QII16x", ctypes.addressof(buf), len(buf), DEV_INFO)
+        try:
+            fd = os.open(node, os.O_RDWR | os.O_CLOEXEC)
+            try:
+                fcntl.ioctl(fd, INFO_IOCTL, ask)
+            finally:
+                os.close(fd)
+        except OSError:
+            continue                                    # not amdgpu's, or no answer
+        if masks := masks_in(buf.raw):
+            return masks
+    return None
+
+
+def record(masks: list[int], source: dict, umr: Umr) -> None:
+    if masks != recorded_factory() and not umr.dry:
+        write_atomic(FACTORY, json.dumps({"masks": masks, **source}) + "\n")
+
+
 def factory_masks(umr: Umr) -> list[int] | None:
-    """The WGPs the factory left on in each array; None if nothing says. Read
-    from the registers only while they are untouched since the start; all of
-    them on is no reading (something else cleared the harvest bits: every
-    BC-250 has some turned off)."""
+    """The WGPs the factory left on in each array; None if nothing says. From
+    the kernel, or from the registers while they are untouched since the
+    start. All of them on is no reading (something else cleared the harvest
+    bits: every BC-250 has some turned off)."""
+    masks = kernel_masks()
+    if masks and masks != [FULL] * 4:
+        record(masks, {"source": "kernel"}, umr)
+        return masks
     if not CHANGED.exists():
         raw = [umr.read(REG_CC, bank) for bank in ROWS]
         if None not in raw:
             masks = [~(r >> HARVEST_SHIFT) & FULL for r in raw]
             if valid(masks) and masks != [FULL] * 4:
-                if masks != recorded_factory() and not umr.dry:
-                    write_atomic(FACTORY, json.dumps({"masks": masks, "registers": [f"0x{r:08x}" for r in raw]}) + "\n")
+                record(masks, {"source": "registers", "registers": [f"0x{r:08x}" for r in raw]}, umr)
                 return masks
         log("the factory's harvest bits could not be read: " + ", ".join("?" if r is None else f"0x{r:08x}" for r in raw))
     return recorded_factory()

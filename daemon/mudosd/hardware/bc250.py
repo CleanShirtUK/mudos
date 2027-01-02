@@ -350,6 +350,7 @@ class Bc250Hardware:
         }
         self._reboot_required = False
         self._factory_asked = False
+        self._factory_error = ""
         self._baseline: tuple[float, float] | None = None    # (°C, monotonic time taken)
         # Guided tuning interrupted by its own restart (the spare cores turn
         # on at a start) carries on as the console comes back.
@@ -693,7 +694,9 @@ class Bc250Hardware:
             await self._run_helper("bc250-cu-factory")
         except RpcError as err:
             log.warning("the graphics cores the factory left on could not be read: %s", err)
+            self._factory_error = str(err).split(" failed: ", 1)[-1]
             return None
+        self._factory_error = ""
         return factory_wgp_masks()
 
     async def rpc_cu_factory(self) -> dict[str, Any]:
@@ -701,7 +704,10 @@ class Bc250Hardware:
         stock masks have been read."""
         if self.tools()["cuUnlock"] and not self._factory_asked and not (self._test_task and not self._test_task.done()):
             self._factory_asked = await self._read_factory() is not None
-        return self.rpc_status()
+        status = self.rpc_status()
+        if self._factory_error and not status["cu"].get("factory"):
+            status["cu"]["factoryError"] = self._factory_error       # the page says what went wrong
+        return status
 
     async def rpc_cu_unlock_test(self, duration_sec: int = 15, target_mask: str = "") -> dict[str, Any]:
         if self._test_task and not self._test_task.done():
