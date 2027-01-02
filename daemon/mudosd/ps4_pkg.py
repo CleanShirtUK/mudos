@@ -53,6 +53,7 @@ _RETAIL_MSG = (
 )
 _UPDATE_NAME_RE = re.compile(r"(?<![a-z0-9])(upd|update|patch)(?![a-z0-9])|[-_]a0[1-9]\d{2}|[-_]v0[1-9]\d{2}", re.IGNORECASE)
 _ADDON_NAME_RE = re.compile(r"(?<![a-z0-9])dlc(?![a-z0-9])", re.IGNORECASE)
+_SKIPPED_ENTRY_RE = re.compile(r"warning:\s+skipped\s+([^:\r\n]+):", re.IGNORECASE)
 
 
 def orbis_binary(paths) -> Path:
@@ -134,6 +135,25 @@ def _is_retail_encryption_error(returncode: int, stdout: str, stderr: str, warni
         return True
     # Orbis exits 3 for incomplete reads (e.g. missing keys / unreadable SFO or PFS).
     return returncode == 3
+
+
+def _skipped_entries(stdout: str, stderr: str) -> list[str]:
+    out: list[str] = []
+    for m in _SKIPPED_ENTRY_RE.finditer(f"{stdout}\n{stderr}"):
+        entry = m.group(1).strip().replace("\\", "/").lstrip("/")
+        if entry:
+            out.append(entry)
+    return out
+
+
+def _is_nonessential_metadata_skip(returncode: int, stdout: str, stderr: str, staging: Path) -> bool:
+    """Return True when Orbis exited 3 solely for skipped non-essential ``sce_sys/`` metadata (e.g. ``license.info``)."""
+    if returncode != 3 or find_eboot(staging) is None:
+        return False
+    skipped = _skipped_entries(stdout, stderr)
+    if not skipped:
+        return False
+    return all(e.lower().startswith("sce_sys/") and e.lower() != "sce_sys/param.sfo" for e in skipped)
 
 
 def _isolated_env(scratch: Path) -> dict[str, str]:
@@ -407,10 +427,17 @@ async def unpack_pkgs(pkgs: list[Path], dest: Path, paths, job=None) -> Path:
             job=job,
         )
         if rc != 0:
-            if _is_retail_encryption_error(rc, out, err):
+            if _is_nonessential_metadata_skip(rc, out, err, staging):
+                log.warning(
+                    "orbis skipped non-essential metadata in %s (%s); continuing",
+                    base["path"].name,
+                    ", ".join(_skipped_entries(out, err)),
+                )
+            elif _is_retail_encryption_error(rc, out, err):
                 raise ProviderError(_RETAIL_MSG)
-            detail = err.strip() or f"exit code {rc}"
-            raise ProviderError(f"Could not unpack PlayStation 4 package {base['path'].name}: {detail}")
+            else:
+                detail = err.strip() or f"exit code {rc}"
+                raise ProviderError(f"Could not unpack PlayStation 4 package {base['path'].name}: {detail}")
 
         for upd in updates:
             if job is not None:
@@ -432,10 +459,17 @@ async def unpack_pkgs(pkgs: list[Path], dest: Path, paths, job=None) -> Path:
                 job=job,
             )
             if rc != 0:
-                if _is_retail_encryption_error(rc, out, err):
+                if _is_nonessential_metadata_skip(rc, out, err, staging):
+                    log.warning(
+                        "orbis skipped non-essential metadata in %s (%s); continuing",
+                        upd["path"].name,
+                        ", ".join(_skipped_entries(out, err)),
+                    )
+                elif _is_retail_encryption_error(rc, out, err):
                     raise ProviderError(_RETAIL_MSG)
-                detail = err.strip() or f"exit code {rc}"
-                raise ProviderError(f"Could not apply PlayStation 4 update {upd['path'].name}: {detail}")
+                else:
+                    detail = err.strip() or f"exit code {rc}"
+                    raise ProviderError(f"Could not apply PlayStation 4 update {upd['path'].name}: {detail}")
             shutil.rmtree(rollback, ignore_errors=True)
 
         if find_eboot(staging) is None:

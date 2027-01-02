@@ -94,6 +94,19 @@ elif cmd == "extract":
     if "fail_extract" in pkg.name.lower():
         print("missing passcode for entry", file=sys.stderr)
         sys.exit(3)
+    if "skip_license" in pkg.name.lower():
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "eboot.bin").write_bytes(b"BASE")
+        (out / "sce_sys").mkdir(exist_ok=True)
+        (out / "sce_sys/param.sfo").write_bytes(b"SFO-1.00")
+        print("warning: skipped sce_sys/license.info: no decryption key for slot 2", file=sys.stderr)
+        print("Incomplete: 21 files extracted; 1 entries skipped.", file=sys.stderr)
+        sys.exit(3)
+    if "skip_asset" in pkg.name.lower():
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "eboot.bin").write_bytes(b"BASE")
+        print("warning: skipped archives/data.pak: corrupt block", file=sys.stderr)
+        sys.exit(3)
     if "noeboot" in pkg.name.lower():
         out.mkdir(parents=True, exist_ok=True)
         (out / "README.txt").write_text("no binary")
@@ -222,6 +235,37 @@ class Ps4PkgTest(unittest.TestCase):
                 self.assertFalse(dest.exists())
                 if dest.parent.exists():
                     self.assertEqual(list(dest.parent.iterdir()), [])
+
+    def test_nonessential_metadata_skip_succeeds_and_asset_skip_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            orbis = _write_stub_orbis(tmp)
+            src = tmp / "src"
+            src.mkdir()
+            base_pkg = src / "skip_license_base.pkg"
+            upd_pkg = src / "game_update_101.pkg"
+            bad_pkg = src / "skip_asset_base.pkg"
+            base_pkg.write_bytes(b"BASEPKG" * 100)
+            upd_pkg.write_bytes(b"UPD101")
+            bad_pkg.write_bytes(b"BADPKG")
+
+            dest = tmp / "out" / "game"
+            with mock.patch.dict(os.environ, {"MUDOS_ORBIS_BIN": str(orbis)}), \
+                 mock.patch("mudosd.ps4_pkg.check_free_space"):
+                got = asyncio.run(ps4_pkg.unpack_pkgs([base_pkg, upd_pkg], dest, SimpleNamespace(data=tmp / "data")))
+            self.assertEqual(got, dest)
+            self.assertEqual((dest / "eboot.bin").read_bytes(), b"PATCH-01.01")
+            self.assertTrue((dest / "patch_01.01.txt").is_file())
+
+            bad_dest = tmp / "out" / "bad"
+            with (
+                mock.patch.dict(os.environ, {"MUDOS_ORBIS_BIN": str(orbis)}),
+                mock.patch("mudosd.ps4_pkg.check_free_space"),
+                self.assertRaises(ProviderError),
+            ):
+                asyncio.run(ps4_pkg.unpack_pkgs([bad_pkg], bad_dest, SimpleNamespace(data=tmp / "data")))
+            self.assertFalse(bad_dest.exists())
+            self.assertEqual(sorted(p.name for p in bad_dest.parent.iterdir()), ["game"])
 
 
 class RommAndPortPs4SharingTest(unittest.TestCase):
