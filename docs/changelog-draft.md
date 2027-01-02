@@ -43,6 +43,9 @@ We've built HDR support but couldn't test it, because we don't have an HDR displ
 - Mudos Desktop: add non-Steam games from installed apps or by browsing for any Linux/Windows executable or archive (`Ctrl+N`, link in place or copy into Mudos).
 - Mudos Desktop Big Picture Mode: launch `mudos-shell --desktop` from the Desktop launcher, hiding console-only settings and replacing Power with Exit Big Picture.
 - Apps section on Home (View / `Apps ›`): opens the built-in Web browser alongside YouTube, Twitch, Plex, Jellyfin, Spotify (with Widevine check), Internet Archive, and custom web apps.
+- BC-250: opt-in experimental hibernate (never sleep) in Settings › BC-250 hardware, with BIOS backup, automatic recovery on a failed wake, safe boot entry, save flushing, and optional Wake with USB controller for wired controllers and 2.4 GHz USB receivers on the blue USB 3.0 ports (Bluetooth cannot wake the BC-250).
+- Android apps (Waydroid): opt-in toggle and preflight check in Apps, listing installed Waydroid apps when enabled.
+- OpenBNet: opt-in read-only preview (`openbnet.enabled`); Battle.net stays the default.
 
 ## Fixed
 

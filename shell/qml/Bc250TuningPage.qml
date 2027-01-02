@@ -194,6 +194,20 @@ SubPage {
                 if (r) page.kyty = r
                 page.shell.toast(qsTr("Ready for PS5 games after a restart"), "good")
             }, { limit: 60000 }) }, kyty.modprobeOk ? qsTr("Done") : qsTr("Not done yet")),
+        row(qsTr("Experimental hibernate"),
+            qsTr("Hibernate only (never sleep). Saves are flushed first, a hang needs a power cut by hand, and a failed wake turns it off automatically."),
+            { key: "hibernate" },
+            (hw.hibernate && hw.hibernate.enabled) ? qsTr("On") : qsTr("Off"),
+            Ui.onOff(!!(hw.hibernate && hw.hibernate.enabled), v => page.change("hibernate", v ? qsTr("Enabling hibernate…") : qsTr("Disabling hibernate…"), "bc250.setHibernate", { enabled: v }))),
+        row(qsTr("Wake with USB controller"),
+            qsTr("Lets wired controllers and 2.4 GHz USB receivers on the blue USB 3.0 ports wake the console from hibernate. Bluetooth controllers cannot wake the BC-250."),
+            { key: "usbWake" },
+            (hw.hibernate && hw.hibernate.usbWake) ? qsTr("On") : qsTr("Off"),
+            Ui.onOff(!!(hw.hibernate && hw.hibernate.usbWake), v => page.change("usbWake", qsTr("Updating USB wake…"), "bc250.setHibernateUsbWake", { enabled: v }))),
+    ].concat(hw.hibernate && hw.hibernate.biosBackedUp ? [
+        row(qsTr("Restore BIOS setting"), qsTr("Puts back the BIOS setting saved before hibernate was enabled."),
+            { key: "biosRestore", action: () => page.change("biosRestore", qsTr("Restoring BIOS…"), "bc250.restoreHibernateBios", {}, () => page.shell.toast(qsTr("BIOS setting restored"), "good")) }),
+    ] : [], [
         row(qsTr("Reset to safe settings"), qsTr("Puts the graphics cores, speeds and fan back to normal."),
             { key: "safe", danger: true, action: () => resetConfirm.ask(
               qsTr("Reset to safe settings?"),
@@ -201,7 +215,7 @@ SubPage {
               qsTr("Reset"),
               () => page.change("safe", qsTr("Resetting…"), "bc250.safeDefaults", {}, () => page.shell.toast(qsTr("Safe settings restored"), "good")),
               true) }),
-    ].map(i => i.key && Busy.about("bc250") === i.key ? Object.assign(i, { busy: Busy.text("bc250") }) : i)
+    ]).map(i => i.key && Busy.about("bc250") === i.key ? Object.assign(i, { busy: Busy.text("bc250") }) : i)
 
     // Hard-edged: each row's own choices and readings under it, guided tuning
     // and the cores among them.

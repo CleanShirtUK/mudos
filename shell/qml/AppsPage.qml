@@ -9,6 +9,12 @@ SubPage {
     title: qsTr("Apps")
     property var apps: []
     property bool widevine: false
+    property var androidStatus: ({})
+    GameFilter {
+        id: androidFilter
+        provider: "android"
+        installedOnly: true
+    }
 
     hints: [{ button: "a", text: qsTr("Open") }, { button: "x", text: qsTr("Set address") }, { button: "b", text: qsTr("Back") }]
 
@@ -18,6 +24,16 @@ SubPage {
                 page.apps = r.apps || []
                 page.widevine = !!r.widevine
             }
+        })
+        Backend.call("android.status", {}, (r, err) => {
+            if (!err && r) page.androidStatus = r
+        })
+    }
+
+    function toggleAndroid() {
+        const next = !(page.androidStatus && page.androidStatus.enabled)
+        Busy.run("android-toggle", next ? qsTr("Turning on…") : qsTr("Turning off…"), "android.setEnabled", { enabled: next }, r => {
+            if (r) page.androidStatus = r
         })
     }
 
@@ -108,6 +124,35 @@ SubPage {
                 icon: "plus",
                 action: () => page.addCustom(),
             })
+            androidFilter.revision; Backend.games.revision
+            for (let k = 0; k < androidFilter.count; k++) {
+                const ag = androidFilter.get(k)
+                rows.push({
+                    key: "android:" + ag.id,
+                    text: ag.title,
+                    icon: "phone",
+                    value: qsTr("Android"),
+                    action: () => shell.launch(ag.id),
+                })
+            }
+            if (page.androidStatus && (page.androidStatus.waydroidInstalled || page.androidStatus.enabled)) {
+                rows.push({
+                    key: "android-toggle",
+                    text: qsTr("Android apps (Waydroid)"),
+                    icon: "phone",
+                    value: page.androidStatus.enabled ? (page.androidStatus.ready ? qsTr("Ready") : qsTr("Needs setup")) : qsTr("Off"),
+                    busy: Busy.text("android-toggle"),
+                    action: () => page.toggleAndroid(),
+                    panel: {
+                        title: qsTr("Android apps (Waydroid)"),
+                        about: page.androidStatus.reason || qsTr("Installed Waydroid apps appear here and in your library."),
+                        options: Ui.onOff(!!page.androidStatus.enabled).options,
+                        current: !!page.androidStatus.enabled,
+                        toggle: true,
+                        pick: () => page.toggleAndroid(),
+                    },
+                })
+            }
             return rows
         }
     }

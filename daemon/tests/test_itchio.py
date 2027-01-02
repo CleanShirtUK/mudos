@@ -131,7 +131,8 @@ class Store(FakeServer):
         self.settings = {"itchio.profile": 73}
         self.ctx = SimpleNamespace(paths=paths, profile="pc", rpc=Mock(),
                                    db=SimpleNamespace(setting=self.settings.get, unsaved=False,
-                                                      set_setting=self.settings.__setitem__))
+                                                      set_setting=self.settings.__setitem__,
+                                                      games=lambda _: []))
         self.provider = ItchioProvider(self.ctx)
         self.provider.butler = self.client
         self.enterContext(patch.object(self.provider, "ensure_butler", AsyncMock(return_value=self.client.exe)))

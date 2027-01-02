@@ -991,6 +991,15 @@ bc250-mem-apply:*)
         command -v limine-update >/dev/null 2>&1 && limine-update || true
     fi
     ;;
+bc250-hibernate:*)
+    cmd=${action#bc250-hibernate:}
+    case "$cmd" in
+        status|enable|disable|usb-wake-on|usb-wake-off|prepare|restore-bios) ;;
+        *) echo "invalid bc250-hibernate action: $cmd" >&2; exit 2 ;;
+    esac
+    [[ -x /usr/lib/mudos/bc250-hibernate ]] || { echo "bc250-hibernate is not installed" >&2; exit 2; }
+    /usr/lib/mudos/bc250-hibernate "$cmd"
+    ;;
 bc250-safe-defaults)
     # Stock: the factory's graphics cores now; no processor overclock from the next start
     # (the SMU keeps the current speed until then).

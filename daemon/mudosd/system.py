@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import platform
@@ -62,10 +63,26 @@ class System:
     async def rpc_restart(self) -> None:
         await self._power("reboot")
 
+    async def _bc250_hibernate_now(self) -> None:
+        if hasattr(self.ctx, "saves") and hasattr(self.ctx.saves, "flush"):
+            await self.ctx.saves.flush()
+        os.sync()
+        helper = shutil.which("mudos-helper") or ("/usr/lib/mudos/mudos-helper" if Path("/usr/lib/mudos/mudos-helper").is_file() else "")
+        if helper:
+            try:
+                await procutil.run([helper, "bc250-hibernate:prepare"], timeout=15)
+            except procutil.CommandError as err:
+                log.warning("bc250-hibernate prepare failed: %s", err)
+        await self._power("hibernate")
+
     async def rpc_sleep(self) -> None:
-        if not _can_suspend():
-            raise RpcError("Sleep is not supported on this hardware.")
-        await self._power("suspend")
+        if _can_suspend():
+            await self._power("suspend")
+            return
+        if _bc250_hibernate_enabled():
+            await self._bc250_hibernate_now()
+            return
+        raise RpcError("Sleep is not supported on this hardware.")
 
     # ---- time zone (B23) -----------------------------------------------------
     # ---- idle: the display dims, turns off, then the console sleeps -------
@@ -100,7 +117,7 @@ class System:
     async def rpc_idle_sleep(self) -> dict:
         """Sleep for being left idle, unless something should keep it awake:
         a download or install (it would stop), or no sleep on this hardware."""
-        if not _can_suspend():
+        if not _can_suspend() and not _bc250_hibernate_enabled():
             return {"slept": False, "reason": "unsupported"}
         # Sleeping quits the game (_power): left idle, it is never quit.
         if self.ctx.launcher.current:
@@ -108,7 +125,10 @@ class System:
         jobs = getattr(self.ctx, "jobs", None)
         if jobs is not None and any(j.get("state") in ("queued", "running") for j in jobs.active()):
             return {"slept": False, "reason": "downloading"}
-        await self._power("suspend")
+        if _can_suspend():
+            await self._power("suspend")
+        else:
+            await self._bc250_hibernate_now()
         return {"slept": True}
 
     def rpc_display_settings(self) -> dict:
@@ -178,7 +198,8 @@ class System:
         return {"hostname": socket.gethostname(), "address": _address(), "os": _os_name(),
                 "kernel": platform.release(), "cpu": _cpu(), "gpu": _gpu(),
                 "memory": _meminfo("MemTotal"), "uptime": _uptime(),
-                "canSuspend": _can_suspend(), "profile": self.ctx.profile, "version": installed()}
+                "canSuspend": _can_suspend(), "canHibernate": _bc250_hibernate_enabled(),
+                "profile": self.ctx.profile, "version": installed()}
 
     # ---- audio (PipeWire / WirePlumber via wpctl) --------------------------
     async def rpc_audio_status(self) -> dict:
@@ -742,6 +763,16 @@ def _looks_like_controller(name: str, icon: str, info: str) -> bool:
         return True
     return False
     return False
+
+
+def _bc250_hibernate_enabled(state_file: Path = Path("/var/lib/mudos/bc250-hibernate.json")) -> bool:
+    if not _is_bc250():
+        return False
+    try:
+        data = json.loads(state_file.read_text(encoding="utf-8"))
+        return bool(isinstance(data, dict) and data.get("enabled"))
+    except (OSError, ValueError):
+        return False
 
 
 def _can_suspend() -> bool:

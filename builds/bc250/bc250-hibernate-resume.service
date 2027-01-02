@@ -1,0 +1,10 @@
+[Unit]
+Description=Mudos BC-250 post-hibernate resume hook
+After=hibernate.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/mudos/bc250-hibernate resume
+
+[Install]
+WantedBy=hibernate.target

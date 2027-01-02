@@ -34,6 +34,11 @@ PROC_CMDLINE = Path("/proc/cmdline")
 # Written by bc250-trial-check when a start found a test interrupted (a hang):
 # what it put back.
 ROLLBACK_FILE = Path("/var/lib/mudos/bc250-rollback.json")
+HIBERNATE_STATE = Path("/var/lib/mudos/bc250-hibernate.json")
+HIBERNATE_FAILED = Path("/var/lib/mudos/bc250-hibernate-failed.json")
+HIBERNATE_BIOS_BACKUP = Path("/var/lib/mudos/bc250-bios-before.bin")
+HIBERNATE_USB_RULE = Path("/etc/udev/rules.d/90-mudos-bc250-usb-wake.rules")
+BIOS_VERSION_FILE = Path("/sys/class/dmi/id/bios_version")
 # The two spare CPU cores: mudos-coreunlock.efi turns them on before the
 # bootloader; bc250-cores (root, through mudos-helper) installs it and changes
 # its firmware variable, which anyone may read (layout in coreunlock.c).
@@ -280,6 +285,29 @@ def _read_smu_conf(path: Path) -> dict[str, Any]:
     return out
 
 
+def hibernate_status(
+    state_file: Path = HIBERNATE_STATE,
+    failed_file: Path = HIBERNATE_FAILED,
+    bios_backup: Path = HIBERNATE_BIOS_BACKUP,
+    usb_rule: Path = HIBERNATE_USB_RULE,
+    bios_version_file: Path = BIOS_VERSION_FILE,
+) -> dict[str, Any]:
+    state = _read_json(state_file) or {}
+    failed = _read_json(failed_file)
+    try:
+        bios_ver = bios_version_file.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        bios_ver = ""
+    return {
+        "enabled": bool(state.get("enabled")) if isinstance(state, dict) else False,
+        "biosVersion": bios_ver,
+        "biosCompatible": bios_ver.startswith("P3."),
+        "biosBackedUp": bios_backup.is_file(),
+        "usbWake": usb_rule.is_file(),
+        "failedLast": failed if isinstance(failed, dict) else None,
+    }
+
+
 def parse_gpu_governor(path: Path = GPU_GOV_CONF) -> dict[str, Any]:
     out = {"minMhz": 500, "maxMhz": 1600, "throttleC": GPU_THROTTLE_C}
     if not path.is_file():
@@ -451,6 +479,7 @@ class Bc250Hardware:
                 "optionsGb": list(MEM_SPLITS_GB),
                 "rebootRequired": self._reboot_required,
             },
+            "hibernate": hibernate_status(),
             "trialActive": self._trial_file.is_file(),
             "knownGood": known_good,
             "test": dict(self._test_state),
@@ -501,6 +530,21 @@ class Bc250Hardware:
             self._test_task.cancel()
         await self._run_helper("bc250-safe-defaults")
         self._clear_trial()
+        self._push()
+        return self.rpc_status()
+
+    async def rpc_set_hibernate(self, enabled: bool) -> dict[str, Any]:
+        await self._run_helper("bc250-hibernate:enable" if enabled else "bc250-hibernate:disable")
+        self._push()
+        return self.rpc_status()
+
+    async def rpc_set_hibernate_usb_wake(self, enabled: bool) -> dict[str, Any]:
+        await self._run_helper("bc250-hibernate:usb-wake-on" if enabled else "bc250-hibernate:usb-wake-off")
+        self._push()
+        return self.rpc_status()
+
+    async def rpc_restore_hibernate_bios(self) -> dict[str, Any]:
+        await self._run_helper("bc250-hibernate:restore-bios")
         self._push()
         return self.rpc_status()
 

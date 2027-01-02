@@ -22,11 +22,11 @@ shell, **L** a project of its own with real hardware or account tests.
 | 8 | PS4 `.pkg` unpacking in port setup & RomM | M | **Built**, not tried on a console |
 | 9 | itch.io store | M | **Built**, not tried on a console |
 | 10 | Amazon Games store | M | **Built**, not tried on a console |
-| 11 | BC-250 sleep and hibernate | L | Board tests |
-| 12 | Android apps | L | – |
+| 11 | BC-250 sleep and hibernate (+ USB 3.0 controller wake) | L | **Built**, not tried on a console |
+| 12 | Android apps | L | **Built**, not tried on a console |
 | 13 | Apps section on Home (Web browser + media apps) | M | **Built**, not tried on a console |
 | 14 | Mudos Desktop Big Picture (FR-7) | L | **Built**, not tried on a console |
-| 15 | OpenBNet | L | A real upstream |
+| 15 | OpenBNet | L | **Built** (opt-in preview) |
 
 Everything in the table is for v1 (decided 2 January 2027). 1–8 make a sensible RC4; the rest
 follow in order, and the studies for 11, 12 and 14 can start alongside.

@@ -1,0 +1,292 @@
+#!/usr/bin/env bash
+# Opt-in experimental hibernate manager for AMD BC-250 (Cyan Skillfish).
+# Never enables ACPI suspend/s2idle — only S4 hibernate (`HibernateMode=shutdown`).
+set -euo pipefail
+
+STATE_DIR="/var/lib/mudos"
+STATE_FILE="${STATE_DIR}/bc250-hibernate.json"
+FAILED_FILE="${STATE_DIR}/bc250-hibernate-failed.json"
+ATTEMPT_FILE="${STATE_DIR}/bc250-hibernate-attempt"
+BIOS_BACKUP="${STATE_DIR}/bc250-bios-before.bin"
+SLEEP_CONF="/etc/systemd/sleep.conf.d/10-mudos-bc250-nosuspend.conf"
+USB_RULE_SRC="/usr/share/mudos/bc250/90-mudos-bc250-usb-wake.rules"
+USB_RULE_DST="/etc/udev/rules.d/90-mudos-bc250-usb-wake.rules"
+SWAP_FILE="/swap/mudos-hibernate.swap"
+LIMINE_CONF="/boot/limine.conf"
+SAFE_BOOT_TITLE="Mudos (Safe Boot — skip resume)"
+
+mkdir -p "$STATE_DIR"
+
+bios_version() {
+    cat /sys/class/dmi/id/bios_version 2>/dev/null || echo ""
+}
+
+bios_compatible() {
+    local ver
+    ver=$(bios_version)
+    [[ "$ver" == P3.* ]]
+}
+
+mem_total_kb() {
+    awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0
+}
+
+disk_swap_kb() {
+    awk 'NR>1 && $1 !~ /^\/dev\/zram/ {sum += $3} END {print sum+0}' /proc/swaps 2>/dev/null || echo 0
+}
+
+write_state() {
+    local enabled="$1"
+    local tmp="${STATE_FILE}.tmp"
+    cat >"$tmp" <<EOF
+{"enabled": ${enabled}}
+EOF
+    chmod 644 "$tmp"
+    mv -f "$tmp" "$STATE_FILE"
+    sync "$STATE_FILE" 2>/dev/null || true
+}
+
+write_sleep_conf() {
+    local hib="$1"
+    mkdir -p "$(dirname "$SLEEP_CONF")"
+    local tmp="${SLEEP_CONF}.tmp"
+    cat >"$tmp" <<EOF
+[Sleep]
+AllowSuspend=no
+AllowHibernation=${hib}
+AllowHybridSleep=no
+AllowSuspendThenHibernate=no
+HibernateMode=shutdown
+EOF
+    chmod 644 "$tmp"
+    mv -f "$tmp" "$SLEEP_CONF"
+}
+
+find_amd_setup_var() {
+    compgen -G "/sys/firmware/efi/efivars/AmdSetup-*" | head -n 1 || true
+}
+
+backup_bios() {
+    local var
+    var=$(find_amd_setup_var)
+    if [[ -n "$var" && ! -f "$BIOS_BACKUP" ]]; then
+        local tmp="${BIOS_BACKUP}.tmp"
+        cp -f "$var" "$tmp"
+        chmod 600 "$tmp"
+        mv -f "$tmp" "$BIOS_BACKUP"
+        sync "$BIOS_BACKUP" 2>/dev/null || true
+    fi
+}
+
+cmd_status() {
+    local ver compat backed_up enabled usb_wake swap_ready failed_json
+    ver=$(bios_version)
+    compat=false
+    bios_compatible && compat=true
+    backed_up=false
+    [[ -f "$BIOS_BACKUP" ]] && backed_up=true
+    enabled=false
+    if [[ -f "$STATE_FILE" ]] && grep -q '"enabled"[[:space:]]*:[[:space:]]*true' "$STATE_FILE"; then
+        enabled=true
+    fi
+    usb_wake=false
+    [[ -f "$USB_RULE_DST" ]] && usb_wake=true
+    swap_ready=false
+    local mem disk
+    mem=$(mem_total_kb)
+    disk=$(disk_swap_kb)
+    (( mem > 0 && disk >= mem )) && swap_ready=true
+    failed_json="null"
+    if [[ -f "$FAILED_FILE" ]]; then
+        failed_json=$(cat "$FAILED_FILE")
+    fi
+    python3 -c '
+import json, sys
+print(json.dumps({
+    "enabled": sys.argv[1] == "true",
+    "biosVersion": sys.argv[2],
+    "biosCompatible": sys.argv[3] == "true",
+    "biosBackedUp": sys.argv[4] == "true",
+    "swapReady": sys.argv[5] == "true",
+    "usbWake": sys.argv[6] == "true",
+    "failedLast": json.loads(sys.argv[7]),
+}))
+' "$enabled" "$ver" "$compat" "$backed_up" "$swap_ready" "$usb_wake" "$failed_json"
+}
+
+ensure_swap() {
+    local mem disk need_bytes avail_bytes
+    mem=$(mem_total_kb)
+    disk=$(disk_swap_kb)
+    if (( mem > 0 && disk >= mem )); then
+        return 0
+    fi
+    need_bytes=$(( (mem + 2097152) * 1024 ))
+    mkdir -p "$(dirname "$SWAP_FILE")"
+    avail_bytes=$(df -B1 --output=avail "$(dirname "$SWAP_FILE")" | tail -n 1 | tr -d ' ')
+    if (( avail_bytes < need_bytes )); then
+        echo "Not enough free disk space for hibernate swapfile." >&2
+        return 1
+    fi
+    if [[ ! -f "$SWAP_FILE" ]]; then
+        local swap_bytes=$(( mem * 1024 ))
+        if command -v btrfs >/dev/null 2>&1 && [[ "$(stat -f -c %T "$(dirname "$SWAP_FILE")" 2>/dev/null)" == "btrfs" ]]; then
+            btrfs filesystem mkswapfile --size "${swap_bytes}" "$SWAP_FILE"
+        else
+            fallocate -l "$swap_bytes" "$SWAP_FILE"
+            chmod 600 "$SWAP_FILE"
+            mkswap "$SWAP_FILE" >/dev/null
+        fi
+    fi
+    swapon "$SWAP_FILE" 2>/dev/null || true
+}
+
+add_safe_boot_entry() {
+    [[ -f "$LIMINE_CONF" ]] || return 0
+    if grep -qF "$SAFE_BOOT_TITLE" "$LIMINE_CONF"; then
+        return 0
+    fi
+    local base_cmdline
+    base_cmdline=$(grep -E '^[[:space:]]*cmdline:' "$LIMINE_CONF" | head -n 1 | sed 's/^[[:space:]]*cmdline:[[:space:]]*//' || true)
+    [[ -n "$base_cmdline" ]] || return 0
+    local kernel_path initrd_path
+    kernel_path=$(grep -E '^[[:space:]]*kernel_path:' "$LIMINE_CONF" | head -n 1 | sed 's/^[[:space:]]*kernel_path:[[:space:]]*//' || true)
+    initrd_path=$(grep -E '^[[:space:]]*module_path:' "$LIMINE_CONF" | head -n 1 | sed 's/^[[:space:]]*module_path:[[:space:]]*//' || true)
+    [[ -n "$kernel_path" ]] || return 0
+    local tmp="${LIMINE_CONF}.tmp"
+    cp -f "$LIMINE_CONF" "$tmp"
+    cat >>"$tmp" <<EOF
+
+/${SAFE_BOOT_TITLE}
+    protocol: linux
+    kernel_path: ${kernel_path}
+    cmdline: ${base_cmdline} noresume module_blacklist=bc250_pm,gfxcsb
+EOF
+    if [[ -n "$initrd_path" ]]; then
+        echo "    module_path: ${initrd_path}" >>"$tmp"
+    fi
+    mv -f "$tmp" "$LIMINE_CONF"
+}
+
+toggle_acpi_xhc() {
+    local want="$1"
+    [[ -w /proc/acpi/wakeup ]] || return 0
+    while read -r dev _sstate status _rest; do
+        [[ "$dev" == XHC* ]] || continue
+        if [[ "$want" == "on" && "$status" == "*disabled" ]]; then
+            echo "$dev" > /proc/acpi/wakeup 2>/dev/null || true
+        elif [[ "$want" == "off" && "$status" == "*enabled" ]]; then
+            echo "$dev" > /proc/acpi/wakeup 2>/dev/null || true
+        fi
+    done < /proc/acpi/wakeup
+}
+
+cmd_usb_wake_on() {
+    if [[ -f "$USB_RULE_SRC" ]]; then
+        install -Dm644 "$USB_RULE_SRC" "$USB_RULE_DST"
+    fi
+    udevadm control --reload-rules 2>/dev/null || true
+    udevadm trigger --subsystem-match=pci --subsystem-match=usb 2>/dev/null || true
+    toggle_acpi_xhc on
+}
+
+cmd_usb_wake_off() {
+    rm -f "$USB_RULE_DST"
+    udevadm control --reload-rules 2>/dev/null || true
+    toggle_acpi_xhc off
+}
+
+cmd_enable() {
+    local force=0
+    [[ "${1:-}" == "--force" ]] && force=1
+    if (( force == 0 )) && ! bios_compatible; then
+        echo "Incompatible BC-250 BIOS version ($(bios_version)); expected P3.*." >&2
+        exit 1
+    fi
+    backup_bios
+    ensure_swap
+    write_sleep_conf yes
+    add_safe_boot_entry
+    systemctl enable bc250-hibernate-resume.service bc250-hibernate-boot-check.service >/dev/null 2>&1 || true
+    rm -f "$FAILED_FILE" "$ATTEMPT_FILE"
+    write_state true
+}
+
+cmd_disable() {
+    write_sleep_conf no
+    cmd_usb_wake_off
+    if [[ -f "$SWAP_FILE" ]]; then
+        swapoff "$SWAP_FILE" 2>/dev/null || true
+        rm -f "$SWAP_FILE"
+    fi
+    rm -f "$ATTEMPT_FILE"
+    write_state false
+}
+
+cmd_prepare() {
+    local tmp="${ATTEMPT_FILE}.tmp"
+    date -u +%Y-%m-%dT%H:%M:%SZ >"$tmp"
+    chmod 644 "$tmp"
+    mv -f "$tmp" "$ATTEMPT_FILE"
+    sync
+}
+
+cmd_resume() {
+    rm -f "$ATTEMPT_FILE"
+    for svc in bc250-fancurve.service bc250-cu-apply.service bc250-smu-oc.service; do
+        systemctl restart "$svc" 2>/dev/null || true
+    done
+}
+
+cmd_check_boot() {
+    if [[ -f "$ATTEMPT_FILE" ]]; then
+        local when
+        when=$(cat "$ATTEMPT_FILE" 2>/dev/null || echo "")
+        cmd_disable
+        if [[ -f "$SWAP_FILE" ]]; then
+            mkswap "$SWAP_FILE" >/dev/null 2>&1 || true
+        fi
+        local tmp="${FAILED_FILE}.tmp"
+        python3 -c '
+import json, sys
+print(json.dumps({
+    "at": sys.argv[1],
+    "message": "Hibernate did not resume cleanly on the last attempt, so Mudos turned it off.",
+}))
+' "$when" >"$tmp"
+        chmod 644 "$tmp"
+        mv -f "$tmp" "$FAILED_FILE"
+    fi
+}
+
+cmd_restore_bios() {
+    if [[ ! -f "$BIOS_BACKUP" ]]; then
+        echo "No BIOS backup found." >&2
+        exit 1
+    fi
+    local var
+    var=$(find_amd_setup_var)
+    if [[ -z "$var" ]]; then
+        echo "AmdSetup EFI variable not found." >&2
+        exit 1
+    fi
+    chattr -i "$var" 2>/dev/null || true
+    cp -f "$BIOS_BACKUP" "$var"
+    sync
+}
+
+case "${1:-status}" in
+    status) cmd_status ;;
+    enable) shift; cmd_enable "$@" ;;
+    disable) cmd_disable ;;
+    usb-wake-on) cmd_usb_wake_on ;;
+    usb-wake-off) cmd_usb_wake_off ;;
+    prepare) cmd_prepare ;;
+    resume) cmd_resume ;;
+    check-boot) cmd_check_boot ;;
+    restore-bios) cmd_restore_bios ;;
+    *)
+        echo "Usage: bc250-hibernate {status|enable|disable|usb-wake-on|usb-wake-off|prepare|resume|check-boot|restore-bios}" >&2
+        exit 2
+        ;;
+esac

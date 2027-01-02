@@ -1,0 +1,9 @@
+# Opt-in USB 3.0 controller wake for AMD BC-250 hibernate.
+# Arms blue USB 3.0 xHCI controllers and attached wired gamepads or 2.4 GHz
+# wireless receivers (Xbox, 8BitDo, Steam Controller). Bluetooth cannot wake
+# the BC-250.
+ACTION=="add|change", SUBSYSTEM=="pci", ATTR{class}=="0x0c0330", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"
+ACTION=="add|change", SUBSYSTEM=="usb", DRIVER=="usbhid", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"
+ACTION=="add|change", SUBSYSTEM=="usb", ATTR{idVendor}=="045e", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"
+ACTION=="add|change", SUBSYSTEM=="usb", ATTR{idVendor}=="2dc8", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"
+ACTION=="add|change", SUBSYSTEM=="usb", ATTR{idVendor}=="28de", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"

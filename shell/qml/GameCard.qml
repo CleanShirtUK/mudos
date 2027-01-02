@@ -172,7 +172,7 @@ Item {
         const g = card.game || {}
         if (g.partnerLauncher) return Format.providerName(g.partnerLauncher)
         if (g.gamePass && !card.gamePass) return qsTr("Game Pass")   // else its own badge says so
-        const stores = { steam: "Steam", epic: "Epic", gog: "GOG", itchio: "itch.io", amazon: "Amazon", xodus: "Xbox", kyty_ps5: "PS5",
+        const stores = { steam: "Steam", epic: "Epic", gog: "GOG", itchio: "itch.io", amazon: "Amazon", android: "Android", xodus: "Xbox", kyty_ps5: "PS5",
                          flatpak: "Flathub", ports: "Port", steam_desktop: "Steam", local: qsTr("Added by you") }
         if (stores[g.provider]) return card.storeShown ? "" : stores[g.provider]
         if (["battlenet", "ubisoft", "ea"].includes(g.provider))

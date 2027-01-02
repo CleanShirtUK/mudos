@@ -17,6 +17,7 @@ Window {
     readonly property string runningId: running && running.gameId ? running.gameId : ""
     readonly property var runningGame: { Backend.games.revision; return runningId ? Backend.games.get(runningId) : ({}) }
     property bool canSuspend: true
+    property bool canHibernate: false
     property var perfOverlay: ({ installed: false, level: 0, liveLevel: 0, levels: [] })
     readonly property int perfLiveLevel: perfOverlay && perfOverlay.liveLevel !== undefined ? perfOverlay.liveLevel : 0
     // A game's own level, or the console's: the same choice in the Guide and on
@@ -1282,6 +1283,7 @@ Window {
                 Backend.call("system.info", {}, (r, err) => {
                     if (!err && r) {
                         if (r.canSuspend !== undefined) home.canSuspend = !!r.canSuspend
+                        if (r.canHibernate !== undefined) home.canHibernate = !!r.canHibernate
                         if (r.profile) {
                             Ui.hardwareProfile = r.profile
                             if (r.profile === "handheld") Ui.touchMode = true

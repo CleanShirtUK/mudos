@@ -1,0 +1,10 @@
+[Unit]
+Description=Mudos BC-250 hibernate attempt recovery check
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/mudos/bc250-hibernate check-boot
+
+[Install]
+WantedBy=multi-user.target

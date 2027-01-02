@@ -25,6 +25,7 @@ from .network import NetworkService
 from .paths import Paths
 from .perfoverlay import PerfOverlay
 from .providers.amazon import AmazonProvider
+from .providers.android import AndroidProvider
 from .providers.battlenet import BattleNetProvider
 from .providers.ea import EaProvider
 from .providers.emulation import EmulationProvider
@@ -70,6 +71,13 @@ def build_providers(ctx: Context) -> list:
              PortsProvider(ctx), RommProvider(ctx), EmulationProvider(ctx)]
     if ctx.profile == "bc250":
         provs.append(KytyPs5Provider(ctx))
+    if ctx.db.setting("android_enabled", False) is True:
+        provs.append(AndroidProvider(ctx))
+    elif ctx.db.games(AndroidProvider.id):
+        ctx.db.sync_provider(AndroidProvider.id, [])
+    if ctx.db.setting("openbnet.enabled", False) is True:
+        from .providers.openbnet import OpenBNetProvider
+        provs.append(OpenBNetProvider(ctx))
     return provs
 
 
@@ -196,6 +204,7 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.rpc.register_object("store", store)
     ctx.rpc.register_object("ports", ctx.library.providers["ports"])
     ctx.rpc.register_object("local", ctx.library.providers["local"])
+    ctx.rpc.register_object("android", ctx.library.providers.get("android") or AndroidProvider(ctx))
     ctx.rpc.register_object("seed", ctx.seed)
     ctx.rpc.register_object("storage", ctx.storage)
     ctx.rpc.register_object("runners", ctx.runners)

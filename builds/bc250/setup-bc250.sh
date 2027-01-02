@@ -300,6 +300,11 @@ install_atomic 755 "$HERE/bc250-cores" /usr/lib/mudos/bc250-cores
 install_atomic 644 "$HERE/bc250-cores-confirm.service" /etc/systemd/system/bc250-cores-confirm.service
 install_atomic 644 "$HERE/bc250-cores-confirm.timer" /etc/systemd/system/bc250-cores-confirm.timer
 install_atomic 644 "$HERE/99-mudos-bc250-cores.hook" /etc/pacman.d/hooks/99-mudos-bc250-cores.hook
+# Opt-in experimental hibernate + USB 3.0 controller wake (off by default).
+install_atomic 755 "$HERE/bc250-hibernate" /usr/lib/mudos/bc250-hibernate
+install_atomic 644 "$HERE/90-mudos-bc250-usb-wake.rules" /usr/share/mudos/bc250/90-mudos-bc250-usb-wake.rules
+install_atomic 644 "$HERE/bc250-hibernate-resume.service" /etc/systemd/system/bc250-hibernate-resume.service
+install_atomic 644 "$HERE/bc250-hibernate-boot-check.service" /etc/systemd/system/bc250-hibernate-boot-check.service
 # An entry already in place (an earlier install) gets the new program.
 efi=/boot/EFI/mudos/coreunlock.efi
 if [[ -f $efi ]] && ! cmp -s /usr/lib/mudos/mudos-coreunlock.efi "$efi"; then

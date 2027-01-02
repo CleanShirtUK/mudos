@@ -26,7 +26,7 @@ QtObject {
         return qsTr("%1 °C").arg(number(celsius, 0, locale))
     }
     function providerName(id) {
-        return ({ steam: "Steam", epic: "Epic Games", gog: "GOG", itchio: "itch.io", amazon: "Amazon Games", xodus: "Xbox / Game Pass",
+        return ({ steam: "Steam", epic: "Epic Games", gog: "GOG", itchio: "itch.io", amazon: "Amazon Games", android: "Android", openbnet: "OpenBNet (preview)", xodus: "Xbox / Game Pass",
                   flatpak: "Flathub", ports: "PC Ports", emulation: "This console", romm: "RomM",
                   kyty_ps5: "PS5 (Native)", battlenet: qsTr("Battle.net"), ea: qsTr("EA app"),
                   ubisoft: qsTr("Ubisoft Connect"), discord: "Discord", fluxer: "Fluxer",
