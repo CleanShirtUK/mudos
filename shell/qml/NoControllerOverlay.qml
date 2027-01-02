@@ -27,9 +27,11 @@ FocusScope {
         root.statusText = text
     }
     property int search: 0           // an answer to an earlier search is not this one's
+    property bool pairingActive: false
     function startPairing() {
         if (Ui.desktopMode) return
         const mine = ++search
+        pairingActive = true
         statusText = searching
         btAvailable = true
         Backend.call("system.bluetoothAutoPair", { active: true, owner: "screen" }, (r, err) => {
@@ -49,8 +51,8 @@ FocusScope {
     }
     function stopPairing() {
         if (Ui.desktopMode) return
-        if (!search) return   // initial visibility change before any search began
-        search = 0
+        if (!pairingActive) return   // initial visibility change before any search began
+        pairingActive = false
         Backend.call("system.bluetoothAutoPair", { active: false, owner: "screen" })
     }
 

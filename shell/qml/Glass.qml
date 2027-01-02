@@ -92,7 +92,7 @@ Item {
         anchors.fill: parent
         radius: glass.radius
         frost: 9
-        tint: glass.solid ? Qt.rgba(0.05, 0.05, 0.07, 0.84) : Ui.liquidPanelShade   // dense enough to read on anywhere
+        tint: glass.solid ? Qt.rgba(0.05, 0.05, 0.07, 0.90) : Ui.liquidPanelShade   // dense enough to read on anywhere
         seesPanel: !glass.solid
         inTexture: glass.hostsLenses   // `surface` draws it
         scene: glass.overStage ? beneath : null

@@ -70,7 +70,7 @@ QtObject {
     property Item liquidStage: null
     // Liquid's panel shade: every panel's glass and every card on the
     // backdrop that carries words (Store tiles) is darkened by this much.
-    readonly property color liquidPanelShade: Qt.rgba(0.09, 0.085, 0.11, 0.86)
+    readonly property color liquidPanelShade: Qt.rgba(0.09, 0.085, 0.11, 0.90)
     property int liquidPanels: 0
     // Those panels (Glass.countedPanel): a lens looks for its own among these
     // (LiquidGlass.panel) instead of searching the items around it.
