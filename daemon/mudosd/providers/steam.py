@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import procutil, steam_qr
+from .. import procutil, steam_art, steam_qr
 from ..redact import redact
 from ..seed_accounts import write_private
 from . import windows
@@ -93,6 +93,8 @@ class SteamProvider(Provider):
         self._restart_pending = False
         self._client_qr_task: asyncio.Task | None = None
         self._bootstrap_task: asyncio.Task | None = None
+        self._art: steam_art.SteamArt | None = None
+        self._art_task: asyncio.Task | None = None
 
     # ---- plumbing ----------------------------------------------------------
     @property
@@ -500,7 +502,32 @@ class SteamProvider(Provider):
                 },
                 "extra": extra,
             })
+        self._place_art(entries)
         return entries
+
+    def _place_art(self, entries: list[dict]) -> None:
+        """Newer games' pictures are where only Steam can say (steam_art):
+        what is known goes in now, the rest is asked for behind the
+        catalogue, which is then read once more."""
+        if self._art is None:
+            self._art = steam_art.SteamArt(self.ctx.paths.data / "steam-art.json")
+        for e in entries:
+            real = self._art.of(e["key"])
+            e["art"].update({ours: real[theirs] for ours, theirs in (("cover", "cover"), ("hero", "hero"), ("landscape", "wide"))
+                             if theirs in real})
+        unknown = self._art.unknown(e["key"] for e in entries)
+        if unknown and (self._art_task is None or self._art_task.done()):
+            self._art_task = asyncio.create_task(self._learn_art(unknown))
+
+    async def _learn_art(self, apps: list[str]) -> None:
+        from ..metadata import Http
+        try:
+            new = await asyncio.to_thread(self._art.learn, Http(0.35), apps)
+        except Exception as err:  # noqa: BLE001 - offline, say: the next catalogue asks again
+            log.info("steam artwork addresses: %s", err)
+            return
+        if new:
+            self.ctx.library.refresh(self.id)
 
     # ---- lifecycle ---------------------------------------------------------
     async def install(self, game: dict, job: Job, install_root=None) -> None:

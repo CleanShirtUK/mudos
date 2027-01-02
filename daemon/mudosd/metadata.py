@@ -30,6 +30,7 @@ import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from . import steam_art
 from .rpc import RpcError
 from .seed_accounts import write_private
 
@@ -62,10 +63,10 @@ IGDB_PLATFORMS: dict[str, tuple[int, ...]] = {
 }
 # IGDB external_game_source ids for store ids that map one to one.
 EXTERNAL_SOURCES = {"steam": (1, "appId"), "gog": (5, "gogId")}
-ART_KINDS = ("cover", "hero", "logo")
+ART_KINDS = ("cover", "hero", "logo", "icon")
 SGDB_PATHS = {"cover": "grids", "hero": "heroes", "logo": "logos", "icon": "icons"}
 SGDB_QUERY = {"cover": "dimensions=600x900,342x482,660x930&types=static",
-              "hero": "types=static", "logo": "types=static", "icon": "types=static"}
+              "hero": "types=static", "logo": "types=static", "icon": "types=static&mimes=image/png"}
 
 
 class LookupError_(Exception):
@@ -476,7 +477,7 @@ class FreeArt:
             rows = http.call(STEAM_SEARCH.format(urllib.parse.quote(_lookup(game))), headers={}) or {}
             match = best_match(_lookup(game), (rows or {}).get("items") or [])
             app = str(match["id"]) if match else ""
-        return steam_cdn_art(app) if app else {}
+        return {**steam_cdn_art(app), **steam_art.ask(http, [app]).get(app, {})} if app else {}
 
     def remember(self, game_id: str, art: dict) -> None:
         from . import library
@@ -596,7 +597,7 @@ class Metadata:
                 if sid:
                     meta["sgdbId"] = sid
                     options += sgdb.assets(sid, kind)[:48]
-            if igdb and kind != "logo":
+            if igdb and kind in ("cover", "hero"):
                 gid = meta.get("igdbId") or (game["extra"].get("info") or {}).get("igdbId") or 0
                 if gid:
                     rows = igdb.query("games", f"fields cover.image_id,artworks.image_id,screenshots.image_id; where id = {int(gid)};")
@@ -670,8 +671,15 @@ class Metadata:
         all_games = self.ctx.db.games()
         collided = _collided_sgdb_ids(all_games)
         self._stale_ids = {g["id"] for g in all_games if _stale_lookup(g, collided)}
-        return [g for g in all_games
-                if g["id"] in self._stale_ids or (has_igdb or not g.get("meta_fetched")) and self._needs_igdb(g) or (has_sgdb and "sgdbArt" not in (g.get("meta") or {}))]
+        # What is on the console first: those are the ones on screen.
+        return [g for g in sorted(all_games, key=lambda g: not g.get("installed"))
+                if g["id"] in self._stale_ids or (has_igdb or not g.get("meta_fetched")) and self._needs_igdb(g) or (has_sgdb and ("sgdbArt" not in (g.get("meta") or {}) or self._needs_icon(g)))]
+
+    @staticmethod
+    def _needs_icon(game: dict) -> bool:
+        """SteamGridDB was done before square icons were asked for."""
+        meta = game.get("meta") or {}
+        return bool(meta.get("sgdbId")) and "sgdbArt" in meta and not meta.get("iconAsked")
 
     @staticmethod
     def _needs_igdb(game: dict) -> bool:
@@ -776,6 +784,11 @@ class Metadata:
                     data["sgdbArt"] = old["sgdbArt"]
                     if old.get("sgdbId"):
                         data["sgdbId"] = old["sgdbId"]
+                    if game["id"] in art:               # only its icon was missing
+                        data["sgdbArt"] = art[game["id"]][1]
+                        data["iconAsked"] = True
+                    elif old.get("iconAsked"):
+                        data["iconAsked"] = True
                     data["lookupTitle"] = _lookup(game)
                     out[game["id"]] = data
                     continue
@@ -785,6 +798,7 @@ class Metadata:
             if game["id"] in art:
                 # SteamGridDB's art comes first for every game (see library.merged_art).
                 sid, data["sgdbArt"] = art[game["id"]]
+                data["iconAsked"] = True
                 if sid:
                     data["sgdbId"] = sid
             data["lookupTitle"] = _lookup(game)
@@ -819,6 +833,10 @@ class Metadata:
 
         def one(game: dict) -> tuple[int, dict]:
             own = game["extra"].get("info") or {}
+            if game["id"] not in self._stale_ids and self._needs_icon(game):
+                meta = game["meta"]
+                found = sgdb.assets(meta["sgdbId"], "icon")
+                return meta["sgdbId"], {**(meta["sgdbArt"] or {}), **({"icon": found[0]["url"]} if found else {})}
             sid = sgdb.game_id(_lookup(game), _steam_app(game), own.get("sgdbId") or 0)
             art = {}
             if sid:
@@ -827,7 +845,7 @@ class Metadata:
                         art[kind] = found[0]["url"]
             return sid, art
         todo = [g for g in batch   # done already: kept as it is (unless stale/collided)
-                if g["id"] in self._stale_ids or not (self._needs_igdb(g) and "sgdbArt" in (g.get("meta") or {}))]
+                if g["id"] in self._stale_ids or self._needs_icon(g) or not (self._needs_igdb(g) and "sgdbArt" in (g.get("meta") or {}))]
         # A few games at once: the waits for replies overlap, the rate stays
         # the same (Http hands out start times).
         with concurrent.futures.ThreadPoolExecutor(SGDB_THREADS) as pool:

@@ -23,13 +23,12 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from . import procutil
+from . import procutil, steam_art
 from .metadata import IGDB_IMAGE, Http, Igdb, best_match, norm_loose
 
 log = logging.getLogger(__name__)
 
 STEAM = "https://store.steampowered.com/api/"
-STEAM_ART = "https://shared.steamstatic.com/store_item_assets/steam/apps/{}/{}"
 STEAM_PAGE = "https://store.steampowered.com/app/{}/"
 GOG_CATALOG = "https://catalog.gog.com/v1/catalog"
 GOG_PRODUCT = "https://api.gog.com/products/{}?expand=description,screenshots&locale=en-GB"
@@ -265,11 +264,22 @@ class Store:
     # ---- Steam -------------------------------------------------------------------
     @staticmethod
     def _steam_art(app: Any, wide: str = "") -> dict:
-        # The un-hashed paths cover nearly every game; the API's own capsule
-        # (hashed) is the fallback for the few that lack them.
-        return {"cover": STEAM_ART.format(app, "library_600x900.jpg"),
-                "hero": STEAM_ART.format(app, "library_hero.jpg"),
-                "wide": wide or STEAM_ART.format(app, "header.jpg")}
+        # A guess, right for older games (see _real_art); the API's own
+        # capsule is the fallback for the few that lack them.
+        art = steam_art.guess(app)
+        return {**art, "wide": wide or art["wide"]}
+
+    async def _real_art(self, items: list[dict]) -> None:
+        """Where Steam says these games' pictures are, in place of the guess:
+        a new game's are at addresses of their own. No answer, no change."""
+        by_app = {str(it["offers"][0]["id"]): it for it in items}
+        try:
+            found = await asyncio.to_thread(steam_art.ask, self.steam, by_app)
+        except Exception as err:  # noqa: BLE001 - the shelf is worth more than its covers
+            log.warning("steam artwork addresses: %s", err)
+            return
+        for it in items:
+            it["art"] = {**it["art"], **found.get(str(it["offers"][0]["id"]), {})}
 
     def _steam_item(self, app: Any, name: str, cents: int | None, original: int | None, currency: str,
                     wide: str = "") -> dict:
@@ -285,6 +295,7 @@ class Store:
                                          r.get("currency") or "GBP",
                                          r.get("large_capsule_image") or r.get("header_image") or "")
                         for r in rows if r.get("type", 0) == 0 and r.get("name") and not EXTRAS.search(r["name"])]
+        await self._real_art([it for items in out.values() for it in items])
         return out
 
     async def _steam_search(self, term: str) -> list[dict]:
@@ -297,6 +308,8 @@ class Store:
             p = r.get("price")
             cents, original = (p.get("final"), p.get("initial")) if p else (0, 0)
             out.append(self._steam_item(r["id"], r["name"], cents, original, (p or {}).get("currency", "GBP")))
+        if out:
+            await self._real_art(out)
         return out
 
     async def _steam_details(self, app: str) -> dict:
@@ -578,7 +591,7 @@ class Store:
             deals = merge(steam.get("specials", []) + results.get("gog-deals", []))
             deals.sort(key=lambda it: -max((o["discount"] for o in it["offers"]), default=0))
             sections = [
-                {"id": "free", "title": "Epic Games Store Free Games", "items": epic_now},
+                {"id": "free", "title": "EGS Free Games", "items": epic_now},
                 {"id": "soon", "title": "Free soon", "items": epic_soon},
                 {"id": "deals", "title": "Deals", "items": deals},
                 {"id": "top", "title": "Top sellers", "items": merge(steam.get("top_sellers", []))},

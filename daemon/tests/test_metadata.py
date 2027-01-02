@@ -50,6 +50,29 @@ class Titles(unittest.TestCase):
         self.assertFalse(metadata._stale_lookup(games[2], collided))
         self.assertTrue(metadata._stale_lookup(games[3], collided))
 
+    def test_a_game_looked_up_before_icons_gets_only_its_icon(self):
+        needs = metadata.Metadata._needs_icon
+        self.assertTrue(needs({"meta": {"sgdbId": 5, "sgdbArt": {"cover": "c"}}}))
+        self.assertFalse(needs({"meta": {"sgdbId": 5, "sgdbArt": {"cover": "c"}, "iconAsked": True}}))
+        self.assertFalse(needs({"meta": {"sgdbId": None, "sgdbArt": {}}}))    # not on SteamGridDB: nothing to ask
+        self.assertFalse(needs({"meta": {}}))
+        asked = []
+
+        class Sgdb:
+            def assets(self, sid, kind):
+                asked.append((sid, kind))
+                return [{"url": "i"}]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = type("C", (), {})()
+            ctx.db = Database(Path(tmp) / "l.db")
+            ctx.paths = type("P", (), {"config": Path(tmp), "data": Path(tmp)})()
+            meta = metadata.Metadata(ctx)
+            game = {"id": "romm:1", "title": "G", "provider": "romm", "extra": {}, "meta_fetched": 1,
+                    "meta": {"sgdbId": 5, "sgdbArt": {"cover": "c"}}}
+            self.assertEqual(meta._sgdb_batch([game], Sgdb()), {"romm:1": (5, {"cover": "c", "icon": "i"})})
+        self.assertEqual(asked, [(5, "icon")])
+
     def test_a_source_turned_off_keeps_its_key(self):
         with tempfile.TemporaryDirectory() as tmp:
             ctx = type("C", (), {})()

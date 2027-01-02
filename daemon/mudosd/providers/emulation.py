@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import configparser
+import functools
 import hashlib
 import io
 import json
@@ -152,6 +153,25 @@ class System:
     def kyty(self) -> bool:
         """Played by KytyPS5-Native (the kyty_ps5 provider), not an emulator here."""
         return bool(self.emulator.get("kyty"))
+
+
+# What players call them, where it is not the title; and what plays each core's games.
+SHORT = {"ps2": "PS2", "psx": "PS1", "ps3": "PS3", "ps4": "PS4", "ps5": "PS5", "psvita": "PS Vita", "nds": "Nintendo DS",
+         "switch": "Switch", "switch2": "Switch 2", "3ds": "Nintendo 3DS", "genesis": "Mega Drive", "segacd": "Mega-CD",
+         "pcengine": "PC Engine"}
+EMULATORS = {"snes9x": "Snes9x", "dolphin": "Dolphin", "flycast": "Flycast", "ppsspp": "PPSSPP", "mgba": "mGBA",
+             "mesen": "Mesen", "melonds": "melonDS", "mupen64plus_next": "Mupen64Plus", "mednafen_psx_hw": "Beetle PSX",
+             "gambatte": "Gambatte", "genesis_plus_gx": "Genesis Plus GX", "picodrive": "PicoDrive", "kronos": "Kronos",
+             "mednafen_pce_fast": "Beetle PCE", "mednafen_supergrafx": "Beetle SuperGrafx", "fbneo": "FinalBurn Neo",
+             "mame": "MAME", "org.azahar_emu.Azahar": "Azahar", "net.rpcs3.RPCS3": "RPCS3", "net.pcsx2.PCSX2": "PCSX2",
+             "io.github.stella_emu.Stella": "Stella", "info.cemu.Cemu": "Cemu", "dev.eden_emu.eden": "Eden",
+             "xbox": "xemu", "ps4": "shadPS4", "psvita": "Vita3K", "xbox360": "Xenia", "switch2": "Lichii", "ps5": "KytyPS5"}
+
+
+@functools.lru_cache(maxsize=1)
+def played_with() -> dict[str, tuple[str, str]]:
+    """{system id: (what it is called for short, its emulator's name)}."""
+    return {s.id: (SHORT.get(s.id, s.title), EMULATORS.get(s.flatpak or s.core or s.id, "")) for s in load_systems().values()}
 
 
 def load_systems() -> dict[str, System]:
@@ -539,6 +559,9 @@ class EmulationProvider(Provider):
         rom = Path(game["install_path"]) if game.get("install_path") else (self.ctx.paths.roms / game["extra"]["system"] / game["extra"]["rom"])
         own = _own_files(rom, rom.parent)
         shared = _used_by_others(rom, own)      # a disc another playlist plays too stays
+        ports = getattr(getattr(self.ctx, "library", None), "providers", {}).get("ports")
+        if ports is not None and rom.is_file():
+            await asyncio.to_thread(ports.copy_removed, rom)
         for path in [*(p for p in own if p not in shared), rom]:
             path.unlink(missing_ok=True)
 

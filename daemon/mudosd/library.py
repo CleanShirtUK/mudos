@@ -219,6 +219,10 @@ def public_game(game: dict, storage=None, compat=None, *, duplicate_title: bool 
         move_reason = move_block_reason(game, is_console=is_console)
     is_dup = (game["id"] in DUPLICATE_ROMS) if duplicate_title is None else duplicate_title
     file_hint, file_subheading = _rom_file_hint(game, duplicate=is_dup)
+    system = emulator = ""
+    if game["provider"] in ("romm", "emulation"):
+        from .providers.emulation import played_with
+        system, emulator = played_with().get(game["platform"], ("", ""))
     return {
         "id": game["id"], "provider": publisher or game["provider"], "title": game["title"],
         # Where the entry comes from, when it is shown under another provider.
@@ -278,6 +282,8 @@ def public_game(game: dict, storage=None, compat=None, *, duplicate_title: bool 
         # What to call where the game comes from, when not just the provider
         # (emulation: the system, e.g. "Game Boy Color").
         "source": _undotted(game["extra"].get("source", "")),
+        # An emulated game's system for short, and what plays it ("PS2", "PCSX2").
+        "system": system, "emulator": emulator,
         "designation": game["extra"].get("designation", ""),
         "subheading": _undotted(game["extra"].get("subheading", "")) or _undotted(file_subheading),
         "fileHint": file_hint,
@@ -826,7 +832,7 @@ class Library:
 
     def rpc_set_art(self, game_id: str, kind: str, url: str = "") -> None:
         """The player's pick for one kind of art ("" goes back to the default)."""
-        if kind not in ("cover", "hero", "logo"):
+        if kind not in ("cover", "hero", "logo", "icon"):
             raise RpcError(f"unknown art kind: {kind}")
         if url and not url.startswith("https://"):
             raise RpcError("artwork must be an https address")
@@ -1573,14 +1579,67 @@ class Library:
         return {"installed": bool(game["installed"]), "job": job,
                 "opening": bool(client) and current.startswith(f"system:{client}")}
 
-    def rpc_uninstall(self, game_id: str) -> dict:
+    def rpc_uninstall_parts(self, game_id: str) -> list[dict]:
+        """What is installed for a game, each of which can go or stay:
+        [{id, kind: version | client | game, title, size, needsGame (it reads
+        the game's files where they are), onlyCopy (nothing to download it
+        from again)}], in the order they are removed."""
+        game, out = self.game(game_id), []
+        own = game["installed"] and not game["extra"].get("managedInstall")
+        ports = self.providers.get("ports")
+        for pid in VIA.get(game_id, []):
+            if port := self.ctx.db.game(pid):
+                out.append({"id": pid, "kind": "version", "size": port.get("install_size") or 0, "onlyCopy": False,
+                            "title": port["extra"].get("project") or port["title"],
+                            "needsGame": bool(own and ports and ports.reads(port, game))})
+        if clients := COMMUNITY[0]:
+            for c in clients.info(game):
+                if c.get("installed"):
+                    out.append({"id": "client:" + c["id"], "kind": "client", "title": c["name"], "size": 0,
+                                "onlyCopy": False, "needsGame": c.get("layout") == "overlay"})
+        if own:
+            out.append({"id": game_id, "kind": "game", "title": game["title"], "size": game.get("install_size") or 0,
+                        "onlyCopy": game["provider"] in ("emulation", "local"), "needsGame": False})
+        return out
+
+    def _uninstall_these(self, game: dict, parts: list[str]) -> dict:
+        """One job for the parts picked: versions and clients first, the game
+        last, so that one that can't go leaves nothing half removed."""
+        chosen = [p for p in self.rpc_uninstall_parts(game["id"]) if p["id"] in parts]
+        if not chosen or len(chosen) != len(set(parts)):
+            raise RpcError("Something to uninstall is no longer there. Open this screen again.", code=409)
+        works = []
+        for part in chosen:
+            if part["kind"] == "client":
+                works.append(COMMUNITY[0].removal(game, part["id"].partition(":")[2]))
+                continue
+            one = self.game(part["id"])
+            if one["id"] != game["id"] and any(j["gameId"] == one["id"] and j["state"] in ("queued", "running", "paused")
+                                               for j in self.ctx.jobs.active()):
+                raise RpcError(f"{part['title']} is busy. Wait for it to finish.", code=409)
+            works.append(self._removal(one))
+
+        async def work(job):
+            for one in works:
+                await one(job)
+        return self.ctx.jobs.submit(game["id"], game["title"], "uninstall", work).public()
+
+    def rpc_uninstall(self, game_id: str, parts: list[str] | None = None) -> dict:
+        """``parts``: ids from uninstallParts; without them, the game alone."""
         game = self.game(game_id)
+        if parts is not None:
+            return self._uninstall_these(game, parts)
         if game["extra"].get("managedInstall"):
             raise RpcError("Uninstall this game in its launcher from Accounts.", code=412)
         if not game["installed"] and VIA.get(game_id):
             # Only played through ports: uninstalling it is uninstalling them.
             jobs = [self.rpc_uninstall(p) for p in VIA[game_id]]
             return jobs[-1]
+        return self.ctx.jobs.submit(game_id, game["title"], "uninstall", self._removal(game)).public()
+
+    def _removal(self, game: dict):
+        """The work of removing one game's files; RpcError when it can't be now."""
+        game_id = game["id"]
         self.check_not_running(game)
         storage = getattr(self.ctx, "storage", None)
         sid = game.get("storage_id") or "internal"
@@ -1613,7 +1672,7 @@ class Library:
             self.touch(game_id)
             self.refresh(provider.id)
 
-        return self.ctx.jobs.submit(game_id, game["title"], "uninstall", work).public()
+        return work
 
 
 def _platforms(games: list[dict]) -> list[dict]:

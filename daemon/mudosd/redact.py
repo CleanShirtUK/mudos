@@ -48,7 +48,7 @@ _RULES: list[tuple[str, re.Pattern[str], str]] = [
     # token: ... only when it cannot be a sentence ("Wrong password: try again").
     ("named", re.compile(rf"(?i)(?<![\w-])({_NAMES}:\s?)(?=[^\s,;]*\d)[^\s,;\"']{{6,}}"), rf"\1{HIDDEN}"),
     # The phone page's one-time links are keys in the path.
-    ("/", re.compile(r"(/(?:send|controller)/)[\w-]{10,}"), rf"\1{HIDDEN}"),
+    ("/", re.compile(r"(/send/|/controller/(?=[\w-]{10}))[\w-]{6,}"), rf"\1{HIDDEN}"),
     # E-mail addresses. Not systemd's units (mudos-helper@remote-on.service).
     ("@", re.compile(r"(?i)(?<![\w.%+-])[a-z0-9][\w.%+-]*@(?:[a-z0-9-]+\.)+"
                      r"(?!(?:service|scope|socket|timer|slice|mount|automount|target|path|device|swap|conf|so)\b)"

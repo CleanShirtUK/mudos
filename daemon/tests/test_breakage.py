@@ -69,6 +69,46 @@ class FilesInUse(unittest.TestCase):
             self.lib.rpc_uninstall("epic:1")
         self.assertEqual(self.ctx.jobs.jobs, [])
 
+    def parts(self):
+        """Hades with a native version installed for it."""
+        from mudosd import library
+        port = {"id": "ports:h", "provider": "ports", "key": "h", "title": "Hades", "installed": True,
+                "install_size": 5, "extra": {"project": "HadesRecomp"}}
+        self.game["install_size"] = 7
+        self.ctx.db.game = lambda gid: {"epic:1": self.game, "ports:h": port}.get(gid)
+        self.ctx.db.update_game = mock.Mock()
+        self.gone = []
+        for pid in ("epic", "ports"):
+            async def uninstall(game):
+                self.gone.append(game["id"])
+            self.lib.providers[pid] = SimpleNamespace(id=pid, name=pid, uninstall=uninstall, reads=lambda p, g: True)
+        self.lib.touch = self.lib.refresh = mock.Mock()
+        patch = mock.patch.dict(library.VIA, {"epic:1": ["ports:h"]}, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_uninstall_lists_every_part(self):
+        self.parts()
+        got = [(p["id"], p["kind"], p["title"], p["size"], p["needsGame"]) for p in self.lib.rpc_uninstall_parts("epic:1")]
+        self.assertEqual(got, [("ports:h", "version", "HadesRecomp", 5, True), ("epic:1", "game", "Hades", 7, False)])
+
+    def test_uninstall_takes_the_parts_picked_the_game_last(self):
+        self.parts()
+        self.lib.rpc_uninstall("epic:1", ["epic:1", "ports:h"])
+        self.assertEqual(len(self.ctx.jobs.jobs), 1)
+        asyncio.run(self.ctx.jobs.jobs[0].work(mock.Mock()))
+        self.assertEqual(self.gone, ["ports:h", "epic:1"])
+        with self.assertRaisesRegex(RpcError, "no longer there"):
+            self.lib.rpc_uninstall("epic:1", ["ports:other"])
+
+    def test_a_version_that_cannot_go_keeps_the_game(self):
+        self.parts()
+        self.lib.providers["ports"].uninstall = mock.AsyncMock(side_effect=OSError("busy"))
+        self.lib.rpc_uninstall("epic:1", ["epic:1", "ports:h"])
+        with self.assertRaises(OSError):
+            asyncio.run(self.ctx.jobs.jobs[0].work(mock.Mock()))
+        self.assertEqual(self.gone, [])
+
     def test_no_uninstall_of_the_port_playing_it(self):
         self.ctx.launcher.current = {"gameId": "romm:9", "via": "epic:1", "state": "running"}
         with self.assertRaisesRegex(RpcError, "Quit it first"):

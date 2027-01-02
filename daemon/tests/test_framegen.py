@@ -184,6 +184,7 @@ class SteamBetaBranchUpdatesTest(unittest.TestCase):
         provider = object.__new__(SteamProvider)
         provider.has_credentials = lambda: True
         provider.rejected = lambda: False
+        provider._place_art = lambda _entries: None
         return provider
 
     def test_updates_skips_non_public_branches(self):

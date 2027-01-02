@@ -52,7 +52,11 @@ PAIR_TTL = 300.0
 BT_LINK_TTL = 900.0
 PAIR_PIN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 PAIR_PIN_MAX_ATTEMPTS = 5
-REQUEST_TTL = 1800.0
+SEND_CODE_LENGTH = 6
+# A send link has no end, so its short code is kept from being guessed: this
+# many wrong ones from an address, and it is not answered for a while.
+SEND_GUESSES = 10
+SEND_LOCKOUT = 600.0
 COOKIE = "mudos_device"
 TOKEN_HASH_PREFIX = "sha256:"
 _HEX_CHARS = frozenset("0123456789abcdef")
@@ -93,8 +97,10 @@ class Companion:
         self._pair_until = 0.0
         self._pair_attempts = 0
         self._refresh_handle: asyncio.TimerHandle | None = None
-        # One-time links asking for one file: {token: {key, title, ask, note, extensions, accept, until}}
+        # Links asking for one file: {code: {key, title, ask, note, facts, extensions, accept, folder}}
         self._requests: dict[str, dict] = {}
+        # Wrong codes, by the address they came from: {address: (how many, when the last)}
+        self._wrong_codes: dict[str, tuple[int, float]] = {}
         # One-time controller pairing link token: (token, expires_monotonic)
         self._bt_token: str = ""
         self._bt_until: float = 0.0
@@ -256,51 +262,63 @@ class Companion:
         await _respond(writer, 404, "text/plain", b"Not found")
 
     def request_file(self, *, key: str, title: str, ask: str, note: str, extensions: list[str],
-                     accept: Callable[[Path], str], folder: bool = False) -> dict:
-        """A one-time link that asks for one file, for a QR code: no pairing,
-        and good for nothing else. ``accept(path)`` (run in a thread) takes the
+                     accept: Callable[[Path], str], folder: bool = False,
+                     facts: list[dict] | None = None) -> dict:
+        """A link that asks for one file, for a QR code or typed on a
+        computer: no pairing, and good for nothing else. ``accept(path)`` (run in a thread) takes the
         file and returns what it was taken as, or raises ValueError saying why
-        not, which the phone shows so the player can send another. The link
-        works until a file is taken or REQUEST_TTL passes; asking again for
-        the same key gives the same link. {url, expires}.
+        not, which the page shows so the player can send another. The link
+        works until a file is taken (or end_request); asking again for the
+        same key gives the same link. {url}. ``facts``: what the file has to
+        be, [{label, value}], listed on the page.
 
         ``folder``: a game folder (an extracted disc or dump) may be sent
         instead, chosen whole in the browser: its files arrive one by one
         with their paths, and ``accept`` gets the folder once all are in."""
-        now = time.monotonic()
-        self._requests = {t: r for t, r in self._requests.items() if r["until"] > now}
-        token = next((t for t, r in self._requests.items() if r["key"] == key), "") or secrets.token_urlsafe(12)
-        self._requests[token] = {"key": key, "title": title, "ask": ask, "note": note,
+        token = next((t for t, r in self._requests.items() if r["key"] == key), "")
+        while not token or (token in self._requests and self._requests[token]["key"] != key):
+            token = "".join(secrets.choice(PAIR_PIN_ALPHABET) for _ in range(SEND_CODE_LENGTH))
+        self._requests[token] = {"key": key, "title": title, "ask": ask, "note": note, "facts": facts or [],
                                  "extensions": [e.lower().lstrip(".") for e in extensions],
-                                 "accept": accept, "until": now + REQUEST_TTL, "folder": folder}
-        return {"url": f"http://{_lan_address()}:{self.port}/send/{token}", "expires": int(REQUEST_TTL)}
+                                 "accept": accept, "folder": folder}
+        return {"url": f"http://{_lan_address()}:{self.port}/send/{token}"}
 
-    def _request(self, token: str) -> dict | None:
-        req = self._requests.get(token)
-        if req and req["until"] > time.monotonic():
+    def end_request(self, key: str) -> None:
+        """The file came another way: its link is done."""
+        self._requests = {t: r for t, r in self._requests.items() if r["key"] != key}
+
+    def _request(self, token: str, peer: str) -> dict | None:
+        """The request with this code; None for a wrong one, and for any at
+        all from an address that has tried too many."""
+        now = time.monotonic()
+        self._wrong_codes = {a: w for a, w in self._wrong_codes.items() if now - w[1] < SEND_LOCKOUT}
+        wrong = self._wrong_codes.get(peer, (0, 0.0))[0]
+        if wrong >= SEND_GUESSES:
+            return None
+        if req := self._requests.get(token):
             return req
-        self._requests.pop(token, None)
+        self._wrong_codes[peer] = (wrong + 1, now)
         return None
 
     async def _send_page(self, token: str, writer) -> None:
-        req = self._request(token)
+        req = self._request(token, _peer(writer))
         if not req:
             await _respond(writer, 404, "text/html; charset=utf-8", PAGE_REQUEST_GONE.encode())
             return
         data = json.dumps({"title": req["title"], "ask": req["ask"], "note": req["note"], "folder": req["folder"],
+                           "facts": req["facts"],
                            "accept": ",".join("." + e for e in req["extensions"])}).replace("<", "\\u003c")
         await _respond(writer, 200, "text/html; charset=utf-8", PAGE_SEND.replace("__DATA__", data).encode())
 
     async def _send_file(self, token: str, query, headers, reader, writer) -> None:
-        req = self._request(token)
+        req = self._request(token, _peer(writer))
         if not req:
-            await _respond(writer, 404, "application/json", json.dumps({"message": "This link has expired. Ask the console for a new one."}).encode())
+            await _respond(writer, 404, "application/json", json.dumps({"message": "This link is no longer good. The console shows a new one."}).encode())
             return
         arg = lambda name: urllib.parse.unquote((query.get(name) or [""])[0])
         incoming = self.ctx.paths.games / ".incoming" / token
         if req["folder"] and (arg("path") or arg("done")):
             # A folder, file by file: each kept under its path until "done".
-            req["until"] = time.monotonic() + REQUEST_TTL       # still sending: the link stays good
             if not arg("done"):
                 if arg("first"):
                     shutil.rmtree(incoming, ignore_errors=True)
@@ -480,8 +498,8 @@ class Companion:
         if path == "/pair" and method in ("GET", "POST"):
             await self._pair(method, query, headers, reader, writer)
             return
-        if path.startswith("/send/"):           # a one-time link: its token is the only key
-            token = path[len("/send/"):]
+        if path.startswith("/send/"):           # a link for one file: its code is the only key
+            token = path[len("/send/"):].strip("/").upper()     # (typed, as often as not)
             if method == "GET":
                 await self._send_page(token, writer)
             elif method == "PUT" or (method == "POST" and (query.get("done") or [""])[0]):
@@ -1183,6 +1201,11 @@ def _device_name(user_agent: str) -> str:
     return "Browser"
 
 
+def _peer(writer) -> str:
+    """The address a request came from."""
+    return str((writer.get_extra_info("peername") or ("",))[0])
+
+
 def _lan_address() -> str:
     """This console's address on the home network (no packets are sent)."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -1324,8 +1347,8 @@ PAGE_MISSING = f"""<!doctype html><title>Mudos</title>{_STYLE}
 
 
 PAGE_REQUEST_GONE = f"""<!doctype html><title>Mudos</title>{_STYLE}
-<h1>This link has expired</h1>
-<p>Ask the console for a new one: it shows a fresh code where it asked for the file.</p>"""
+<h1>This link is no longer good</h1>
+<p>Check the address against the one on the console. Once a file has been taken, or the console has restarted, it shows a new one.</p>"""
 
 PAGE_CONTROLLER = f"""<!doctype html><title>Pair Controller — Mudos</title>{_STYLE}
 <h1>Pair a controller</h1>
@@ -1381,7 +1404,7 @@ const polling = setInterval(load, 4000);
 </script>"""
 
 PAGE_SEND = f"""<!doctype html><title>Send to Mudos</title>{_STYLE}
-<h1 id="title"></h1><p id="ask" style="color:#eef0f5"></p><p id="note"></p>
+<h1 id="title"></h1><p id="ask" style="color:#eef0f5"></p><p id="facts" style="color:#eef0f5"></p><p id="note"></p>
 <label class="drop" id="drop">Choose the file<input id="file" type="file" hidden></label>
 <label class="drop" id="dropdir" hidden>Or choose the folder<input id="dir" type="file" webkitdirectory hidden></label>
 <p id="name"></p><div class="bar" id="bar" hidden><i id="fill" style="width:0"></i></div>
@@ -1389,6 +1412,8 @@ PAGE_SEND = f"""<!doctype html><title>Send to Mudos</title>{_STYLE}
 <script>
 const d = __DATA__;
 for (const k of ["title", "ask", "note"]) document.getElementById(k).textContent = d[k];
+for (const f of d.facts) {{ const b = document.createElement("b"); b.textContent = f.label + ": ";
+                            document.getElementById("facts").append(b, f.value, document.createElement("br")) }}
 const file = document.getElementById("file"), dir = document.getElementById("dir"), result = document.getElementById("result");
 const bar = document.getElementById("bar"), fill = document.getElementById("fill"), name = document.getElementById("name");
 if (d.accept && !d.folder) file.accept = d.accept + ",.zip";

@@ -317,6 +317,11 @@ class PortsProvider(Provider):
         files = sorted(p for p in where.glob("*") if p.is_file() and not p.name.startswith("."))
         return next((p for p in files if p.suffix.lower() in DISC_SHEETS), files[0] if files else None)
 
+    def _waiting(self, entry: dict) -> list[dict]:
+        """The files a port asks for that are neither kept for it nor the
+        console's own."""
+        return [s for s in wants(entry) if not self.held_for(entry, s) and not self.supplied(entry, s)]
+
     def romm_match(self, entry: dict, setup: dict, index: list[dict], *, allow_send: bool = False) -> dict | None:
         """The RomM ROM that is this port's game: one of the accepted dumps by
         sha1 or CRC32; only when the port publishes neither (sha256 only, or
@@ -675,7 +680,7 @@ class PortsProvider(Provider):
         entry = next((e for e in (self._catalogue or []) if e["slug"] == slug), None) or self._chosen().get(slug)
         if not entry:
             raise ValueError("That port is no longer listed.")
-        waiting = [s for s in wants(entry) if not self.held_for(entry, s) and not self.supplied(entry, s)]
+        waiting = self._waiting(entry)
         if not waiting:
             raise ValueError("This port has everything it needs.")
         if any(s.get("kind") in ("folder", "any") for s in waiting):
@@ -747,6 +752,9 @@ class PortsProvider(Provider):
         held = self.held_for(entry, setup)
         if not held:
             return ""
+        with contextlib.suppress(OSError):           # found among the console's own ROMs
+            found = (held.parent / FOUND).read_text().strip()
+            return found if self.ctx.db.game(found) else ""
         system, target = self._console_copy(entry, held)
         if not system or not target.is_file():
             return ""
@@ -911,32 +919,184 @@ class PortsProvider(Provider):
         self.ctx.library.set_play_with(game_id, port_id)
         return self.ctx.library.rpc_install(port_id)
 
+    async def rpc_check_files(self, slug: str) -> dict:
+        """Look for the files a port still needs: in the inbox and the
+        console's ROM folders, then on RomM when signed in. {found: [{label,
+        where: console | romm}], missing: [label], why: what came close}."""
+        entry = await self.entry(slug)
+        before = {n["id"] for n in self.rom_state(entry) if n["state"] == "missing"}
+        library, why = self.ctx.library, ""
+        if before:
+            # Sorts the inbox into the ROM folders, and lists those anew.
+            await library.refresh_now("emulation")
+            why = await asyncio.to_thread(self._look_here, entry)
+        if self._romm() and any(n["state"] == "missing" for n in self.rom_state(entry)):
+            await library.refresh_now("romm")
+        needs = self.rom_state(entry)
+        found = [{"label": n["label"], "where": "romm" if n["state"] == "romm" else "console"}
+                 for n in needs if n["id"] in before and n["state"] != "missing"]
+        missing = [n["label"] for n in needs if n["state"] == "missing"]
+        if before and not missing:
+            self.ctx.companion.end_request("port:" + slug)
+        if found:
+            self.ctx.rpc.notify("ports.changed", {"slug": slug})
+        return {"found": found, "missing": missing, "why": why if missing else ""}
+
+    def _look_here(self, entry: dict) -> str:
+        """Blocking: each file the port waits for, looked for on the console
+        and checked as one that is sent is. The player's own ROMs stay where
+        they are (linked to); one from the inbox is taken. Returns why the
+        nearest was not it, if one came near."""
+        storage = getattr(self.ctx, "storage", None)
+        roots = storage.roms_roots() if storage else [self.ctx.paths.roms]
+        systems = [SYSTEMS[c] for c in entry.get("consoles") or [] if c in SYSTEMS]
+        bios, inbox = self.ctx.paths.bios, self.ctx.paths.inbox
+        places = [(root / s, False) for root in roots for s in systems] + [(bios, False), (inbox, True)]
+        scratch = self.ctx.paths.games / ".incoming" / f"check-{entry['slug']}"
+        titles = [g["title"] for g in entry.get("games") or [] if g.get("title")] or [entry["name"]]
+        why = ""
+        try:
+            for setup in self._waiting(entry):
+                for place, theirs in places:
+                    if setup.get("kind") in ("folder", "any"):
+                        hit = self._find_folder(place, setup, titles)
+                        files = [hit] if hit else []
+                        if not hit and theirs and self._take_zipped(entry, setup, place, titles):
+                            break
+                    else:
+                        files, near = self._find_file(place, setup, titles, scratch)
+                        why = why or near
+                    if files:
+                        self._keep_found(entry, setup, files, taken=theirs)
+                        break
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        return why
+
+    @staticmethod
+    def _find_folder(place: Path, setup: dict, titles: list[str]) -> Path | None:
+        """The game's folder (or, where one does, its image) in a place."""
+        for path in sorted(place.iterdir()) if place.is_dir() else []:
+            if path.name.startswith(".") or not _titled(path, titles):
+                continue
+            if path.is_dir():
+                if setup.get("contains"):
+                    if found := _holding(path, setup["contains"]):
+                        return found
+                elif setup.get("kind") == "folder" or any(_right_kind(setup, p.name, loose=True) for p in path.rglob("*")):
+                    return path
+            elif setup.get("kind") == "any" and _right_kind(setup, path.name, loose=True):
+                return path
+        return None
+
+    def _take_zipped(self, entry: dict, setup: dict, inbox: Path, titles: list[str]) -> bool:
+        """The game's folder waiting in the inbox as a zip of it."""
+        for path in sorted(inbox.rglob("*.zip")) if inbox.is_dir() else []:
+            if path.name.startswith(".") or not _titled(path, titles):
+                continue
+            try:
+                if self._accept_folder(entry, [setup], path):
+                    path.unlink(missing_ok=True)
+                    return True
+            except (OSError, ValueError, ProviderError) as err:
+                log.info("not taken from the inbox: %s (%s)", path.name, err)
+            finally:
+                shutil.rmtree(path.with_name(path.name + ".d"), ignore_errors=True)
+        return False
+
+    def _find_file(self, place: Path, setup: dict, titles: list[str], scratch: Path) -> tuple[list[Path], str]:
+        """([the file, its tracks], "") in a place, or ([], why the nearest
+        was not it). By checksum where the port gives one: of those named
+        like the game, and any small enough to read in a moment. Else by
+        name, and an update only where an update is asked for."""
+        hashed = bool(setup.get("accepted") or setup.get("crc32"))
+        addon = bool(_ADDON.search(re.sub(r"[-_]", " ", f"{setup.get('id')} {setup.get('label')}")))
+        files = [p for p in place.rglob("*") if p.is_file() and not p.name.startswith(".")
+                 and _right_kind(setup, p.name)] if place.is_dir() else []
+        named = [p for p in files if _titled(p, titles)]
+        if hashed:
+            files = named + [p for p in files if p not in named and _bytes(p) <= SMALL]
+        else:
+            files = [p for p in named if _addon(p) == addon]
+        why = ""
+        for path in files:
+            shutil.rmtree(scratch, ignore_errors=True)
+            scratch.mkdir(parents=True)
+            inside = [path]
+            try:
+                if path.suffix.lower() == ".zip" and not _takes_zip(setup):
+                    inside = _unzipped(path, scratch / "zip")
+                main, tracks, no = pick_dump(inside, setup, scratch)
+            except (OSError, zipfile.BadZipFile, ProviderError) as err:
+                log.info("not looked into: %s (%s)", path.name, err)
+                continue
+            if main is None:
+                if path in named and not why:
+                    why = f"Found {path.name}, but it can't be used. {no}"
+                continue
+            # A zip, or an N64 dump in another order: kept as it is, and put
+            # right when the port is installed.
+            return [path, *(tracks if main == path else [])], ""
+        return [], why
+
+    def _keep_found(self, entry: dict, setup: dict, files: list[Path], *, taken: bool) -> None:
+        """Files found on the console, for the port: links to the player's own,
+        or moved here when they were only waiting in the inbox."""
+        dest = self._held / entry["slug"] / setup["id"]
+        shutil.rmtree(dest, ignore_errors=True)
+        dest.mkdir(parents=True)
+        for path in files:
+            to = dest / ("folder" if path.is_dir() else path.name)
+            if path.is_dir():
+                (dest / ".folder").touch()
+            if taken:
+                shutil.move(str(path), to)
+            else:
+                to.symlink_to(path.resolve())
+        main = files[0]
+        if taken:
+            if main.suffix.lower() != ".zip" and not (dest / "folder").exists():
+                self._file_as_game(entry, dest, main.name)
+            return
+        own = next((g["id"] for g in self.ctx.db.games("emulation")
+                    if g.get("install_path") and Path(g["install_path"]) == main), "")
+        (dest / FOUND).write_text(own)
+
     async def rpc_request_rom(self, slug: str) -> dict:
-        """A one-time link for the player's phone to send the game the port
-        still needs: {url, expires, label}."""
+        """A link to send the next file the port needs: {url, kind: rom |
+        folder | file, facts: {name, platform, version, formats}}."""
         entry = await self.entry(slug)
         missing = [n for n in self.rom_state(entry) if n["state"] == "missing"]
         if not missing:
             raise ProviderError("It has everything it needs.")
         need = missing[0]
         setup = next((s for s in wants(entry) if s["id"] == need["id"]), {})
-        what = (" (" + ", ".join(need["versions"]) + ")") if need["versions"] else ""
+        folder = setup.get("kind") in ("folder", "any")
+        words = re.sub(r"[-_]", " ", f"{setup.get('id')} {setup.get('label')}")
+        kind = "folder" if folder else "file" if _NOT_THE_GAME.search(words) else "rom"
+        takes = [e.lower().lstrip(".").upper() for e in setup.get("extensions") or []]
+        facts = {"name": need["label"],
+                 "platform": ", ".join(CONSOLE_NAMES.get(c, c) for c in entry.get("consoles") or []),
+                 "version": ", ".join(need["versions"]),
+                 "formats": ", ".join(dict.fromkeys((["Folder"] if folder else []) + takes + ["ZIP"]))}
+        told = [{"label": label, "value": facts[k]} for k, label in
+                (("name", "Game" if kind != "file" else "File"), ("platform", "Platform"), ("version", "Version"),
+                 ("formats", "Formats")) if facts[k]]
+        answer = {"kind": kind, "facts": facts}
         title = f"{entry['name']}: {entry.get('projectName') or ''}".rstrip(": ")
-        if setup.get("kind") in ("folder", "any"):
+        if folder:
             holds = ", ".join(setup.get("contains") or [])
-            exts = ", ".join("." + e for e in setup.get("extensions") or [])
-            return self.ctx.companion.request_file(
-                key="port:" + slug, title=title, folder=True, extensions=[],
-                ask=(f"Send {need['label']}: the game's folder" + (f" (it holds {holds})" if holds else "")
-                     + (f", or its image ({exts})" if setup.get("kind") == "any" and exts else "") + ", or a zip of it."),
-                note="Dumps are large: open this link on a computer on the same network to send it from there. "
-                     "The console keeps it for this port, and checks it before it is used.",
-                accept=lambda path: self.accept_sent(slug, path))
-        return self.ctx.companion.request_file(
-            key="port:" + slug, title=title,
-            ask=f"Send your copy of {need['label']}{what}.",
+            return {**answer, **self.ctx.companion.request_file(
+                key="port:" + slug, title=title, folder=True, extensions=[], facts=told,
+                ask="Choose the game's folder" + (f" (it holds {holds})" if holds else "")
+                    + (", its image" if setup.get("kind") == "any" and takes else "") + ", or a zip of it.",
+                note="The console checks it before it is used.",
+                accept=lambda path: self.accept_sent(slug, path))}
+        return {**answer, **self.ctx.companion.request_file(
+            key="port:" + slug, title=title, facts=told,
+            ask="Choose the file. Make sure it's the correct version, platform and format.",
             note=need["prompt"] or "The console checks it is a copy this port takes before using it.",
-            extensions=need["extensions"], accept=lambda path: self.accept_sent(slug, path))
+            extensions=need["extensions"], accept=lambda path: self.accept_sent(slug, path))}
 
     async def rpc_supply_file(self, slug: str, path: str) -> dict:
         """Desktop mode: accept a local ROM/dump file or folder directly without a phone QR upload."""
@@ -1462,7 +1622,7 @@ class PortsProvider(Provider):
             held = self.held_for(entry, setup)
             if setup.get("kind") in ("folder", "any"):
                 if held is not None:
-                    return await asyncio.to_thread(self._place_sent, entry, setup, held, folder, allow_symlink=True)
+                    return await asyncio.to_thread(self._place_sent, entry, setup, held.resolve(), folder, allow_symlink=True)
                 base = self.ctx.db.game(entry.get("_plays") or "")
                 base_path = Path(base.get("install_path") or "") if base and base.get("install_path") else None
                 if base_path and base_path.exists():
@@ -1484,7 +1644,9 @@ class PortsProvider(Provider):
             base = self.ctx.db.game(entry.get("_plays") or "") if (entry.get("_plays") or "").startswith("emulation:") else None
             persistent = False
             if held is not None:
-                files, source = [p for p in held.parent.iterdir() if p.is_file()], "The copy you sent"
+                # (Found in the ROM folder, they are links to it.)
+                files = [p.resolve() for p in held.parent.iterdir() if p.is_file() and not p.name.startswith(".")]
+                source = "The copy you sent" if held.parent.resolve() in [p.parent for p in files] else "Your copy on the console"
                 persistent = True
             elif base and Path(base.get("install_path") or "").is_file():
                 rom = Path(base["install_path"])
@@ -1501,6 +1663,8 @@ class PortsProvider(Provider):
                 source = f"RomM's copy of {rom['name'] or rom['file']}"
             job.update(stage="Checking the game", progress=-1, force=True)
             temp.mkdir(parents=True, exist_ok=True)
+            if persistent and len(files) == 1 and files[0].suffix.lower() == ".zip" and not _takes_zip(setup):
+                files, persistent = await asyncio.to_thread(_unzipped, files[0], temp / "zip"), False
             main, extras, why = await asyncio.to_thread(pick_dump, files, setup, temp)
             if main is None:
                 raise ProviderError(f"{source} is not a copy {entry.get('projectName') or entry['name']} takes. {why}")
@@ -1659,6 +1823,26 @@ class PortsProvider(Provider):
         if entry:
             chosen.pop(slug, None)
             self._save_chosen(chosen)
+
+    def reads(self, port: dict, game: dict) -> bool:
+        """Whether an installed port runs on the game's own files where they
+        are, and so not without them: a PC game's, or a ROM on another drive
+        (linked to; on the same one the port has it itself)."""
+        if "~" in port["key"]:
+            return True
+        folder, files = Path(port.get("install_path") or ""), Path(game.get("install_path") or "")
+        if not port.get("install_path") or not game.get("install_path") or not folder.is_dir():
+            return False
+        home = files.resolve() if files.is_dir() else files.parent.resolve()
+        return any(_in_dir(p, home) for p in folder.rglob("*") if p.is_symlink())
+
+    def copy_removed(self, path: Path) -> None:
+        """A ROM is about to be deleted: what was kept of it for ports goes
+        too, or its space would not come back."""
+        for held in self._held.glob("*/*/*"):
+            with contextlib.suppress(OSError):
+                if held.is_file() and held.samefile(path):
+                    shutil.rmtree(held.parent)
 
     def known_entries(self) -> list[dict]:
         """The catalogue as last read, without asking for it again."""
@@ -2261,6 +2445,27 @@ def _is_elf(path: Path) -> bool:
 
 
 DISC_SHEETS = (".cue", ".gdi")
+
+
+# In a port's own folder for a file: the library game it was found as.
+FOUND = ".found"
+SMALL = 128 << 20           # checked by checksum whatever its name
+_NOT_THE_GAME = re.compile(r"(?<![a-z])(bios|firmware|keys?|upd|updates?|dlcs?|patch(es)?)(?![a-z])", re.IGNORECASE)
+
+
+def _titled(path: Path, titles: list[str]) -> bool:
+    """Named like one of these games, or in a folder that is."""
+    from .emulation import clean_title
+    names = [{"name": clean_title(path.name if path.is_dir() else path.stem)}, {"name": clean_title(path.parent.name)}]
+    return any(best_match(t, names) for t in titles)
+
+
+def _unzipped(path: Path, folder: Path) -> list[Path]:
+    with zipfile.ZipFile(path) as zf:
+        for member in zf.infolist():
+            _inside(folder, member.filename)
+        zf.extractall(folder)
+    return sorted(p for p in folder.rglob("*") if p.is_file())
 
 
 def _takes_zip(setup: dict) -> bool:

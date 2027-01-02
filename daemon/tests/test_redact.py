@@ -35,7 +35,7 @@ class Redact(unittest.TestCase):
             "optima-cli login --ticket s3cret --session-id s3cret", "game.exe -password s3cret +rcon_password s3cret",
             "password=s3cret", "psk = s3cret", "Set-Cookie: remid=s3cret; Path=/", "password: s3cret42",
             "Authorization: Bearer s3cret-s3cret", "Authorization: ubi_v1 t=s3cret/s3cret=",
-            "GET /send/s3cret_s3cret HTTP/1.1",
+            "GET /send/s3cret_s3cret HTTP/1.1", "GET /send/s3cret HTTP/1.1",
         ):
             with self.subTest(text=text):
                 self.assertNotIn("s3cret", redact.redact(text))

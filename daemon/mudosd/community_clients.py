@@ -402,13 +402,19 @@ class CommunityClients:
         if client not in self.installed(game_id):
             raise RpcError(f"{recipe.name} is not installed", code=412)
 
+        job = self.ctx.jobs.submit(f"client:{client}:{game_id}", f"{recipe.name} for {game['title']}",
+                                   "uninstall", self.removal(game, client))
+        return job.public()
+
+    def removal(self, game: dict, client: str):
+        """The work of removing one, for a job."""
+        recipe = self._recipe(game, client)
+
         async def work(job: Job) -> None:
             job.update(stage=f"Removing {recipe.name}", progress=-1, force=True)
             await asyncio.to_thread(self._remove, game, recipe)
-            self._changed(game_id)
-        job = self.ctx.jobs.submit(f"client:{client}:{game_id}", f"{recipe.name} for {game['title']}",
-                                   "uninstall", work)
-        return job.public()
+            self._changed(game["id"])
+        return work
 
     def _changed(self, game_id: str) -> None:
         lib = getattr(self.ctx, "library", None)
