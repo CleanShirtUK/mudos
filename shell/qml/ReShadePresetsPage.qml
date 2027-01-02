@@ -14,8 +14,16 @@ SubPage {
     property bool searching: false
     property string searchError: ""
     property string query: ""
+    signal changed()
 
     hints: [{ button: "a", text: qsTr("Select") }, { button: "x", text: qsTr("Search") }, { button: "b", text: qsTr("Back") }]
+
+    Keys.onPressed: (event) => {
+        if (event.key === Buttons.x) {
+            page.handleKey("x")
+            event.accepted = true
+        }
+    }
 
     function loadInstalled() {
         Backend.call("framegen.gamePresets", { gameId: page.gameId }, (r, err) => {
@@ -56,6 +64,7 @@ SubPage {
                 : qsTr("Applied %1 (%2 effects)").arg(preset.name).arg(Format.number(applied))
             page.shell.toast(msg, "good")
             page.loadInstalled()
+            page.changed()
         })
     }
 
@@ -66,6 +75,7 @@ SubPage {
             if (!r) return
             page.installed = r.presets || []
             page.activeId = r.active || ""
+            page.changed()
         })
     }
 
@@ -77,6 +87,7 @@ SubPage {
             page.installed = r.presets || []
             page.activeId = r.active || ""
             page.shell.toast(qsTr("Preset removed"), "info")
+            page.changed()
         })
     }
 
@@ -120,7 +131,9 @@ SubPage {
                 rows.push({
                     key: "inst:" + p.id,
                     text: p.name || p.id,
-                    value: isOn ? qsTr("Active") : qsTr("Saved"),
+                    inUse: isOn,
+                    value: isOn ? qsTr("✓ On") : qsTr("Saved"),
+                    detail: isOn ? qsTr("On") : qsTr("Saved"),
                     busy: Busy.text("reshade-rm:" + p.id) || (isOn ? Busy.text("reshade-active") : ""),
                     panel: {
                         title: p.name || p.id,

@@ -26,7 +26,7 @@ FocusScope {
           detail: !frameGen.settings ? "" : frameGen.reason ? qsTr("Needs setting up") : "",
           action: () => tab.shell.push(Qt.resolvedUrl("FrameGenPage.qml"), { shell: tab.shell }),
           panel: { title: qsTr("Post-processing"),
-                   about: qsTr("Frame generation, scaling, Anti-Lag, HDR quality, and ReShade shaders via MAKO. Turn it on for a game from that game's page."),
+                   about: qsTr("Frame generation, scaling, Anti-Lag, HDR quality, ReShade shaders via MAKO, and the performance overlay. Turn post-processing on for a game from that game's page."),
                    note: frameGen.reason || "" } },
         { text: qsTr("Files from phone or computer"), icon: "phone",
           detail: (companion.devices || []).length ? (companion.devices.length === 1 ? qsTr("1 device") : qsTr("%1 devices").arg(Format.number(companion.devices.length))) : "",
