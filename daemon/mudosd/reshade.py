@@ -101,6 +101,8 @@ def mako_vkbasalt_dir(home: Path) -> Path | None:
 def mako_shader_dirs(home: Path) -> list[Path]:
     """Existing directories containing MAKO-bundled ReShade .fx shaders."""
     candidates = (
+        Path("/usr/share/mako-render/vkbasalt-shaders"),
+        home / ".local/share/mako-render/vkbasalt-shaders",
         Path("/usr/share/mako-render/shaders"),
         Path("/usr/share/mako-render/reshade/Shaders"),
         home / ".local/share/mako-render/shaders",
@@ -114,6 +116,8 @@ def mako_texture_dirs(home: Path) -> list[Path]:
         Path("/usr/share/mako-render/textures"),
         Path("/usr/share/mako-render/reshade/Textures"),
         home / ".local/share/mako-render/textures",
+        Path("/usr/share/mako-render/vkbasalt-shaders"),
+        home / ".local/share/mako-render/vkbasalt-shaders",
     )
     return [d for d in candidates if d.is_dir()]
 

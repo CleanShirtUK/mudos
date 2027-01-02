@@ -14,15 +14,28 @@ SubPage {
     property bool searching: false
     property string searchError: ""
     property string query: ""
+    property string typed: ""
     signal changed()
 
     hints: [{ button: "a", text: qsTr("Select") }, { button: "x", text: qsTr("Search") }, { button: "b", text: qsTr("Back") }]
 
     Keys.onPressed: (event) => {
+        if (kb.visible) return
         if (event.key === Buttons.x) {
             page.handleKey("x")
             event.accepted = true
         }
+    }
+
+    onGameIdChanged: if (gameId) {
+        page.loadInstalled()
+        page.runSearch(page.query)
+    }
+
+    function openSearch() {
+        page.typed = page.query
+        kb.visible = true
+        kb.forceActiveFocus()
     }
 
     function loadInstalled() {
@@ -93,15 +106,17 @@ SubPage {
 
     function handleKey(button) {
         if (button === "x") {
-            page.shell.askText(qsTr("Search ReShade presets"), page.query, text => page.runSearch(text))
+            page.openSearch()
             return true
         }
         return false
     }
 
     Component.onCompleted: {
-        page.loadInstalled()
-        page.runSearch("")
+        if (page.gameId) {
+            page.loadInstalled()
+            page.runSearch("")
+        }
     }
 
     aside: menu.selected && menu.selected.panel ? menu.selected.panel : ({
@@ -112,7 +127,7 @@ SubPage {
 
     MenuList {
         id: menu
-        focus: true
+        focus: !kb.visible
         width: page.listWidth
         height: page.area.height
         items: {
@@ -154,7 +169,7 @@ SubPage {
                 key: "search",
                 text: page.query ? qsTr("Search: %1").arg(page.query) : qsTr("Search presets…"),
                 value: page.searching ? qsTr("Searching…") : qsTr("%1 found").arg(Format.number(page.results.length)),
-                action: () => page.shell.askText(qsTr("Search ReShade presets"), page.query, text => page.runSearch(text))
+                action: () => page.openSearch()
             })
             for (let j = 0; j < page.results.length; j++) {
                 const r = page.results[j]
@@ -179,5 +194,44 @@ SubPage {
             }
             return rows
         }
+    }
+    Rectangle {
+        visible: kb.visible
+        anchors.fill: parent
+        z: 50
+        color: Theme.scrim
+    }
+    Rectangle {
+        visible: kb.visible
+        z: 55
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: kb.top; bottomMargin: 24 - kb.height * (1 - kb.scale) }
+        width: Math.min(parent.width - 120, 1100)
+        height: 84
+        radius: Theme.pill(84)
+        color: Theme.background
+        border.color: Theme.hard ? Theme.text : Theme.accent
+        border.width: 2
+        Text {
+            anchors { fill: parent; leftMargin: 28; rightMargin: 28 }
+            verticalAlignment: Text.AlignVCenter
+            text: page.typed ? page.typed + "▏" : qsTr("Search ReShade presets")
+            color: page.typed ? Theme.text : Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textLarge
+            elide: Text.ElideLeft
+        }
+    }
+    OnScreenKeyboard {
+        id: kb
+        visible: false
+        z: 60
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 40 }
+        scale: Math.min(1, page.width / width)
+        transformOrigin: Item.Bottom
+        function close() { visible = false; menu.forceActiveFocus() }
+        onTyped: (text) => page.typed = page.typed + text
+        onBackspace: page.typed = page.typed.slice(0, -1)
+        onEnter: { close(); page.runSearch(page.typed) }
+        onClosed: close()
     }
 }

@@ -282,6 +282,62 @@ class MakoFrameGenTest(unittest.TestCase):
         with self.assertRaises(RpcError):
             fg.rpc_set(hdr_quality="ultra")
 
+    def test_mako_uses_vk_add_implicit_layer_path_and_tracks_shaders_loaded(self):
+        from unittest import mock
+        tmp = Path(tempfile.mkdtemp())
+        vk_dir = tmp / ".local/share/mako-render/vulkan/vkbasalt.d"
+        vk_dir.mkdir(parents=True)
+        (vk_dir / "vkBasalt.json").write_text("{}")
+
+        fg = make_mako(tmp)
+        fg.rpc_set_game("steam:55", "on")
+        fg.ctx.launcher.current = {"gameId": "steam:55"}
+        with mock.patch("mudosd.reshade.mako_vkbasalt_dir", return_value=vk_dir):
+            env = fg.env_for({"id": "steam:55"})
+        self.assertEqual(env["VK_ADD_IMPLICIT_LAYER_PATH"], str(vk_dir))
+        self.assertNotIn("VK_IMPLICIT_LAYER_PATH", env)
+        self.assertNotIn("VK_INSTANCE_LAYERS", env)
+        self.assertEqual(env["VKBASALT_CONFIG_FILE"], str(fg.vkbasalt_config_file))
+        self.assertEqual(env["VKBASALT_CONFIG_RELOAD"], "1")
+        self.assertNotIn("ENABLE_VKBASALT", env)
+        self.assertFalse(fg.status()["running"]["shadersLoaded"])
+
+        # Enabling shader effects auto-enables shaders and updates running config live.
+        status = fg.rpc_set(shader_effects=["clarity"])
+        self.assertTrue(status["settings"]["shaders"])
+        self.assertIn("makoClarity", fg.vkbasalt_config_file.read_text())
+
+        # Clearing all shader effects auto-disables shaders and clears live vkBasalt conf.
+        status2 = fg.rpc_set(shader_effects=[])
+        self.assertFalse(status2["settings"]["shaders"])
+        self.assertNotIn("makoClarity", fg.vkbasalt_config_file.read_text())
+
+        # Launching with shaders on marks shadersLoaded=True and sets ENABLE_VKBASALT.
+        fg.rpc_set(shader_effects=["vibrance"])
+        with mock.patch("mudosd.reshade.mako_vkbasalt_dir", return_value=vk_dir):
+            env2 = fg.env_for({"id": "steam:55"})
+        self.assertEqual(env2["ENABLE_VKBASALT"], "1")
+        self.assertEqual(env2["DISABLE_MANGOHUD"], "1")
+        self.assertTrue(fg.status()["running"]["shadersLoaded"])
+
+        fg.game_ended()
+        fg.ctx.launcher.current = None
+        self.assertIsNone(fg.status()["running"])
+
+    def test_mako_auto_enables_shaders_for_sharpening_and_aa(self):
+        fg = make_mako(Path(tempfile.mkdtemp()))
+        st = fg.rpc_set(shader_sharpening="cas")
+        self.assertTrue(st["settings"]["shaders"])
+        st = fg.rpc_set(shader_sharpening="none")
+        self.assertFalse(st["settings"]["shaders"])
+        st = fg.rpc_set(shader_anti_aliasing="smaa")
+        self.assertTrue(st["settings"]["shaders"])
+        st = fg.rpc_set(shader_anti_aliasing="none")
+        self.assertFalse(st["settings"]["shaders"])
+        # Explicit shaders=False overrides auto-enable.
+        st = fg.rpc_set(shaders=False, shader_effects=["clarity"])
+        self.assertFalse(st["settings"]["shaders"])
+
 
 class WantBranchTest(unittest.TestCase):
     def test_writes_record_and_proton(self):

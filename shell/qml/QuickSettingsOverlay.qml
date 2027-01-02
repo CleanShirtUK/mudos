@@ -34,7 +34,7 @@ FocusScope {
     readonly property string heading: view === "wifi" ? qsTr("Wi-Fi") : view === "bluetooth" ? qsTr("Bluetooth")
                                       : view === "downloads" ? qsTr("Downloads")
                                       : view === "postprocessing" ? qsTr("Post-processing")
-                                      : view === "shaders" ? qsTr("Shaders & filters")
+                                      : view === "shaders" ? qsTr("Built-in filters")
                                       : qsTr("Quick settings")
 
     function focusMain() { mainList.forceActiveFocus() }
@@ -133,7 +133,7 @@ FocusScope {
     }
     Keys.onPressed: (event) => {
         if (event.accepted) return
-        if (kb.visible) return
+        if (kb.visible || quitConfirm.visible) return
         if (Buttons.is(event, Buttons.b)) {
             if (view === "shaders") {
                 view = "postprocessing"
@@ -156,7 +156,25 @@ FocusScope {
     // mutes or steps. Other tiles take half: A changes or opens them; X turns
     // Wi-Fi, Bluetooth and Streaming on or off.
     // {label, value, kind: "slider"|"tile", span, percent?, on?, step?, action?, toggle?, enabled?}
-    readonly property var tiles: [
+    readonly property var tiles: {
+        const inGame = !root.atHome && !!(root.shell && root.shell.runningId)
+        const hasEmu = inGame && !!(root.shell.emulatorRows && root.shell.emulatorRows.length)
+        const gameTiles = inGame ? [
+            { label: qsTr("Resume"), kind: "tile", span: hasEmu ? 2 : 1, icon: "play", on: true,
+              value: "", hint: qsTr("Resume"),
+              action: () => { root.closed(); root.shell.resumeGame() } },
+            hasEmu
+                ? { label: qsTr("Game settings"), kind: "tile", span: 1, icon: "tools", on: false,
+                    value: "", hint: qsTr("Open"),
+                    action: () => { root.closed(); root.shell.openEmulatorSettings() } } : null,
+            { label: qsTr("Quit game"), kind: "tile", span: 1, icon: "quit", on: false,
+              value: "", hint: qsTr("Quit"),
+              action: () => quitConfirm.ask(
+                  qsTr("Quit %1?").arg((root.shell.runningGame && root.shell.runningGame.title) || qsTr("the game")),
+                  qsTr("Anything you have not saved in the game is lost."),
+                  qsTr("Quit game"), () => { root.closed(); root.shell.quitGame() }) },
+        ].filter(x => x) : []
+        return gameTiles.concat([
         { label: "Volume", kind: "slider", span: 2, icon: "volume",
           value: !audio.available ? "Unavailable" : audio.muted ? "Muted" : qsTr("%1%").arg(Format.number(controls.volumeNudge.value)),
           percent: audio.muted ? 0 : Math.min(100, controls.volumeNudge.value), enabled: audio.available, busy: Busy.text("mute"),
@@ -230,8 +248,6 @@ FocusScope {
                        r => { if (r && root.shell && !playing) root.shell.perfOverlay = r })
           },
           action: () => { if (root.shell) root.shell.cyclePerfOverlay() } },
-        { label: qsTr("Web browser"), kind: "tile", span: 1, icon: "globe", on: false, value: "", hint: qsTr("Open"),
-          action: () => root.shell.openBrowser() },
         bc250
             ? { label: "Fan", kind: "tile", span: 1, icon: "fan", on: true,
                 busy: Busy.text("fan"),
@@ -279,7 +295,8 @@ FocusScope {
                 value: qsTr("%1%").arg(Format.number(handheld.battery.percent)),
                 extra: Format.batteryLine(handheld.battery),
                 enabled: false } : null,
-    ].filter(x => x)
+    ].filter(x => x))
+    }
     // Where each tile sits: {row, col}, two columns; a slider fills its row.
     readonly property var cells: {
         const out = []
@@ -352,10 +369,15 @@ FocusScope {
         if (!fg || !fg.settings) return [{ text: qsTr("Unavailable"), enabled: false }]
         const inGame = !!fg.running
         const active = !!(fg.running && fg.running.active)
+        const shadersLoaded = !!(fg.running && fg.running.shadersLoaded)
         const s = (active && fg.running.settings) || fg.settings
         const be = fg.backend || s.backend || "mako"
         const isMako = be === "mako"
         const fgOn = s.frameGenEnabled !== false
+        const selected = Array.isArray(s.shaderEffects) ? s.shaderEffects : []
+        const sharpVal = s.shaderSharpening || "none"
+        const aaVal = s.shaderAntiAliasing || "none"
+        const shaderActive = !!s.shaders || selected.length > 0 || sharpVal !== "none" || aaVal !== "none" || !!root.activePreset
         const rows = []
         if (fg.reason) {
             rows.push({ text: qsTr("Status"), detail: qsTr("Unavailable"), subtitle: fg.reason, enabled: false })
@@ -365,13 +387,35 @@ FocusScope {
                 subtitle: qsTr("Post-processing activates when the game launches."),
                 action: () => { root.closed(); if (root.shell && root.shell.restartWithFrameGen) root.shell.restartWithFrameGen(fg) }
             })
-        }
-        if (fg.makoInstalled && fg.lsfgInstalled) {
+        } else if (inGame && active && shaderActive && !shadersLoaded) {
             rows.push({
-                text: qsTr("Engine"), detail: isMako ? qsTr("MAKO") : qsTr("lsfg-vk"),
-                busy: Busy.about("framegen") === "backend" ? Busy.text("framegen") : "",
-                action: () => root.setFg({ backend: isMako ? "lsfg" : "mako" }, "backend")
+                text: qsTr("Restart to load shaders"),
+                subtitle: qsTr("Shaders were off when the game launched."),
+                action: () => { root.closed(); if (root.shell && root.shell.restartWithFrameGen) root.shell.restartWithFrameGen(fg) }
             })
+        }
+        if (isMako) {
+            rows.push({
+                text: qsTr("Built-in filters"),
+                detail: selected.length > 0
+                    ? (selected.length === 1 ? qsTr("1 active") : qsTr("%1 active").arg(Format.number(selected.length)))
+                    : qsTr("Off"),
+                action: () => {
+                    root.view = "shaders"
+                    Qt.callLater(() => subList.forceActiveFocus())
+                }
+            })
+            for (let pIdx = 0; pIdx < root.presets.length; pIdx++) {
+                const pr = root.presets[pIdx]
+                const isOn = pr.id === root.activePreset
+                rows.push({
+                    text: pr.name || pr.id,
+                    inUse: isOn,
+                    detail: isOn ? (Theme.hard ? qsTr("✓ On") : qsTr("On")) : qsTr("Preset"),
+                    busy: Busy.about("reshade-active") === ("preset:" + pr.id) ? Busy.text("reshade-active") : "",
+                    action: () => root.togglePreset(pr.id),
+                })
+            }
         }
         rows.push({
             text: qsTr("Frame generation"), detail: fgOn ? qsTr("On") : qsTr("Off"),
@@ -450,20 +494,6 @@ FocusScope {
         }
         if (isMako) {
             rows.push({
-                text: qsTr("Anti-Lag"), detail: s.antiLag ? qsTr("On") : qsTr("Off"),
-                busy: Busy.about("framegen") === "antiLag" ? Busy.text("framegen") : "",
-                action: () => root.setFg({ antiLag: !s.antiLag }, "antiLag")
-            })
-            const hdrs = [{ value: "performance", text: qsTr("Performance") },
-                          { value: "balanced", text: qsTr("Balanced") },
-                          { value: "quality", text: qsTr("Quality") }]
-            const hi = Math.max(0, hdrs.findIndex(h => h.value === (s.hdrQuality || "performance")))
-            rows.push({
-                text: qsTr("HDR quality"), detail: hdrs[hi].text,
-                busy: Busy.about("framegen") === "hdrQuality" ? Busy.text("framegen") : "",
-                action: () => root.setFg({ hdrQuality: hdrs[(hi + 1) % hdrs.length].value }, "hdrQuality")
-            })
-            rows.push({
                 text: qsTr("Scaling"), detail: s.scaling ? qsTr("On") : qsTr("Off"),
                 busy: Busy.about("framegen") === "scaling" ? Busy.text("framegen") : "",
                 action: () => root.setFg({ scaling: !s.scaling }, "scaling")
@@ -498,17 +528,44 @@ FocusScope {
                     action: () => root.setFg({ scalingAntiAliasing: !s.scalingAntiAliasing }, "scalingAntiAliasing")
                 })
             }
-            const selected = Array.isArray(s.shaderEffects) ? s.shaderEffects : []
-            const totalActive = selected.length + (root.activePreset ? 1 : 0)
-            const shaderActive = !!s.shaders || totalActive > 0 || (s.shaderSharpening || "none") !== "none" || (s.shaderAntiAliasing || "none") !== "none"
             rows.push({
-                text: qsTr("Shaders & filters"),
-                detail: totalActive > 0 ? (totalActive === 1 ? qsTr("1 active") : qsTr("%1 active").arg(Format.number(totalActive)))
-                      : shaderActive ? qsTr("On") : qsTr("Off"),
+                text: qsTr("Anti-Lag"), detail: s.antiLag ? qsTr("On") : qsTr("Off"),
+                busy: Busy.about("framegen") === "antiLag" ? Busy.text("framegen") : "",
+                action: () => root.setFg({ antiLag: !s.antiLag }, "antiLag")
+            })
+            const hdrs = [{ value: "performance", text: qsTr("Performance") },
+                          { value: "balanced", text: qsTr("Balanced") },
+                          { value: "quality", text: qsTr("Quality") }]
+            const hi = Math.max(0, hdrs.findIndex(h => h.value === (s.hdrQuality || "performance")))
+            rows.push({
+                text: qsTr("HDR quality"), detail: hdrs[hi].text,
+                busy: Busy.about("framegen") === "hdrQuality" ? Busy.text("framegen") : "",
+                action: () => root.setFg({ hdrQuality: hdrs[(hi + 1) % hdrs.length].value }, "hdrQuality")
+            })
+            rows.push({
+                text: qsTr("Shader sharpening"),
+                detail: sharpVal === "cas" ? qsTr("CAS") : sharpVal === "dls" ? qsTr("DLS") : qsTr("Off"),
+                busy: Busy.about("framegen") === "shaderSharpening" ? Busy.text("framegen") : "",
                 action: () => {
-                    root.view = "shaders"
-                    Qt.callLater(() => subList.forceActiveFocus())
+                    const order = ["none", "cas", "dls"]
+                    root.setFg({ shaderSharpening: order[(order.indexOf(sharpVal) + 1) % order.length] }, "shaderSharpening")
                 }
+            })
+            rows.push({
+                text: qsTr("Shader anti-aliasing"),
+                detail: aaVal === "fxaa" ? qsTr("FXAA") : aaVal === "smaa" ? qsTr("SMAA") : qsTr("Off"),
+                busy: Busy.about("framegen") === "shaderAntiAliasing" ? Busy.text("framegen") : "",
+                action: () => {
+                    const order = ["none", "fxaa", "smaa"]
+                    root.setFg({ shaderAntiAliasing: order[(order.indexOf(aaVal) + 1) % order.length] }, "shaderAntiAliasing")
+                }
+            })
+        }
+        if (fg.makoInstalled && fg.lsfgInstalled) {
+            rows.push({
+                text: qsTr("Engine"), detail: isMako ? qsTr("MAKO") : qsTr("lsfg-vk"),
+                busy: Busy.about("framegen") === "backend" ? Busy.text("framegen") : "",
+                action: () => root.setFg({ backend: isMako ? "lsfg" : "mako" }, "backend")
             })
         }
         return rows
@@ -519,29 +576,9 @@ FocusScope {
         if (!fg || !fg.settings) return []
         const active = !!(fg.running && fg.running.active)
         const s = (active && fg.running.settings) || fg.settings
-        const sharpVal = s.shaderSharpening || "none"
-        const aaVal = s.shaderAntiAliasing || "none"
         const selected = Array.isArray(s.shaderEffects) ? s.shaderEffects : []
         const catalog = fg.shaderCatalog || []
-        const rows = [
-            { text: qsTr("Enable shaders"), detail: s.shaders ? qsTr("On") : qsTr("Off"),
-              busy: Busy.about("framegen") === "shaders" ? Busy.text("framegen") : "",
-              action: () => root.setFg({ shaders: !s.shaders }, "shaders") },
-            { text: qsTr("Shader sharpening"),
-              detail: sharpVal === "cas" ? qsTr("CAS") : sharpVal === "dls" ? qsTr("DLS") : qsTr("Off"),
-              busy: Busy.about("framegen") === "shaderSharpening" ? Busy.text("framegen") : "",
-              action: () => {
-                  const order = ["none", "cas", "dls"]
-                  root.setFg({ shaderSharpening: order[(order.indexOf(sharpVal) + 1) % order.length] }, "shaderSharpening")
-              } },
-            { text: qsTr("Shader anti-aliasing"),
-              detail: aaVal === "fxaa" ? qsTr("FXAA") : aaVal === "smaa" ? qsTr("SMAA") : qsTr("Off"),
-              busy: Busy.about("framegen") === "shaderAntiAliasing" ? Busy.text("framegen") : "",
-              action: () => {
-                  const order = ["none", "fxaa", "smaa"]
-                  root.setFg({ shaderAntiAliasing: order[(order.indexOf(aaVal) + 1) % order.length] }, "shaderAntiAliasing")
-              } },
-        ]
+        const rows = []
         for (let i = 0; i < catalog.length; i++) {
             const fx = catalog[i]
             const on = selected.indexOf(fx.id) >= 0
@@ -551,17 +588,6 @@ FocusScope {
                 detail: on ? (Theme.hard ? qsTr("✓ On") : qsTr("On")) : "",
                 busy: Busy.about("framegen") === ("fx:" + fx.id) ? Busy.text("framegen") : "",
                 action: () => root.toggleShader(fx.id),
-            })
-        }
-        for (let pIdx = 0; pIdx < root.presets.length; pIdx++) {
-            const pr = root.presets[pIdx]
-            const isOn = pr.id === root.activePreset
-            rows.push({
-                text: pr.name || pr.id,
-                inUse: isOn,
-                detail: isOn ? (Theme.hard ? qsTr("✓ On") : qsTr("On")) : "",
-                busy: Busy.about("reshade-active") === ("preset:" + pr.id) ? Busy.text("reshade-active") : "",
-                action: () => root.togglePreset(pr.id),
             })
         }
         return rows
@@ -835,5 +861,11 @@ FocusScope {
             root.wifiPassword = ""
             subList.forceActiveFocus()
         }
+    }
+    ConfirmDialog {
+        id: quitConfirm
+        anchors.fill: parent
+        z: 20
+        returnFocus: mainList
     }
 }

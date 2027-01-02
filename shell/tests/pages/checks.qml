@@ -991,7 +991,9 @@ Item {
         function test_every_guide_has_the_games_controls_and_settings() {
             if (Theme.panes) {
                 const keys = Panes.inGame(false).map(p => p.key)
-                for (const k of ["game", "quick", "performance", "controls", "friends", "power"]) verify(keys.includes(k), k)
+                compare(keys[0], "quick")
+                for (const k of ["quick", "performance", "controls", "friends", "power"]) verify(keys.includes(k), k)
+                verify(!keys.includes("game"))
                 return
             }
             if (!Theme.crossed) return
@@ -1154,13 +1156,18 @@ Item {
             verify(pp.performanceRows.some(r => r.key === "scaling"))
             verify(pp.performanceRows.some(r => r.key === "shaders-menu"))
 
-            // Multi-select checkmark shaders & Browse ReShade presets inside nested menu.
+            // Single-level Built-in filters list & top-level ReShade presets row.
             const shRow = pp.performanceRows.find(r => r.key === "shaders-menu")
+            compare(shRow.text, "Built-in filters")
             const subItems = Theme.panes ? shRow.rows : shRow.panel.options
             verify(subItems.some(r => r.text === "Clarity"))
             verify(subItems.some(r => r.text === "Vibrance"))
-            verify(subItems.some(r => r.text === "Warm"))
-            verify(subItems.some(r => r.text === "Browse ReShade presets…"))
+            verify(!subItems.some(r => r.text === "Enable shaders"))
+            verify(!subItems.some(r => r.text === "Shader sharpening"))
+            verify(!subItems.some(r => r.text === "Shader anti-aliasing"))
+            verify(pp.performanceRows.some(r => r.key === "reshade-presets" && r.text === "ReShade presets"))
+            verify(pp.performanceRows.some(r => r.key === "shaderSharpening"))
+            verify(pp.performanceRows.some(r => r.key === "shaderAntiAliasing"))
             subItems.find(r => r.text === "Clarity").action()
             compare(asked("framegen.set").slice(-1)[0].params.shaderEffects, ["clarity"])
             answer("framegen.set", sampleFrameGen({ settings: { shaders: true, shaderEffects: ["clarity"] } }))
@@ -1188,7 +1195,9 @@ Item {
             verify(rows.some(r => r.key === "overlay"))
             verify(rows.some(r => r.key === "frameGenEnabled" && r.text === "Frame generation"))
             verify(rows.some(r => r.key === "multiplier"))
-            verify(rows.some(r => r.key === "shaders-menu"))
+            verify(rows.some(r => r.key === "shaders-menu" && r.text === "Built-in filters"))
+            verify(rows.some(r => r.key === "shaderSharpening"))
+            verify(rows.some(r => r.key === "shaderAntiAliasing"))
 
             const perfPart = open("FrameGenPage.qml", { part: "performance" })
             compare(perfPart.title, "Overlay")
@@ -1205,12 +1214,15 @@ Item {
             answer("framegen.gamePresets", { gameId: "steam:42", active: "", presets: [] })
             const keys = page.performanceRows.map(r => r.key)
             verify(keys.includes("framegen"))
+            verify(keys.includes("overlay"))
+            verify(keys.includes("shaders-menu"))
+            verify(keys.includes("reshade-presets"))
             verify(keys.includes("frameGenEnabled"))
             verify(keys.includes("multiplier"))
             verify(keys.includes("scaling"))
             verify(keys.includes("antiLag"))
-            verify(keys.includes("shaders-menu"))
-            verify(keys.includes("overlay"))
+            verify(keys.includes("shaderSharpening"))
+            verify(keys.includes("shaderAntiAliasing"))
         }
     }
 }

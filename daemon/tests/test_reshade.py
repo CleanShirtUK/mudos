@@ -150,6 +150,22 @@ class ReshadeTest(unittest.TestCase):
             # Verify JSON metadata written cleanly.
             self.assertIsInstance(json.dumps(meta), str)
 
+    def test_mako_vkbasalt_shader_dir_discovery(self):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            local_dir = tmp / ".local/share/mako-render/vkbasalt-shaders"
+            local_dir.mkdir(parents=True)
+            (local_dir / "FakeHDR.fx").write_text("// hdr")
+            dirs = reshade.mako_shader_dirs(tmp)
+            self.assertIn(local_dir, dirs)
+            tex_dirs = reshade.mako_texture_dirs(tmp)
+            self.assertIn(local_dir, tex_dirs)
+            # Local vkbasalt-shaders should take priority over legacy shaders dir.
+            legacy_dir = tmp / ".local/share/mako-render/shaders"
+            legacy_dir.mkdir(parents=True)
+            dirs2 = reshade.mako_shader_dirs(tmp)
+            self.assertLess(dirs2.index(local_dir), dirs2.index(legacy_dir))
+
 
 if __name__ == "__main__":
     unittest.main()

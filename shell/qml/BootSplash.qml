@@ -36,6 +36,9 @@ FocusScope {
     readonly property var providers: Backend.connected ? Backend.providers : []
     // One without an account has nothing to sign in to or read.
     readonly property var busy: providers.filter(p => p.available && (!p.settled || p.busy) && !(p.needsAccount && !p.account))
+    // Services shown in the per-service boot checklist (settled ones keep their checkmark).
+    readonly property var checklistProviders: providers.filter(p => p.available && !(p.needsAccount && !p.account))
+    readonly property bool showChecklist: Backend.connected && homeReady && Boot.online && checklistProviders.length > 0
     // Set, never bound: bound, it became `started` the moment a late network
     // came up, and home opened before the stores were asked again.
     property real onlineAt: 0
@@ -216,8 +219,9 @@ FocusScope {
             spacing: splash.height * 0.02
             opacity: splash.elapsed > 2500 && !splash.done && !splash.showRecovery ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 600 } }
-            BusyDots { anchors.horizontalCenter: parent.horizontalCenter; scale: splash.height / 1080; visible: !splash.liquid }
+            BusyDots { anchors.horizontalCenter: parent.horizontalCenter; scale: splash.height / 1080; visible: !splash.liquid && !splash.showChecklist }
             Item {   // over the lines (Liquid), on a pill of glass: nothing on the bare wallpaper
+                visible: !splash.showChecklist
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: waitText.implicitWidth + (splash.liquid ? 56 : 0)
                 height: waitText.implicitHeight + (splash.liquid ? 24 : 0)
@@ -226,16 +230,82 @@ FocusScope {
                     id: waitText
                     anchors.centerIn: parent
                     text: {
-                        if (!Backend.connected || !splash.homeReady) return "Starting…"
-                        if (!Boot.online) return "Connecting to the network…"
-                        const signing = splash.busy.filter(p => p.needsAccount).map(p => p.name)
-                        if (signing.length) return "Signing in to " + signing.join(", ") + "…"
-                        if (splash.busy.length) return "Reading " + splash.busy.map(p => p.name).join(", ") + "…"
-                        return "Starting…"
+                        if (!Backend.connected || !splash.homeReady) return qsTr("Starting…")
+                        if (!Boot.online) return qsTr("Connecting to the network…")
+                        return qsTr("Starting…")
                     }
                     color: splash.liquid ? "white" : "#8a93a3"
                     font.family: "Noto Sans"
                     font.pixelSize: Math.round(splash.height * 0.022)
+                }
+            }
+            Item {   // per-service checklist once online and home is ready
+                visible: splash.showChecklist
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: checklistCol.implicitWidth + (splash.liquid ? 56 : 0)
+                height: checklistCol.implicitHeight + (splash.liquid ? 32 : 0)
+                LiquidGlass { anchors.fill: parent; visible: splash.liquid; frost: 8 }
+                Column {
+                    id: checklistCol
+                    anchors.centerIn: parent
+                    spacing: Math.max(8, Math.round(splash.height * 0.011))
+                    Repeater {
+                        model: splash.showChecklist ? splash.checklistProviders : []
+                        delegate: Row {
+                            id: svcRow
+                            required property var modelData
+                            readonly property bool waiting: !modelData.settled || !!modelData.busy
+                            readonly property int iconSize: Math.max(16, Math.round(splash.height * 0.022))
+                            spacing: Math.max(10, Math.round(splash.height * 0.012))
+                            Item {
+                                width: svcRow.iconSize
+                                height: svcRow.iconSize
+                                anchors.verticalCenter: parent.verticalCenter
+                                Canvas {
+                                    id: spinner
+                                    anchors.fill: parent
+                                    visible: svcRow.waiting
+                                    onPaint: {
+                                        const ctx = getContext("2d")
+                                        ctx.reset()
+                                        const lw = Math.max(2, Math.round(width * 0.14))
+                                        const r = (Math.min(width, height) - lw) / 2
+                                        const cx = width / 2, cy = height / 2
+                                        ctx.lineWidth = lw
+                                        ctx.lineCap = "round"
+                                        ctx.strokeStyle = splash.liquid ? "rgba(255,255,255,0.22)" : "rgba(138,147,163,0.22)"
+                                        ctx.beginPath()
+                                        ctx.arc(cx, cy, r, 0, Math.PI * 2)
+                                        ctx.stroke()
+                                        ctx.strokeStyle = splash.liquid ? "#ffffff" : "#8a93a3"
+                                        ctx.beginPath()
+                                        ctx.arc(cx, cy, r, -Math.PI / 2, Math.PI)
+                                        ctx.stroke()
+                                    }
+                                    RotationAnimator on rotation {
+                                        from: 0; to: 360; duration: 900; loops: Animation.Infinite
+                                        running: svcRow.waiting && splash.visible && !splash.done
+                                    }
+                                }
+                                Text {
+                                    anchors.centerIn: parent
+                                    visible: !svcRow.waiting
+                                    text: "\u2713"
+                                    color: Theme.good
+                                    font.family: "Noto Sans"
+                                    font.pixelSize: svcRow.iconSize
+                                    font.bold: true
+                                }
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: svcRow.modelData.name || svcRow.modelData.id || ""
+                                color: svcRow.waiting ? (splash.liquid ? "white" : "#8a93a3") : (splash.liquid ? "white" : "#c8d0dc")
+                                font.family: "Noto Sans"
+                                font.pixelSize: Math.round(splash.height * 0.022)
+                            }
+                        }
+                    }
                 }
             }
         }
