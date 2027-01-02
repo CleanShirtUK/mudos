@@ -252,7 +252,7 @@ class LocalGameProvider(Provider):
         cwd = exe.parent
         if wd := str(m.get("working_dir") or ""):
             cand = (base / wd).resolve()
-            if cand.is_dir() and (cand == base.resolve() or base.resolve() in cand.parents):
+            if cand.is_dir() and (m.get("exeRoot") == "external" or cand == base.resolve() or base.resolve() in cand.parents):
                 cwd = cand
         env = self._env(m)
         if (m.get("platform") or "linux") == "windows":
@@ -683,6 +683,8 @@ class LocalGameProvider(Provider):
         """Where a game can be imported from on the console: USB drives and
         the Inbox. {id: (name, path)}."""
         out: dict[str, tuple[str, Path]] = {"inbox": ("Inbox", self.ctx.paths.inbox)}
+        if getattr(self.ctx, "mode", "") == "desktop":
+            out["home"] = ("Home", self.ctx.paths.home)
         user = os.environ.get("USER") or Path.home().name
         for base in (Path("/run/media") / user, Path("/media") / user, Path("/media")):
             if not base.is_dir():
@@ -697,7 +699,12 @@ class LocalGameProvider(Provider):
 
     def rpc_desktop_apps(self) -> list[dict]:
         """Discover installed desktop applications (.desktop entries), games first."""
-        dirs = (_SYSTEM_APPS_DIR, self.ctx.paths.home / ".local/share/applications")
+        data = self.ctx.paths.home / ".local/share"
+        dirs = [data / "applications", _SYSTEM_APPS_DIR]
+        if getattr(self.ctx, "mode", "") == "desktop":
+            dirs.extend([data / "flatpak/exports/share/applications",
+                         Path("/var/lib/flatpak/exports/share/applications"),
+                         Path("/usr/local/share/applications")])
         found: list[dict] = []
         seen: set[tuple[str, str]] = set()
         for app_dir in dirs:
@@ -709,7 +716,7 @@ class LocalGameProvider(Provider):
                 cfg = configparser.ConfigParser(interpolation=None, strict=False)
                 try:
                     cfg.read(desktop, encoding="utf-8")
-                except (OSError, configparser.Error):
+                except (OSError, UnicodeError, configparser.Error):
                     continue
                 if "Desktop Entry" not in cfg:
                     continue
@@ -805,12 +812,7 @@ class LocalGameProvider(Provider):
         if icon:
             manifest["icon"] = str(icon)
         self.write_manifest(folder, manifest)
-        lib = getattr(self.ctx, "library", None)
-        if lib is not None:
-            if hasattr(lib, "refresh_provider"):
-                await lib.refresh_provider(self.id)
-            elif hasattr(lib, "refresh"):
-                await lib.refresh(self.id)
+        await self.ctx.library.refresh_now(self.id)
         return {
             "id": f"{self.id}:{key}",
             "key": key,

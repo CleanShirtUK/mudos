@@ -69,7 +69,7 @@ mask_legacy_system_entries() { # user apps dir
 
 uninstall() { # prefix
     local prefix=$1 lib="$1/lib/mudos" apps="$1/share/applications"
-    rm -f "$prefix/bin/mudos-desktop" "$prefix/bin/mudos-discord"
+    rm -f "$prefix/bin/mudos-desktop" "$prefix/bin/mudos-discord" "$prefix/bin/mudos-shell"
     rm -f "$apps/$APP_ID.desktop" "$apps/$APP_ID.UsbCreator.desktop" \
           "$apps/mudos-desktop.desktop" "$apps/mudos-usb-creator.desktop"
     rm -rf "$lib/daemon" "$lib/desktop" "$prefix/share/mudos/recipes"
@@ -185,6 +185,16 @@ install_store_tools() { # lib_dir
     fi
 }
 
+install_shell() {
+    local binary
+    for binary in "$SRC/shell/build/mudos-shell" "$SRC/prebuilt/mudos-shell"; do
+        if [[ -f "$binary" ]]; then
+            install -Dm755 "$binary" "$1/bin/mudos-shell"
+            return
+        fi
+    done
+}
+
 # Discord in Friends: the helper built against Discord's Social SDK (Qt Core
 # only), with the SDK's library beside it in <prefix>/lib/mudos so nobody
 # installs anything else. Skipped, and Discord not offered, when this checkout
@@ -238,6 +248,7 @@ if [[ $USER_MODE -eq 1 ]]; then
     install_icons "$PREFIX"
     mask_legacy_system_entries "$PREFIX/share/applications"
     [[ $TOOLS -eq 1 ]] && install_store_tools "$LIB"
+    install_shell "$PREFIX"
     install_discord "$PREFIX"
     echo "==> Installed Mudos Desktop for user $USER under $PREFIX"
     echo "    Run: $PREFIX/bin/mudos-desktop  (or --usb-creator)"
@@ -263,5 +274,6 @@ install_entries "$PREFIX"
 install_icons "$PREFIX"
 install -Dm644 "$SRC/desktop/data/org.mudos.usbwriter.policy" "$PREFIX/share/polkit-1/actions/org.mudos.usbwriter.policy"
 [[ $TOOLS -eq 1 ]] && install_store_tools "$LIB"
+install_shell "$PREFIX"
 install_discord "$PREFIX"
 echo "==> Installed Mudos Desktop system-wide (/usr/bin/mudos-desktop)"

@@ -316,6 +316,45 @@ class SteamNetwork(Network):
                 proc.terminate()
 
 
+class DesktopSteamNetwork(Network):
+    """The host Steam client has Web API presence, without the console chat helper."""
+    id, name = "steam", "Steam"
+
+    def signed_in(self) -> bool:
+        cfg = self.provider()._config()
+        if not cfg["apiKey"] or not cfg["steamId"]:
+            self.state = "setup"
+            self.message = "Add a Steam Web API key and Steam ID in Mudos Desktop settings to see friends."
+            return False
+        return True
+
+    async def friends(self) -> list[dict]:
+        return await asyncio.to_thread(self._friends, self.provider()._config())
+
+    @staticmethod
+    def _friends(cfg: dict) -> list[dict]:
+        def fetch(method: str, **params: str) -> dict:
+            query = urllib.parse.urlencode({"key": cfg["apiKey"], **params})
+            try:
+                return _get_public(f"https://api.steampowered.com/{method}/?{query}")
+            except urllib.error.HTTPError as err:
+                raise ProviderError("Check your Steam Web API key, Steam ID and friends list privacy.") from err
+
+        data = fetch("ISteamUser/GetFriendList/v1", steamid=cfg["steamId"], relationship="friend")
+        ids = [row["steamid"] for row in data["friendslist"]["friends"]]
+        out = []
+        for i in range(0, len(ids), 100):
+            data = fetch("ISteamUser/GetPlayerSummaries/v2", steamids=",".join(ids[i:i + 100]))
+            for player in data["response"]["players"]:
+                app = str(player.get("gameid") or "")
+                state = STEAM_STATES.get(player.get("personastate"), "offline")
+                out.append(friend("steam", player["steamid"], player.get("personaname", ""),
+                                  state="ingame" if app else state, game=player.get("gameextrainfo", ""),
+                                  app_id=app, avatar=player.get("avatarfull", ""),
+                                  last_seen=_time(player.get("lastlogoff")), joinable=bool(app)))
+        return out
+
+
 class EpicNetwork(Network):
     id, name = "epic", "Epic"
 
@@ -436,7 +475,8 @@ class Social:
         self.ctx = ctx
         self.networks: dict[str, Network] = {}
         from .fluxer import FluxerNetwork
-        for cls in (SteamNetwork, DiscordNetwork, FluxerNetwork, EpicNetwork, GogNetwork):
+        steam = DesktopSteamNetwork if getattr(ctx, "mode", "") == "desktop" else SteamNetwork
+        for cls in (steam, DiscordNetwork, FluxerNetwork, EpicNetwork, GogNetwork):
             try:
                 net = cls(self)
             except NetworkMissing as err:
@@ -453,10 +493,8 @@ class Social:
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
-        # Mudos Desktop has no background poll (start() is console-only): a
-        # sign-in that finishes in the background (Discord's device flow, the
-        # Fluxer handoff) is checked once instead, so social.changed still
-        # reaches the app and its sign-in dialog can close.
+        # Before the first Friends watch on Desktop, sign-ins still need
+        # a one-off refresh to close their dialogs.
         self._once: asyncio.Task | None = None
         self._once_again = False
         self._state_path = ctx.paths.data / "social.json"
@@ -483,6 +521,12 @@ class Social:
         """The daemon is stopping (B25): no helper (Steam's live chat, the
         mudos-discord bridge) may outlive it. On the console systemd would end
         them anyway; Mudos Desktop's daemons have no such guard."""
+        tasks = [task for task in (self._task, self._once) if task and not task.done()]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self._task = self._once = None
+
         async def one(net: Network) -> None:
             try:
                 await asyncio.wait_for(net.close(), 8)
@@ -508,12 +552,12 @@ class Social:
         except TimeoutError:
             pass
         while True:
+            self._wake.clear()
             try:
                 await self.refresh()
             except Exception:
                 log.exception("social: refresh failed")
             interval = POLL_WATCHED if time.monotonic() < self._watched else POLL
-            self._wake.clear()
             try:
                 await asyncio.wait_for(self._wake.wait(), interval)
             except TimeoutError:
@@ -523,7 +567,13 @@ class Social:
         async with self._lock:
             found: dict[str, dict] = {}
             for net in self.networks.values():
-                if not net.signed_in():
+                try:
+                    signed_in = net.signed_in()
+                except Exception as err:  # one unavailable account must not block other networks
+                    log.warning("social: %s account check failed: %s", net.id, type(err).__name__)
+                    net.state, net.message = "error", f"Could not check {net.name} sign-in."
+                    continue
+                if not signed_in:
                     if net.connecting():
                         net.state, net.message = "checking", ""
                     elif net.state != "setup":
@@ -533,7 +583,7 @@ class Social:
                 try:
                     rows = await net.friends()
                     net.state, net.message = "ready", ""
-                except (ProviderError, RpcError, urllib.error.URLError, OSError, ValueError) as err:
+                except (ProviderError, RpcError, urllib.error.URLError, OSError, ValueError, KeyError, TypeError) as err:
                     net.state = "error"
                     net.message = str(err)[:200] if isinstance(err, (ProviderError, RpcError)) \
                         else f"{net.name} did not answer. The console asks again by itself."
@@ -640,14 +690,19 @@ class Social:
 
     async def rpc_overview(self) -> dict:
         if self._task is None and not self._known:
-            self._refresh_soon()    # Desktop: the first look, so states leave "checking"
+            self._refresh_soon()
         return self.overview()
 
     async def rpc_watch(self, on: bool = True) -> None:
         """The social page is on screen (repeat every minute): check more often."""
         self._watched = time.monotonic() + 75 if on else 0.0
         if on:
-            self._wake.set()
+            # On Desktop the first watch comes from Big Picture. An overview
+            # may still be loading, so let that refresh finish first.
+            if self._task is None:
+                self.start()
+            if not self._once or self._once.done():
+                self._wake.set()
 
     def _target(self, key: str) -> tuple[Network, str, dict]:
         network, _, fid = key.partition(":")

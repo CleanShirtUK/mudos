@@ -73,7 +73,10 @@ FocusScope {
                 id: menu
                 x: -24                       // its words in line with the title
                 width: parent.width + 48
-                items: [
+                items: Ui.desktopMode ? [
+                    { text: qsTr("Exit Big Picture"), action: () => Qt.quit() },
+                    { text: qsTr("Cancel"), action: () => root.close() },
+                ] : [
                     root.shell && root.shell.canSuspend ? { text: qsTr("Sleep"), action: () => root.power("system.sleep") } : null,
                     { text: qsTr("Restart"), action: () => root.power("system.restart") },
                     { text: qsTr("Turn off"), action: () => root.power("system.powerOff") },

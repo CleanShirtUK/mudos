@@ -139,22 +139,26 @@ class LauncherWindow(Adw.ApplicationWindow):
 
         # App menu (Refresh, Setup Wizard, Switch to USB Creator Only)
         menu = Gio.Menu()
-        menu.append("Add a Non-Steam Game…", "win.add_game")
-        menu.append("Big Picture Mode", "win.big_picture")
+        menu.append("Add a Non-Steam Game…", "win.add-game")
+        menu.append("Big Picture Mode", "win.big-picture")
+        menu.append("Open Steam", "win.open-steam")
         menu.append("Refresh All Stores", "win.refresh")
         if self._on_run_onboarding:
             menu.append("Run Setup Wizard…", "win.onboarding")
-        menu.append("Switch to USB Creator Only Mode", "win.usb_only")
+        menu.append("Switch to USB Creator Only Mode", "win.usb-only")
         menu_btn = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu)
         self.header.pack_end(menu_btn)
 
-        act_add = Gio.SimpleAction.new("add_game", None)
+        act_add = Gio.SimpleAction.new("add-game", None)
         act_add.connect("activate", lambda *_: self._open_add_game())
         self.add_action(act_add)
-        self.get_application().set_accels_for_action("win.add_game", ["<Primary>n"])
-        act_bp = Gio.SimpleAction.new("big_picture", None)
+        self.get_application().set_accels_for_action("win.add-game", ["<Primary>n"])
+        act_bp = Gio.SimpleAction.new("big-picture", None)
         act_bp.connect("activate", lambda *_: self._open_big_picture())
         self.add_action(act_bp)
+        act_steam = Gio.SimpleAction.new("open-steam", None)
+        act_steam.connect("activate", lambda *_: self._open_steam())
+        self.add_action(act_steam)
         act_refresh = Gio.SimpleAction.new("refresh", None)
         act_refresh.connect("activate", lambda *_: self._refresh_all())
         self.add_action(act_refresh)
@@ -162,7 +166,7 @@ class LauncherWindow(Adw.ApplicationWindow):
             act_onboard = Gio.SimpleAction.new("onboarding", None)
             act_onboard.connect("activate", lambda *_: self._on_run_onboarding())
             self.add_action(act_onboard)
-        act_usb = Gio.SimpleAction.new("usb_only", None)
+        act_usb = Gio.SimpleAction.new("usb-only", None)
         act_usb.connect("activate", lambda *_: self._on_switch_usb_only())
         self.add_action(act_usb)
 
@@ -936,15 +940,27 @@ class LauncherWindow(Adw.ApplicationWindow):
         )
         dlg.present()
 
+    def _open_steam(self) -> None:
+        try:
+            Gio.AppInfo.launch_default_for_uri("steam://open/main", None)
+        except GLib.Error as err:
+            self.toast(f"Could not open Steam: {err}")
+
     @staticmethod
     def _find_mudos_shell() -> str | None:
+        # The desktop entry uses an absolute path, even when ~/.local/bin
+        # is missing from the graphical session's PATH.
+        sibling = Path(__file__).resolve().parents[5] / "bin/mudos-shell"
+        if sibling.is_file() and os.access(sibling, os.X_OK):
+            return str(sibling)
         if found := shutil.which("mudos-shell"):
             return found
         for cand in (
+            Path.home() / ".local/bin/mudos-shell",
             Path("/usr/bin/mudos-shell"),
             Path(__file__).resolve().parents[3] / "shell" / "build" / "mudos-shell",
         ):
-            if cand.is_file():
+            if cand.is_file() and os.access(cand, os.X_OK):
                 return str(cand)
         return None
 
