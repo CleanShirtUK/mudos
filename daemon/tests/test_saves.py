@@ -37,14 +37,25 @@ class CloudStatusTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_steam_fresh_install_and_cloud_list(self):
         self.assertEqual((await self.status())["state"], "automatic")
-        self.assertTrue((await self.status(state="empty"))["automatic"])
+        empty = await self.status(state="empty")
+        self.assertTrue(empty["automatic"])
+        self.assertEqual(empty["state"], "empty")
         steam = SimpleNamespace(_json=mock.AsyncMock(return_value={"files": []}))
         self.providers["steam"] = steam
-        self.assertEqual((await self.status())["state"], "automatic")
+        result = await self.status()
+        self.assertEqual(result["state"], "empty")
+        self.assertEqual(result["files"], 0)
+        self.assertTrue(result["automatic"])
         steam._json.return_value = {"files": [{"timestamp": 123}]}
         result = await self.status()
         self.assertEqual((result["state"], result["syncedAt"]), ("synced", 123))
         self.assertTrue(result["automatic"])
+
+    async def test_steam_empty_remotecache_reports_empty(self):
+        self.cache.parent.mkdir(parents=True)
+        self.cache.write_text('"42" { }')
+        result = await self.status()
+        self.assertEqual((result["state"], result["syncedAt"], result["files"]), ("empty", 0, 0))
 
     async def test_steam_cache_is_live_and_never_authorizes_prefix_deletion(self):
         self.cache.parent.mkdir(parents=True)
@@ -79,16 +90,41 @@ class CloudStatusTest(unittest.IsolatedAsyncioTestCase):
                 result = await self.status(provider)
                 self.assertTrue(result["supported"])
                 self.assertTrue(result["automatic"])
-                self.assertEqual(result["state"], "automatic")
+                self.assertEqual(result["state"], "empty")
                 self.assertEqual(result["syncedAt"], 0)
                 await self.cloud.before(self.game["id"])
                 await self.cloud.after(self.game["id"])
+                self.assertEqual((await self.status(provider, **self.settings[f"saves:{self.game['id']}"]))["state"], "synced")
+                await self.cloud.after(self.game["id"], returncode=1)
+                crashed = self.settings[f"saves:{self.game['id']}"]
+                self.assertEqual(crashed["state"], "unsynced")
+                self.assertIn("did not close cleanly", crashed["message"])
                 self.assertEqual((await self.status(provider, at=123))["state"], "synced")
                 for state in ("conflict", "syncing", "error", "unsynced", "empty"):
                     result = await self.status(provider, state=state, at=100)
                     self.assertEqual((result["state"], result["syncedAt"]), (state, 100))
+        # Xodus prefix with save files but no sync record reports unsynced + file count.
+        pkg_dir = self.root / "Games/prefixes/xodus-42/pfx/drive_c/users/steamuser/AppData/Local/Packages/Game"
+        pkg_dir.mkdir(parents=True)
+        (pkg_dir / "save.dat").write_bytes(b"data")
+        result = await self.status("xodus")
+        self.assertEqual((result["state"], result["files"]), ("unsynced", 1))
         self.game["extra"]["hasCloudSave"] = False
         self.assertFalse((await self.status("ea"))["supported"])
+
+    async def test_local_dirty_check_flags_newer_save_files(self):
+        import os
+        save_dir = self.root / "epic-saves"
+        save_dir.mkdir(parents=True)
+        save_file = save_dir / "slot1.sav"
+        save_file.write_bytes(b"old")
+        os.utime(save_file, (1000, 1000))
+        clean = await self.status("epic", state="synced", at=1000, lastPaths=[str(save_dir)])
+        self.assertEqual(clean["state"], "synced")
+        os.utime(save_file, (1010, 1010))
+        dirty = await self.status("epic", state="synced", at=1000, lastPaths=[str(save_dir)])
+        self.assertEqual(dirty["state"], "unsynced")
+        self.assertEqual(dirty["message"], "Local save changes pending upload")
 
     async def test_managed_clouds_keep_their_sync_results(self):
         self.game["extra"] = {"rom_id": 7, "system": "gba"}

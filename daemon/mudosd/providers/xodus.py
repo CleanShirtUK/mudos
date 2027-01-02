@@ -931,6 +931,12 @@ class XodusProvider(Provider):
         if not raw_path or not Path(raw_path).is_dir():
             raise ProviderError(f"{game['title']} is not installed")
         install_path = Path(raw_path)
+        acct = await self.account()
+        if not acct:
+            raise ProviderError(
+                "Xbox / Game Pass is not signed in (or your desktop keyring is locked). "
+                "Sign in to Xbox / Game Pass in Settings › Accounts and try again."
+            )
         extra = game.get("extra") or {}
         market = str(extra.get("market") or self._auth().get("market") or "US")
         gamepass = (game.get("entitlement") or extra.get("entitlement")) == "gamepass" and not extra.get("owned")
@@ -1022,12 +1028,16 @@ class XodusProvider(Provider):
             # xodus-cli license refusal exits 1 before starting Proton.
             proc = getattr(getattr(self.ctx, "launcher", None), "_proc", None)
             if not lines and getattr(proc, "returncode", None) == 1:
-                return access
+                if not await self.account():
+                    return ("Xbox / Game Pass is not signed in (or your desktop keyring is locked). "
+                            "Sign in to Xbox / Game Pass in Settings › Accounts and try again.")
+                return ("Xbox refused to launch this game (exit code 1). "
+                        "Check that your Game Pass subscription is active or that your account owns this title on PC.")
             return ""
 
         return LaunchSpec(argv=argv, env=env, cwd=str(install_path), quit_keeps=(Path(self.exe).name[:15],),
                           close_request=close, pointer_windows=POINTER_WINDOWS, failure_reasons=reasons,
-                          explain_failure=explain_failure if gamepass else None)
+                          explain_failure=explain_failure)
 
 
 # Nexus Runtime's cloud save conflict modal blocks the game and cannot be

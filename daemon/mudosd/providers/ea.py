@@ -781,6 +781,64 @@ def _closest_title(want: str, items: list[Any], names: Any) -> Any:
         return found[0][2]
     return None
 
+def _stage_post_locale_files(folder: Path) -> int:
+    """Copy locale-specific payload files from ``POST/<locale>/`` into ``folder``.
+
+    EA installers for PopCap/Origin titles (e.g. Peggle) can place essential
+    assets like ``main.pak`` and ``properties/*`` inside ``POST/<locale>/``
+    while leaving only the launcher executable at the root. Copies missing or
+    0-byte files idempotently without overwriting existing non-empty root files.
+    """
+    post_dir = folder / "POST"
+    if not post_dir.is_dir():
+        return 0
+    subdirs = sorted((p for p in post_dir.iterdir() if p.is_dir()), key=lambda p: p.name)
+    if not subdirs:
+        return 0
+
+    by_lower = {p.name.lower(): p for p in subdirs}
+    chosen: Path | None = None
+    for env_key in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        raw = os.environ.get(env_key, "").strip()
+        if not raw:
+            continue
+        loc = raw.split(".", 1)[0].split("@", 1)[0].replace("-", "_")
+        if not loc:
+            continue
+        if (exact := by_lower.get(loc.lower())) is not None:
+            chosen = exact
+            break
+        lang = loc.split("_", 1)[0].lower()
+        if lang:
+            match = next((p for p in subdirs if p.name.lower() == lang or p.name.lower().startswith(lang + "_")), None)
+            if match is not None:
+                chosen = match
+                break
+    if chosen is None:
+        chosen = by_lower.get("en_us") or subdirs[0]
+
+    copied = 0
+    for src in chosen.rglob("*"):
+        if not src.is_file() or src.is_symlink():
+            continue
+        rel = src.relative_to(chosen)
+        dst = folder / rel
+        if dst.exists():
+            if not dst.is_file():
+                continue
+            try:
+                if dst.stat().st_size > 0 or src.stat().st_size == 0:
+                    continue
+            except OSError:
+                continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        copied += 1
+    if copied:
+        log.info("Staged %d file(s) from %s into %s", copied, chosen, folder)
+    return copied
+
+
 class EaProvider(Provider):
     id = EA
     name = "EA app"
@@ -1781,6 +1839,7 @@ class EaProvider(Provider):
         """
         if not (_ea_title(title).startswith("peggle") or slug.lower().startswith("peggle")) or not folder.is_dir():
             return None
+        await asyncio.to_thread(_stage_post_locale_files, folder)
         exe = next((p for p in folder.iterdir() if p.name.lower() == "peggle.exe" and p.is_file()), None)
         if not exe:
             return None
@@ -1883,6 +1942,7 @@ class EaProvider(Provider):
             # It exits 0 whatever happened; only "done" means the files are there.
             raise ProviderError(f"EA install failed: {json_error[:240]}" if json_error else await self._why_no_login())
 
+        await asyncio.to_thread(_stage_post_locale_files, dest)
         await self._peggle_executable(slug, resolved_title or title, dest)
 
         # Best-effort registry self-heal so Maxima recognizes the install path.
@@ -2015,6 +2075,8 @@ class EaProvider(Provider):
 
         env = self._maxima_env()
         argv = [self._maxima(), "launch", slug]
+        if install_dir and install_dir.is_dir():
+            await asyncio.to_thread(_stage_post_locale_files, install_dir)
         if install_dir and (exe := await self._peggle_executable(slug, title, install_dir)):
             # Maxima uses the selected executable's parent as the bootstrap
             # working directory, even when the CLI itself has a different cwd.

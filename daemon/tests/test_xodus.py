@@ -89,6 +89,7 @@ class XodusTests(unittest.TestCase):
             prov = XodusProvider(ctx)
             prov.exe = "/usr/bin/xodus-cli"
             prov._supports_materialize = True
+            prov.account = AsyncMock(return_value={"name": "FakeTag"})
             game = {
                 "id": "xodus:9NTEST",
                 "key": "9NTEST",
@@ -112,23 +113,43 @@ class XodusTests(unittest.TestCase):
             from mudosd.launcher import _failure_reason
 
             self.assertIn("own", _failure_reason(spec.failure_reasons, ["Microsoft did not grant a license"]))
+            # explain_failure is attached unconditionally even when gamepass is False.
+            self.assertIsNotNone(spec.explain_failure)
+            ctx.launcher = AsyncMock()
+            ctx.launcher._proc.returncode = 1
+            self.assertIn("refused to launch", asyncio.run(spec.explain_failure([])))
+            prov.account = AsyncMock(return_value=None)
+            self.assertIn("not signed in", asyncio.run(spec.explain_failure([])))
+            prov.account = AsyncMock(return_value={"name": "FakeTag"})
+
             game["extra"]["entitlement"] = "gamepass"
             prov.membership = AsyncMock(return_value={"tier": None, "owned": []})
             with patch("mudosd.providers.windows.umu_id", return_value="umu-default"):
                 spec = asyncio.run(prov.launch(game))
             for line in ("No entitlement", "subscription expired", "license denied", "exit code 1", "invalid token"):
                 self.assertIn("Game Pass", _failure_reason(spec.failure_reasons, [line]))
-            ctx.launcher = AsyncMock()
             ctx.launcher._proc.returncode = 1
             self.assertIn("Game Pass", asyncio.run(spec.explain_failure([])))
             ctx.launcher._proc.returncode = 0
             self.assertEqual(asyncio.run(spec.explain_failure([])), "")
+
+    def test_signed_out_launch_fails_before_service_start(self):
+        with tempfile.TemporaryDirectory() as td:
+            prov = XodusProvider(self._make_ctx(Path(td)))
+            prov.exe = "xodus-cli"
+            prov._ensure_service = AsyncMock(side_effect=AssertionError("should not start service"))
+            prov.account = AsyncMock(return_value=None)
+            game = {"key": "9NTEST", "title": "Balatro", "install_path": td, "extra": {"market": "GB"}}
+            with self.assertRaisesRegex(ProviderError, "not signed in"):
+                asyncio.run(prov.launch(game))
+            prov._ensure_service.assert_not_awaited()
 
     def test_expired_pass_blocks_only_subscription_launch_before_starting_service(self):
         with tempfile.TemporaryDirectory() as td:
             prov = XodusProvider(self._make_ctx(Path(td)))
             prov.exe = "xodus-cli"
             prov._ensure_service = AsyncMock(side_effect=ProviderError("reached runtime"))
+            prov.account = AsyncMock(return_value={"name": "FakeTag"})
             game = {"key": "9NTEST", "title": "Balatro", "install_path": td,
                     "extra": {"entitlement": "gamepass", "market": "GB"}}
             prov.membership = AsyncMock(return_value={"tier": "none", "owned": []})
