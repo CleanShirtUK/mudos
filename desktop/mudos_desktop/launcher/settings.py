@@ -5,8 +5,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk
 
+from ..config import load_prefs, save_prefs
 from ..daemon import DaemonClient
 from ..feedback import Setting, press
 from ..dialogs import (
@@ -49,6 +50,7 @@ class SettingsView(Gtk.ScrolledWindow):
         self._hs_info: dict[str, Any] = {}
         self._saved_flags = {"steam_key": False, "sgdb": False, "igdb": False}
         self._dirty_keys: set[str] = set()
+        self._aurelia_signed_in = False
 
         self.page = Adw.PreferencesPage()
         self.set_child(self.page)
@@ -74,7 +76,19 @@ class SettingsView(Gtk.ScrolledWindow):
                         "Add a free Steam Web API key to also browse and install your uninstalled Steam backlog.",
         )
         self.steam_status_row = Adw.ActionRow(title="Steam Client", subtitle="Checking…")
+        open_steam_btn = Gtk.Button(label="Open Steam Client", valign=Gtk.Align.CENTER)
+        open_steam_btn.connect("clicked", lambda *_: self._open_steam_client())
+        self.steam_status_row.add_suffix(open_steam_btn)
         steam_grp.add(self.steam_status_row)
+
+        self.steam_aurelia_row = Adw.ActionRow(
+            title="Steam (Aurelia QR Sign-In)",
+            subtitle="Checking…",
+        )
+        self.steam_aurelia_btn = Gtk.Button(label="Sign In (QR)", valign=Gtk.Align.CENTER, sensitive=False)
+        self.steam_aurelia_btn.connect("clicked", lambda *_: self._toggle_aurelia_signin())
+        self.steam_aurelia_row.add_suffix(self.steam_aurelia_btn)
+        steam_grp.add(self.steam_aurelia_row)
 
         steam_help = Adw.ActionRow(
             title="Get a free Steam Web API Key",
@@ -101,21 +115,20 @@ class SettingsView(Gtk.ScrolledWindow):
         self.steam_key_row.add_suffix(save_steam)
         steam_grp.add(self.steam_key_row)
 
-        guide_row = Adw.ActionRow(
-            title="Prevent Steam Big Picture Guide Hijack",
+        self.guide_suppress_row = Adw.SwitchRow(
+            title="Suppress Steam Guide &amp; Big Picture Hijack",
             subtitle="Disable Steam's 'Guide Button Focuses Steam' so Mudos Desktop's Guide Overlay handles it instead",
         )
-        guide_btn = Gtk.Button(label="Apply to Steam", valign=Gtk.Align.CENTER)
-        guide_btn.connect("clicked", lambda *_: self._apply_steam_guide_block())
-        guide_row.add_suffix(guide_btn)
-        steam_grp.add(guide_row)
+        self.guide_suppress_row.set_active(bool(load_prefs().get("suppress_steam_guide", True)))
+        self.guide_suppress_row.connect("notify::active", self._on_toggle_steam_guide_suppress)
+        steam_grp.add(self.guide_suppress_row)
         self.page.add(steam_grp)
 
         # ---- 2. Other Store & ROM Accounts --------------------------------
         self.accounts_grp = Adw.PreferencesGroup(
             title="Game Sources &amp; Accounts",
-            description="Connect Epic Games, GOG, Xbox / Game Pass, EA, Ubisoft Connect, Battle.net, "
-                        "RomM, and RetroAchievements.",
+            description="Connect Epic Games, GOG, itch.io, Amazon Games, Xbox / Game Pass, EA, Ubisoft Connect, "
+                        "Battle.net, RomM, and RetroAchievements.",
         )
         self._account_rows: dict[str, Adw.ActionRow] = {}
         self._account_btns: dict[str, Gtk.Button] = {}
@@ -185,20 +198,55 @@ class SettingsView(Gtk.ScrolledWindow):
         self._launcher_rows = {}
         self.page.add(self.launchers_grp)
 
-        # ---- 3. Frame Generation (LSFG-VK) --------------------------------
+        # ---- 2c. Android Apps (Waydroid) ----------------------------------
+        android_grp = Adw.PreferencesGroup(
+            title="Android Apps (Waydroid)",
+            description="Run installed Android apps and games via Waydroid and sideload APK / XAPK packages.",
+        )
+        self.android_enabled_row = Adw.SwitchRow(
+            title="Enable Android Apps",
+            subtitle="Checking Waydroid…",
+        )
+        self._android_enabled = Setting(self.android_enabled_row, "active", self._send_android_enabled)
+        android_grp.add(self.android_enabled_row)
+
+        apk_row = Adw.ActionRow(
+            title="Sideload Android Package",
+            subtitle="Install an APK or XAPK file into Waydroid",
+        )
+        apk_btn = Gtk.Button(label="Install APK / XAPK…", valign=Gtk.Align.CENTER)
+        apk_btn.connect("clicked", lambda *_: self._install_apk_dialog())
+        apk_row.add_suffix(apk_btn)
+        android_grp.add(apk_row)
+        self.page.add(android_grp)
+
+        # ---- 3. Post-processing (MAKO & LSFG-VK) --------------------------
         fg_grp = Adw.PreferencesGroup(
-            title="Frame Generation (LSFG-VK)",
+            title="Post-processing (MAKO &amp; LSFG-VK)",
             description=KEY_GUIDES["lossless_scaling"].steps,
         )
-        self.fg_status = Adw.ActionRow(title="LSFG-VK Status", subtitle="Checking…")
+        self.fg_status = Adw.ActionRow(title="Post-processing Status", subtitle="Checking…")
         self.fg_status.add_suffix(make_link_button("lossless_scaling", self.parent_win, label="Steam Page"))
         fg_grp.add(self.fg_status)
 
         # No "for all games" (B34): it is turned on per game, from the game's page.
+        self.fg_enabled = Adw.SwitchRow(
+            title="Frame Generation",
+            subtitle="Enable frame interpolation when post-processing is turned on for a game",
+        )
+        self._fg_enabled = Setting(self.fg_enabled, "active", self._send_fg)
+        fg_grp.add(self.fg_enabled)
 
         self.fg_mult = Adw.ComboRow(title="Multiplier", model=Gtk.StringList.new(["2×", "3×", "4×"]))
         self._fg_mult = Setting(self.fg_mult, "selected", self._send_fg)
         fg_grp.add(self.fg_mult)
+
+        self.fg_scaling = Adw.SwitchRow(
+            title="Spatial Scaling",
+            subtitle="Upscale lower-resolution games to match your display",
+        )
+        self._fg_scaling = Setting(self.fg_scaling, "active", self._send_fg)
+        fg_grp.add(self.fg_scaling)
 
         self.fg_perf = Adw.SwitchRow(title="Performance mode", subtitle="Lower GPU overhead (recommended)")
         self._fg_perf = Setting(self.fg_perf, "active", self._send_fg)
@@ -320,6 +368,7 @@ class SettingsView(Gtk.ScrolledWindow):
     def refresh(self) -> None:
         self.daemon.call("steamDesktop.status", {}, self._on_steam_status)
         self.daemon.call("library.providers", {}, self._on_providers)
+        self.daemon.call("android.status", {}, self._on_android_status)
         self.daemon.call("achievements.retroStatus", {}, self._on_ra_status)
         self.daemon.call("framegen.status", {}, self._on_fg_status)
         self.daemon.call("perfoverlay.status", {}, self._on_po_status)
@@ -387,12 +436,39 @@ class SettingsView(Gtk.ScrolledWindow):
             row.set_text("")
         self._guard = False
 
-    def _apply_steam_guide_block(self) -> None:
-        n = suppress_steam_guide_hijack(True)
-        if n > 0:
-            self.on_toast(f"Disabled Steam Guide hijack in {n} Steam config file(s) — restart Steam to take effect")
+    def _open_steam_client(self) -> None:
+        try:
+            Gio.AppInfo.launch_default_for_uri("steam://open/main", None)
+        except GLib.Error as err:
+            self.on_toast(f"Could not open Steam: {err}")
+
+    def _toggle_aurelia_signin(self) -> None:
+        if self._aurelia_signed_in:
+            def done(_r, err) -> None:
+                self.on_toast(err or "Signed out of Aurelia Steam session")
+                self.daemon.call("steamDesktop.status", {}, self._on_steam_status)
+            self.daemon.call("library.signOut", {"provider": "steam"}, done)
+            return
+        open_provider_signin_dialog(
+            self.parent_win, self.daemon, "steam", self.on_toast, on_done=self.refresh
+        )
+
+    def _on_toggle_steam_guide_suppress(self, row: Adw.SwitchRow, _pspec) -> None:
+        active = bool(row.get_active())
+        prefs = load_prefs()
+        prefs["suppress_steam_guide"] = active
+        save_prefs(prefs)
+        n = suppress_steam_guide_hijack(active)
+        if active:
+            if n > 0:
+                self.on_toast(f"Disabled Steam Guide hijack in {n} Steam config file(s) — restart Steam to take effect")
+            else:
+                self.on_toast("Steam Guide hijack suppression enabled")
         else:
-            self.on_toast("Steam Guide hijack is already disabled (or Steam config not found)")
+            if n > 0:
+                self.on_toast(f"Re-enabled Steam Guide button in {n} Steam config file(s)")
+            else:
+                self.on_toast("Steam Guide hijack suppression disabled")
 
     def _on_steam_status(self, r, err) -> None:
         if err or not r:
@@ -406,6 +482,23 @@ class SettingsView(Gtk.ScrolledWindow):
             self.steam_status_row.set_subtitle(f"{who}, {len(libs)} Steam library folder(s){key_str}")
         else:
             self.steam_status_row.set_subtitle("Desktop Steam not found — install Steam to manage Steam games")
+        aurelia_inst = bool(r.get("aureliaInstalled"))
+        aurelia_in = bool(r.get("aureliaSignedIn"))
+        self._aurelia_signed_in = aurelia_in
+        if not aurelia_inst:
+            self.steam_aurelia_row.set_subtitle(
+                "Optional — install aurelia-bin (AUR) for full owned library &amp; achievements without an API key"
+            )
+            self.steam_aurelia_btn.set_label("Not Installed")
+            self.steam_aurelia_btn.set_sensitive(False)
+        elif aurelia_in:
+            self.steam_aurelia_row.set_subtitle("Signed in via Aurelia ✓ (owned catalogue &amp; achievements active)")
+            self.steam_aurelia_btn.set_label("Sign Out")
+            self.steam_aurelia_btn.set_sensitive(True)
+        else:
+            self.steam_aurelia_row.set_subtitle("Aurelia detected — sign in via Steam mobile app QR code")
+            self.steam_aurelia_btn.set_label("Sign In (QR)")
+            self.steam_aurelia_btn.set_sensitive(True)
         if r.get("steamId") and not self.steam_id_row.get_text():
             self.steam_id_row.set_text(str(r["steamId"]))
         self._set_masked_if_saved(self.steam_key_row, has_key, "steam_key", "Steam Web API Key (optional)")
@@ -503,21 +596,78 @@ class SettingsView(Gtk.ScrolledWindow):
         self._ra_user = user
         self.ra_row.set_subtitle(f"Signed in as {user}" if user else "Not configured")
 
+    def _on_android_status(self, r, err) -> None:
+        if err or not isinstance(r, dict):
+            return
+        self._android_enabled.show(bool(r.get("enabled")))
+        sub = str(r.get("reason") or r.get("setupHint") or ("Waydroid ready" if r.get("ready") else "Unavailable"))
+        self.android_enabled_row.set_subtitle(GLib.markup_escape_text(sub))
+
+    def _send_android_enabled(self, on: bool, answered) -> None:
+        self.daemon.call(
+            "android.setEnabled",
+            {"enabled": bool(on)},
+            lambda r, err: (
+                answered(err),
+                self.on_toast(err or ("Android apps enabled" if on else "Android apps disabled")),
+                None if err else self._on_android_status(r, None),
+            ),
+        )
+
+    def _install_apk_dialog(self) -> None:
+        dlg = Gtk.FileDialog(title="Select Android Package (APK / XAPK)")
+        filt = Gtk.FileFilter()
+        filt.set_name("Android packages (*.apk, *.xapk)")
+        filt.add_pattern("*.apk")
+        filt.add_pattern("*.xapk")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(filt)
+        dlg.set_filters(filters)
+
+        def _done(d, res) -> None:
+            try:
+                f = d.open_finish(res)
+            except GLib.Error:
+                return
+            path = f.get_path() if f else ""
+            if not path:
+                return
+            self.on_toast("Installing Android package…")
+            self.daemon.call(
+                "android.installApk",
+                {"path": path},
+                lambda _r, err: self.on_toast(err or "Android package installed"),
+            )
+
+        dlg.open(self.parent_win, None, _done)
+
     def _on_fg_status(self, r, err) -> None:
         if err or not r:
             return
         s = r.get("settings") or {}
-        self.fg_status.set_subtitle(r.get("reason") or "Ready (lsfg-vk layer + lsfg-vk.dll detected)")
+        parts = []
+        parts.append("MAKO ready" if r.get("makoInstalled") else "MAKO not installed")
+        parts.append("LSFG-VK ready" if r.get("lsfgInstalled") else "LSFG-VK not installed")
+        reason = str(r.get("reason") or "").strip()
+        sub = f"{', '.join(parts)}" + (f" — {reason}" if reason else "")
+        self.fg_status.set_subtitle(GLib.markup_escape_text(sub))
+        self._fg_enabled.show(bool(s.get("frameGenEnabled", True)))
         mult = int(s.get("multiplier") or 2)
         self._fg_mult.show({2: 0, 3: 1, 4: 2}.get(mult, 0))
+        self._fg_scaling.show(bool(s.get("scaling", False)))
         self._fg_perf.show(bool(s.get("performance", True)))
 
     def _send_fg(self, _value, answered) -> None:
         mult = (2, 3, 4)[self.fg_mult.get_selected()]
         self.daemon.call(
             "framegen.set",
-            {"multiplier": mult, "performance": self.fg_perf.get_active()},
-            lambda r, err: (answered(err), self.on_toast(err or f"Frame generation updated ({mult}×)")),
+            {
+                "frameGenEnabled": self.fg_enabled.get_active(),
+                "multiplier": mult,
+                "scaling": self.fg_scaling.get_active(),
+                "performance": self.fg_perf.get_active(),
+            },
+            lambda r, err: (answered(err), self.on_toast(err or f"Post-processing updated ({mult}×)")),
         )
 
     def _on_po_status(self, r, err) -> None:

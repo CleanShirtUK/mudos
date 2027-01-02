@@ -189,10 +189,10 @@ class GameDetailDialog(Adw.Dialog):
         # Per-game tuning group (LSFG-VK, Perf Overlay, Cloud Saves, Ports)
         self.tuning_group = Adw.PreferencesGroup(title="Game Options &amp; Enhancements")
 
-        # LSFG-VK per-game selector
+        # Post-processing per-game selector
         self.fg_row = Adw.ComboRow(
-            title="Frame Generation (LSFG-VK)",
-            subtitle="For games below the screen's refresh rate; emulated games run slower with it",
+            title="Post-processing",
+            subtitle="Frame generation and scaling (MAKO / LSFG-VK); emulated games may run slower with it",
             model=Gtk.StringList.new(["Off", "On"]),
         )
         self._fg = Setting(self.fg_row, "selected", self._send_fg)
@@ -311,16 +311,33 @@ class GameDetailDialog(Adw.Dialog):
     def _on_saves_loaded(self, r, err) -> None:
         if err or not r or not r.get("supported"):
             self.saves_row.set_subtitle("Not configured for this game")
+            self.sync_btn.set_sensitive(False)
             return
         svc = r.get("serviceName") or "Cloud"
-        st = r.get("state") or ""
-        if r.get("syncedAt"):
-            self.saves_row.set_subtitle(f"{svc}, Synced {format_ago(r['syncedAt'])}")
-        elif st == "conflict":
-            self.saves_row.set_subtitle(f"Conflict with {svc}")
+        st = str(r.get("state") or "")
+        files = int(r.get("files") or 0)
+        file_note = f", {files} file{'s' if files != 1 else ''}" if files > 0 else ""
+        msg = str(r.get("message") or "").strip()
+        if st == "conflict":
+            self.saves_row.set_subtitle(f"Conflict with {svc}" + (f" — {msg}" if msg else ""))
+        elif st == "error":
+            self.saves_row.set_subtitle(f"Sync error ({svc})" + (f" — {msg}" if msg else ""))
+        elif st == "empty":
+            self.saves_row.set_subtitle(f"No saves backed up yet ({svc})")
+        elif st == "unsynced":
+            if r.get("syncedAt"):
+                self.saves_row.set_subtitle(f"Unsynced changes ({svc}, last {format_ago(r['syncedAt'])})")
+            else:
+                self.saves_row.set_subtitle(f"Not synced yet ({svc})")
+        elif st == "automatic":
+            self.saves_row.set_subtitle(f"Managed automatically by {svc}")
+        elif r.get("syncedAt"):
+            self.saves_row.set_subtitle(f"Synced with {svc} {format_ago(r['syncedAt'])}{file_note}")
+        elif st == "synced":
+            self.saves_row.set_subtitle(f"Synced with {svc}{file_note}")
         else:
-            self.saves_row.set_subtitle(f"Synced with {svc}")
-        self.sync_btn.set_sensitive(r.get("service") != "steam")
+            self.saves_row.set_subtitle(f"Not synced yet ({svc})")
+        self.sync_btn.set_sensitive(r.get("service") != "steam" and not r.get("automatic"))
 
     def _sync_saves(self) -> None:
         back = press(self.sync_btn, "Syncing…")

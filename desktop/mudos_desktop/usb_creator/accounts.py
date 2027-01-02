@@ -37,6 +37,8 @@ from .seed_rows import SOCIAL, social_row
 STORES = (
     ("epic", "Epic Games"),
     ("gog", "GOG"),
+    ("itchio", "itch.io"),
+    ("amazon", "Amazon Games"),
     ("ea", "EA"),
     ("ubisoft", "Ubisoft"),
     ("battlenet", "Battle.net"),

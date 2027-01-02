@@ -92,7 +92,17 @@ def _present_provider_dialog(
         on_toast(err or f"Cannot start sign-in for {provider_id}")
         return
 
-    names = {"epic": "Epic Games", "gog": "GOG", "xodus": "Xbox / Game Pass", "romm": "RomM Server"}
+    names = {
+        "epic": "Epic Games",
+        "gog": "GOG",
+        "itchio": "itch.io",
+        "amazon": "Amazon Games",
+        "xodus": "Xbox / Game Pass",
+        "ea": "EA app",
+        "ubisoft": "Ubisoft Connect",
+        "battlenet": "Battle.net",
+        "romm": "RomM Server",
+    }
     title = names.get(provider_id, provider_id.title())
 
     dlg = Adw.Dialog(title=f"Sign in to {title}", content_width=520, content_height=420)
@@ -257,6 +267,8 @@ def _present_provider_dialog(
 
         btn.connect("clicked", submit)
         box.append(btn)
+    elif method == "qr":
+        _qr_signin(dlg, box, daemon, provider_id, title, info, on_toast, on_done)
     elif info.get("host") and not HAS_WEBKIT:
         # A backend-hosted page (Xbox) has no external-browser fallback.
         daemon.call("library.cancelSignIn", {"provider": provider_id}, lambda *_: None)
@@ -472,7 +484,7 @@ class SignInWeb:
         uri = view.get_uri() or ""
         if not uri or self.capture is None or not self.capture.search(uri):
             return
-        if re.search(r"[?&]code=", uri):
+        if re.search(r"[?&](?:openid\.oa2\.authorization_code|code)=", uri):
             self._finish(uri + "\n")
             return
         if self.capture_script:
@@ -611,6 +623,97 @@ class SignInWeb:
         self.view.stop_loading()
 
 
+def _qr_signin(dlg, box, daemon, provider_id, title, info, on_toast, on_done) -> None:
+    """QR-code sign-in dialog (Steam / Aurelia mobile approval)."""
+    import shutil
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    from gi.repository import Gdk, Gio
+
+    state = {"done": False, "url": str(info.get("url") or "")}
+
+    msg_lbl = Gtk.Label(
+        label=str(info.get("message") or f"Scan this code to sign in to {title}."),
+        wrap=True,
+        xalign=0,
+    )
+    msg_lbl.add_css_class("dim-label")
+    box.append(msg_lbl)
+
+    pic = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True)
+    pic.set_size_request(240, 240)
+    pic.set_halign(Gtk.Align.CENTER)
+    box.append(pic)
+
+    status_lbl = Gtk.Label(label="Waiting for approval on your phone…", wrap=True, xalign=0.5)
+    status_lbl.add_css_class("caption")
+    box.append(status_lbl)
+
+    fallback_lbl = Gtk.Label(label="", selectable=True, wrap=True, xalign=0.5, visible=False)
+    fallback_lbl.add_css_class("monospace")
+    box.append(fallback_lbl)
+
+    def render_qr(url: str) -> None:
+        state["url"] = url
+        qrenc = shutil.which("qrencode")
+        if not qrenc or not url:
+            pic.set_visible(False)
+            fallback_lbl.set_text(url or "No QR URL received.")
+            fallback_lbl.set_visible(True)
+            return
+        tmp_path = ""
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+                tmp_path = tf.name
+            subprocess.run(
+                [qrenc, "-t", "PNG", "-s", "8", "-m", "2", "-o", tmp_path, url],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+            tex = Gdk.Texture.new_from_file(Gio.File.new_for_path(tmp_path))
+            pic.set_paintable(tex)
+            pic.set_visible(True)
+            fallback_lbl.set_visible(False)
+        except Exception:  # noqa: BLE001 - show URL text if QR rendering fails
+            pic.set_visible(False)
+            fallback_lbl.set_text(url)
+            fallback_lbl.set_visible(True)
+        finally:
+            if tmp_path:
+                try:
+                    Path(tmp_path).unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    render_qr(state["url"])
+
+    def on_notify(method: str, params) -> bool:
+        if state["done"] or not isinstance(params, dict):
+            return False
+        if method == "signin.update" and params.get("provider") == provider_id and params.get("url"):
+            render_qr(str(params["url"]))
+        elif method == "signin.failed" and params.get("provider") == provider_id:
+            status_lbl.set_text(str(params.get("message") or f"{title} sign-in failed."))
+        elif method == "provider.changed" and params.get("id") == provider_id and params.get("account"):
+            state["done"] = True
+            on_toast(f"Signed in to {title}")
+            if on_done:
+                on_done()
+            dlg.close()
+        return False
+
+    def on_closed(*_a) -> None:
+        daemon.off_notification(on_notify)
+        if not state["done"]:
+            daemon.call("library.cancelSignIn", {"provider": provider_id}, lambda *_: None)
+
+    daemon.on_notification(on_notify)
+    dlg.connect("closed", on_closed)
+
+
 def _manual_oauth(
     box: Gtk.Box,
     dlg: Adw.Dialog,
@@ -640,6 +743,20 @@ def _manual_oauth(
             "3. Copy the full address from your browser's URL bar and paste it below."
         )
         placeholder = "Full redirect URL (or code value)"
+    elif provider_id == "itchio":
+        instructions = (
+            "1. Click the button below to open itch.io in your browser and authorize Mudos.\n"
+            "2. Copy the full mudos://itchio/oauth?code=… redirect address from your browser.\n"
+            "3. Paste it below to finish signing in."
+        )
+        placeholder = "Full mudos://itchio/oauth?code=… URL"
+    elif provider_id == "amazon":
+        instructions = (
+            "1. Click the button below to open Amazon Games in your browser and sign in.\n"
+            "2. After signing in, you'll land on a maplanding page containing openid.oa2.authorization_code=…\n"
+            "3. Copy the full address from your browser's URL bar and paste it below."
+        )
+        placeholder = "Full Amazon maplanding URL (or code value)"
     else:
         instructions = (
             "Open the login page in your browser, sign in, and paste the final redirect URL or authorization code below."

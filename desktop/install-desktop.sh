@@ -101,6 +101,12 @@ PY
         echo "  Debian/Ubuntu: sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1" >&2
         exit 1
     fi
+    if ! command -v gamescope >/dev/null 2>&1; then
+        echo "note: optional package 'gamescope' is not installed (recommended so Big Picture nests games in one window)."
+    fi
+    if ! command -v aurelia >/dev/null 2>&1; then
+        echo "note: optional package 'aurelia-bin' (AUR) is not installed (enables Steam QR sign-in & hybrid achievements)."
+    fi
 }
 
 fetch_tool() { # dest_dir name url sha256

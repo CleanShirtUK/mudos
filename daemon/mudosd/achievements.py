@@ -344,20 +344,37 @@ class Achievements:
         steam = self.ctx.library.providers.get("steam")
         if not steam:
             return []
+        app_id = _steam_app(game)
         try:
-            out = await steam._json("achievements", _steam_app(game), timeout=60)
-        except (ProviderError, procutil.CommandError, OSError) as err:
+            if hasattr(steam, "achievements"):
+                out = await steam.achievements(app_id)
+            elif hasattr(steam, "_json"):
+                out = await steam._json("achievements", app_id, timeout=60)
+            else:
+                return []
+        except (ProviderError, procutil.CommandError, OSError, AttributeError) as err:
             log.info("Steam progress for %s unavailable: %s", game["key"], err)
             return []
         rows = out.get("achievements") if isinstance(out, dict) else out
         if not isinstance(rows, list):
             return []
-        rows = [r for r in rows if isinstance(r, dict) and (r.get("achievement_key") or r.get("achievement_id") or r.get("name"))]
-        return [_item(r.get("achievement_key") or r.get("achievement_id") or r.get("name", ""), r.get("name") or "",
-                      r.get("description") or "", r.get("image_url_unlocked") or "", r.get("image_url_locked") or "",
-                      r.get("unlocked"), _when(r.get("unlock_time") or r.get("date_unlocked")),
-                      r.get("rarity") if r.get("rarity") is not None else -1, not r.get("visible", True))
-                for r in rows]
+        items = []
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            ach_id = r.get("achievement_key") or r.get("achievement_id") or r.get("id") or r.get("name")
+            if not ach_id:
+                continue
+            hidden = bool(r.get("hidden")) if "hidden" in r else not r.get("visible", True)
+            unlocked_at = _when(r.get("unlock_time") or r.get("date_unlocked") or r.get("unlockedAt"))
+            icon = r.get("image_url_unlocked") or r.get("icon") or ""
+            icon_locked = r.get("image_url_locked") or r.get("iconLocked") or ""
+            rarity = r.get("rarity") if r.get("rarity") is not None else -1
+            points = r.get("points") or 0
+            items.append(_item(str(ach_id), str(r.get("name") or ach_id),
+                               str(r.get("description") or ""), str(icon), str(icon_locked),
+                               bool(r.get("unlocked")), unlocked_at, float(rarity), hidden, int(points)))
+        return items
 
     async def _epic(self, game: dict) -> list[dict]:
         sandbox = game["extra"].get("namespace") or ""
