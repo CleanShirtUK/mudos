@@ -1773,6 +1773,32 @@ class EaProvider(Provider):
             str(matched.get("content_id") or ""),
         )
 
+    async def _peggle_executable(self, slug: str, title: str, folder: Path) -> Path | None:
+        """Peggle reads properties\\resources.xml relative to its executable.
+
+        PopCap normally packs this file in main.pak. Peggle.par belongs to
+        EA's launcher and can be present even when the download is incomplete.
+        """
+        if not (_ea_title(title).startswith("peggle") or slug.lower().startswith("peggle")) or not folder.is_dir():
+            return None
+        exe = next((p for p in folder.iterdir() if p.name.lower() == "peggle.exe" and p.is_file()), None)
+        if not exe:
+            return None
+
+        def has_resources() -> bool:
+            if (folder / "properties/resources.xml").is_file():
+                return True
+            return any(p.name.lower() == "main.pak" and p.is_file() and p.stat().st_size for p in folder.iterdir())
+
+        if not has_resources():
+            # Also repair installs made before this check. register-install
+            # only writes registry entries, it never restores missing files.
+            rc, _, _ = await self._run_maxima("verify", slug, "--path", str(folder), "--repair", "--json", timeout=180)
+            if rc or not has_resources():
+                raise ProviderError("Peggle's game resources are missing. EA could not repair them. "
+                                    "Check your connection and reinstall Peggle.")
+        return exe
+
     # ---- install & uninstall -----------------------------------------------
     async def install(self, game: dict[str, Any], job: Job, install_root: Path | None = None) -> None:
         if not self.has_credentials():
@@ -1856,6 +1882,8 @@ class EaProvider(Provider):
         if not finished:
             # It exits 0 whatever happened; only "done" means the files are there.
             raise ProviderError(f"EA install failed: {json_error[:240]}" if json_error else await self._why_no_login())
+
+        await self._peggle_executable(slug, resolved_title or title, dest)
 
         # Best-effort registry self-heal so Maxima recognizes the install path.
         try:
@@ -1986,6 +2014,12 @@ class EaProvider(Provider):
             raise ProviderError(_UNREACHABLE)
 
         env = self._maxima_env()
+        argv = [self._maxima(), "launch", slug]
+        if install_dir and (exe := await self._peggle_executable(slug, title, install_dir)):
+            # Maxima uses the selected executable's parent as the bootstrap
+            # working directory, even when the CLI itself has a different cwd.
+            argv += ["--game-path", str(exe)]
+            env["STEAM_COMPAT_INSTALL_PATH"] = str(exe.parent)
 
         # Four Proton starts one after another (about 15 s on a Steam Deck), so
         # only when the prefix does not say so already: a game that moved, a
@@ -2003,11 +2037,13 @@ class EaProvider(Provider):
         await asyncio.to_thread(self._give_client, pp)
         self._check_recent_launches(slug)
         return LaunchSpec(
-            argv=[self._maxima(), "launch", slug],
+            argv=argv,
             env=env,
             cwd=str(install_dir) if install_dir and install_dir.is_dir() else None,
             failure_reasons=(
                 (_COMPUTER_LIMIT_RE.pattern, _COMPUTER_LIMIT_MSG),
+                (r"(?i)resource file not found.*properties[\\/]+resources\.xml",
+                 "Peggle could not read its game resources. Try repairing or reinstalling it."),
                 (r"is not installed", "EA could not find this game's installation. Try repairing or reinstalling it."),
                 (r"no offer was found", "EA does not show this game on your account. Check your Xbox link and EA Play subscription."),
                 (r"bootstrap was not found", "EA launcher shim (maxima-bootstrap) is missing."),

@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from mudosd.achievements import Achievements, _when, ra_hash
 
@@ -61,6 +62,51 @@ class WhenTest(unittest.TestCase):
 
 
 class SteamTest(unittest.TestCase):
+    def _library(self, provider, key, answer=None, kept=None):
+        game = {"provider": provider, "key": key, "id": f"{provider}:{key}", "installed": False, "extra": {}}
+        db = mock.Mock()
+        db.game.return_value = game
+        db.achievements.return_value = kept
+        steam = SimpleNamespace(_json=mock.AsyncMock(return_value=answer))
+        ctx = SimpleNamespace(db=db, library=SimpleNamespace(providers={"steam": steam}))
+        return Achievements(ctx), game["id"], steam
+
+    def test_unplayed_steam_game_retries_an_empty_cache_and_keeps_locked_rows(self):
+        rows = {"total": 1, "unlocked": 0, "achievements": [{"achievement_key": "A", "name": "First", "unlocked": False}]}
+        ach, gid, steam = self._library("steam", "381210", rows, {"total": 0, "items": [], "fetched": 1})
+        result = asyncio.run(ach.rpc_for_game(gid))
+        steam._json.assert_awaited_once_with("achievements", "381210", timeout=60)
+        self.assertEqual((result["total"], result["unlocked"]), (1, 0))
+
+    def test_empty_and_failed_steam_responses_and_xbox_show_public_definitions(self):
+        public = {"response": {"achievements": [
+            {"internal_name": "A", "localized_name": "First", "localized_desc": "Try it",
+             "icon": "a.jpg", "icon_gray": "b.jpg", "player_percent_unlocked": "25.5"},
+            {"internal_name": "old", "archived": True}]}}
+        for provider, key, answer in (("steam", "381210", {"achievements": []}), ("steam", "381210", None),
+                                      ("xodus", "9NMS4SFNBGBH", None)):
+            ach, gid, steam = self._library(provider, key, answer)
+            if answer is None:
+                steam._json.side_effect = OSError("offline")
+            with mock.patch("mudosd.achievements._http", return_value=public) as http:
+                result = asyncio.run(ach.rpc_for_game(gid))
+            self.assertIn("appid=381210", http.call_args.args[0])
+            self.assertEqual((result["total"], result["unlocked"]), (1, 0))
+            self.assertIn("list only", result["sourceName"])
+            self.assertEqual(result["items"][0]["rarity"], 25.5)
+            if provider == "xodus":
+                steam._json.assert_not_awaited()
+
+    def test_failed_refresh_preserves_unlocks_and_empty_replies_are_retryable(self):
+        kept = {"total": 1, "unlocked": 1, "items": [{"unlocked": True}]}
+        ach, gid, _ = self._library("steam", "381210", {"error": "busy"}, kept)
+        self.assertEqual(asyncio.run(ach.rpc_for_game(gid, refresh=True))["unlocked"], 1)
+        ach.ctx.db.set_achievements.assert_not_called()
+        ach.ctx.db.achievements.return_value = None
+        with mock.patch("mudosd.achievements._http", return_value={"response": {}}):
+            self.assertTrue(asyncio.run(ach.rpc_for_game(gid))["error"])
+        ach.ctx.db.set_achievements.assert_not_called()
+
     def test_rows_become_items(self):
         rows = {"achievements": [
             {"achievement_key": "A", "name": "First", "description": "d", "unlocked": True, "unlock_time": 5,
@@ -77,8 +123,6 @@ class SteamTest(unittest.TestCase):
         self.assertEqual(items[1]["rarity"], -1)
 
     def test_retro_handles_list_payloads(self):
-        from unittest import mock
-
         ctx = SimpleNamespace(library=SimpleNamespace(providers={}))
         ach = Achievements(ctx)
         ach._ra_account = lambda: {"username": "u", "apiKey": "k"}

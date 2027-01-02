@@ -1617,10 +1617,20 @@ class Library:
         the game's files where they are), onlyCopy (nothing to download it
         from again)}], in the order they are removed."""
         game, out = self.game(game_id), []
+        # The same chooser opens from the ROM and from a version's own card.
+        # Read the current installs even between a download and update_via().
+        if game["provider"] == "ports" and (base_id := game["extra"].get("plays")):
+            base = self.ctx.db.game(base_id)
+            if base and base["installed"] and base["provider"] != "ports":
+                game, game_id = base, base_id
         own = game["installed"] and not game["extra"].get("managedInstall")
         ports = self.providers.get("ports")
-        for pid in VIA.get(game_id, []):
-            if port := self.ctx.db.game(pid):
+        if game["provider"] in ("romm", "emulation"):
+            versions = {p["id"]: p for p in self.ctx.db.games("ports") if p["extra"].get("plays") == game_id}
+        else:
+            versions = {pid: self.ctx.db.game(pid) for pid in VIA.get(game_id, [])}
+        for pid, port in versions.items():
+            if port and port["installed"]:
                 out.append({"id": pid, "kind": "version", "size": port.get("install_size") or 0, "onlyCopy": False,
                             "title": port["extra"].get("project") or port["title"],
                             "needsGame": bool(own and ports and ports.reads(port, game))})
@@ -1643,7 +1653,10 @@ class Library:
         works = []
         for part in chosen:
             if part["kind"] == "client":
-                works.append(COMMUNITY[0].removal(game, part["id"].partition(":")[2]))
+                base = game
+                if game["provider"] == "ports" and (base_id := game["extra"].get("plays")):
+                    base = self.game(base_id)
+                works.append(COMMUNITY[0].removal(base, part["id"].partition(":")[2]))
                 continue
             one = self.game(part["id"])
             if one["id"] != game["id"] and any(j["gameId"] == one["id"] and j["state"] in ("queued", "running", "paused")

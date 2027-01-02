@@ -591,6 +591,40 @@ class EaProviderTests(unittest.IsolatedAsyncioTestCase):
                         await provider.launch(game)
                     self.assertEqual(run.await_count, int(registers))
 
+    async def test_peggle_repairs_missing_archive_before_launch_from_exe_folder(self):
+        with tempfile.TemporaryDirectory() as td:
+            root, _, provider = self._make_env(td)
+            maxima = self._install_fake_maxima(provider)
+            _write_auth_toml(provider)
+            folder = root / "home/Games/ea/Peggle"
+            folder.mkdir(parents=True)
+            exe = folder / "Peggle.exe"
+            exe.touch()
+            (folder / "Peggle.par").write_bytes(bytes(163))
+            game = {"id": "ea:peggle", "provider": "ea", "key": "peggle", "title": "Peggle",
+                    "install_path": str(folder), "extra": {"slug": "peggle"}}
+
+            async def repair(*args, **kwargs):
+                self.assertEqual(args, ("verify", "peggle", "--path", str(folder), "--repair", "--json"))
+                (folder / "main.pak").write_bytes(b"archive")
+                return 0, "", ""
+
+            with (patch.object(ea, "umu_run", return_value="/usr/bin/umu-run"),
+                  patch.object(ea, "proton_path", return_value=str(root)),
+                  patch.object(provider, "_install_registered", return_value=True),
+                  patch.object(provider, "_run_maxima", side_effect=repair) as run):
+                spec = await provider.launch(game)
+                self.assertEqual(spec.argv, [str(maxima), "launch", "peggle", "--game-path", str(exe)])
+                self.assertEqual(spec.cwd, str(folder))
+                self.assertEqual(spec.env["STEAM_COMPAT_INSTALL_PATH"], str(folder))
+                await provider.launch(game)
+                run.assert_awaited_once()
+                (folder / "main.pak").unlink()
+                run.side_effect = None
+                run.return_value = (0, "", "")
+                with self.assertRaisesRegex(ProviderError, "resources are missing"):
+                    await provider.launch(game)
+
     async def test_recent_launch_guard_and_failure_reason(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root, _, provider = self._make_env(td)

@@ -253,29 +253,33 @@ def _http_json(url: str, *, timeout: int = 10) -> Any:
 def _search_gamebanana(game_title: str, platform: str, query: str) -> list[dict]:
     results: list[dict] = []
     gb = gamebanana.GameBanana()
+    # GameBanana compares only the final suffix. Check the full name below.
+    extensions = {".ini", ".zip", ".gz", ".tgz", ".xz"}
     try:
         term = f"{query} reshade".strip() if query else "reshade"
-        items, _ = gb.search(game_title, platform, query=term, page=1)
+        found = gb.search(game_title, platform, query=term, page=1, extensions=extensions)
+        if not found:
+            return []
+        items, _ = found
     except Exception as err:  # noqa: BLE001 - best-effort public catalogue
         log.info("reshade GameBanana search failed for %s: %s", game_title, err)
         return []
     for item in items[:8]:
-        pkg = item.get("package") or ""
+        pkg = item.get("id") or ""
         if not pkg:
             continue
         files_out: list[dict] = []
         try:
-            _, files = gb.files(game_title, platform, pkg)
+            _, files = gb.files(game_title, platform, pkg, extensions)
             for f in files:
                 name = str(f.get("name") or "")
-                url = str(f.get("url") or "")
-                if not url or not name.lower().endswith(_PRESET_EXTS):
+                if not name.lower().endswith(_PRESET_EXTS):
                     continue
                 files_out.append({
                     "id": str(f.get("id") or ""),
                     "name": name,
                     "size": int(f.get("size") or 0),
-                    "url": url,
+                    "url": f"{gamebanana.BASE}/dl/{f['id']}",
                 })
         except Exception as err:  # noqa: BLE001
             log.info("reshade GameBanana files failed for %s: %s", pkg, err)
@@ -288,7 +292,7 @@ def _search_gamebanana(game_title: str, platform: str, query: str) -> list[dict]
             "name": str(item.get("name") or pkg),
             "author": str(item.get("author") or ""),
             "summary": str(item.get("summary") or ""),
-            "previewUrl": str(item.get("iconUrl") or ""),
+            "previewUrl": str(item.get("thumbnail") or ""),
             "likes": int(item.get("likes") or 0),
             "downloads": int(item.get("downloads") or 0),
             "files": files_out,

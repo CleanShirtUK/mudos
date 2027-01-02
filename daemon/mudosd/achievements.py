@@ -1,6 +1,7 @@
 """Achievements from every source, in one shape.
 
-  Steam             Aurelia's session (``aurelia achievements <app>``).
+  Steam             Aurelia's session (``aurelia achievements <app>``) or the
+                    public Steam catalogue when player stats are unavailable.
   Epic              Epic's store GraphQL: the game's achievements (by its
                     sandbox, legendary's "namespace") and the player's, with
                     legendary's session.
@@ -116,6 +117,41 @@ def _http(url: str, data: Any = None, headers: dict | None = None, timeout: floa
     return content if raw else json.loads(content)
 
 
+# Only verified cross-store matches. Public definitions carry no Xbox unlocks.
+XBOX_STEAM_APPS = {"9NMS4SFNBGBH": "381210"}  # Dead by Daylight Windows
+
+
+def _steam_app(game: dict) -> str:
+    extra = game.get("extra") or {}
+    if game.get("provider") == "xodus":
+        pid = str(extra.get("productId") or game.get("key")).upper()
+        return str(extra.get("steamAppId") or XBOX_STEAM_APPS.get(pid, ""))
+    return str(extra.get("appId") or game["key"])
+
+
+def _steam_catalogue(app_id: str) -> list[dict]:
+    """Steam's public definitions include games the player has never run."""
+    if not app_id.isdecimal():
+        raise SourceError("This game has no Steam app ID.")
+    url = f"https://api.steampowered.com/IPlayerService/GetGameAchievements/v1/?appid={app_id}&language=english"
+    payload = _http(url)
+    response = payload.get("response") if isinstance(payload, dict) else None
+    rows = response.get("achievements") if isinstance(response, dict) else None
+    if not isinstance(rows, list):
+        raise SourceError("Steam could not load this game's achievement list.")
+    cdn = f"https://shared.steamstatic.com/community_assets/images/apps/{app_id}/"
+    items = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get("archived") or not row.get("internal_name"):
+            continue
+        icon = cdn + row["icon"] if row.get("icon") else ""
+        locked = cdn + row["icon_gray"] if row.get("icon_gray") else ""
+        items.append(_item(row["internal_name"], row.get("localized_name") or row["internal_name"],
+                           row.get("localized_desc") or "", icon, locked, hidden=row.get("hidden", False),
+                           rarity=row.get("player_percent_unlocked", -1)))
+    return items
+
+
 # ---- RetroAchievements' ROM hashes ---------------------------------------------
 # As rcheevos hashes cartridges: the whole file, less any copier header, N64
 # in big-endian order. Discs and the DS hash parts of the game (not done here:
@@ -202,6 +238,8 @@ class Achievements:
         provider = game["provider"]
         if provider in ("steam", "epic", "gog"):
             return provider
+        if provider == "xodus" and _steam_app(game).isdecimal():
+            return "steam"
         if provider in ("romm", "emulation") and game["extra"].get("system") in RA_CONSOLES:
             return "retroachievements"
         return ""
@@ -225,7 +263,7 @@ class Achievements:
         if source == "retroachievements" and not self._ra_account():
             return {**base, "signIn": "Sign in to RetroAchievements in System › Accounts to see this game's."}
         kept = self.ctx.db.achievements(game_id)
-        if kept and not refresh:
+        if kept and not refresh and (source != "steam" or kept.get("items")):
             if time.time() - kept["fetched"] > FRESH:
                 self._refresh_behind(game_id)
             return {**base, **kept}
@@ -275,6 +313,13 @@ class Achievements:
             raise SourceError("This game has no achievements here.")
         try:
             items = await fetch(game)
+            catalogue = source == "steam" and not items
+            if catalogue:
+                # Never replace the player's unlocks with public definitions.
+                previous = self.ctx.db.achievements(game_id)
+                if previous and previous.get("items") and game["provider"] == "steam":
+                    raise SourceError("Steam could not refresh your progress. Showing the last saved achievements.")
+                items = await asyncio.to_thread(_steam_catalogue, _steam_app(game))
         except SourceError:
             raise
         except (ProviderError, procutil.CommandError) as err:
@@ -286,12 +331,28 @@ class Achievements:
         items.sort(key=lambda i: (not i["unlocked"], -i["unlockedAt"]))
         data = {"items": items, "total": len(items), "unlocked": sum(i["unlocked"] for i in items),
                 "points": sum(i["points"] for i in items if i["unlocked"]), "fetched": time.time()}
+        if catalogue:
+            data["sourceName"] = "Steam (achievement list only)"
+            if not items:
+                return data
         self.ctx.db.set_achievements(game_id, data)
         return data
 
     async def _steam(self, game: dict) -> list[dict]:
-        out = await self.ctx.library.providers["steam"]._json("achievements", game["key"], timeout=60)
-        rows = out.get("achievements", []) if isinstance(out, dict) else (out or [])
+        if game.get("provider") == "xodus":
+            return []
+        steam = self.ctx.library.providers.get("steam")
+        if not steam:
+            return []
+        try:
+            out = await steam._json("achievements", _steam_app(game), timeout=60)
+        except (ProviderError, procutil.CommandError, OSError) as err:
+            log.info("Steam progress for %s unavailable: %s", game["key"], err)
+            return []
+        rows = out.get("achievements") if isinstance(out, dict) else out
+        if not isinstance(rows, list):
+            return []
+        rows = [r for r in rows if isinstance(r, dict) and (r.get("achievement_key") or r.get("achievement_id") or r.get("name"))]
         return [_item(r.get("achievement_key") or r.get("achievement_id") or r.get("name", ""), r.get("name") or "",
                       r.get("description") or "", r.get("image_url_unlocked") or "", r.get("image_url_locked") or "",
                       r.get("unlocked"), _when(r.get("unlock_time") or r.get("date_unlocked")),
@@ -533,7 +594,7 @@ class Achievements:
                     last_game, seen = "", set()
                     continue
                 game = self.ctx.db.game(game_id)
-                if not game or not self.source(game) or (self.source(game) == "retroachievements"
+                if not game or game["provider"] == "xodus" or not self.source(game) or (self.source(game) == "retroachievements"
                                                         and not self._ra_account()):
                     continue
                 if game_id != last_game:

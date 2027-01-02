@@ -195,7 +195,7 @@ class ItchioProvider(Provider):
         self._login = (state, verifier, time.monotonic())
         digest = hashlib.sha256(verifier.encode("ascii")).digest()
         query = urllib.parse.urlencode({
-            "client_id": CLIENT_ID, "redirect_uri": REDIRECT, "scope": "itch",
+            "client_id": CLIENT_ID, "redirect_uri": REDIRECT, "scope": "profile:me profile:owned game:view:uploads",
             "response_type": "code", "state": state, "code_challenge_method": "S256",
             "code_challenge": base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii"),
         })
