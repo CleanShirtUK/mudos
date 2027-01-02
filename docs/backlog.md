@@ -406,6 +406,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 | Blades: a game's page, More and the store's pages open on the blade they came from (2027-01-01), which can be turned from there; only setup and web pages take the whole screen. | a9a55ba4 |
 | Blades: the UX review's changes carried over (2027-01-01): facts a line each on store and port pages, no routine hints, full-width rows, volume and brightness set after A, fuller descriptions, Power in Settings; no pairing hint in any hard-edged theme. | 98f0aa34 |
 | Crossbar rebuilt to the reference clip (2027-01-01): one position moves categories and columns together (icons collided), pages and folders beside the cross, choices from the right, solid glyphs, silk backdrop, Silk flavour by default. Store, Friends and port pages still take the whole screen; in-game menu not tried over a real game. | d0df472e |
+| UI sweep of all four themes (2027-01-02, `docs/ui-sweep.md`): 37 items from Josh's review, shared screens, Blades and Crossbar. Previewed at TV and Deck size with a Deck's own library and running on both consoles; not tried by hand there, and Check for files, Uninstall in parts and a file sent by the short address have only been run in tests. Choosing the BC-250's cores after a restart is not tried either. | 786644bd, 484f2cba, f78e731a |
 
 ### State of the BC-250 UAT console (2026-12-15)
 
