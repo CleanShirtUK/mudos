@@ -2,15 +2,18 @@
 
 import json
 import os
+import stat
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 from mudosd import procutil
 from mudosd.__main__ import build_providers
-from mudosd.providers.android import AndroidProvider, classify_android_app
+from mudosd.providers import android as android_mod
+from mudosd.providers.android import AndroidProvider, _validate_remote_apk_url, classify_android_app
 from mudosd.providers.base import ProviderError
 from mudosd.rpc import RpcError
 
@@ -220,3 +223,163 @@ class AndroidTests(unittest.IsolatedAsyncioTestCase):
             await self.provider.rpc_launch("bad;pkg")
         with self.assertRaises(RpcError):
             await self.provider.rpc_stop("bad;pkg")
+
+    async def test_xapk_single_apk_and_obb(self):
+        xapk = self.root / "single.xapk"
+        obb_dir = self.root / "obb"
+        obb_dir.mkdir()
+        with zipfile.ZipFile(xapk, "w") as zf:
+            zf.writestr("base.apk", b"PK\x03\x04base")
+            zf.writestr("Android/obb/com.demo.game/main.1.com.demo.game.obb", b"OBBDATA")
+        with patch.object(android_mod, "WAYDROID_OBB", obb_dir):
+            await self.provider.install_apk(xapk)
+        cmds = self.commands()
+        self.assertEqual(len(cmds), 1)
+        self.assertEqual(cmds[0][:3], ["waydroid", "app", "install"])
+        self.assertTrue(cmds[0][3].endswith("base.apk"))
+        self.assertEqual((obb_dir / "com.demo.game" / "main.1.com.demo.game.obb").read_bytes(), b"OBBDATA")
+
+    async def test_xapk_split_apks_use_adb_install_multiple_in_manifest_order(self):
+        xapk = self.root / "split.xapk"
+        manifest = {
+            "package_name": "com.demo.split",
+            "split_apks": [
+                {"file": "config.arm64.apk", "id": "config.arm64"},
+                {"file": "base.apk", "id": "base"},
+                {"file": "config.en.apk", "id": "config.en"},
+            ],
+        }
+        with zipfile.ZipFile(xapk, "w") as zf:
+            zf.writestr("manifest.json", json.dumps(manifest))
+            zf.writestr("config.arm64.apk", b"PKsplit1")
+            zf.writestr("base.apk", b"PKbase")
+            zf.writestr("config.en.apk", b"PKsplit2")
+        await self.provider.install_apk(xapk)
+        cmds = self.commands()
+        self.assertEqual(cmds[0], ["waydroid", "status"])
+        self.assertEqual(cmds[1], ["adb", "connect", "192.168.240.112:5555"])
+        self.assertEqual(cmds[2][:5], ["adb", "-s", "192.168.240.112:5555", "install-multiple", "-r"])
+        installed_names = [Path(p).name for p in cmds[2][5:]]
+        self.assertEqual(installed_names, ["base.apk", "config.arm64.apk", "config.en.apk"])
+
+    async def test_xapk_rejects_traversal_symlink_and_empty(self):
+        for name, writer in (
+            ("trav.xapk", lambda zf: zf.writestr("../evil.apk", b"PK")),
+            ("abs.xapk", lambda zf: zf.writestr("/tmp/evil.apk", b"PK")),
+            ("bslash.xapk", lambda zf: zf.writestr("a\\..\\evil.apk", b"PK")),
+            ("empty.xapk", lambda zf: zf.writestr("manifest.json", "{}")),
+        ):
+            p = self.root / name
+            with zipfile.ZipFile(p, "w") as zf:
+                writer(zf)
+            with self.assertRaises(ProviderError, msg=name):
+                await self.provider.install_apk(p)
+
+        sym_xapk = self.root / "sym.xapk"
+        with zipfile.ZipFile(sym_xapk, "w") as zf:
+            info = zipfile.ZipInfo("link.apk")
+            info.external_attr = (stat.S_IFLNK | 0o777) << 16
+            zf.writestr(info, "/etc/passwd")
+        with self.assertRaises(ProviderError):
+            await self.provider.install_apk(sym_xapk)
+        self.assertEqual(self.commands(), [])
+
+    async def test_tv_mode_and_auto_enable_on_local_install(self):
+        cfg = self.root / "waydroid.cfg"
+        cfg.write_text("[waydroid]\n")
+        settings = {"android_enabled": False}
+        self.ctx.db.setting.side_effect = settings.get
+        self.ctx.db.set_setting.side_effect = settings.__setitem__
+        self.ctx.rpc.notify = Mock()
+
+        with patch.object(android_mod, "WAYDROID_CFG", cfg):
+            st = self.provider.preflight_status()
+            self.assertTrue(st["tvMode"])
+            self.assertTrue(st["initialized"])
+            apk = self.root / "auto.apk"
+            apk.write_bytes(b"PK")
+            res = await self.provider.rpc_install_apk(str(apk))
+            self.assertEqual(res, {"installed": True})
+            self.assertTrue(settings["android_enabled"])
+
+        cmds = self.commands()
+        self.assertIn(["waydroid", "prop", "set", "persist.waydroid.multi_windows", "false"], cmds)
+        self.assertIn(["waydroid", "prop", "set", "persist.waydroid.uevent", "true"], cmds)
+        self.assertIn(["waydroid", "prop", "set", "persist.waydroid.Suspend", "false"], cmds)
+        self.assertIn(["waydroid", "app", "install", str(apk)], cmds)
+        self.ctx.rpc.notify.assert_called_with("apps.changed", {"provider": "android"})
+
+    async def test_session_auto_start_when_stopped(self):
+        cfg = self.root / "waydroid.cfg"
+        cfg.write_text("[waydroid]\n")
+        statuses = iter([
+            "Session:\tSTOPPED\nIP address:\tUNKNOWN\n",
+            "Session:\tRUNNING\nIP address:\t192.168.240.112\n",
+        ])
+
+        async def fake_run(argv, **kwargs):
+            if argv == ["waydroid", "status"]:
+                return next(statuses)
+            return ""
+
+        spawn = AsyncMock()
+        with (
+            patch.object(android_mod, "WAYDROID_CFG", cfg),
+            patch.object(android_mod.procutil, "run", side_effect=fake_run) as mock_run,
+            patch.object(android_mod.asyncio, "create_subprocess_exec", spawn),
+            patch.object(android_mod.asyncio, "sleep", AsyncMock()),
+        ):
+            await self.provider._ensure_session(timeout=5.0)
+        spawn.assert_awaited_once()
+        self.assertEqual(spawn.call_args.args[:3], ("waydroid", "session", "start"))
+        called_cmds = [c.args[0] for c in mock_run.call_args_list]
+        self.assertIn(["waydroid", "prop", "set", "persist.waydroid.multi_windows", "false"], called_cmds)
+
+    async def test_error_diagnostics_surface_waydroid_stderr(self):
+        os.environ["EXIT_CODE"] = "1"
+        os.environ["DIAGNOSTIC"] = "Permission denied opening binder"
+        with self.assertRaises(ProviderError) as ctx:
+            await self.provider.catalogue()
+        self.assertIn("Permission denied opening binder", str(ctx.exception))
+
+    async def test_remote_apk_allowlist_and_job_queue(self):
+        for good in (
+            "https://f-droid.org/repo/org.example_1.apk",
+            "https://cdn.f-droid.org/repo/org.example_1.apk",
+            "https://github.com/org/repo/releases/download/v1/app.apk",
+            "https://objects.githubusercontent.com/some/path/app.xapk",
+            "https://releases.githubusercontent.com/some/path/app.apk",
+            "https://archive.org/download/item/game.xapk",
+            "https://ia800100.us.archive.org/download/item/game.apk",
+        ):
+            self.assertEqual(_validate_remote_apk_url(good), good)
+
+        for bad in (
+            "http://github.com/org/repo/app.apk",
+            "https://evil.example.com/app.apk",
+            "https://evilgithub.com/app.apk",
+            "https://user:pass@github.com/app.apk",
+            "file:///tmp/app.apk",
+            "",
+        ):
+            with self.assertRaises(ProviderError, msg=bad):
+                _validate_remote_apk_url(bad)
+
+        with self.assertRaises(RpcError):
+            await self.provider.rpc_install_remote("https://evil.example.com/app.apk")
+
+        fake_job = Mock(id=7)
+        self.ctx.jobs = Mock()
+        self.ctx.jobs.submit.return_value = fake_job
+        queued = await self.provider.rpc_install_remote(
+            "https://github.com/org/repo/releases/download/v1/game.xapk",
+            title="Demo Game",
+            package_name="com.demo.game",
+        )
+        self.assertEqual(queued, {
+            "queued": True,
+            "jobId": 7,
+            "gameId": "android:com.demo.game",
+            "packageName": "com.demo.game",
+        })
+        self.ctx.jobs.submit.assert_called_once()

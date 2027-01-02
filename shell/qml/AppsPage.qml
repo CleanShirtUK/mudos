@@ -136,6 +136,14 @@ FocusScope {
     Component.onCompleted: load(false)
     onVisibleChanged: if (visible && !loaded && !loading) load(false)
 
+    Connections {
+        target: Backend
+        function onNotification(method, params) {
+            if (method === "apps.changed" && page.loaded && !page.loading)
+                page.load(false)
+        }
+    }
+
     // Combine daemon android.apps with androidFilter fallback (deduped by packageName/id).
     readonly property var mergedAndroidApps: {
         androidFilter.revision
@@ -183,7 +191,7 @@ FocusScope {
                 badge: qsTr("Waydroid not installed"),
                 tone: "warn",
                 headline: qsTr("Waydroid is not installed on this console"),
-                detail: st.setupHint || st.reason || qsTr("Install Waydroid and run 'sudo waydroid init' to enable Android apps and APK installs."),
+                detail: st.setupHint || st.reason || qsTr("Install Waydroid and run 'sudo waydroid init' to enable Android apps and APK/XAPK installs."),
             }
         }
         if (!enabled) {
@@ -191,7 +199,7 @@ FocusScope {
                 badge: qsTr("Off — Turn on to list Android apps"),
                 tone: "dim",
                 headline: qsTr("Android apps are turned off"),
-                detail: st.setupHint || st.reason || qsTr("Turn on Android apps to list installed Waydroid apps or install APK files."),
+                detail: st.setupHint || st.reason || qsTr("Turn on Android apps to list installed Waydroid apps or install APK/XAPK files."),
             }
         }
         if (!ready) {
@@ -206,7 +214,7 @@ FocusScope {
             badge: qsTr("Ready"),
             tone: "good",
             headline: qsTr("Waydroid is ready"),
-            detail: androidError ? androidError : (st.setupHint || qsTr("Launch installed Android apps or install an APK file.")),
+            detail: androidError ? androidError : (st.setupHint || qsTr("Launch installed Android apps or install an APK or XAPK file.")),
         }
     }
 
@@ -292,6 +300,37 @@ FocusScope {
         }
     }
 
+    function makeStoreTile() {
+        return {
+            key: "apps:store",
+            kind: "store",
+            title: qsTr("Browse Store apps"),
+            subtitle: qsTr("Discover Flatpak utility apps and Android APKs in the Store."),
+            description: qsTr("Open Store to browse and install more utility, media, and Android apps."),
+            glyph: "sparkle",
+            artIcon: "",
+            sourceLabel: qsTr("Store"),
+            statusText: qsTr("Browse"),
+            statusTone: "accent",
+            canOptions: false,
+            actionVerb: qsTr("Browse"),
+        }
+    }
+
+    readonly property var installedFlatpakApps: {
+        const out = []
+        for (let i = 0; i < flatpakApps.length; i++)
+            if (flatpakApps[i] && flatpakApps[i].installed) out.push(flatpakApps[i])
+        return out
+    }
+
+    readonly property var configuredWebApps: {
+        const out = []
+        for (let i = 0; i < webApps.length; i++)
+            if (webApps[i] && !!webApps[i].url) out.push(webApps[i])
+        return out
+    }
+
     readonly property var currentItems: {
         // Touch Busy.active so status pills stay reactive while installing/toggling.
         Busy.active
@@ -299,11 +338,13 @@ FocusScope {
         if (category === "all") {
             for (let i = 0; i < mergedAndroidApps.length; i++)
                 list.push(makeAndroidTile(mergedAndroidApps[i]))
-            for (let j = 0; j < flatpakApps.length; j++)
-                if (flatpakApps[j].installed) list.push(makeFlatpakTile(flatpakApps[j]))
+            for (let j = 0; j < installedFlatpakApps.length; j++)
+                list.push(makeFlatpakTile(installedFlatpakApps[j]))
             list.push(makeBrowserTile())
-            for (let k = 0; k < webApps.length; k++)
-                list.push(makeWebTile(webApps[k]))
+            for (let k = 0; k < configuredWebApps.length; k++)
+                list.push(makeWebTile(configuredWebApps[k]))
+            if (mergedAndroidApps.length + installedFlatpakApps.length < 3)
+                list.push(makeStoreTile())
             return list
         }
         if (category === "android") {
@@ -312,6 +353,7 @@ FocusScope {
             const st = androidStatus || ({})
             const installed = !!st.waydroidInstalled
             const enabled = !!st.enabled
+            const canInstall = installed && (!!st.ready || !!st.initialized)
             const toggleBusy = Busy.text("android-toggle")
             list.push({
                 key: "android:status",
@@ -332,34 +374,42 @@ FocusScope {
                 list.push({
                     key: "android:apk",
                     kind: "android-apk",
-                    title: qsTr("Install APK…"),
-                    subtitle: st.ready ? qsTr("Install an Android .apk file into Waydroid") : qsTr("Turn on and initialize Waydroid first"),
-                    description: qsTr("Enter the full path to a local .apk file to install it into Waydroid."),
+                    title: qsTr("Install local APK / XAPK…"),
+                    subtitle: st.ready
+                        ? qsTr("Install an Android .apk or .xapk file into Waydroid.")
+                        : canInstall
+                            ? qsTr("Turns on Android apps automatically when you install an .apk or .xapk file.")
+                            : qsTr("Initialize Waydroid first before installing local APK or XAPK files."),
+                    description: qsTr("Enter the full path to a local .apk or .xapk file to install it into Waydroid."),
                     glyph: "download",
                     artIcon: "",
                     sourceLabel: qsTr("Waydroid"),
-                    statusText: apkBusy || (st.ready ? qsTr("Install") : qsTr("Unavailable")),
-                    statusTone: apkBusy ? "accent" : (st.ready ? "accent" : "dim"),
+                    statusText: apkBusy || (canInstall ? qsTr("Install") : qsTr("Unavailable")),
+                    statusTone: apkBusy ? "accent" : (canInstall ? "accent" : "dim"),
                     canOptions: false,
-                    actionVerb: qsTr("Install APK"),
+                    actionVerb: qsTr("Install APK / XAPK"),
                 })
             }
+            if (mergedAndroidApps.length === 0)
+                list.push(makeStoreTile())
             return list
         }
         if (category === "flatpak") {
-            for (let j = 0; j < flatpakApps.length; j++)
-                list.push(makeFlatpakTile(flatpakApps[j]))
+            for (let j = 0; j < installedFlatpakApps.length; j++)
+                list.push(makeFlatpakTile(installedFlatpakApps[j]))
+            if (installedFlatpakApps.length < 3)
+                list.push(makeStoreTile())
             return list
         }
-        // "web" category: Web browser first, then enabled web apps, then Add web app…
+        // "web" category: Web browser first, then configured web apps, then Add web app…
         list.push(makeBrowserTile())
-        for (let w = 0; w < webApps.length; w++)
-            list.push(makeWebTile(webApps[w]))
+        for (let w = 0; w < configuredWebApps.length; w++)
+            list.push(makeWebTile(configuredWebApps[w]))
         list.push({
             key: "web:add",
             kind: "add-web",
             title: qsTr("Add web app…"),
-            subtitle: qsTr("Pin any website or self-hosted service"),
+            subtitle: qsTr("Pin any website or self-hosted service."),
             description: qsTr("Add a custom http:// or https:// web app to launch directly from Apps."),
             glyph: "sparkle",
             artIcon: "",
@@ -434,12 +484,16 @@ FocusScope {
             else openItemOptions(item)
             return
         }
+        if (item.kind === "store") {
+            if (page.shell) page.shell.openArea("store")
+            return
+        }
         if (item.kind === "android-apk") {
-            if (!(androidStatus && androidStatus.ready)) {
+            if (!(androidStatus && androidStatus.waydroidInstalled && (androidStatus.ready || androidStatus.initialized))) {
                 if (page.shell) page.shell.toast(waydroidSummary.headline, "warn")
                 return
             }
-            startPrompt("install-apk", qsTr("Install Android APK"), qsTr("/home/mudos/Downloads/app.apk"), "/home/", null)
+            startPrompt("install-apk", qsTr("Install Android APK / XAPK"), qsTr("/home/mudos/Downloads/app.apk or app.xapk"), "/home/", null)
         }
     }
 
@@ -563,11 +617,12 @@ FocusScope {
             const st = page.androidStatus || ({})
             options.note = page.waydroidSummary.detail
             if (st.waydroidInstalled) {
+                const canInstall = !!(st.ready || st.initialized)
                 rows.push({ label: st.enabled ? qsTr("Turn off Android apps") : qsTr("Turn on Android apps"), icon: "phone",
                             action: () => page.toggleAndroid() })
-                rows.push({ label: qsTr("Install APK…"), icon: "download", enabled: !!st.ready,
-                            subtitle: st.ready ? "" : qsTr("Waydroid must be ready first"),
-                            action: () => page.startPrompt("install-apk", qsTr("Install Android APK"), qsTr("/home/mudos/Downloads/app.apk"), "/home/", null) })
+                rows.push({ label: qsTr("Install local APK / XAPK…"), icon: "download", enabled: canInstall,
+                            subtitle: canInstall ? "" : qsTr("Initialize Waydroid first"),
+                            action: () => page.startPrompt("install-apk", qsTr("Install Android APK / XAPK"), qsTr("/home/mudos/Downloads/app.apk or app.xapk"), "/home/", null) })
             }
             rows.push({ label: qsTr("Refresh Waydroid status"), icon: "restart", action: () => page.load(true) })
         }
@@ -615,8 +670,8 @@ FocusScope {
                 if (page.shell) page.shell.toast(qsTr("Added web app"), "good")
             })
         } else if (mode === "install-apk") {
-            Busy.run("android-apk", qsTr("Installing APK…"), "android.installApk", { path: value }, () => {
-                if (page.shell) page.shell.toast(qsTr("Installed APK"), "good")
+            Busy.run("android-apk", qsTr("Installing APK / XAPK…"), "android.installApk", { path: value }, () => {
+                if (page.shell) page.shell.toast(qsTr("Installed Android app"), "good")
                 page.load(false)
             }, { limit: 180000 })
         }
@@ -864,10 +919,12 @@ FocusScope {
             readonly property real gapX: Theme.bladed ? 0 : 28
             readonly property real gapY: Theme.bladed ? 6 : 28
             readonly property real topOffset: statusBanner.visible ? statusBanner.height + 20 : 0
-            readonly property real availWidth: Math.max(280, parent.width - (page.flat && !Theme.bladed ? 48 : 0))
-            readonly property int columns: Theme.bladed ? 1 : Math.max(2, Math.min(4, Math.floor((availWidth + gapX) / (304 + gapX))))
+            readonly property real availWidth: Math.max(320, parent.width - (page.flat && !Theme.bladed ? 48 : 0))
+            readonly property int columns: Theme.bladed ? 1 : (page.flat
+                ? Math.max(1, Math.min(2, Math.floor((availWidth + gapX) / (560 + gapX))))
+                : Math.max(1, Math.min(3, Math.floor((availWidth + gapX) / (520 + gapX)))))
             readonly property real tileWidth: Theme.bladed ? availWidth : Math.floor((availWidth - (columns - 1) * gapX) / columns)
-            readonly property real tileHeight: Theme.bladed ? 74 : 216
+            readonly property real tileHeight: Theme.bladed ? 88 : 224
 
             x: Theme.bladed ? 0 : (page.flat ? 24 : 0) - gapX / 2
             y: topOffset - (Theme.bladed ? 0 : gapY / 2)
@@ -922,7 +979,8 @@ FocusScope {
                         font.family: Theme.headingFont
                         font.pixelSize: Theme.textBody
                         font.weight: Theme.labelWeight
-                        elide: Text.ElideRight
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 2
                     }
                     Text {
                         anchors { right: parent.right; rightMargin: 20; verticalCenter: parent.verticalCenter }
@@ -981,12 +1039,12 @@ FocusScope {
 
                         // App icon + title + subtitle.
                         Item {
-                            anchors { left: parent.left; right: parent.right; top: parent.top; bottom: footStrip.top; margins: 18 }
+                            anchors { left: parent.left; right: parent.right; top: parent.top; bottom: footStrip.top; margins: 22 }
 
                             Rectangle {
                                 id: iconBox
-                                width: 68; height: 68
-                                radius: Theme.corner(12)
+                                width: 80; height: 80
+                                radius: Theme.corner(14)
                                 color: Theme.backgroundRaised
                                 border.width: Theme.edge
                                 border.color: Theme.hard ? Theme.text : Theme.rule
@@ -1007,25 +1065,24 @@ FocusScope {
                                     anchors.centerIn: parent
                                     visible: appArt.status !== Image.Ready
                                     name: page.iconFor(cell.modelData.glyph)
-                                    size: 34
+                                    size: 40
                                     color: cell.selected ? Theme.accentText : Theme.text
                                 }
                             }
 
                             Column {
-                                anchors { left: iconBox.right; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 16 }
-                                spacing: 4
+                                anchors { left: iconBox.right; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 20 }
+                                spacing: 6
                                 Text {
                                     width: parent.width
                                     text: cell.modelData.title || ""
                                     textFormat: Text.PlainText
                                     color: Theme.text
                                     font.family: Theme.headingFont
-                                    font.pixelSize: Theme.textBody
+                                    font.pixelSize: Theme.textBody + 2
                                     font.weight: Theme.labelWeight
                                     wrapMode: Text.WordWrap
                                     maximumLineCount: 2
-                                    elide: Text.ElideRight
                                 }
                                 Text {
                                     width: parent.width
@@ -1033,8 +1090,9 @@ FocusScope {
                                     textFormat: Text.PlainText
                                     color: Theme.textDim
                                     font.family: Theme.font
-                                    font.pixelSize: Theme.textSmall - 4
-                                    elide: Text.ElideRight
+                                    font.pixelSize: Theme.textSmall - 2
+                                    wrapMode: Text.WordWrap
+                                    maximumLineCount: 3
                                 }
                             }
                         }

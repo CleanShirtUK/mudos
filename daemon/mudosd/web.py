@@ -152,7 +152,14 @@ class Web:
             entry["title"] = base["title"]
         saved[aid] = entry
         self.ctx.db.set_setting("webMedia", saved)
+        self._notify_apps_changed("web")
         return self.rpc_media()
+
+    def _notify_apps_changed(self, provider: str = "") -> None:
+        rpc = getattr(self.ctx, "rpc", None)
+        notify = getattr(rpc, "notify", None)
+        if callable(notify):
+            notify("apps.changed", {"provider": provider} if provider else {})
 
     def _flatpak(self) -> FlatpakProvider:
         library = getattr(self.ctx, "library", None)
@@ -184,6 +191,7 @@ class Web:
             res = await fp.install_app(app_id)
         except ProviderError as err:
             raise RpcError(str(err)) from None
+        self._notify_apps_changed("flatpak")
         listed = await fp.list_apps()
         return {**res, "flatpakAvailable": listed["available"], "flatpakApps": listed["apps"]}
 
@@ -193,6 +201,7 @@ class Web:
             res = await fp.uninstall_app(app_id)
         except ProviderError as err:
             raise RpcError(str(err)) from None
+        self._notify_apps_changed("flatpak")
         listed = await fp.list_apps()
         return {**res, "flatpakAvailable": listed["available"], "flatpakApps": listed["apps"]}
 

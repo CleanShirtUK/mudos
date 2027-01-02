@@ -200,6 +200,8 @@ DEPS+=(bluez bluez-utils)        # Bluetooth controller pairing and quick settin
 DEPS+=(sunshine)  # streaming to other screens with Moonlight (System › Streaming)
 DEPS+=(inputplumber)  # owns every controller: games get Mudos's virtual pads (builds/common/inputplumber)
 DEPS+=(pacman-contrib fakeroot snapper)   # System › Updates: checkupdates; a snapshot before each update
+# Android apps: Waydroid runtime (session starts on demand from mudosd).
+pacman -Si waydroid >/dev/null 2>&1 && DEPS+=(waydroid)
 BUILD_DEPS=(cmake ninja gcc pkgconf make patch sdl2-compat rust clang git)
 if compgen -G "$SRC/shell/i18n/qml_*.ts" >/dev/null; then
     BUILD_DEPS+=(qt6-tools)
