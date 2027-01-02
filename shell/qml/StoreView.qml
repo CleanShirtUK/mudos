@@ -51,7 +51,7 @@ FocusScope {
     }
     readonly property var byStore: {
         const out = [], seen = {}
-        for (const s of sections) for (const g of s.id === "ports" || s.id === "soon" ? [] : s.items || [])
+        for (const s of sections) for (const g of s.id === "ports" || s.id === "soon" || s.id === "apps" ? [] : s.items || [])
             for (const o of g.offers || []) {
                 let row = out.find(r => r.store === o.store)
                 if (!row) out.push(row = { id: "store:" + o.store, store: o.store, title: Format.providerName(o.store), items: [] })
@@ -59,12 +59,13 @@ FocusScope {
                 if (!seen[key]) { seen[key] = true; row.items.push(g) }
             }
         const order = ["steam", "epic", "gog"]
-        return out.sort((a, b) => order.indexOf(a.store) - order.indexOf(b.store)).concat(sections.filter(s => s.id === "ports" && (s.items || []).length))
+        return out.sort((a, b) => order.indexOf(a.store) - order.indexOf(b.store))
+            .concat(sections.filter(s => (s.id === "ports" || s.id === "apps") && (s.items || []).length))
     }
     readonly property var categoryRows: {
         if (!flat) return []
         if (grouping === "source") return byStore.map(s => Object.assign({ key: s.id, text: s.title }, s))
-        const order = ["deals", "free", "soon", "top", "new", "f2p"], at = s => s.id === "ports" ? 100 : order.includes(s.id) ? order.indexOf(s.id) : 50
+        const order = ["deals", "free", "soon", "top", "new", "f2p"], at = s => s.id === "ports" ? 100 : s.id === "apps" ? 101 : order.includes(s.id) ? order.indexOf(s.id) : 50
         return sections.filter(s => (s.items || []).length).slice().sort((a, b) => at(a) - at(b)).map(s => Object.assign({ key: s.id, text: s.title }, s))
     }
     property string shelfId: ""
@@ -83,7 +84,7 @@ FocusScope {
     readonly property var current: flat && !searching ? (shelf.items[tiled ? tiles.currentIndex : covers.currentIndex] || null) : searching
         ? (grid.currentIndex >= 0 && results.length ? results[grid.currentIndex] : null)
         : (front.onSpot && spot ? spot.game : null)
-    readonly property var hints: typing ? [] : (current ? [{ button: "a", text: current.port ? qsTr("Open") : qsTr("Buy options") }]
+    readonly property var hints: typing ? [] : (current ? [{ button: "a", text: (current.port || current.appStore) ? qsTr("Open") : qsTr("Buy options") }]
                                                 : !searching && sections.length ? [{ button: "a", text: qsTr("Open") }] : [])
         .concat(!searching ? [{ button: "x", text: homeLoading ? qsTr("Refreshing…") : (unavailable.length || error) ? qsTr("Retry") : qsTr("Refresh") }] : [])
         .concat(flat && !searching ? [{ button: "start", text: qsTr("Options") }] : [])
@@ -216,7 +217,8 @@ FocusScope {
     }
     function open(game) {
         if (!game) return
-        view.shell.push(Qt.resolvedUrl(game.port ? "PortPage.qml" : "StoreGamePage.qml"), Object.assign({ shell: view.shell, game: game },
+        const target = game.appStore ? "StoreAppPage.qml" : (game.port ? "PortPage.qml" : "StoreGamePage.qml")
+        view.shell.push(Qt.resolvedUrl(target), Object.assign({ shell: view.shell, game: game },
             flat ? { pane: { title: pane.title, rows: categoryRows, at: pane.at, pick: id => { view.shell.pop(); view.openShelf(id) } } } : {}))
     }
     // Which ports' games are at hand changed: their shelves again.
@@ -281,6 +283,8 @@ FocusScope {
     // What a category's card says under its name.
     function categoryLine(sec) {
         const items = sec.items || [], n = items.length
+        if (sec.id === "apps")
+            return n === 1 ? qsTr("1 app") : qsTr("%1 apps").arg(Format.number(n))
         const count = n === 1 ? qsTr("1 game") : qsTr("%1 games").arg(Format.number(n))
         if (sec.id === "deals") {
             const most = Math.max(0, ...items.map(g => g.discount || 0))
@@ -411,8 +415,18 @@ FocusScope {
         anchors.fill: parent
         title: qsTr("Store")
         halved: true
-        info: !wide || !view.current ? null : ({ kicker: view.current.port ? qsTr("Native version") : heading, title: view.current.title || "", art: view.current.art,
-                facts: Format.offerFacts(view.current), about: view.current.description || "" })
+        info: !wide || !view.current ? null : ({
+            kicker: view.current.appStore ? (view.current.appKind === "apk" ? qsTr("Android APK") : qsTr("Flathub"))
+                  : view.current.port ? qsTr("Native version") : heading,
+            title: view.current.title || "",
+            art: view.current.art,
+            facts: view.current.appStore
+                   ? [{ icon: "bag", text: view.current.appKind === "apk" ? qsTr("Android APK") : qsTr("Flathub") },
+                      { icon: "tools", text: view.current.category || "" },
+                      { icon: "check", text: view.current.installed ? qsTr("Installed") : "", tone: "good" }]
+                   : Format.offerFacts(view.current),
+            about: view.current.appStore ? (view.current.summary || "") : (view.current.description || "")
+        })
         rows: view.categoryRows
         at: view.searching ? "" : view.shelf.id
         // In the covers, the chosen game's name.
@@ -504,9 +518,12 @@ FocusScope {
                 foot: Theme.bladed ? 0 : 48
                 art: ({ cover: (blockCell.modelData.art || {}).cover || (blockCell.modelData.art || {}).wide || "" })
                 title: blockCell.modelData.title || ""
-                tag: blockCell.offer.tag
-                deal: blockCell.offer.deal
-                price: blockCell.offer.price
+                tag: blockCell.modelData.appStore
+                     ? (blockCell.modelData.installed ? qsTr("Installed")
+                        : blockCell.modelData.appKind === "apk" ? qsTr("APK") : qsTr("Flatpak"))
+                     : blockCell.offer.tag
+                deal: blockCell.modelData.appStore ? false : blockCell.offer.deal
+                price: blockCell.modelData.appStore ? "" : blockCell.offer.price
                 selected: blockCell.GridView.isCurrentItem && blockCell.GridView.view.activeFocus
                 onActivated: { blockCell.GridView.view.currentIndex = blockCell.index; view.open(blockCell.modelData) }
             }

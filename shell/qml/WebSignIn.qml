@@ -5,8 +5,10 @@ import Mudos
 // A provider's login page, operable with a controller.
 //  - d-pad: Chromium spatial navigation between links and fields
 //  - A on a text field: opens the on-screen keyboard; otherwise clicks
-//  - X: a pointer for anything the d-pad cannot reach (left stick moves,
-//    A clicks, right stick scrolls; X again or B puts it away)
+//  - X: a pointer for anything the d-pad cannot reach (in browsing mode:
+//    right stick moves, left stick scrolls, A/RT left-click, LT right-click,
+//    R3 middle-click, d-pad arrow keys, LB/RB page scroll; in sign-in mode:
+//    left stick moves, A clicks, right stick scrolls; X again or B puts it away)
 //  - Y: keyboard, B: cancel (handled by the page owner)
 // When the page lands on a URL matching `capture`, emits `captured` with the
 // URL and the page text (some providers return the code in the body).
@@ -52,7 +54,7 @@ FocusScope {
     signal battleNetCallback(string state)
     readonly property string battleNetCallbackTag: "\u0001mudos-bnet-callback\u0001"
     readonly property string captureTag: "\u0001mudos-capture\u0001"
-    property bool pointer: false
+    property bool pointer: browsing
     property bool done: false
     property double _lastClickMs: 0
     property string fieldLabel: ""
@@ -95,15 +97,41 @@ FocusScope {
     function syncGamepad() {
         Gamepad.interceptor = active ? interceptor : null
         Gamepad.pointerItem = pointerShown ? root.front : null
+        Gamepad.pointerKbmMode = root.browsing && root.pointerShown
     }
-    Component.onCompleted: syncGamepad()
-    onActiveChanged: Gamepad.interceptor = active ? interceptor : null
-    onPointerShownChanged: Gamepad.pointerItem = pointerShown ? root.front : null
+    Component.onCompleted: {
+        if (root.browsing) root.pointer = true
+        syncGamepad()
+    }
+    onActiveChanged: {
+        Gamepad.interceptor = active ? interceptor : null
+        Gamepad.pointerKbmMode = root.browsing && root.pointerShown
+    }
+    onPointerShownChanged: {
+        Gamepad.pointerItem = pointerShown ? root.front : null
+        Gamepad.pointerKbmMode = root.browsing && root.pointerShown
+    }
+    onBrowsingChanged: Gamepad.pointerKbmMode = root.browsing && root.pointerShown
     onFrontChanged: if (pointerShown) Gamepad.pointerItem = root.front
     Component.onDestruction: {
         agentBack()
         if (Gamepad.interceptor === interceptor) Gamepad.interceptor = null
-        if (Gamepad.pointerItem === view || Gamepad.pointerItem === popup) Gamepad.pointerItem = null
+        if (Gamepad.pointerItem === view || Gamepad.pointerItem === popup) {
+            Gamepad.pointerItem = null
+            Gamepad.pointerKbmMode = false
+        }
+    }
+
+    function clickPointer() {
+        const now = Date.now()
+        if (now - root._lastClickMs < 200) return
+        root._lastClickMs = now
+        Gamepad.pointerClick()
+        // A click on a text field brings up the keyboard.
+        root.front.runJavaScript("(function(){var e=document.activeElement;if(!e)return false;" +
+            "if(e.isContentEditable||e.tagName==='TEXTAREA')return true;" +
+            "return e.tagName==='INPUT'&&['text','email','password','search','tel','url','number',''].indexOf(e.type)>=0})()",
+            function (isField) { if (isField) keyboard.open() })
     }
 
     function syncField(focusAndScroll) {
@@ -399,14 +427,7 @@ FocusScope {
         function onTouchpadClicked() {
             if (!root.active || keyboard.visible) return
             if (!root.pointer) root.pointer = true
-            const now = Date.now()
-            if (now - root._lastClickMs < 200) return
-            root._lastClickMs = now
-            Gamepad.pointerClick()
-            root.front.runJavaScript("(function(){var e=document.activeElement;if(!e)return false;" +
-                "if(e.isContentEditable||e.tagName==='TEXTAREA')return true;" +
-                "return e.tagName==='INPUT'&&['text','email','password','search','tel','url','number',''].indexOf(e.type)>=0})()",
-                function (isField) { if (isField) keyboard.open() })
+            root.clickPointer()
         }
     }
 
@@ -429,18 +450,27 @@ FocusScope {
                 root.pointer = !root.pointer; event.accepted = true; return
             }
             if (root.pointer) {
-                if (event.key === Buttons.b) root.pointer = false
-                else if (event.key === Buttons.a && !event.isAutoRepeat) {
+                if (event.key === Buttons.b) {
+                    if (root.browsing) root.cancelRequested()
+                    else root.pointer = false
+                } else if ((event.key === Buttons.a || event.key === Buttons.rt) && !event.isAutoRepeat) {
+                    root.clickPointer()
+                } else if (event.key === Buttons.lt && !event.isAutoRepeat) {
                     const now = Date.now()
                     if (now - root._lastClickMs >= 200) {
                         root._lastClickMs = now
-                        Gamepad.pointerClick()
-                        // A click on a text field brings up the keyboard.
-                        root.front.runJavaScript("(function(){var e=document.activeElement;if(!e)return false;" +
-                            "if(e.isContentEditable||e.tagName==='TEXTAREA')return true;" +
-                            "return e.tagName==='INPUT'&&['text','email','password','search','tel','url','number',''].indexOf(e.type)>=0})()",
-                            function (isField) { if (isField) keyboard.open() })
+                        Gamepad.pointerRightClick()
                     }
+                } else if (event.key === Gamepad.KeyR3 && !event.isAutoRepeat) {
+                    const now = Date.now()
+                    if (now - root._lastClickMs >= 200) {
+                        root._lastClickMs = now
+                        Gamepad.pointerMiddleClick()
+                    }
+                } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down
+                           || event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
+                    event.accepted = false
+                    return
                 }
                 if (event.key !== Buttons.y) { event.accepted = true; return }
             }
@@ -464,9 +494,16 @@ FocusScope {
         }
         // Always accept KeyRelease for buttons handled on KeyPress so Chromium never fires a second click on keyup (#27)
         Keys.onReleased: (event) => {
+            if (root.pointer && (event.key === Qt.Key_Up || event.key === Qt.Key_Down
+                                 || event.key === Qt.Key_Left || event.key === Qt.Key_Right)) {
+                event.accepted = false
+                return
+            }
             if (keyboard.visible || root.pointer
                 || event.key === Buttons.a || event.key === Buttons.b
-                || event.key === Buttons.x || event.key === Buttons.y) {
+                || event.key === Buttons.x || event.key === Buttons.y
+                || event.key === Buttons.lt || event.key === Buttons.rt
+                || event.key === Gamepad.KeyR3) {
                 event.accepted = true
             }
         }

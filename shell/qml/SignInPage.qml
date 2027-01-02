@@ -27,6 +27,9 @@ SubPage {
     property string part: clientOnly ? "client" : "account"
     readonly property bool onClient: part === "client"
     category: "accounts"
+    pane: web.wanted && !page.phone && !page.error && !page.finishing && !page.hostBusy
+        ? null
+        : (zone === "settings" && !busyScreen ? ({ title: qsTr("Settings"), rows: Panes.settings, at: category }) : null)
     title: qsTr("Sign in to %1").arg(provider.name || "")
     // Failed (not a form, which shows it and stays): A starts over.
     readonly property bool canRetry: !!error && !retrying && !(request && request.method === "form")
@@ -291,7 +294,10 @@ SubPage {
     // ---- web view (only created for web sign-in; Chromium is heavy) ------------
     Loader {
         id: web
-        anchors.fill: parent
+        x: Theme.panes ? -page.area.x : 0
+        y: Theme.panes ? Theme.barHeight - page.area.y : 0
+        width: Theme.panes ? page.width : parent.width
+        height: Theme.panes ? page.height - Theme.barHeight - Theme.footHeight : parent.height
         readonly property bool wanted: !!page.request && page.request.method === "webview"
         active: wanted && !page.phone && !page.finished && page.StackView.status !== StackView.Deactivating
         visible: active && !page.error && !page.finishing && !page.hostBusy

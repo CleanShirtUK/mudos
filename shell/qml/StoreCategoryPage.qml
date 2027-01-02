@@ -47,6 +47,12 @@ SubPage {
     // What it costs and where, a fact a line.
     function factsOf(g) {
         if (!g) return []
+        if (g.appStore) return [
+            { icon: "bag", text: g.appKind === "apk" ? qsTr("Android APK") : qsTr("Flathub") },
+            { icon: "tools", text: g.category || "" },
+            { icon: "check", text: g.installed ? qsTr("Installed") : "", tone: "good" },
+            { icon: "info", text: g.summary || "" },
+        ]
         if (g.port) return [{ icon: "tools", text: g.port.project ? qsTr("By %1").arg(g.port.project) : "" }]
             .concat((g.port.consoles || []).map(c => ({ icon: "gamepad", text: c })), [{ icon: "info", text: g.port.designation || "" }])
         const o = best(g)
@@ -58,7 +64,8 @@ SubPage {
     }
     function open(game) {
         if (!game) return
-        page.shell.push(Qt.resolvedUrl(game.port ? "PortPage.qml" : "StoreGamePage.qml"), { shell: page.shell, game: game })
+        const target = game.appStore ? "StoreAppPage.qml" : (game.port ? "PortPage.qml" : "StoreGamePage.qml")
+        page.shell.push(Qt.resolvedUrl(target), { shell: page.shell, game: game })
     }
     function openOptions() {
         options.rows = [
@@ -67,8 +74,13 @@ SubPage {
         ]
         options.show()
     }
-    readonly property var jumperHints: options.visible ? [] : (shown.length ? [{ button: "a", text: qsTr("Buy options") }] : [])
-        .concat([{ button: "start", text: qsTr("Options") }, { button: "b", text: qsTr("Back") }])
+    readonly property var jumperHints: {
+        if (options.visible) return []
+        const sel = shown[grid.currentIndex] || null
+        const action = sel && (sel.port || sel.appStore) ? qsTr("Open") : qsTr("Buy options")
+        return (shown.length ? [{ button: "a", text: action }] : [])
+            .concat([{ button: "start", text: qsTr("Options") }, { button: "b", text: qsTr("Back") }])
+    }
 
     FocusScope {
         anchors.fill: parent

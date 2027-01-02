@@ -1065,9 +1065,25 @@ void Gamepad::sendMouse(QEvent::Type type, Qt::MouseButtons state, Qt::MouseButt
         window, local, window->mapToGlobal(local), state, button, type);
 }
 
+void Gamepad::setPointerKbmMode(bool v) {
+    if (v == m_pointerKbmMode) return;
+    m_pointerKbmMode = v;
+    emit pointerKbmModeChanged();
+}
+
 void Gamepad::pointerClick() {
     sendMouse(QEvent::MouseButtonPress, Qt::LeftButton, Qt::LeftButton);
     sendMouse(QEvent::MouseButtonRelease, Qt::NoButton, Qt::LeftButton);
+}
+
+void Gamepad::pointerRightClick() {
+    sendMouse(QEvent::MouseButtonPress, Qt::RightButton, Qt::RightButton);
+    sendMouse(QEvent::MouseButtonRelease, Qt::NoButton, Qt::RightButton);
+}
+
+void Gamepad::pointerMiddleClick() {
+    sendMouse(QEvent::MouseButtonPress, Qt::MiddleButton, Qt::MiddleButton);
+    sendMouse(QEvent::MouseButtonRelease, Qt::NoButton, Qt::MiddleButton);
 }
 
 void Gamepad::updatePointerTimer() {
@@ -1111,8 +1127,11 @@ void Gamepad::onPointerTick() {
     if (itemPointer()) {
         constexpr double pointerSpeed = 1400;
         constexpr double scrollSpeed = 14;
-        m_accX += shaped(s_stick[0]) * pointerSpeed * dt;
-        m_accY += shaped(s_stick[1]) * pointerSpeed * dt;
+        const int moveX = m_pointerKbmMode ? s_stick[2] : s_stick[0];
+        const int moveY = m_pointerKbmMode ? s_stick[3] : s_stick[1];
+        const int scrollY = m_pointerKbmMode ? s_stick[1] : s_stick[3];
+        m_accX += shaped(moveX) * pointerSpeed * dt;
+        m_accY += shaped(moveY) * pointerSpeed * dt;
         const int dx = int(m_accX), dy = int(m_accY);
         m_accX -= dx;
         m_accY -= dy;
@@ -1127,7 +1146,7 @@ void Gamepad::onPointerTick() {
             }
             emit anyInput();
         }
-        m_accScroll += shaped(s_stick[3]) * scrollSpeed * dt;
+        m_accScroll += shaped(scrollY) * scrollSpeed * dt;
         while (std::abs(m_accScroll) >= 1) {
             QQuickWindow *window = m_pointerItem->window();
             const QPointF local = m_pointerItem->mapToScene(m_pointerPos);
@@ -1465,6 +1484,10 @@ void Gamepad::onButton(int button, bool pressed, const QString &style) {
     case kTriggerRight: key = KeyRT; break;
     case SDL_GAMEPAD_BUTTON_START: key = KeyStart; break;
     case SDL_GAMEPAD_BUTTON_BACK: key = KeySelect; break;
+    case SDL_GAMEPAD_BUTTON_RIGHT_STICK:
+        if (itemPointer()) key = KeyR3;
+        else return;
+        break;
     case SDL_GAMEPAD_BUTTON_DPAD_UP: case kStickUp: key = Qt::Key_Up; break;
     case SDL_GAMEPAD_BUTTON_DPAD_DOWN: case kStickDown: key = Qt::Key_Down; break;
     case SDL_GAMEPAD_BUTTON_DPAD_LEFT: case kStickLeft: key = Qt::Key_Left; break;
