@@ -205,7 +205,20 @@ class AmazonProvider(Provider):
             raise ProviderError(tail[-1] if tail else f"Nile failed (exit {rc}).")
 
     def has_credentials(self) -> bool:
-        return (self.config_dir / "nile" / "user.json").is_file()
+        nile_dir = self.config_dir / "nile"
+        return any((nile_dir / name).is_file() for name in ("current_user.json", "user.json"))
+
+    def _fallback_account(self) -> dict | None:
+        path = self.config_dir / "nile" / "current_user.json"
+        if not path.is_file():
+            return None
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, ValueError):
+            return None
+        if isinstance(raw, dict) and raw.get("name"):
+            return {"name": str(raw["name"])}
+        return None
 
     async def account(self) -> dict | None:
         stamp, cached = self._account
@@ -218,7 +231,7 @@ class AmazonProvider(Provider):
             _, out, _ = await self._run("auth", "--status", timeout=20)
             data = json.loads(out)
         except (ProviderError, json.JSONDecodeError, ValueError):
-            return None
+            return self._fallback_account()
         if isinstance(data, dict) and data.get("LoggedIn"):
             info = {"name": str(data.get("Username") or self.name)}
             self._account = (time.monotonic(), info)
@@ -281,8 +294,13 @@ class AmazonProvider(Provider):
         if self.has_credentials():
             with suppress(ProviderError):
                 await self._run("auth", "--logout", timeout=20, check=False)
-        user_file = self.config_dir / "nile" / "user.json"
-        user_file.unlink(missing_ok=True)
+        nile_dir = self.config_dir / "nile"
+        for name in ("current_user.json", "user.json"):
+            (nile_dir / name).unlink(missing_ok=True)
+        if nile_dir.is_dir():
+            for enc in nile_dir.glob("*.enc"):
+                with suppress(OSError):
+                    enc.unlink(missing_ok=True)
         self._account = (NEVER, None)
         self.recheck_account()
         if web := getattr(self.ctx, "web", None):

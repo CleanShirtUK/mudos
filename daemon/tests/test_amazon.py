@@ -205,6 +205,30 @@ class AmazonProviderTest(unittest.TestCase):
             self.assertEqual(spec.env["AMAZON_GAMES_FUEL_DISPLAY_NAME"], "amazon_player")
             self.assertIn("FUEL_DIR", spec.env)
 
+    def test_current_user_json_credentials_fallback_and_sign_out_cleanup(self):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            prov = self._make(tmp)
+            nile_cfg = prov.config_dir / "nile"
+            nile_cfg.mkdir(parents=True)
+            (nile_cfg / "current_user.json").write_text(json.dumps({"name": "Josh"}))
+            enc_file = nile_cfg / "f6ced0f20636e137d507e68d08db0172.enc"
+            enc_file.write_bytes(b"secret")
+            self.assertTrue(prov.has_credentials())
+
+            # Nile auth --status fails transiently -> falls back to current_user.json["name"]
+            with mock.patch.object(prov, "_run", new=mock.AsyncMock(side_effect=ProviderError("offline"))):
+                self.assertEqual(asyncio.run(prov.account()), {"name": "Josh"})
+
+            # Sign out removes current_user.json, user.json, and *.enc
+            (nile_cfg / "user.json").write_text("{}")
+            with mock.patch.object(prov, "_run", new=mock.AsyncMock(return_value=(0, "", ""))):
+                asyncio.run(prov.sign_out())
+            self.assertFalse(prov.has_credentials())
+            self.assertFalse((nile_cfg / "current_user.json").exists())
+            self.assertFalse((nile_cfg / "user.json").exists())
+            self.assertFalse(enc_file.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

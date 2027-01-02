@@ -99,20 +99,29 @@ FocusScope {
     }
     function savesLine(s) {
         if (s.state === "conflict" && s.automatic)
-            return qsTr("Resolve the save conflict in %1.").arg(Format.providerName(s.service))
-        if (s.state === "conflict") return qsTr("Changed here and on %1. Choose which to keep.").arg(s.serviceName)
-        if (s.state === "error") return s.message || qsTr("Could not sync")
-        if (s.state === "syncing") return qsTr("Syncing with %1…").arg(s.serviceName)
-        if (s.state === "empty") return qsTr("Nothing in %1 yet").arg(s.serviceName)
-        if (s.state === "unsynced" && (s.automatic || s.syncedAt)) return qsTr("Changes pending in %1").arg(s.serviceName)
-        if (s.syncedAt) return qsTr("Last synced with %1 %2").arg(s.serviceName).arg(Format.ago(s.syncedAt))
-        if (s.state === "synced") return qsTr("Synced with %1").arg(s.serviceName)
-        return qsTr("%1 syncs saves each time you play").arg(s.serviceName)
+            return qsTr("Save conflict · resolve in %1").arg(Format.providerName(s.service))
+        if (s.state === "conflict")
+            return qsTr("Save conflict · changed here and on %1").arg(s.serviceName)
+        if (s.state === "error")
+            return s.message ? qsTr("Sync failed · %1").arg(s.message) : qsTr("Sync failed")
+        if (s.state === "syncing")
+            return qsTr("Syncing with %1…").arg(s.serviceName)
+        if (s.state === "empty")
+            return qsTr("No cloud saves yet")
+        if (s.state === "unsynced")
+            return s.message || qsTr("Pending upload to %1").arg(s.serviceName)
+        if (s.state === "synced") {
+            const parts = []
+            if (s.syncedAt) parts.push(Format.ago(s.syncedAt))
+            if (s.files > 0)
+                parts.push(s.files === 1 ? qsTr("1 file") : qsTr("%1 files").arg(Format.number(s.files)))
+            return parts.length ? qsTr("Synced · %1").arg(parts.join(" · ")) : qsTr("Synced with %1").arg(s.serviceName)
+        }
+        return qsTr("No cloud saves yet")
     }
-    // In two words, for its button: nothing syncs "a while ago" there.
+    // Synced only when the daemon confirms state === "synced".
     readonly property string savesState: !saves || Busy.text("saves:" + gameId) !== "" || saves.state === "syncing" ? "syncing"
-        : ["conflict", "error", "empty", "unsynced"].includes(saves.state) ? "unsynced"
-        : saves.state === "synced" || saves.automatic || saves.syncedAt ? "synced" : "unsynced"
+        : saves.state === "synced" ? "synced" : "unsynced"
     function openSaves() {
         const s = page.saves, g = page.game
         const sync = () => Busy.run("saves:" + g.id, qsTr("Syncing saves…"), "saves.sync", { gameId: g.id }, r => {
@@ -274,8 +283,12 @@ FocusScope {
         if (sv && sv.supported && (g.installed || sv.syncedAt))
             items.push({ key: "saves", icon: "cloud-" + (page.savesState === "syncing" ? "syncing" : page.savesState),
                          text: page.savesState === "syncing" ? qsTr("Syncing saves")
-                             : page.savesState === "unsynced" ? qsTr("Saves not synced")
-                             : sv.state === "automatic" ? qsTr("Cloud saves active") : qsTr("Saves synced"),
+                             : sv.state === "conflict" ? qsTr("Save conflict")
+                             : sv.state === "error" ? qsTr("Sync failed")
+                             : sv.state === "empty" ? qsTr("No cloud saves yet")
+                             : sv.state === "unsynced" ? qsTr("Pending upload")
+                             : page.savesState === "synced" ? qsTr("Saves synced")
+                             : qsTr("No cloud saves yet"),
                          subtitle: page.savesLine(sv),
                          action: () => page.openSaves() })
 

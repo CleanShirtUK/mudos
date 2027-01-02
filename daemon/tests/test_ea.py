@@ -625,6 +625,49 @@ class EaProviderTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(ProviderError, "resources are missing"):
                     await provider.launch(game)
 
+    async def test_peggle_stages_post_locale_files_before_repair_check(self):
+        with tempfile.TemporaryDirectory() as td:
+            root, _, provider = self._make_env(td)
+            maxima = self._install_fake_maxima(provider)
+            _write_auth_toml(provider)
+            folder = root / "home/Games/ea/Peggle"
+            post_en = folder / "POST/en_US"
+            post_fr = folder / "POST/fr_FR"
+            (post_en / "properties").mkdir(parents=True)
+            (post_fr / "properties").mkdir(parents=True)
+            exe = folder / "Peggle.exe"
+            exe.write_bytes(b"ROOT_EXE")
+            (folder / "Peggle.par").write_bytes(b"par")
+            (post_en / "Peggle.exe").write_bytes(b"POST_EXE")
+            (post_en / "main.pak").write_bytes(b"EN_PAK")
+            (post_en / "properties/resources.xml").write_text("<r>en</r>")
+            (post_fr / "main.pak").write_bytes(b"FR_PAK")
+            (post_fr / "properties/resources.xml").write_text("<r>fr</r>")
+            # Existing 0-byte root file should be replaced; non-empty root file kept.
+            (folder / "empty.dat").write_bytes(b"")
+            (post_en / "empty.dat").write_bytes(b"FILLED")
+
+            with patch.dict(os.environ, {"LC_ALL": "", "LC_MESSAGES": "", "LANG": "en_GB.UTF-8"}, clear=False):
+                copied = ea._stage_post_locale_files(folder)
+            self.assertEqual(copied, 3)
+            self.assertEqual(exe.read_bytes(), b"ROOT_EXE")
+            self.assertEqual((folder / "main.pak").read_bytes(), b"EN_PAK")
+            self.assertEqual((folder / "properties/resources.xml").read_text(), "<r>en</r>")
+            self.assertEqual((folder / "empty.dat").read_bytes(), b"FILLED")
+            # Idempotent on second call.
+            self.assertEqual(ea._stage_post_locale_files(folder), 0)
+
+            # Launch uses staged files without invoking verify --repair.
+            game = {"id": "ea:peggle", "provider": "ea", "key": "peggle", "title": "Peggle",
+                    "install_path": str(folder), "extra": {"slug": "peggle"}}
+            with (patch.object(ea, "umu_run", return_value="/usr/bin/umu-run"),
+                  patch.object(ea, "proton_path", return_value=str(root)),
+                  patch.object(provider, "_install_registered", return_value=True),
+                  patch.object(provider, "_run_maxima", AsyncMock()) as run):
+                spec = await provider.launch(game)
+            self.assertEqual(spec.argv, [str(maxima), "launch", "peggle", "--game-path", str(exe)])
+            run.assert_not_awaited()
+
     async def test_recent_launch_guard_and_failure_reason(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root, _, provider = self._make_env(td)

@@ -127,7 +127,7 @@ def _steam_cache(root: Path, app: str) -> dict:
     entries = read(cache).get(app, {})
     files = [{k.lower(): v for k, v in entry.items()} for entry in entries.values() if isinstance(entry, dict)]
     if not files:
-        return {}
+        return {"state": "empty", "at": 0, "files": 0, "message": ""}
     newest = 0
     status = "synced"
     for file in files:
@@ -442,6 +442,8 @@ class CloudSaves:
         service = self.service(game)
         if service == "steam":
             return await self._steam_display(game)
+        if service in LAUNCHER_CLOUDS:
+            return self._launcher_cloud_status(game)
         if (service == "gog" or (service == "epic" and game["installed"])) and "state" not in self._state(game_id):
             # Whether it has cloud saves at all, before the first sync says so.
             try:
@@ -461,7 +463,78 @@ class CloudSaves:
                 await self._home_name(game)
             except Exception as err:  # noqa: BLE001 - asked again at the first sync
                 log.info("ludusavi find %s: %r", game_id, err)
-        return self._public(game_id)
+        state = self._state(game_id)
+        if self._check_local_dirty(game, state):
+            state = {**state, "state": "unsynced", "message": "Local save changes pending upload"}
+        return self._public(game_id, state)
+
+    def _launcher_cloud_status(self, game: dict) -> dict:
+        game_id = game["id"]
+        state = self._state(game_id)
+        if state.get("state") or state.get("at"):
+            return self._public(game_id, state)
+        service = self.service(game)
+        files = 0
+        if service in ("xodus", "xbox"):
+            pid = str((game.get("extra") or {}).get("productId") or game.get("key") or game_id.partition(":")[2])
+            try:
+                prefix = windows.prefix_for(self.ctx.paths.games, game["provider"], pid)
+                pkg_dir = prefix / "pfx/drive_c/users/steamuser/AppData/Local/Packages"
+                if pkg_dir.is_dir():
+                    files = sum(1 for p in pkg_dir.rglob("*") if p.is_file())
+            except OSError:
+                files = 0
+        if files > 0:
+            return self._public(game_id, {**state, "state": "unsynced", "at": 0, "files": files, "message": ""})
+        return self._public(game_id, {**state, "state": "empty", "at": 0, "files": 0, "message": ""})
+
+    def _check_local_dirty(self, game: dict, state: dict) -> bool:
+        """Fast mtime check to detect local save changes made after the last sync."""
+        if state.get("state") != "synced":
+            return False
+        synced_at = float(state.get("at") or state.get("lastUpload") or 0.0)
+        if synced_at <= 0:
+            return False
+        cutoff = synced_at + 2.0
+        candidates: list[Path] = []
+        for raw in (*(state.get("lastPaths") or ()), *(state.get("inGame") or ())):
+            if raw:
+                candidates.append(Path(raw))
+        if game.get("provider") == "romm":
+            install_path = game.get("install_path") or ""
+            if not install_path:
+                extra = game.get("extra") or {}
+                if extra.get("system") and extra.get("rom_id") is not None:
+                    try:
+                        install_path = str(self.ctx.library.provider("romm")._folder(extra["system"], extra["rom_id"]))
+                    except Exception:  # noqa: BLE001
+                        install_path = ""
+            if install_path:
+                target = Path(install_path)
+                folder = target.parent if target.is_file() else target
+                where = self.ctx.paths.games / "saves" / folder.name
+                if where.is_dir():
+                    try:
+                        for p in where.iterdir():
+                            if p.is_file() and (p.suffix.lower() in RETRO_SAVES or VMU_SUFFIX.search(p.name)):
+                                candidates.append(p)
+                    except OSError:
+                        pass
+        for path in candidates:
+            try:
+                if path.is_file():
+                    if path.stat().st_mtime > cutoff:
+                        return True
+                elif path.is_dir():
+                    for child in path.rglob("*"):
+                        try:
+                            if child.is_file() and child.stat().st_mtime > cutoff:
+                                return True
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+        return False
 
     async def rpc_home_status(self) -> dict:
         return self.home.status()
@@ -586,7 +659,7 @@ class CloudSaves:
             if emulator_settings.profile_path(self.ctx.paths, game["id"]).is_file():
                 self.ctx.rpc.notify("gameSettings.syncFailed", {"gameId": game["id"], "title": game["title"]})
 
-    async def after(self, game_id: str) -> None:
+    async def after(self, game_id: str, returncode: int | None = None) -> None:
         game = self.ctx.db.game(game_id)
         if game:
             await self.sync_profile(game, upload=True)
@@ -598,7 +671,14 @@ class CloudSaves:
                 self._set_state(game_id, uploadOwed=False)
             status = await self._steam_display(game)
             self.ctx.rpc.notify("saves.changed", {"gameId": game_id, **status})
-        elif service not in LAUNCHER_CLOUDS:
+        elif service in LAUNCHER_CLOUDS:
+            if returncode is None:
+                returncode = getattr(getattr(getattr(self.ctx, "launcher", None), "_proc", None), "returncode", None)
+            if returncode in (None, 0):
+                self._set_state(game_id, state="synced", at=time.time(), message="")
+            else:
+                self._set_state(game_id, state="unsynced", message="Last session did not close cleanly")
+        else:
             await self._run(game, "up")
 
     def _in_game(self, game: dict, paths: list[Path]) -> None:
@@ -606,8 +686,15 @@ class CloudSaves:
         it would delete them (saves_in_game)."""
         folder = Path(game["install_path"]) if game.get("install_path") else None
         inside = [str(p) for p in paths if folder and folder in p.parents]
-        if inside != self._state(game["id"]).get("inGame", []):
-            self._set_state(game["id"], inGame=inside)
+        tracked = [str(p) for p in paths]
+        state = self._state(game["id"])
+        updates: dict[str, Any] = {}
+        if inside != state.get("inGame", []):
+            updates["inGame"] = inside
+        if tracked != state.get("lastPaths", []):
+            updates["lastPaths"] = tracked
+        if updates:
+            self._set_state(game["id"], **updates)
 
     def saves_in_game(self, game_id: str) -> list[Path]:
         return [Path(p) for p in self._state(game_id).get("inGame", [])]
@@ -948,9 +1035,6 @@ class CloudSaves:
         if not state.get("state") and not state.get("at"):
             await self._steam_status(game)
             state = self._state(game_id)
-        # A fresh installation can have Steam Cloud enabled before the first upload.
-        if state.get("state") == "empty":
-            state = {**state, "state": "automatic", "at": 0, "message": ""}
         return self._public(game_id, state)
 
     async def _steam_status(self, game: dict) -> None:
@@ -966,7 +1050,7 @@ class CloudSaves:
         if files:
             self._set_state(game["id"], state="synced", at=newest, files=len(files), message="")
         else:
-            self._set_state(game["id"], state="automatic", at=0, files=0, message="")
+            self._set_state(game["id"], state="empty", at=0, files=0, message="")
 
     # ---- Epic ----------------------------------------------------------------------------------
     async def _epic(self, game: dict, direction: str, force: bool) -> int | None:
