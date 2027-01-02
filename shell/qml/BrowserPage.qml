@@ -13,7 +13,8 @@ SubPage {
     pane: null
     property string query: ""           // searched for at once
     property var onBackOverride: null   // over a game
-    property bool listing: true         // start list (before a page) or Bookmarks & Menu drawer (over a page)
+    property bool listing: true         // start screen (before a page) or Bookmarks & Menu drawer (over a page)
+    property bool _navigated: false
     property string failure: ""
     property string typed: ""
     property var bookmarks: []
@@ -41,6 +42,21 @@ SubPage {
             ]
         }
         if (page.listing) {
+            if (!page.onPage) {
+                if (page.bookmarks.length > 0 && bookmarkGrid.activeFocus) {
+                    return [
+                        { button: "a", text: qsTr("Open") },
+                        { button: "x", text: qsTr("Remove") },
+                        { button: "start", text: qsTr("Address bar") },
+                        { button: "b", text: page.onBackOverride ? qsTr("Back to game") : qsTr("Back") },
+                    ]
+                }
+                return [
+                    { button: "a", text: qsTr("Type address") },
+                    { button: "start", text: qsTr("Address bar") },
+                    { button: "b", text: page.onBackOverride ? qsTr("Back to game") : qsTr("Back") },
+                ]
+            }
             return [{ button: "a", text: qsTr("Open") }].concat(
                 list.chosen && list.chosen.bookmark ? [{ button: "x", text: qsTr("Remove") }] : [],
                 [{ button: "b", text: page.onBackOverride ? qsTr("Back to game") : qsTr("Back") }]
@@ -56,9 +72,11 @@ SubPage {
         if (web && web.pointer) {
             return [
                 { button: "a", text: qsTr("Click") },
+                { button: "lt", text: qsTr("Right-click") },
                 { button: "y", text: qsTr("Keyboard") },
                 { button: "x", text: qsTr("Hide pointer") },
                 { button: "start", text: qsTr("Address bar") },
+                { button: "b", text: page.canBack ? qsTr("Back") : qsTr("Menu") },
             ]
         }
         return [
@@ -71,7 +89,18 @@ SubPage {
     }
 
     Component.onCompleted: {
-        Backend.call("web.status", {}, (r, e) => { if (!e && r) page.bookmarks = r.bookmarks || [] })
+        const hasStart = !!query || !!(shell && shell.browserUrl)
+        Backend.call("web.status", {}, (r, e) => {
+            if (!e && r) page.bookmarks = r.bookmarks || []
+            if (!hasStart && !page._navigated && !page.onPage && page.listing && !keyboard.visible) {
+                if (page.bookmarks.length > 0) {
+                    bookmarkGrid.currentIndex = 0
+                    bookmarkGrid.forceActiveFocus()
+                } else {
+                    enterControls("address")
+                }
+            }
+        })
         if (query) go(Web.address(query))
         else if (shell && shell.browserUrl) go(shell.browserUrl)
         else enterControls("address")
@@ -80,6 +109,7 @@ SubPage {
 
     function go(url) {
         if (!url) return
+        _navigated = true
         failure = ""
         if (web) web.front.url = url
         else loader.start = url
@@ -87,16 +117,26 @@ SubPage {
     }
     function show(menu) {
         listing = menu
-        if (web) web.pointer = false
-        if (menu) { list.currentIndex = 0; list.forceActiveFocus() }
-        else focusContent()
+        if (web) web.pointer = menu ? false : web.browsing
+        if (menu) {
+            if (onPage) { list.currentIndex = 0; list.forceActiveFocus() }
+            else focusContent()
+        } else {
+            focusContent()
+        }
     }
     function focusContent() {
         if (keyboard.visible) { keyboard.forceActiveFocus(); return }
-        if (listing) { list.forceActiveFocus(); return }
+        if (listing) {
+            if (onPage) list.forceActiveFocus()
+            else if (bookmarks.length > 0) bookmarkGrid.forceActiveFocus()
+            else emptyBookmarks.forceActiveFocus()
+            return
+        }
         if (onPage && failure !== "") { errorList.forceActiveFocus(); return }
         if (onPage && web) { webHost.forceActiveFocus(); web.forceActiveFocus(); return }
-        list.forceActiveFocus()
+        if (bookmarks.length > 0) bookmarkGrid.forceActiveFocus()
+        else enterControls("address")
     }
     function enterControls(target) {
         if (target) controlBar.at = target
@@ -107,8 +147,7 @@ SubPage {
     function toggleMenu() {
         if (!onPage) {
             listing = true
-            list.currentIndex = 0
-            list.forceActiveFocus()
+            focusContent()
             return
         }
         show(!listing)
@@ -142,6 +181,7 @@ SubPage {
         else type()
     }
     function type() {
+        _navigated = true
         if (onPage) listing = false
         if (web) web.pointer = false
         typed = ""
@@ -157,6 +197,10 @@ SubPage {
         Backend.call("web.setBookmark", { url: url, title: title || Web.site(url), on: on }, (r, err) => {
             if (err) { page.shell.toast(err, "bad"); return }
             page.bookmarks = r.bookmarks || []
+            if (!page.onPage && page.bookmarks.length === 0 && bookmarkGrid.activeFocus)
+                emptyBookmarks.forceActiveFocus()
+            else if (!page.onPage && bookmarkGrid.currentIndex >= page.bookmarks.length)
+                bookmarkGrid.currentIndex = Math.max(0, page.bookmarks.length - 1)
             page.shell.toast(on ? qsTr("Bookmarked %1").arg(title || Web.site(url))
                                 : qsTr("Removed %1").arg(title || Web.site(url)), "good")
         })
@@ -168,7 +212,6 @@ SubPage {
                     : { key: "page", text: qsTr("Back to the page"), icon: "back", subtitle: pageTitle,
                         action: () => page.show(false) },
         ]).concat(
-            [{ key: "type", text: qsTr("Search or enter address"), icon: "search", action: () => page.type() }],
             shell && shell.runningId && shell.runningGame && shell.runningGame.title
                 ? [{ key: "guide", text: qsTr("Find a guide for this game"), icon: "info", subtitle: shell.runningGame.title,
                      action: () => page.go(Web.address(shell.runningGame.title + " walkthrough")) }] : [],
@@ -252,6 +295,7 @@ SubPage {
             }
 
             Keys.onPressed: (event) => {
+                page._navigated = true
                 if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
                     const idx = controls.indexOf(at) + (event.key === Qt.Key_Left ? -1 : 1)
                     if (idx >= 0 && idx < controls.length) { at = controls[idx]; Sounds.play("move") }
@@ -434,7 +478,7 @@ SubPage {
                 anchors.fill: parent
                 visible: page.onPage && page.failure === ""
                 Keys.onPressed: (event) => {
-                    if (event.key === Qt.Key_Up && !event.isAutoRepeat) {
+                    if (event.key === Qt.Key_Up && !event.isAutoRepeat && !(page.web && page.web.pointer)) {
                         Sounds.play("move")
                         page.enterControls()
                         event.accepted = true
@@ -502,13 +546,231 @@ SubPage {
                 }
             }
 
-            // Start screen (when no webpage is loaded yet) OR right-side Bookmarks & Menu drawer over the page.
+            // Start screen (bookmark cards grid when no webpage is loaded yet)
+            // OR right-side Bookmarks & Menu drawer over the page.
             FocusScope {
                 id: menuLayer
                 anchors.fill: parent
                 z: 40
                 visible: page.listing && !keyboard.visible
 
+                // ---- New-page bookmark cards grid ----
+                FocusScope {
+                    id: bookmarkStart
+                    anchors.fill: parent
+                    visible: !page.onPage
+
+                    Text {
+                        id: startHeading
+                        x: Theme.margin
+                        y: 36
+                        width: parent.width - 2 * Theme.margin
+                        visible: page.bookmarks.length > 0
+                        text: qsTr("Bookmarks")
+                        textFormat: Text.PlainText
+                        color: Theme.text
+                        font.family: Theme.headingFont
+                        font.pixelSize: Theme.textLarge
+                        font.weight: Theme.headingWeight
+                    }
+
+                    GridView {
+                        id: bookmarkGrid
+                        visible: page.bookmarks.length > 0
+                        focus: page.bookmarks.length > 0
+                        x: Theme.margin - gap / 2
+                        y: startHeading.y + startHeading.implicitHeight + 24
+                        width: parent.width - 2 * Theme.margin + gap
+                        height: Math.max(0, parent.height - y - 24)
+                        clip: true
+                        readonly property real gap: Theme.cardGap
+                        readonly property int columns: Math.max(2, Math.min(5, Math.floor(width / 300)))
+                        cellWidth: width / columns
+                        cellHeight: 196
+                        model: page.bookmarks
+                        keyNavigationEnabled: true
+                        highlightRangeMode: GridView.ApplyRange
+                        preferredHighlightBegin: 0
+                        preferredHighlightEnd: Math.max(cellHeight, height - cellHeight)
+                        highlightMoveDuration: Theme.normal
+                        delegate: Item {
+                            id: bmCell
+                            required property var modelData
+                            required property int index
+                            readonly property bool chosen: bookmarkGrid.activeFocus && bookmarkGrid.currentIndex === index
+                            readonly property string host: Web.site(modelData.url)
+                            readonly property string initial: (host || modelData.title || "?").charAt(0).toUpperCase()
+                            width: bookmarkGrid.cellWidth
+                            height: bookmarkGrid.cellHeight
+                            z: chosen ? 2 : 1
+
+                            Rectangle {
+                                visible: bmCell.chosen && Theme.hard
+                                anchors.fill: bmFace
+                                anchors { leftMargin: 8; topMargin: 8; rightMargin: -8; bottomMargin: -8 }
+                                color: Theme.accent
+                            }
+                            Rectangle {
+                                id: bmFace
+                                anchors.fill: parent
+                                anchors.margins: bookmarkGrid.gap / 2
+                                radius: Theme.radius
+                                color: bmCell.chosen ? Theme.selected : Theme.surface
+                                border.width: bmCell.chosen ? Math.max(2, Theme.edge) : Theme.edge
+                                border.color: bmCell.chosen ? (Theme.hard ? Theme.text : Theme.accent) : Theme.rule
+
+                                Rectangle {
+                                    id: bmBadge
+                                    x: 22
+                                    y: 22
+                                    width: 56
+                                    height: 56
+                                    radius: Theme.pill(56)
+                                    color: bmCell.chosen ? Theme.background : Theme.accent
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: bmCell.initial
+                                        textFormat: Text.PlainText
+                                        color: bmCell.chosen ? Theme.text : Theme.on(Theme.accent)
+                                        font.family: Theme.headingFont
+                                        font.pixelSize: Theme.textLarge
+                                        font.weight: Font.Bold
+                                    }
+                                }
+                                Text {
+                                    anchors {
+                                        left: bmBadge.right
+                                        leftMargin: 16
+                                        right: parent.right
+                                        rightMargin: 20
+                                        top: bmBadge.top
+                                    }
+                                    text: bmCell.modelData.title || bmCell.host || bmCell.modelData.url
+                                    textFormat: Text.PlainText
+                                    color: bmCell.chosen ? Theme.selectedText : Theme.text
+                                    font.family: Theme.headingFont
+                                    font.pixelSize: Theme.textBody
+                                    font.weight: Font.Bold
+                                    wrapMode: Text.WordWrap
+                                    maximumLineCount: 2
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    anchors {
+                                        left: parent.left
+                                        leftMargin: 22
+                                        right: parent.right
+                                        rightMargin: 22
+                                        bottom: parent.bottom
+                                        bottomMargin: 18
+                                    }
+                                    text: bmCell.host || bmCell.modelData.url
+                                    textFormat: Text.PlainText
+                                    color: bmCell.chosen ? Theme.selectedText : Theme.textDim
+                                    opacity: bmCell.chosen ? 0.8 : 1
+                                    font.family: Theme.font
+                                    font.pixelSize: Theme.textSmall
+                                    elide: Text.ElideRight
+                                }
+                                TapHandler {
+                                    onTapped: {
+                                        Ui.touchMode = true
+                                        bookmarkGrid.currentIndex = bmCell.index
+                                        bookmarkGrid.forceActiveFocus()
+                                        page.go(bmCell.modelData.url)
+                                    }
+                                }
+                            }
+                        }
+                        Keys.onPressed: (event) => {
+                            Sounds.step(bookmarkGrid, event)
+                            const chosen = page.bookmarks[bookmarkGrid.currentIndex]
+                            if (event.key === Qt.Key_Up && bookmarkGrid.currentIndex < bookmarkGrid.columns && !event.isAutoRepeat) {
+                                Sounds.play("move")
+                                page.enterControls("address")
+                                event.accepted = true
+                            } else if (Buttons.is(event, Buttons.a) && chosen && !event.isAutoRepeat) {
+                                Sounds.play("confirm")
+                                page.go(chosen.url)
+                                event.accepted = true
+                            } else if (event.key === Buttons.x && chosen && !event.isAutoRepeat) {
+                                page.setBookmark(chosen.url, chosen.title, false)
+                                event.accepted = true
+                            } else if (event.key === Buttons.start && !event.isAutoRepeat) {
+                                Sounds.play("move")
+                                page.enterControls("address")
+                                event.accepted = true
+                            }
+                        }
+                    }
+
+                    // Empty state prompt when there are no bookmarks saved yet.
+                    FocusScope {
+                        id: emptyBookmarks
+                        visible: page.bookmarks.length === 0
+                        focus: page.bookmarks.length === 0
+                        anchors.centerIn: parent
+                        width: Math.min(680, parent.width - 2 * Theme.margin)
+                        height: emptyCol.implicitHeight + 72
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: Theme.radius
+                            color: Theme.surface
+                            border.width: emptyBookmarks.activeFocus ? Math.max(2, Theme.edge) : Theme.edge
+                            border.color: emptyBookmarks.activeFocus ? (Theme.hard ? Theme.text : Theme.accent) : Theme.rule
+                        }
+                        Column {
+                            id: emptyCol
+                            anchors.centerIn: parent
+                            width: parent.width - 72
+                            spacing: 16
+                            Icon {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                name: "globe"
+                                size: 64
+                                color: Theme.textDim
+                            }
+                            Text {
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                text: qsTr("No bookmarks yet")
+                                textFormat: Text.PlainText
+                                color: Theme.text
+                                font.family: Theme.headingFont
+                                font.pixelSize: Theme.textLarge
+                                font.weight: Theme.headingWeight
+                            }
+                            Text {
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                text: qsTr("Use the address bar above to browse the web. Press the star icon on any page to save it here.")
+                                textFormat: Text.PlainText
+                                color: Theme.textDim
+                                font.family: Theme.font
+                                font.pixelSize: Theme.textBody
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+                        TapHandler { onTapped: { Ui.touchMode = true; page.type() } }
+                        Keys.onPressed: (event) => {
+                            if (event.key === Qt.Key_Up && !event.isAutoRepeat) {
+                                Sounds.play("move")
+                                page.enterControls("address")
+                                event.accepted = true
+                            } else if (Buttons.is(event, Buttons.a) && !event.isAutoRepeat) {
+                                Sounds.play("confirm")
+                                page.type()
+                                event.accepted = true
+                            } else if (event.key === Buttons.start && !event.isAutoRepeat) {
+                                Sounds.play("move")
+                                page.enterControls("address")
+                                event.accepted = true
+                            }
+                        }
+                    }
+                }
+
+                // ---- Right-side drawer over a live webpage ----
                 Rectangle {
                     visible: page.onPage
                     anchors.fill: parent
@@ -538,10 +800,11 @@ SubPage {
                 MenuList {
                     id: list
                     readonly property var chosen: items[currentIndex] || null
-                    focus: true
-                    x: page.onPage ? drawerBg.x + 8 : Theme.margin - 24
-                    y: page.onPage ? drawerHeading.y + drawerHeading.implicitHeight + 20 : 28
-                    width: page.onPage ? drawerBg.width - 16 : Math.min(page.listWidth, parent.width - 2 * (Theme.margin - 24))
+                    visible: page.onPage
+                    focus: page.onPage
+                    x: drawerBg.x + 8
+                    y: drawerHeading.y + drawerHeading.implicitHeight + 20
+                    width: drawerBg.width - 16
                     height: parent.height - y - 16
                     items: page.rows
                     Keys.onPressed: (event) => {
@@ -627,6 +890,6 @@ SubPage {
         id: confirm
         parent: page
         anchors.fill: parent
-        returnFocus: list
+        returnFocus: page.onPage ? list : (page.bookmarks.length > 0 ? bookmarkGrid : controlBar)
     }
 }

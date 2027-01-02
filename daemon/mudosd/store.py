@@ -15,16 +15,21 @@ import asyncio
 import contextlib
 import datetime as dt
 import hashlib
+import json
 import logging
 import re
 import tempfile
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any
 
-from . import procutil, steam_art
-from .metadata import IGDB_IMAGE, Http, Igdb, best_match, norm_loose
+from . import procutil, recipes, steam_art
+from .metadata import IGDB_IMAGE, USER_AGENT, Http, Igdb, best_match, norm_loose
+from .providers.flatpak import FLATHUB_ICON, UTILITY_APPS
+from .rpc import RpcError
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +42,94 @@ GOG_PRODUCT = "https://api.gog.com/products/{}?expand=description,screenshots&lo
 EPIC_FREE = "https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions?locale=en-GB&country={c}&allowCountries={c}"
 EPIC_PAGE = "https://store.epicgames.com/en-GB/p/{}"
 EPIC_FREE_PAGE = "https://store.epicgames.com/en-GB/free-games"
+FLATHUB_POPULAR = "https://flathub.org/api/v2/collection/popular?page=1&per_page=24"
+FLATHUB_SEARCH = "https://flathub.org/api/v2/search"
+FDROID_SEARCH = "https://search.f-droid.org/api/search_apps?q={}"
+FDROID_API_PACKAGE = "https://f-droid.org/api/v1/packages/{}"
+FDROID_REPO = "https://f-droid.org/repo/{}"
+FDROID_PAGE = "https://f-droid.org/en/packages/{}"
+MAX_APK_BYTES = 500 * 1024 * 1024
+_BLOCKED_TRAILER_HOSTS = ("youtube.com", "youtu.be", "youtube-nocookie.com")
+_FDROID_PKG_RE = re.compile(r"https?://f-droid\.org/(?:[a-z]{2}(?:-[A-Z]{2})?/)?packages/([A-Za-z0-9._-]+)")
+_ANDROID_PKG_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+")
+
+# Curated open-source, TV / controller-friendly Android APKs available from
+# official F-Droid repositories. F-Droid package URLs resolve to the latest
+# suggested APK via f-droid.org's package API at install time.
+CURATED_APKS: tuple[dict[str, str], ...] = (
+    {
+        "packageName": "org.jellyfin.androidtv",
+        "title": "Jellyfin for Android TV",
+        "summary": "Controller-friendly client for your Jellyfin media server.",
+        "category": "Media",
+        "icon": "https://f-droid.org/repo/org.jellyfin.androidtv/en-US/icon.png",
+        "downloadUrl": "https://f-droid.org/en/packages/org.jellyfin.androidtv",
+    },
+    {
+        "packageName": "org.videolan.vlc",
+        "title": "VLC for Android",
+        "summary": "Open-source media player for local and network video and audio.",
+        "category": "Media",
+        "icon": "https://f-droid.org/repo/org.videolan.vlc/en-US/icon.png",
+        "downloadUrl": "https://f-droid.org/en/packages/org.videolan.vlc",
+    },
+    {
+        "packageName": "org.xbmc.kodi",
+        "title": "Kodi",
+        "summary": "Home theatre media centre designed for big screens and controllers.",
+        "category": "Media",
+        "icon": "https://f-droid.org/repo/org.xbmc.kodi/en-US/icon.png",
+        "downloadUrl": "https://f-droid.org/en/packages/org.xbmc.kodi",
+    },
+    {
+        "packageName": "com.limelight",
+        "title": "Moonlight",
+        "summary": "Stream PC games from Sunshine or GeForce Experience over your network.",
+        "category": "Streaming",
+        "icon": "https://f-droid.org/repo/com.limelight/en-US/icon.png",
+        "downloadUrl": "https://f-droid.org/en/packages/com.limelight",
+    },
+    {
+        "packageName": "org.schabi.newpipe",
+        "title": "NewPipe",
+        "summary": "Lightweight, ad-free video and audio streaming client.",
+        "category": "Media",
+        "icon": "https://f-droid.org/repo/org.schabi.newpipe/en-US/icon.png",
+        "downloadUrl": "https://f-droid.org/en/packages/org.schabi.newpipe",
+    },
+    {
+        "packageName": "org.fdroid.fdroid",
+        "title": "F-Droid",
+        "summary": "Open-source Android app catalogue for discovering and updating APKs.",
+        "category": "Tools",
+        "icon": "https://f-droid.org/repo/org.fdroid.fdroid/en-US/icon.png",
+        "downloadUrl": "https://f-droid.org/F-Droid.apk",
+    },
+    {
+        "packageName": "de.danoeh.antennapod",
+        "title": "AntennaPod",
+        "summary": "Open-source podcast manager and player with offline support.",
+        "category": "Media",
+        "icon": "https://f-droid.org/repo/de.danoeh.antennapod/en-US/icon.png",
+        "downloadUrl": "https://f-droid.org/en/packages/de.danoeh.antennapod",
+    },
+    {
+        "packageName": "com.termux",
+        "title": "Termux",
+        "summary": "Terminal emulator and Linux environment for Android.",
+        "category": "Tools",
+        "icon": "https://f-droid.org/repo/com.termux/en-US/icon.png",
+        "downloadUrl": "https://f-droid.org/en/packages/com.termux",
+    },
+    {
+        "packageName": "com.github.catfriend1.syncthingandroid",
+        "title": "Syncthing-Fork",
+        "summary": "Continuous peer-to-peer file and save synchronization.",
+        "category": "Tools",
+        "icon": "https://f-droid.org/repo/com.github.catfriend1.syncthingandroid/en-US/icon.png",
+        "downloadUrl": "https://f-droid.org/en/packages/com.github.catfriend1.syncthingandroid",
+    },
+)
 EPIC_SOURCE = 26          # IGDB external_game_source: Epic Games Store
 IGDB_SOURCES = {"steam": 1, "gog": 5}
 SYMBOLS = {"GBP": "£", "EUR": "€", "USD": "$", "JPY": "¥", "CAD": "CA$", "AUD": "A$"}
@@ -161,14 +254,99 @@ def merge(items: list[dict]) -> list[dict]:
     return list(out.values())
 
 
+def _is_direct_trailer(url: Any) -> bool:
+    if not isinstance(url, str) or not url.startswith("https://"):
+        return False
+    host = (urllib.parse.urlsplit(url).hostname or "").lower().rstrip(".")
+    if not host:
+        return False
+    return not any(host == bad or host.endswith("." + bad) for bad in _BLOCKED_TRAILER_HOSTS)
+
+
 def trailer_url(movies):
     for movie in movies:
         for url in ((movie.get("mp4") or {}).get("480"), movie.get("hls_h264"),
                     (movie.get("mp4") or {}).get("max"), (movie.get("webm") or {}).get("480"),
                     movie.get("dash_h264"), (movie.get("webm") or {}).get("max")):
-            if isinstance(url, str) and url.startswith("https://"):
+            if _is_direct_trailer(url):
                 return url
     return ""
+
+
+def _flatpak_app_item(app_id: str, title: str, summary: str, category: str, icon: str,
+                      installed: bool = False) -> dict[str, Any]:
+    icon_url = icon if isinstance(icon, str) and icon.startswith("https://") else FLATHUB_ICON.format(app_id)
+    return {
+        "appStore": True,
+        "key": f"flatpak:{app_id}",
+        "appKind": "flatpak",
+        "id": app_id,
+        "title": title or app_id.rsplit(".", 1)[-1],
+        "summary": summary or "",
+        "category": category or "App",
+        "icon": icon_url,
+        "downloadUrl": "",
+        "packageName": app_id,
+        "installed": bool(installed),
+        "art": {"icon": icon_url, "wide": icon_url, "cover": icon_url},
+        "offers": [],
+    }
+
+
+def _apk_app_item(package_name: str, title: str, summary: str, category: str, icon: str,
+                  download_url: str, installed: bool = False) -> dict[str, Any]:
+    icon_url = icon if isinstance(icon, str) and icon.startswith("https://") else ""
+    return {
+        "appStore": True,
+        "key": f"apk:{package_name}",
+        "appKind": "apk",
+        "id": package_name,
+        "title": title or package_name,
+        "summary": summary or "",
+        "category": category or "Android",
+        "icon": icon_url,
+        "downloadUrl": download_url if isinstance(download_url, str) and download_url.startswith("https://") else "",
+        "packageName": package_name,
+        "installed": bool(installed),
+        "art": {"icon": icon_url, "wide": icon_url, "cover": icon_url},
+        "offers": [],
+    }
+
+
+def _extract_fdroid_package(url: str) -> str:
+    m = _FDROID_PKG_RE.match(str(url or "").strip())
+    return m.group(1) if m else ""
+
+
+def _curated_flatpaks(installed_ids: set[str], exclude_ids: set[str], query: str = "") -> list[dict[str, Any]]:
+    needle = query.strip().casefold()
+    out: list[dict[str, Any]] = []
+    for entry in UTILITY_APPS:
+        aid = entry["appId"]
+        if aid in exclude_ids:
+            continue
+        title = entry["title"]
+        summary = entry.get("description", "")
+        category = entry.get("category", "App")
+        if needle and needle not in f"{title} {summary} {category} {aid}".casefold():
+            continue
+        out.append(_flatpak_app_item(aid, title, summary, category, FLATHUB_ICON.format(aid), aid in installed_ids))
+    return out
+
+
+def _curated_apks(installed_pkgs: set[str], query: str = "") -> list[dict[str, Any]]:
+    needle = query.strip().casefold()
+    out: list[dict[str, Any]] = []
+    for entry in CURATED_APKS:
+        pkg = entry["packageName"]
+        title = entry["title"]
+        summary = entry.get("summary", "")
+        category = entry.get("category", "Android")
+        if needle and needle not in f"{title} {summary} {category} {pkg}".casefold():
+            continue
+        out.append(_apk_app_item(pkg, title, summary, category, entry.get("icon", ""),
+                                 entry.get("downloadUrl", ""), pkg in installed_pkgs))
+    return out
 
 
 class Store:
@@ -177,6 +355,8 @@ class Store:
         self.steam = Http(0.35)
         self.gog = Http(0.2)
         self.epic = Http(0.5)
+        self.flathub = Http(0.3)
+        self.fdroid = Http(0.3)
         self._clip_lock = asyncio.Lock()
         self._epic_lock = asyncio.Lock()
         self._cache: dict[str, tuple[float, Any]] = {}
@@ -580,20 +760,14 @@ class Store:
         not discard the shelves already available.
         """
         country = self.country
-        sources = {
-            "steam": ("Steam", self._steam_featured),
-            "gog-deals": ("GOG", lambda: self._gog(required=True, discounted="eq:true")),
-            "gog-new": ("GOG", lambda: self._gog(required=True, order="desc:releaseDate")),
-            "gog-free": ("GOG", lambda: self._gog(required=True, price="between:0,0", productType="in:game")),
-            "epic": ("Epic Games", self._epic_free),
-            "ports": ("Native ports", self._ports),
-        }
         results, unavailable = {}, set()
 
         async def fetch(key, name, make):
             try:
                 if key == "ports":
                     value = await make()
+                elif key == "apps":
+                    value = await self._cached("home", "apps", make, force=force)
                 elif key == "epic":
                     value = await self._cached(
                         "home",
@@ -609,6 +783,16 @@ class Store:
             except Exception:
                 log.exception("store home %s", name)
                 return key, None, name
+
+        sources = {
+            "steam": ("Steam", self._steam_featured),
+            "gog-deals": ("GOG", lambda: self._gog(required=True, discounted="eq:true")),
+            "gog-new": ("GOG", lambda: self._gog(required=True, order="desc:releaseDate")),
+            "gog-free": ("GOG", lambda: self._gog(required=True, price="between:0,0", productType="in:game")),
+            "epic": ("Epic Games", self._epic_free),
+            "ports": ("Native ports", self._ports),
+            "apps": ("Apps (Flatpak & Android)", self._apps_home),
+        }
 
         def snapshot():
             steam = results.get("steam", {})
@@ -627,7 +811,9 @@ class Store:
             for section in sections:
                 section["items"] = self._mark_owned([dict(i) for i in self._suitable(section["items"])])
             ports = [s for s in results.get("ports", []) if s["id"] != "ports-ready"]
-            return {"sections": ports + [s for s in sections if s["items"]], "unavailable": sorted(unavailable)}
+            apps_items = results.get("apps") or []
+            extra = [{"id": "apps", "title": "Apps (Flatpak & Android)", "items": apps_items}] if apps_items else []
+            return {"sections": ports + [s for s in sections if s["items"]] + extra, "unavailable": sorted(unavailable)}
 
         # Progress carries only the shelves that changed since the last one,
         # with every shelf's id in order: the ports shelves (most of the
@@ -671,6 +857,208 @@ class Store:
         ports = self.ctx.library.providers.get("ports")
         return await ports.sections() if ports else []
 
+    async def _installed_app_state(self) -> tuple[set[str], set[str], set[str]]:
+        """Return (installed_flatpak_ids, installed_android_pkgs, recipe_game_flatpak_ids)."""
+        try:
+            recipe_games = {r.flatpak for r in recipes.load_flatpaks().values() if r.flatpak}
+        except Exception:
+            recipe_games = set()
+        installed_flatpaks: set[str] = set()
+        installed_apks: set[str] = set()
+        library = getattr(self.ctx, "library", None)
+        providers = getattr(library, "providers", None) or {}
+        fp = providers.get("flatpak")
+        if fp is not None and hasattr(fp, "_installed_apps"):
+            try:
+                installed_flatpaks = set((await fp._installed_apps()).keys())
+            except Exception:
+                log.debug("flatpak installed lookup skipped", exc_info=True)
+        db = getattr(self.ctx, "db", None)
+        if db is not None and hasattr(db, "games"):
+            try:
+                for g in db.games():
+                    if g.get("installed"):
+                        if g.get("provider") == "flatpak":
+                            installed_flatpaks.add(str(g.get("key") or ""))
+                        elif g.get("provider") == "android":
+                            installed_apks.add(str(g.get("key") or ""))
+            except Exception:
+                log.debug("db installed app lookup skipped", exc_info=True)
+        return installed_flatpaks, installed_apks, recipe_games
+
+    async def _flathub_popular(self, installed_ids: set[str], exclude_ids: set[str]) -> list[dict[str, Any]]:
+        http = getattr(self, "flathub", None)
+        data = await self._get(http, FLATHUB_POPULAR) if http is not None else None
+        hits = (data.get("hits") or []) if isinstance(data, dict) else []
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for hit in hits:
+            if not isinstance(hit, dict):
+                continue
+            aid = str(hit.get("app_id") or "").strip()
+            if not aid or aid in exclude_ids or aid in seen:
+                continue
+            cats = hit.get("categories") or []
+            if any(str(c).casefold() == "game" for c in cats if isinstance(c, str)):
+                continue
+            seen.add(aid)
+            category = str(cats[0]) if cats and isinstance(cats[0], str) else "App"
+            out.append(_flatpak_app_item(
+                aid,
+                str(hit.get("name") or aid.rsplit(".", 1)[-1]),
+                str(hit.get("summary") or ""),
+                category,
+                str(hit.get("icon") or ""),
+                aid in installed_ids,
+            ))
+        return out or _curated_flatpaks(installed_ids, exclude_ids)
+
+    async def _flathub_search(self, query: str, installed_ids: set[str], exclude_ids: set[str]) -> list[dict[str, Any]]:
+        http = getattr(self, "flathub", None)
+        data = None
+        if http is not None:
+            payload = json.dumps({"query": query, "filters": []}).encode("utf-8")
+            try:
+                data = await asyncio.to_thread(
+                    http.call,
+                    FLATHUB_SEARCH,
+                    headers={"Content-Type": "application/json"},
+                    data=payload,
+                    method="POST",
+                )
+            except Exception as err:
+                log.warning("flathub search failed: %s", err)
+                data = None
+        hits = (data.get("hits") or []) if isinstance(data, dict) else []
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for hit in hits[:16]:
+            if not isinstance(hit, dict):
+                continue
+            aid = str(hit.get("app_id") or "").strip()
+            if not aid or aid in exclude_ids or aid in seen:
+                continue
+            cats = hit.get("categories") or []
+            if any(str(c).casefold() == "game" for c in cats if isinstance(c, str)):
+                continue
+            seen.add(aid)
+            category = str(cats[0]) if cats and isinstance(cats[0], str) else "App"
+            out.append(_flatpak_app_item(
+                aid,
+                str(hit.get("name") or aid.rsplit(".", 1)[-1]),
+                str(hit.get("summary") or ""),
+                category,
+                str(hit.get("icon") or ""),
+                aid in installed_ids,
+            ))
+        for fallback in _curated_flatpaks(installed_ids, exclude_ids, query):
+            if fallback["id"] not in seen:
+                seen.add(fallback["id"])
+                out.append(fallback)
+        return out
+
+    async def _fdroid_search(self, query: str, installed_pkgs: set[str]) -> list[dict[str, Any]]:
+        http = getattr(self, "fdroid", None)
+        data = None
+        if http is not None:
+            url = FDROID_SEARCH.format(urllib.parse.quote(query))
+            data = await self._get(http, url)
+        apps = (data.get("apps") or []) if isinstance(data, dict) else []
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for item_data in apps[:12]:
+            if not isinstance(item_data, dict):
+                continue
+            page_url = str(item_data.get("url") or "")
+            pkg = _extract_fdroid_package(page_url)
+            if not pkg or pkg in seen:
+                continue
+            seen.add(pkg)
+            out.append(_apk_app_item(
+                pkg,
+                str(item_data.get("name") or pkg),
+                str(item_data.get("summary") or ""),
+                "Android",
+                str(item_data.get("icon") or ""),
+                FDROID_PAGE.format(pkg),
+                pkg in installed_pkgs,
+            ))
+        for curated in _curated_apks(installed_pkgs, query):
+            if curated["packageName"] not in seen:
+                seen.add(curated["packageName"])
+                out.append(curated)
+        return out
+
+    async def _apps_home(self) -> list[dict[str, Any]]:
+        installed_flatpaks, installed_apks, recipe_games = await self._installed_app_state()
+        flatpaks = await self._flathub_popular(installed_flatpaks, recipe_games)
+        apks = _curated_apks(installed_apks)
+        return flatpaks + apks
+
+    async def _apps_search(self, query: str) -> list[dict[str, Any]]:
+        if len(query.strip()) < 2:
+            return []
+        installed_flatpaks, installed_apks, recipe_games = await self._installed_app_state()
+        flatpaks, apks = await asyncio.gather(
+            self._flathub_search(query, installed_flatpaks, recipe_games),
+            self._fdroid_search(query, installed_apks),
+            return_exceptions=True,
+        )
+        out: list[dict[str, Any]] = []
+        if isinstance(flatpaks, list):
+            out.extend(flatpaks)
+        if isinstance(apks, list):
+            out.extend(apks)
+        return out
+
+    async def _resolve_apk_url(self, url: str, package_name: str = "") -> str:
+        clean = str(url or "").strip()
+        if not clean.startswith("https://"):
+            raise RpcError("APK download URL must use HTTPS.")
+        pkg = _extract_fdroid_package(clean) or (package_name.strip() if _ANDROID_PKG_RE.fullmatch(package_name.strip()) else "")
+        if pkg and clean.startswith("https://f-droid.org/") and not clean.lower().endswith(".apk"):
+            http = getattr(self, "fdroid", None)
+            meta = await self._get(http, FDROID_API_PACKAGE.format(pkg)) if http is not None else None
+            ver = meta.get("suggestedVersionCode") if isinstance(meta, dict) else None
+            if not ver:
+                raise RpcError(f"Could not resolve latest F-Droid APK for {pkg}.")
+            return FDROID_REPO.format(f"{pkg}_{int(ver)}.apk")
+        return clean
+
+    async def rpc_install_apk(self, url: str, title: str = "", package_name: str = "") -> dict[str, Any]:
+        """Download an official HTTPS APK and pass it to the Android provider."""
+        library = getattr(self.ctx, "library", None)
+        providers = getattr(library, "providers", None) or {}
+        android = providers.get("android")
+        if android is None:
+            raise RpcError("Android support is not available.")
+        download_url = await self._resolve_apk_url(url, package_name)
+
+        def _download(dest: Path) -> None:
+            req = urllib.request.Request(download_url, headers={"User-Agent": USER_AGENT})
+            total = 0
+            try:
+                with urllib.request.urlopen(req, timeout=120) as resp, dest.open("wb") as out:
+                    first = resp.read(65536)
+                    if not first.startswith(b"PK"):
+                        raise RpcError("Downloaded file is not a valid APK package.")
+                    total += len(first)
+                    out.write(first)
+                    while chunk := resp.read(65536):
+                        total += len(chunk)
+                        if total > MAX_APK_BYTES:
+                            raise RpcError("APK file exceeds the maximum supported size.")
+                        out.write(chunk)
+            except RpcError:
+                raise
+            except (OSError, urllib.error.URLError) as err:
+                raise RpcError(f"Could not download APK for {title or package_name or 'app'}: {err}") from None
+
+        with tempfile.TemporaryDirectory(prefix="mudos-apk-") as work:
+            apk_path = Path(work) / "app.apk"
+            await asyncio.to_thread(_download, apk_path)
+            return await android.rpc_install_apk(str(apk_path))
+
     async def rpc_search(self, query: str) -> dict:
         query = query.strip()
         if not query:
@@ -681,15 +1069,20 @@ class Store:
                                               self._gog(query=f"like:{query}", order="desc:score"))
             return merge(steam + gog)
         ports = self.ctx.library.providers.get("ports")
-        port_hits, items = await asyncio.gather(ports.search(query) if ports else asyncio.sleep(0, []),
-                                                self._cached("search", f"{self.country}:{query.lower()}", make),
-                                                return_exceptions=True)
+        app_task = self._cached("search", f"apps:{query.lower()}", lambda: self._apps_search(query)) if len(query) >= 2 else asyncio.sleep(0, [])
+        port_hits, items, app_hits = await asyncio.gather(
+            ports.search(query) if ports else asyncio.sleep(0, []),
+            self._cached("search", f"{self.country}:{query.lower()}", make),
+            app_task,
+            return_exceptions=True,
+        )
         port_hits = port_hits if isinstance(port_hits, list) else []
+        app_hits = app_hits if isinstance(app_hits, list) else []
         if isinstance(items, BaseException):
-            if not port_hits:
+            if not port_hits and not app_hits:
                 raise items
             items = []
-        return {"items": port_hits + self._mark_owned([dict(i) for i in self._suitable(items)])}
+        return {"items": port_hits + self._mark_owned([dict(i) for i in self._suitable(items)]) + app_hits}
 
     async def rpc_media(self, game_id: str) -> dict:
         """A library game's screenshots for its page (F22), fetched when the
@@ -783,6 +1176,8 @@ class Store:
             if "epic" not in have and (link := await self._epic_link(list(have.values()))):
                 have["epic"] = link
             ordered = sorted(have.values(), key=lambda o: (o["cents"] < 0, o["cents"], STORES.index(o["store"])))
+            raw_trailer = info.get("trailer", "")
+            info["trailer"] = raw_trailer if _is_direct_trailer(raw_trailer) else ""
             return {"offers": ordered, "art": extra_art, **info}
 
         def game_expiry(value: dict, now: float) -> float | None:

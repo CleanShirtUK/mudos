@@ -50,6 +50,9 @@ class Gamepad : public QObject {
     // coordinates.
     Q_PROPERTY(QQuickItem *pointerItem READ pointerItem WRITE setPointerItem NOTIFY pointerItemChanged)
     Q_PROPERTY(QPointF pointerPos READ pointerPos NOTIFY pointerPosChanged)
+    // When true in item-pointer mode (web browsing), matches BUILTIN_KBM:
+    // right stick moves the cursor and left stick scrolls.
+    Q_PROPERTY(bool pointerKbmMode READ pointerKbmMode WRITE setPointerKbmMode NOTIFY pointerKbmModeChanged)
 
 public:
     // Key codes QML sees. Face/shoulder buttons use F13+ so they never clash
@@ -57,7 +60,7 @@ public:
     enum Key {
         KeyA = Qt::Key_Return, KeyB = Qt::Key_Escape, KeyX = Qt::Key_F13, KeyY = Qt::Key_F14,
         KeyLB = Qt::Key_F15, KeyRB = Qt::Key_F16, KeyLT = Qt::Key_F17, KeyRT = Qt::Key_F18,
-        KeyStart = Qt::Key_F19, KeySelect = Qt::Key_F20,
+        KeyStart = Qt::Key_F19, KeySelect = Qt::Key_F20, KeyR3 = Qt::Key_F21,
     };
     Q_ENUM(Key)
 
@@ -96,7 +99,11 @@ public:
     QQuickItem *pointerItem() const { return m_pointerItem; }
     void setPointerItem(QQuickItem *item);
     QPointF pointerPos() const { return m_pointerPos; }
+    bool pointerKbmMode() const { return m_pointerKbmMode; }
+    void setPointerKbmMode(bool v);
     Q_INVOKABLE void pointerClick();
+    Q_INVOKABLE void pointerRightClick();
+    Q_INVOKABLE void pointerMiddleClick();
 
     // Shakes one controller (its `id` in controllers), and only that one.
     // `rumbled` says whether it could: a controller without motors, or one
@@ -127,6 +134,7 @@ signals:
     void profileChanged();
     void pointerItemChanged();
     void pointerPosChanged();
+    void pointerKbmModeChanged();
     // Gamepad Mode (KB/M emulation & custom profiles) output -> Gamescope XTest.
     void pointerMotion(int dx, int dy, bool relative);
     void pointerButton(int button, bool down);
@@ -202,4 +210,5 @@ private:
     double m_accX = 0, m_accY = 0, m_accScroll = 0;
     QPointer<QQuickItem> m_pointerItem;
     QPointF m_pointerPos;
+    bool m_pointerKbmMode = false;
 };
