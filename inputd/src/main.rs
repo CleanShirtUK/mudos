@@ -274,7 +274,10 @@ impl Engine {
         if !up {
             return;
         }
-        let present: HashSet<String> = plumber::composites().into_iter().collect();
+        let present: HashSet<String> = plumber::composites()
+            .into_iter()
+            .filter(|c| has_live_sources(plumber::source_paths_opt(c).as_deref()))
+            .collect();
         if self.players.is_empty() && present.is_empty() && plumber::manage_all_enabled() == Some(false) {
             if let Err(e) = plumber::manage_all(true) {
                 eprintln!("mudos-inputd: InputPlumber refused to re-enable ManageAllDevices: {e}");
@@ -286,8 +289,18 @@ impl Engine {
         for c in &present {
             self.seen.entry(c.clone()).or_insert(now);
         }
+        if self.pairing.as_ref().is_some_and(|p| !present.contains(&p.composite)) {
+            self.pairing = None;
+        }
         let before = self.players.len();
-        self.players.retain(|p| present.contains(&p.composite));
+        self.players.retain(|p| {
+            if present.contains(&p.composite) {
+                true
+            } else {
+                eprintln!("mudos-inputd: {} ({}) gone (no source devices)", p.name, p.composite);
+                false
+            }
+        });
         if self.players.len() != before {
             self.publish();
         }
@@ -522,6 +535,12 @@ impl Engine {
     }
 }
 
+fn has_live_sources(sources: Option<&[String]>) -> bool {
+    // Keep composites when D-Bus failed transiently (None), and drop zombie
+    // composites whose SourceDevicePaths explicitly became empty (Some([])).
+    sources.is_none_or(|s| !s.is_empty())
+}
+
 fn next_retry(prev: Option<&Retry>, now: Instant) -> Retry {
     let tries = prev.map_or(0, |r| r.tries) + 1;
     Retry { at: now + RETRY_FIRST * (1 << (tries - 1)), tries }
@@ -575,5 +594,12 @@ mod tests {
         // Once actual input data arrives, retry state clears cleanly.
         clear_retry_if_seen(&mut released, key, true);
         assert!(!released.contains_key(key));
+    }
+
+    #[test]
+    fn empty_source_devices_mark_composite_dead() {
+        assert!(!has_live_sources(Some(&[])));
+        assert!(has_live_sources(Some(&["/dev/input/event8".to_owned()])));
+        assert!(has_live_sources(None));
     }
 }

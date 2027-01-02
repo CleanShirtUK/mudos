@@ -99,11 +99,19 @@ pub fn name(path: &str) -> String {
     property(path, "Name").and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_else(|| "Controller".into())
 }
 
+/// The source device paths reported by InputPlumber, returning `None` when
+/// the D-Bus call itself failed so transient errors don't drop live pads.
+pub fn source_paths_opt(path: &str) -> Option<Vec<String>> {
+    parse_source_paths(&property(path, "SourceDevicePaths")?)
+}
+
+fn parse_source_paths(v: &serde_json::Value) -> Option<Vec<String>> {
+    let arr = v.as_array()?;
+    Some(arr.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect())
+}
+
 pub fn source_paths(path: &str) -> Vec<String> {
-    property(path, "SourceDevicePaths")
-        .and_then(|v| v.as_array().cloned())
-        .map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect())
-        .unwrap_or_default()
+    source_paths_opt(path).unwrap_or_default()
 }
 
 /// The Bluetooth address of a pad, as its input node names it ("" when it is
@@ -209,5 +217,11 @@ mod tests {
         assert_eq!(parse_bool_json(r#"{"type":"b","data":true}"#), Some(true));
         assert_eq!(parse_bool_json(r#"{"type":"b","data":false}"#), Some(false));
         assert_eq!(parse_bool_json(r#"{"type":"s","data":"true"}"#), None);
+        assert_eq!(parse_source_paths(&serde_json::json!([])), Some(vec![]));
+        assert_eq!(
+            parse_source_paths(&serde_json::json!(["/dev/input/event8"])),
+            Some(vec!["/dev/input/event8".to_owned()])
+        );
+        assert_eq!(parse_source_paths(&serde_json::json!("bad")), None);
     }
 }
